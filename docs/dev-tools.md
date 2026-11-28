@@ -375,8 +375,29 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
   sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
-  (`--seeds 10 hierarchy`). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
+  (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
+  loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
+- `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
+  a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
+  hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
+  the highway first as land runs short, grown with demand held high and growth at four times its pace) and writes
+  snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, ... (`city-<k>.citysave` at
+  06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
+  holds about 356,000 residents this way (22,400 buildings, 2,281 road pieces); growing it takes ≈20 min on 8 cores,
+  so `CITYSIM_SCALE_SECONDS=s` stops at the first midnight after `s` seconds with a checkpoint the next `grow`
+  carries on from (deterministic: the snapshots are the same). `measure` loads each snapshot (best of 3, by phase),
+  previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
+  after one warm-up edit reported as `first_edit`; each on a clone, `World::apply` by phase plus what the next step
+  costs beyond a step without the edit), times the morning rush (06:00-08:00, mean and 99th percentile by phase) and
+  the midnight step (night snapshot, best of 3), and writes `measure.csv`
+  (`city,population,citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`). Phases are
+  `citysim_sim::prof` spans (`step.*`, `traffic.*`, `households.*`, `day.*`, `edit.*`, `roads.*`, `blocks.*`,
+  `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:
+  `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
+  `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
+- `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
+  `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
   the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5).
   `CITYSIM_BENCH_CITY=file` reuses the grown city (written on the first run);
