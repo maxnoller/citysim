@@ -41,8 +41,18 @@ modules are directories with submodules, re-exported at the old paths.
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
-  `TICKS_PER_HOUR` 800 (40 real seconds). A drive of 40-90 s is 1-2¼ in-game hours; the interface shows every
-  duration in game time. New games start at 09:00 (`START_TICK_OF_DAY`).
+  `TICKS_PER_HOUR` 800 (40 real seconds). A drive of 40-90 s is 1-2¼ in-game hours on the clock; the interface
+  shows a trip's duration as travel time (below). New games start at 09:00 (`START_TICK_OF_DAY`).
+- **Two times, on purpose** (#50). Movement is real time, so it looks right on screen and a trip takes as long as in
+  life (a 300 m walk at 1.75 m/s, 2 min 50 s; a 1 km drive across town about 2 minutes). The calendar is the day's
+  rhythm, 90 times faster, so a city grows at a playable pace and its routines (shifts, lunch, evenings) fit a
+  16-minute day; meanwhile that walk moves the clock on by 4 h 17 min. No walking pace or day length makes both read
+  right: a pace fast enough for the clock looks like sprinting, a day long enough for the walk halves the traffic a
+  layout must carry per real minute and slows growth. So: trips are shown and judged in travel time (the interface
+  shows "2 min 50 s", `ui::people::travel`; commute happiness and the delay factor were already in vehicle seconds),
+  the clock shows when people leave and arrive, and people plan by the clock (they leave early enough; walks are
+  limited to what fits a day: `WALK_MAX_H`, `WALK_COMMUTE_MAX_H`, `LUNCH_WALK_MAX_TRIP_H` in-game hours at their
+  pace, besides `WALK_MAX_M`).
 - `DAY_SCALE` (4) is the day's length over an earlier 4-minute day: every per-day amount of money and every rate that
   sets the city's pace (growth, moving in, wages, rents, taxes, upkeep, services, exports) is scaled by it, so the
   pace per real minute stays the same (a sensible player reaches about 5,000 residents in about 30 real minutes at
@@ -829,8 +839,8 @@ half): always re-check ids held across frames.
 Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 
 - The game owns one `World` in `shared::SimWorld` and keys meshes on `SimWorld::key(world.versions.{roads, grid,
-  buildings})`. Durations shown in game time: `ui/people/words.rs` `span`, `ui/bar.rs` `commute_text` (40 s of driving
-  reads "1 h"); trips named by reason: `ui/people/words.rs` `reason_word`; the delay factor is shown as "trip delay".
+  buildings})`. Trips shown in travel time: `ui/people/words.rs` `travel`, `ui/bar.rs` `commute_text` (100 s of
+  driving reads "1 min 40 s"); waits and times of day on the clock (`span`, `tick_clock`); trips named by reason: `ui/people/words.rs` `reason_word`; the delay factor is shown as "trip delay".
 - Roads through buildings: ui sends every road as `Command::Clearing`, marks what goes in
   `WorldHighlight::doomed_buildings`, the cursor card lists it (`ui/readout.rs` `loss_lines`; over 10 buildings or 100
   people a red warning line) and a toast names it; gfx tints doomed buildings with a blended red copy and outlines their
