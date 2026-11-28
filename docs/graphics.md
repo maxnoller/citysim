@@ -281,9 +281,11 @@ gfx only draws what ui publishes.
 
 - `daynight` moves the sun (warm at dawn and dusk), lights the night with a cool moon, drives sky, fog, ambient and
   stars, and feeds the night inputs (lamps, headlights, share of lit windows).
-- A quality switch applies at once: at start-up hidden warm-up cameras render the levels not in use into small
-  images, so their pipelines compile while the loading card shows; a later switch renders on a warm-up camera first,
-  then moves the main camera. What depends on quality besides the camera (tree density, road furniture, shadow
+- A quality switch applies at once: `PREWARM_AFTER_S` (1.5 s) after the scene is shown, a hidden warm-up camera
+  renders each level not in use into a small image, one level at a time, so their pipelines compile in the
+  background while the player looks round (loading waits only for the level in use); a switch before that renders
+  on a warm-up camera first, then moves the main camera. The log names each phase: `scene ready after … s (…
+  pipelines)`, then `graphics quality … prepared after … frames, … s` per level. What depends on quality besides the camera (tree density, road furniture, shadow
   cascades, cloud shadows) follows `scene::QualityApplied`, not the requested `GraphicsQuality`, so it all changes
   together, then re-meshes a few chunks a frame.
 - `loading` sets `SceneReady` once every pipeline queued so far is built; until then only the clear colour shows.
