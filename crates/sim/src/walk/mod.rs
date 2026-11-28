@@ -363,14 +363,16 @@ fn kerb_slots(walkers: &mut Walkers, net: &WalkNet) {
             k = 0;
         }
         let w = &mut walkers.list[waiting[n].4].1;
-        let col = k % across;
-        // Middle first, then right and left of it.
-        let lat = match col {
+        // Middle first, then right and left of it; up to `KERB_ROWS` rows
+        // deep (the pavement), then further along the kerb either side.
+        let side = |c: usize| match c {
             0 => 0.0,
-            c if c % 2 == 1 => balance::KERB_SLOT_GAP_M * c.div_ceil(2) as f32,
-            c => -balance::KERB_SLOT_GAP_M * (c / 2) as f32,
+            c if c % 2 == 1 => c.div_ceil(2) as f32,
+            c => -((c / 2) as f32),
         };
-        let back = balance::KERB_ROW_M * (k / across) as f32;
+        let band = k / (across * balance::KERB_ROWS);
+        let lat = balance::KERB_SLOT_GAP_M * (side(k % across) + side(band) * across as f32);
+        let back = balance::KERB_ROW_M * ((k / across) % balance::KERB_ROWS) as f32;
         let step = w.speed * DT;
         w.ease_offset(lat, step);
         w.along = if w.along > -back {

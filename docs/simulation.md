@@ -459,7 +459,8 @@ half): always re-check ids held across frames.
 - Spread: each person walks at a personal offset across the pavement (`walk::base_offset`, `WALK_OFFSET_M` −0.35 to
   0.42 m right of its middle line) and keeps it across a zebra. People waiting at one kerb of a crossing stand
   `KERB_SLOT_ACROSS` (3) abreast `KERB_SLOT_GAP_M` (0.55 m) apart across the crossing's width, further arrivals in rows
-  `KERB_ROW_M` (0.5 m) behind, those waiting longest at the front; they walk to their places and step off from there
+  `KERB_ROW_M` (0.5 m) behind, up to `KERB_ROWS` (3) deep and then further along the kerb, those waiting longest at
+  the front; they walk to their places and step off from there
   (`along` below zero while waiting: behind the kerb).
 - Walkers: `world.walking.walkers` (`Walkers`: keyed by the leading citizen; `get`, `iter`, `len`, ...). `Walker {
   party, from, to, route, leg, along, speed, offset, seed, pos, heading, state: WalkState::{Walking, Waiting,

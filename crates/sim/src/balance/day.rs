@@ -150,8 +150,10 @@ pub const AVENUE_PAVEMENT_M: f32 = 1.5;
 pub const WALK_OFFSET_M: [f32; 2] = [-0.35, 0.42];
 /// People waiting at a kerb stand side by side across the crossing's width,
 /// `KERB_SLOT_ACROSS` abreast `KERB_SLOT_GAP_M` apart, further arrivals a
-/// row `KERB_ROW_M` further back (those waiting longest at the front).
+/// row `KERB_ROW_M` further back (those waiting longest at the front), at
+/// most `KERB_ROWS` deep (the pavement), then further along the kerb.
 pub const KERB_SLOT_ACROSS: usize = 3;
+pub const KERB_ROWS: usize = 3;
 pub const KERB_SLOT_GAP_M: f32 = 0.55;
 pub const KERB_ROW_M: f32 = 0.5;
 /// Zebra crossings at junctions: from `ZEBRA_INSET_M` to `ZEBRA_INSET_M +
