@@ -15,13 +15,6 @@ pub fn debug_node_denials(world: &World, n: NodeId) -> [u32; 4] {
     world.cache.node_denials.get(key_index(n)).copied().unwrap_or([0; 4])
 }
 
-/// Debug: why vehicle `id` was last refused entry at a stop line (`0`
-/// conflict in the box, `1` no room beyond, `2` signal, `3` yielding; 255
-/// let in since).
-pub fn debug_last_denial(world: &World, id: VehicleId) -> u8 {
-    world.cache.last_denial.get(key_index(id)).copied().unwrap_or(255)
-}
-
 /// Debug: cars that gave up waiting, `(tick, segment, forward, metres
 /// before the stop line, lane)` (not saved).
 pub fn debug_gave_up(world: &World) -> &[(u64, SegmentId, bool, f32, u8)] {
@@ -142,10 +135,4 @@ pub fn overlapping_bodies(bodies: &[(VehicleId, [[f32; 2]; 4])], tol: f32) -> Ve
         }
     }
     out
-}
-
-/// Debug: wall-clock time the last zone-block regeneration took, ns (not
-/// saved; for benchmarks).
-pub fn debug_last_block_sync_ns(world: &World) -> u64 {
-    world.cache.last_block_sync_ns
 }

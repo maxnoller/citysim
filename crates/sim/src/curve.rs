@@ -340,11 +340,6 @@ impl Curve {
         ((k - 1) as f32 + f) / ARC_SAMPLES as f32
     }
 
-    /// Distance along the curve at parameter `t`.
-    pub fn d_at_t(&self, t: f32) -> f32 {
-        self.d_at_t_with(&self.arc_table(), t)
-    }
-
     pub fn d_at_t_with(&self, table: &ArcTable, t: f32) -> f32 {
         if table.cum.is_empty() && !self.is_straight() {
             return self.d_at_t_with(&self.arc_table(), t);
