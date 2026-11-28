@@ -61,7 +61,7 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; undo of demolitions |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
-| movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
+| movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
 | views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
 | persistence | `save/` (`mod`: format and extension blocks; `v3`, `v4`: frozen layouts of formats 3 and 4; `frozen`: their grid-era types) | the save format |
 | tooling in the library | `scenarios/` (`rings`), `capacity`, `balance/` (one file per topic, constants addressed as `balance::NAME`) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
@@ -90,6 +90,20 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
                             departures, segment loads, trips that ended
 10  walk::tick              walkers move, cross, arrive
 11  stats::update           HUD figures
+```
+
+`drive::step` (phase 9) is itself a sequence of phases, one module each:
+
+```text
+ 0  lost cars leave; lane changes every other tick      lanes
+ 1  who is where: lanes front first, boxes, rears       queues
+ 2  the front car of each lane near its stop line       fronts
+ 3  signals advance (fronts, people waiting)            fronts, signals
+ 4  entry: who may enter which box (rings: give way)    entry
+ 5  cars in boxes move and hand off to their out-lane   boxes
+ 6  ghosts: cars easing out of a lane, zip-merge gaps   motion
+ 7  cars on lanes: target speed, advance, enter, arrive motion
+ 8  waits: re-plan, give up, box deadlocks              waits
 ```
 
 #### A command
@@ -416,8 +430,7 @@ Behaviour did not change. After every stage these were compared with recordings 
    - The reference material is in `docs/` by area; the old contract organised by round is replaced by
      `docs/simulation.md`.
 
-Still as described in section 2, for later rounds:
-- `drive::step` is one function of about 1,100 lines.
+Still as described in section 2, for later rounds (`drive::step` has since been split into phases):
 - Every road edit re-plans every car and rebuilds the walking network.
 - Previews scan the whole city.
 - Destination choice and trip mode are spread over several modules, with differing rules.
