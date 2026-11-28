@@ -172,10 +172,20 @@ pub(crate) fn build_state(
         ring = Some(size);
         ring_geom = RingCache(Some(g));
     }
-    let conflicts = if ring.is_some() {
-        vec![0; movements.len().min(128)]
+    let (conflicts, clear_after) = if ring.is_some() {
+        (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        build_conflicts(roads.nodes[n].pos, &movements)
+        let centre = box_centre(&movements);
+        let (conflicts, car) = build_tables(centre, &movements, table_body(false));
+        let (long_conflicts, long) = build_tables(centre, &movements, table_body(true));
+        (
+            conflicts,
+            ClearTable {
+                car,
+                long_conflicts,
+                long,
+            },
+        )
     };
     let deg = arms.len();
     let setting = old.map_or(JunctionSetting::Auto, |o| o.setting);
@@ -199,11 +209,7 @@ pub(crate) fn build_state(
         control,
         queue: vec![0; deg],
         arms,
-        clear_after: ClearTable(if ring.is_some() {
-            Vec::new()
-        } else {
-            build_clear(&movements, &conflicts)
-        }),
+        clear_after,
         movements,
         conflicts,
         plan,

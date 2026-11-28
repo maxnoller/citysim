@@ -45,6 +45,7 @@ use crate::roads::{NodeId, RoadNetwork, RoadSegment, SegmentId};
 use crate::traffic::{self, DT, Ended, JunctionMove, TrafficState, TripEnd, VehicleId, secs_to_ticks};
 use crate::{World, balance};
 
+mod body;
 mod boxes;
 mod entry;
 mod fronts;
@@ -55,6 +56,7 @@ mod rules;
 mod signals;
 mod tables;
 mod waits;
+pub use body::*;
 use lanes::*;
 use queues::Queues;
 pub use rules::*;

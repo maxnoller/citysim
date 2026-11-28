@@ -151,6 +151,11 @@ fn move_ring(
     }
 }
 
+/// How much further than its front on the path a turning body's corner
+/// reaches, at most (metres): cars waiting short of a zebra inside a box
+/// keep this much more room.
+const TURNING_CORNER_M: f32 = 0.5;
+
 /// The cars on one movement of an ordinary junction, furthest in first:
 /// each follows the one ahead on it, the first the rear of its out-lane.
 fn move_movement(
@@ -191,8 +196,11 @@ fn move_movement(
         {
             let half = stop_back_m(is_truck(traffic.trips.get(id))) - balance::STOP_LINE_M;
             let near = m.length - balance::ZEBRA_INSET_M - balance::ZEBRA_WIDTH_M;
+            // (Its body turning: a corner reaches a little further than its
+            // front on the path.)
+            let stop = near - balance::STOP_LINE_M - TURNING_CORNER_M - half;
             if jm.distance + half <= near {
-                target = target.min(stop_speed(near - balance::STOP_LINE_M - half - jm.distance));
+                target = target.min(stop_speed(stop - jm.distance));
                 cache.walk_holds[2] += 1;
             }
         }

@@ -143,6 +143,34 @@ impl Movement {
         (p.pos, p.dir)
     }
 
+    /// The point `s` metres along the path, continuing straight on beyond
+    /// either end (a body reaching out of the box).
+    pub fn point_ext(&self, s: f32) -> [f32; 2] {
+        if s < 0.0 {
+            let (p, d) = self.pose_at(0.0);
+            return [p[0] + d[0] * s, p[1] + d[1] * s];
+        }
+        if s > self.length {
+            let (p, d) = self.pose_at(self.length);
+            let o = s - self.length;
+            return [p[0] + d[0] * o, p[1] + d[1] * o];
+        }
+        self.pose_at(s).0
+    }
+
+    /// The body of a vehicle `half` metres long each way from its
+    /// reference point `s` along the path: centre and unit direction of the
+    /// chord between its front and its rear, both on the path.
+    pub fn chord_at(&self, s: f32, half: f32) -> ([f32; 2], [f32; 2]) {
+        let f = self.point_ext(s + half);
+        let r = self.point_ext(s - half);
+        let fallback = self.pose_at(s.clamp(0.0, self.length)).1;
+        (
+            [(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5],
+            geom::unit_or(geom::sub(f, r), fallback),
+        )
+    }
+
     /// The way round a roundabout (`None` at other junctions).
     pub fn ring_path(&self) -> Option<&crate::roundabout::RingPath> {
         self.ring.as_deref()
@@ -431,8 +459,115 @@ pub(super) fn scale(a: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] * k, a[1] * k]
 }
 
-/// Conflict bit sets for `movements` around `node_pos`.
-pub(crate) fn build_conflicts(node_pos: [f32; 2], movements: &[Movement]) -> Vec<u128> {
+/// Where the body of a vehicle on a movement is as it crosses the box: its
+/// chord poses every [`SWEEP_STEP_M`] from its point at the stop line to
+/// its rear leaving the box, and the box round all of them.
+pub(crate) struct Sweep {
+    /// (metres along, centre, unit direction).
+    pub poses: Vec<(f32, [f32; 2], [f32; 2])>,
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+/// Spacing of a [`Sweep`]'s poses, metres.
+pub(crate) const SWEEP_STEP_M: f32 = 0.5;
+
+/// Room kept between bodies in the junction tables beyond their real size
+/// (lengthwise: half a sweep step; sideways), metres each.
+pub(crate) const SWEEP_MARGIN_LEN_M: f32 = 0.35;
+pub(crate) const SWEEP_MARGIN_W_M: f32 = 0.2;
+
+impl Sweep {
+    pub(crate) fn of(m: &Movement, body: crate::drive::Body) -> Sweep {
+        let end = m.length + body.half_len;
+        let n = (end / SWEEP_STEP_M).ceil().max(1.0) as usize;
+        let poses: Vec<(f32, [f32; 2], [f32; 2])> = (0..=n)
+            .map(|k| {
+                let s = (k as f32 * SWEEP_STEP_M).min(end);
+                let (c, d) = m.chord_at(s, body.half_len);
+                (s, c, d)
+            })
+            .collect();
+        let r = (body.half_len * body.half_len + body.half_w * body.half_w).sqrt();
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for (_, c, _) in &poses {
+            for k in 0..2 {
+                min[k] = min[k].min(c[k] - r);
+                max[k] = max[k].max(c[k] + r);
+            }
+        }
+        Sweep { poses, min, max }
+    }
+
+    fn apart(&self, o: &Sweep) -> bool {
+        self.max[0] < o.min[0] || o.max[0] < self.min[0] || self.max[1] < o.min[1] || o.max[1] < self.min[1]
+    }
+
+    /// The last of this sweep's poses (index) whose body touches any of
+    /// `o`'s, both bodies `body`.
+    pub(crate) fn last_meeting(&self, o: &Sweep, body: crate::drive::Body) -> Option<usize> {
+        self.last_meeting_behind(o, body, f32::INFINITY)
+    }
+
+    /// [`Sweep::last_meeting`] with `o`'s car at least `behind` metres
+    /// further back along its own path than this one (a car from the same
+    /// lane following onto another movement).
+    pub(crate) fn last_meeting_behind(&self, o: &Sweep, body: crate::drive::Body, behind: f32) -> Option<usize> {
+        if self.apart(o) {
+            return None;
+        }
+        let (hl, hw) = (body.half_len, body.half_w);
+        let reach = 4.0 * (hl * hl + hw * hw);
+        (0..self.poses.len()).rev().find(|&k| {
+            let (s, c, d) = self.poses[k];
+            o.poses.iter().any(|&(so, q, e)| {
+                let t = geom::sub(q, c);
+                (behind.is_infinite() || so <= s - behind)
+                    && geom::dot(t, t) < reach
+                    && geom::boxes_overlap((c, d, hl, hw), (q, e, hl, hw))
+            })
+        })
+    }
+}
+
+/// The middle of a junction box for ordering its movements' ends round it:
+/// the mean of their ends.
+pub(crate) fn box_centre(movements: &[Movement]) -> [f32; 2] {
+    let mut c = [0.0f32; 2];
+    for m in movements {
+        let (a, b) = (m.curve.start(), m.curve.end());
+        c = [c[0] + a[0] + b[0], c[1] + a[1] + b[1]];
+    }
+    let k = (2 * movements.len().max(1)) as f32;
+    [c[0] / k, c[1] / k]
+}
+
+/// The body the tables of `long` vehicles are laid out for, margins
+/// included.
+pub(crate) fn table_body(long: bool) -> crate::drive::Body {
+    let b = if long {
+        crate::drive::Body::LONG_TABLE
+    } else {
+        crate::drive::Body::CAR_TABLE
+    };
+    b.grown(SWEEP_MARGIN_LEN_M, SWEEP_MARGIN_W_M)
+}
+
+/// Conflict bit sets for `movements` around `node_pos`, and the
+/// [`JunctionState::clear_after`] table, for vehicles of `body`. Two
+/// movements conflict when cars on them could touch: their paths cross,
+/// they merge into one lane, one is a U-turn (one at a time even on the
+/// same U-turn), or the bodies swept along them meet anywhere in the box (a
+/// turn sweeping past a neighbouring lane, opposite left turns in a small
+/// box, side by side round a tight bend). Movements from one lane share its
+/// queue and do not conflict. Only products, sums and square roots: the
+/// same on every machine.
+pub(crate) fn build_tables(
+    node_pos: [f32; 2],
+    movements: &[Movement],
+    body: crate::drive::Body,
+) -> (Vec<u128>, Vec<f32>) {
     let n = movements.len().min(128);
     let ang = |p: [f32; 2]| pseudo_angle(geom::sub(p, node_pos));
     let ends: Vec<(f32, f32)> = movements
@@ -440,118 +575,68 @@ pub(crate) fn build_conflicts(node_pos: [f32; 2], movements: &[Movement]) -> Vec
         .take(n)
         .map(|m| (ang(m.curve.start()), ang(m.curve.end())))
         .collect();
-    let mut out = vec![0u128; n];
+    let sweeps: Vec<Sweep> = movements.iter().take(n).map(|m| Sweep::of(m, body)).collect();
+    let mut conflicts = vec![0u128; n];
+    let mut clear = vec![f32::INFINITY; n * n];
     for i in 0..n {
+        let a = &movements[i];
+        if a.turn == Turn::UTurn {
+            conflicts[i] |= 1 << i;
+        }
         for j in i + 1..n {
-            let (a, b) = (&movements[i], &movements[j]);
+            let b = &movements[j];
             let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
+            let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
+            if same_in && !uturn {
+                // One queue: a car following onto the other movement stays a
+                // body length behind; it waits until the one ahead is where
+                // it can no longer touch it.
+                let gap = 2.0 * body.half_len;
+                let meet_ij = sweeps[i].last_meeting_behind(&sweeps[j], body, gap);
+                let meet_ji = sweeps[j].last_meeting_behind(&sweeps[i], body, gap);
+                if meet_ij.is_some() || meet_ji.is_some() {
+                    conflicts[i] |= 1 << j;
+                    conflicts[j] |= 1 << i;
+                    clear[i * n + j] = meet_ij.map_or(0.0, |k| clear_at(&sweeps[i], Some(k), false));
+                    clear[j * n + i] = meet_ji.map_or(0.0, |k| clear_at(&sweeps[j], Some(k), false));
+                }
+                continue;
+            }
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
-            // Side by side from one arm to another in their own lanes, in
-            // the same order (two lanes going straight on, a double turn):
-            // neighbours, as on the road itself, however close the lanes.
             let parallel = a.from_arm == b.from_arm
                 && a.to_arm == b.to_arm
                 && a.from_lane != b.from_lane
                 && a.to_lane != b.to_lane
-                && (a.from_lane < b.from_lane) == (a.to_lane < b.to_lane)
-                && a.turn != Turn::UTurn;
-            let c = if same_in || parallel {
-                false
-            } else if same_out || a.turn == Turn::UTurn || b.turn == Turn::UTurn {
-                true
-            } else {
-                let (a0, a1) = ends[i];
-                let (b0, b1) = ends[j];
-                // Neighbouring lanes of one approach start side by side, as
-                // close as the lanes are: they only conflict when they come
-                // closer than that (a pocket's left turn beside the inner
-                // lane going straight on). Not a turn from the wrong lane
-                // (it swings across its neighbour).
-                let clearance = if a.from_arm == b.from_arm && a.preferred && b.preferred {
-                    balance::NEIGHBOUR_CLEARANCE_M
-                } else {
-                    balance::MOVEMENT_CLEARANCE_M
-                };
-                on_arc(a0, a1, b0) != on_arc(a0, a1, b1) || paths_brush(a, b, clearance)
-            };
-            if c {
-                out[i] |= 1 << j;
-                out[j] |= 1 << i;
-            }
-        }
-    }
-    out
-}
-
-/// [`JunctionState::clear_after`] for `movements` with `conflicts`: per
-/// ordered conflicting pair `(i, j)` the distance along `i` beyond which
-/// the rear of a car (half the longest body plus a sample step and a
-/// metre) has left the stretch of `i` that comes within
-/// `MOVEMENT_CLEARANCE_M` of `j`'s path. Infinite when that stretch runs to
-/// the end (merging into the same lane: the car blocks until it is out).
-pub(crate) fn build_clear(movements: &[Movement], conflicts: &[u128]) -> Vec<f32> {
-    const K: usize = 16;
-    let n = movements.len().min(128);
-    let pts: Vec<[[f32; 2]; K + 1]> = movements
-        .iter()
-        .take(n)
-        .map(|m| {
-            let mut out = [[0.0; 2]; K + 1];
-            for (k, p) in out.iter_mut().enumerate() {
-                *p = m.pose_at(m.length * k as f32 / K as f32).0;
-            }
-            out
-        })
-        .collect();
-    let clear2 = balance::MOVEMENT_CLEARANCE_M * balance::MOVEMENT_CLEARANCE_M;
-    let half = balance::TRUCK_BODY_M[0] * 0.5;
-    let mut out = vec![f32::INFINITY; n * n];
-    for i in 0..n {
-        let c = conflicts.get(i).copied().unwrap_or(0);
-        for j in 0..n {
-            if i == j || c >> j & 1 == 0 {
+                && (a.from_lane < b.from_lane) == (a.to_lane < b.to_lane);
+            let (a0, a1) = ends[i];
+            let (b0, b1) = ends[j];
+            let crossing = !parallel && on_arc(a0, a1, b0) != on_arc(a0, a1, b1);
+            let meet_ij = sweeps[i].last_meeting(&sweeps[j], body);
+            let c = same_out || uturn || crossing || meet_ij.is_some();
+            if !c {
                 continue;
             }
-            let last = (0..=K).rev().find(|&k| {
-                pts[j].iter().any(|q| {
-                    let d = geom::sub(pts[i][k], *q);
-                    geom::dot(d, d) < clear2
-                })
-            });
-            let len = movements[i].length;
-            let step = len / K as f32;
-            out[i * n + j] = match last {
-                Some(k) if k < K => {
-                    let d = len * k as f32 / K as f32 + step + half + 1.0;
-                    if d < len { d } else { f32::INFINITY }
-                }
-                _ => f32::INFINITY,
-            };
+            conflicts[i] |= 1 << j;
+            conflicts[j] |= 1 << i;
+            let meet_ji = sweeps[j].last_meeting(&sweeps[i], body);
+            clear[i * n + j] = clear_at(&sweeps[i], meet_ij, same_out);
+            clear[j * n + i] = clear_at(&sweeps[j], meet_ji, same_out);
         }
     }
-    out
+    (conflicts, clear)
 }
 
-/// Do the paths of two movements come closer than a car's width (plus a
-/// margin) anywhere, so two cars on them would touch? Catches movements
-/// that do not cross topologically but pass side by side in a small box
-/// (opposite left turns, a turn sweeping past a neighbouring lane). Only
-/// products and sums of the curve points: the same on every machine.
-pub(super) fn paths_brush(a: &Movement, b: &Movement, clearance: f32) -> bool {
-    const SAMPLES: usize = 16;
-    let clear2 = clearance * clearance;
-    let pts = |m: &Movement| -> [[f32; 2]; SAMPLES + 1] {
-        let mut out = [[0.0; 2]; SAMPLES + 1];
-        for (k, p) in out.iter_mut().enumerate() {
-            *p = m.curve.point_t(k as f32 / SAMPLES as f32);
-        }
-        out
-    };
-    let (pa, pb) = (pts(a), pts(b));
-    pa.iter().any(|p| {
-        pb.iter().any(|q| {
-            let d = geom::sub(*p, *q);
-            geom::dot(d, d) < clear2
-        })
-    })
+/// How far along a car must be before it no longer blocks a conflicting
+/// movement: a step past the last pose where it could touch a car on it
+/// (infinite when that is where its rear leaves the box, or when they
+/// merge into one lane: it blocks until it is out).
+fn clear_at(sweep: &Sweep, last: Option<usize>, merging: bool) -> f32 {
+    match last {
+        Some(k) if !merging && k + 1 < sweep.poses.len() => sweep.poses[k].0 + SWEEP_STEP_M,
+        Some(_) => f32::INFINITY,
+        // Crossing paths whose bodies never meet (sampling): until it is
+        // half way.
+        None if merging => f32::INFINITY,
+        None => sweep.poses.last().map_or(f32::INFINITY, |p| p.0 * 0.5),
+    }
 }

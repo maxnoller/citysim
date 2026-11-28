@@ -51,6 +51,7 @@ pub(super) fn decide(
             junction_entries(
                 net,
                 node,
+                &traffic.trips,
                 cache,
                 vehicles,
                 j,
@@ -70,6 +71,25 @@ pub(super) fn decide(
 /// Let go and too close to stop: keeps going.
 fn committed(f: &Front) -> bool {
     f.go_before && f.speed * f.speed / (2.0 * balance::BRAKING) > f.d_line - f.back + 0.3
+}
+
+/// Its front is already past its line (it was let go, then held): its body
+/// is in the box, so it goes on as soon as nothing is in its way, and the
+/// others treat it as in the box.
+fn body_in_box(f: &Front) -> bool {
+    f.d_line < f.back - balance::STOP_LINE_M - 0.2
+}
+
+/// A car that could not reach its turning lane takes that lane's path: only
+/// while no car waits at that lane's stop line.
+fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_front: &[f32]) -> bool {
+    let mv_lane = j.movements[f.movement].from_lane;
+    if mv_lane == car.lane {
+        return false;
+    }
+    let other = lane_key(car.segment.expect("on a lane"), car.forward, mv_lane);
+    let stop = car.progress + f.d_line;
+    lane_front[other] > stop - stop_back_m(false) - balance::MIN_GAP_M
 }
 
 /// Debug bookkeeping: the car was let in.
@@ -204,6 +224,7 @@ fn ring_entries(
 fn junction_entries(
     net: &Net<'_>,
     node: NodeId,
+    trips: &crate::side::SideTable<VehicleId, traffic::Trip>,
     cache: &mut crate::derived::Derived,
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
     j: &mut JunctionState,
@@ -214,28 +235,83 @@ fn junction_entries(
 ) {
     let (roads, walking, now) = (net.roads, net.walking, net.now);
     j.ensure_clear();
-    // (movement, lane the car really came from, distance along)
-    let mut occupied: Vec<(usize, usize, f32)> = boxed
+    // (movement, lane the car really came from, distance along, long)
+    let mut occupied: Vec<(usize, usize, f32, bool)> = boxed
         .iter()
         .map(|b| {
             let v = &vehicles[b.3];
             let jm = v.junction.expect("boxed");
-            (b.1 as usize, lane_key(jm.from, v.forward, jm.from_lane), jm.distance)
+            let long = body_of(trips.get(b.3)).long();
+            (
+                b.1 as usize,
+                lane_key(jm.from, v.forward, jm.from_lane),
+                jm.distance,
+                long,
+            )
         })
         .collect();
+    // Cars let go whose front is past their line go on: they count as in
+    // the box already, so nobody enters across them.
+    let cars = &queues.cars;
+    let in_box = occupied.len();
+    // Cars that have just left the box with their rear still in it: in the
+    // way of what any movement onto their lane would still be in the way of
+    // there (which one they came by is not kept).
+    for (arm_i, arm) in j.arms.iter().enumerate() {
+        let Some(seg) = roads.segments.get(arm.segment) else {
+            continue;
+        };
+        let out_fwd = seg.a == node;
+        let (exit_start, _) = lane_range(net.setbacks, arm.segment, out_fwd, seg.length);
+        for lane in 0..arm.lanes_out {
+            let k = lane_key(arm.segment, out_fwd, lane);
+            let r = queues.rear[k];
+            if !r.is_finite() {
+                continue;
+            }
+            let body = body_of(trips.get(queues.rear_id[k]));
+            let out = r - exit_start;
+            if out >= body.half_len + 0.5 {
+                continue;
+            }
+            for (mi, m) in j.movements.iter().enumerate() {
+                if m.to_arm as usize == arm_i && m.to_lane == lane && m.turn != Turn::UTurn {
+                    let from = j.arms[m.from_arm as usize].segment;
+                    let from_fwd = roads.segments.get(from).is_some_and(|s| s.b == node);
+                    occupied.push((mi, lane_key(from, from_fwd, m.from_lane), m.length + out, body.long()));
+                }
+            }
+        }
+    }
+    // Which entries of `occupied` really go (cars in the box; a car with
+    // its nose in the box once it is let on), and each such car's entry.
+    let mut goes: Vec<bool> = vec![true; occupied.len()];
+    let forced: Vec<bool> = fronts.iter().map(body_in_box).collect();
+    let mut slot_of = vec![usize::MAX; fronts.len()];
+    for (fi, f) in fronts.iter().enumerate().filter(|x| forced[x.0]) {
+        slot_of[fi] = occupied.len();
+        occupied.push((f.movement, cars[f.idx].0 as usize, -f.d_line, f.long));
+        goes.push(false);
+    }
     // Conflict with a car in the box: crossing / merging paths it has not
     // yet passed, or the same lane's paths taken by a car from another lane
     // (a car that could not reach its turning lane borrows that lane's
     // path).
-    let clash = |j: &JunctionState, m: usize, lane: usize, o: (usize, usize, f32)| {
-        j.blocks(o.0, o.2, m) || {
+    let clash = |j: &JunctionState, m: usize, lane: usize, long: bool, o: (usize, usize, f32, bool)| {
+        let (a, b) = (&j.movements[m], &j.movements[o.0]);
+        // A tail (out of the box) on the lane this one goes to: it follows
+        // it there.
+        if o.2 > b.length && (a.to_arm, a.to_lane) == (b.to_arm, b.to_lane) {
+            return false;
+        }
+        j.blocks(o.0, o.2, m, long || o.3) || {
             let (a, b) = (&j.movements[m], &j.movements[o.0]);
             (a.from_arm, a.from_lane) == (b.from_arm, b.from_lane) && lane != o.1
         }
     };
     // All-way stops: the next driver sets off a moment after the box empties
     // (`clear_at`: last tick anyone was in it).
-    if !occupied.is_empty() {
+    if in_box > 0 {
         j.clear_at = now;
     }
     let j: &JunctionState = j;
@@ -264,7 +340,7 @@ fn junction_entries(
             let creeping = (0..fronts.len()).all(|y| {
                 let o = &fronts[y];
                 y == x
-                    || !j.conflict(f.movement, o.movement)
+                    || !j.conflict_for(f.movement, o.movement, f.long || o.long)
                     || class(j, o) <= class(j, f)
                     || o.speed < balance::COURTESY_SPEED
             });
@@ -305,22 +381,44 @@ fn junction_entries(
             .then(fy.wait.cmp(&fx.wait))
             .then(fx.idx.cmp(&fy.idx))
     });
-    let cars = &queues.cars;
     for (rank, &fi) in order.iter().enumerate() {
         let f = fronts[fi];
         let my_lane = cars[f.idx].0 as usize;
-        let mut ok = !occupied.iter().any(|&o| clash(j, f.movement, my_lane, o));
+        if forced[fi] {
+            // Past signals and priority: it only waits for what is
+            // physically in its way (a car in the box, no room beyond).
+            let mlen = j.movements[f.movement].length;
+            let mine = slot_of[fi];
+            let ok = !occupied
+                .iter()
+                .enumerate()
+                .any(|(k, &o)| k != mine && goes[k] && clash(j, f.movement, my_lane, f.long, o))
+                && !borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front)
+                && exit_room(
+                    roads,
+                    &f,
+                    mlen,
+                    &queues.rear,
+                    &queues.rear_speed,
+                    &queues.on_lane,
+                    &queues.inbox,
+                );
+            fronts[fi].permit = ok;
+            goes[mine] = ok;
+            if ok {
+                note_permit(cache, cars[f.idx].2);
+                if f.reaches {
+                    queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
+                }
+            }
+            continue;
+        }
+        let mut ok = !occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.long, o));
         let box_blocked = !ok;
         // A car that could not reach its turning lane takes that lane's
         // path: only while no car waits at that lane's stop line.
-        let mv_lane = j.movements[f.movement].from_lane;
-        let car = &vehicles[cars[f.idx].2];
-        if ok && mv_lane != car.lane {
-            let other = lane_key(car.segment.expect("on a lane"), car.forward, mv_lane);
-            let stop = car.progress + f.d_line;
-            if queues.lane_front[other] > stop - stop_back_m(false) - balance::MIN_GAP_M {
-                ok = false;
-            }
+        if ok && borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front) {
+            ok = false;
         }
         // Room beyond the box.
         if ok {
@@ -356,7 +454,7 @@ fn junction_entries(
                 // before it goes; once let go it pulls up to the line and in
                 // (it stands a little back from it).
                 JunctionControl::Priority => {
-                    j.arms.iter().any(|a| a.major) || f.go_before || (at_stop(&f) && (reacted || !occupied.is_empty()))
+                    j.arms.iter().any(|a| a.major) || f.go_before || (at_stop(&f) && (reacted || in_box > 0))
                 }
             };
         }
@@ -378,7 +476,7 @@ fn junction_entries(
             let mine = class(j, &f);
             for &oi in &order[..rank] {
                 let o = &fronts[oi];
-                if !j.conflict(f.movement, o.movement) {
+                if !j.conflict_for(f.movement, o.movement, f.long || o.long) {
                     continue;
                 }
                 // All-way stop: nobody jumps the turn of a conflicting car
@@ -427,7 +525,7 @@ fn junction_entries(
                 && !matches!(j.movement_aspect(f.movement), Some(Aspect::Green | Aspect::Yellow))
             {
                 2
-            } else if occupied.iter().any(|&o| clash(j, f.movement, my_lane, o)) {
+            } else if occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.long, o)) {
                 0
             } else {
                 let room = queues.rear[f.exit_key] - f.exit_start;
@@ -442,7 +540,8 @@ fn junction_entries(
             note_denial(cache, node, id, reason);
         }
         if ok && f.reaches {
-            occupied.push((f.movement, my_lane, 0.0));
+            occupied.push((f.movement, my_lane, 0.0, f.long));
+            goes.push(true);
             queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
         }
     }

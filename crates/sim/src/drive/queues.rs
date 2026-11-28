@@ -14,6 +14,8 @@ pub(super) struct Queues {
     /// speed. Cars leaving a box this tick join the rear.
     pub(super) rear: Vec<f32>,
     pub(super) rear_speed: Vec<f32>,
+    /// The last car of each lane (with an infinite `rear`: none).
+    pub(super) rear_id: Vec<VehicleId>,
     /// Cars on each lane.
     pub(super) on_lane: Vec<u16>,
     /// Progress of the front car of each lane.
@@ -48,6 +50,7 @@ impl Queues {
         });
         let mut rear = vec![f32::INFINITY; nkeys];
         let mut rear_speed = vec![0.0f32; nkeys];
+        let mut rear_id = vec![VehicleId::default(); nkeys];
         let mut on_lane = vec![0u16; nkeys];
         let mut lane_front = vec![f32::NEG_INFINITY; nkeys];
         for &(k, p, id) in &cars {
@@ -57,6 +60,7 @@ impl Queues {
             if p < *r {
                 *r = p;
                 rear_speed[k as usize] = vehicles[id].speed;
+                rear_id[k as usize] = id;
             }
         }
         let mut box_from: Vec<(usize, f32)> = boxed
@@ -79,6 +83,7 @@ impl Queues {
             boxed,
             rear,
             rear_speed,
+            rear_id,
             on_lane,
             lane_front,
             box_from,

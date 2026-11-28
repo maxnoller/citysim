@@ -173,9 +173,16 @@ pub struct JunctionState {
 pub struct RingCache(pub Option<std::sync::Arc<crate::roundabout::Ring>>);
 
 /// [`JunctionState::clear_after`]: a cache of the movements' geometry
-/// (always equal for comparisons; empty until first used after a load).
+/// (always equal for comparisons; empty until first used after a load):
+/// for conflicting movements `i`, `j` (index `i * n + j`) how far along `i`
+/// a car must be before it no longer blocks `j`, between cars and where a
+/// long vehicle is one of the two (with that case's conflicts).
 #[derive(Debug, Clone, Default)]
-pub struct ClearTable(pub(crate) Vec<f32>);
+pub struct ClearTable {
+    pub(crate) car: Vec<f32>,
+    pub(crate) long_conflicts: Vec<u128>,
+    pub(crate) long: Vec<f32>,
+}
 
 impl PartialEq for ClearTable {
     fn eq(&self, _: &Self) -> bool {
@@ -184,25 +191,49 @@ impl PartialEq for ClearTable {
 }
 
 impl JunctionState {
-    /// Fill [`JunctionState::clear_after`] if it is empty.
+    /// Fill [`JunctionState::clear_after`] (and the car conflicts it goes
+    /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
-        if self.clear_after.0.is_empty() && !self.movements.is_empty() {
-            self.clear_after = ClearTable(build_clear(&self.movements, &self.conflicts));
+        if self.clear_after.car.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
+            let centre = box_centre(&self.movements);
+            let (conflicts, car) = build_tables(centre, &self.movements, table_body(false));
+            let (long_conflicts, long) = build_tables(centre, &self.movements, table_body(true));
+            self.conflicts = conflicts;
+            self.clear_after = ClearTable {
+                car,
+                long_conflicts,
+                long,
+            };
         }
     }
 
     /// Does a car on movement `o`, `dist` metres along it, block a car
     /// that wants to enter on movement `m`? (They conflict and it has not
-    /// passed where their paths meet.)
-    pub fn blocks(&self, o: usize, dist: f32, m: usize) -> bool {
-        if !self.conflict(o, m) {
+    /// passed where their bodies could meet.) `long`: either is a long
+    /// vehicle (its own tables).
+    pub fn blocks(&self, o: usize, dist: f32, m: usize, long: bool) -> bool {
+        if !self.conflict_for(o, m, long) {
             return false;
         }
         let n = self.movements.len().min(128);
-        match self.clear_after.0.get(o * n + m) {
+        let table = if long && !self.clear_after.long.is_empty() {
+            &self.clear_after.long
+        } else {
+            &self.clear_after.car
+        };
+        match table.get(o * n + m) {
             Some(&c) => dist < c,
             None => true,
         }
+    }
+
+    /// Do movements `a` and `b` conflict for these vehicles (`long`: either
+    /// is a long vehicle)?
+    pub fn conflict_for(&self, a: usize, b: usize, long: bool) -> bool {
+        if long && !self.clear_after.long_conflicts.is_empty() {
+            return a < 128 && b < 128 && self.clear_after.long_conflicts.get(a).is_some_and(|c| c >> b & 1 == 1);
+        }
+        self.conflict(a, b)
     }
 
     /// Index of the arm for segment `s`.

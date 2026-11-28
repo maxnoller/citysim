@@ -208,12 +208,15 @@ fn lane_target(
     let mut arrive_at: Option<f32> = None;
     if v.route.is_empty() {
         let dest: Option<Access> = trip.and_then(|t| if t.needs_route { None } else { t.dest });
+        // It stops with its front at the stop line at the latest (never
+        // into the box).
+        let last = stop - stop_back_m(is_truck(trip));
         match dest {
             Some(d) if d.segment == s => {
                 let at = if v.forward { d.from_a } else { len - d.from_a };
-                arrive_at = Some(at.clamp(v.progress.min(stop), stop));
+                arrive_at = Some(at.clamp(v.progress.min(last), last));
             }
-            _ if trip.is_none() => arrive_at = Some(stop),
+            _ if trip.is_none() => arrive_at = Some(last),
             _ => {}
         }
     }
@@ -270,6 +273,14 @@ fn lane_target(
             }
         }
     }
+    // The front car of the lane keeps its distance to the last car let into
+    // the box from it, whatever else it does (it may still stand right
+    // beyond the line).
+    if leader.is_none()
+        && let Some(d) = queues.nearest_in_box_from(key as usize)
+    {
+        target = target.min(follow_speed(stop - v.progress + d, hw));
+    }
     if let Some(lp) = leader {
         target = target.min(follow_speed(lp - v.progress, hw));
         if let Some(a) = arrive_at {
@@ -303,11 +314,9 @@ fn lane_target(
             }
         } else {
             target = target.min(stop_speed(f.d_line - f.back));
-            // At a roundabout the car just let in from this lane may
-            // stand right beyond the line: keep the gap to it.
-            if j.ring_geom.0.is_some()
-                && let Some(d) = queues.nearest_in_box_from(key as usize)
-            {
+            // The car just let in from this lane may stand right beyond the
+            // line (waiting in the box): keep the gap to it.
+            if let Some(d) = queues.nearest_in_box_from(key as usize) {
                 target = target.min(follow_speed(f.d_line + d, hw));
             }
             // A car standing just beyond a short box (a bend, a join

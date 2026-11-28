@@ -53,6 +53,7 @@ pub(super) fn gather(
             turn: mv.turn,
             d_line,
             back: stop_back_m(is_truck(trip)),
+            long: body_of(trip).long(),
             speed: v.speed,
             eta: arrival_s(d_line, v.speed, seg.speed_limit),
             wait: trip.map_or(0, |t| t.wait_ticks),

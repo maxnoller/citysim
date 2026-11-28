@@ -15,7 +15,8 @@
 //! does not fit), `street_minis` (the streets city with mini rings), `demo`
 //! (the rings demo town: every size). Each is grown to its day (`--days N`
 //! overrides), then two in-game hours from `--hour H` (default 7) are
-//! measured. `OVERLAP_DETAIL=1` prints every pair.
+//! measured, with seed 11 (`--seeds N`: seeds 1..=N, one run per core at a
+//! time). `OVERLAP_DETAIL=1` prints every pair.
 
 use std::collections::BTreeMap;
 
@@ -51,8 +52,25 @@ fn describe(w: &World, id: VehicleId) -> String {
     match v.junction {
         Some(jm) => {
             let ring = roundabout::roundabout(w, jm.node);
+            let arms = w.traffic.junction_states.get(jm.node).map_or(String::new(), |j| {
+                let m = &j.movements[jm.movement as usize];
+                let kind = |a: u8| {
+                    j.arms
+                        .get(a as usize)
+                        .map(|x| format!("{:?}", x.kind))
+                        .unwrap_or_default()
+                };
+                format!(
+                    " mv {} arm {} {}->{} {}",
+                    jm.movement,
+                    m.from_arm,
+                    kind(m.from_arm),
+                    m.to_arm,
+                    kind(m.to_arm)
+                )
+            });
             format!(
-                "{class:?} box {:?} ({} arms{}) {:?} lane {}->{} at {:.1}/{:.1} m, {:.1} m/s",
+                "{class:?} box {:?} ({} arms{}){arms} {:?} lane {}->{} at {:.1}/{:.1} m, {:.1} m/s",
                 jm.node,
                 w.roads.nodes[jm.node].segments.len(),
                 ring.map_or(String::new(), |r| format!(", {r:?} ring")),
@@ -93,9 +111,9 @@ fn kind_of(w: &World, a: VehicleId, b: VehicleId) -> String {
     }
 }
 
-fn run(name: &str, days: Option<u32>, hour: u64) -> Report {
+fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
     use citysim_sim::RoundaboutSize as R;
-    let mut w = World::new(11);
+    let mut w = World::new(seed);
     let mut p = None;
     let default_days = match name {
         "organic" | "demo" => 6,
@@ -137,7 +155,11 @@ fn run(name: &str, days: Option<u32>, hour: u64) -> Report {
         step(&mut w);
     }
     let mut r = Report {
-        name: name.into(),
+        name: if seed == 11 {
+            name.into()
+        } else {
+            format!("{name} seed {seed}")
+        },
         population: w.stats.population,
         ticks: 0,
         cars: 0,
@@ -183,15 +205,39 @@ fn main() {
     };
     let days = take("--days").map(|d| d as u32);
     let hour = take("--hour").unwrap_or(7);
+    let seeds: Vec<u64> = match take("--seeds") {
+        Some(n) => (1..=n).collect(),
+        None => vec![11],
+    };
     let names: Vec<&str> = if args.is_empty() {
         ALL.to_vec()
     } else {
         ALL.iter().copied().filter(|n| args.iter().any(|a| a == n)).collect()
     };
-    let reports: Vec<Report> = std::thread::scope(|s| {
-        let hs: Vec<_> = names.iter().map(|&n| s.spawn(move || run(n, days, hour))).collect();
-        hs.into_iter().map(|h| h.join().expect("scenario thread")).collect()
+    let jobs: Vec<(&str, u64)> = names.iter().flat_map(|&n| seeds.iter().map(move |&s| (n, s))).collect();
+    // One run per core at a time.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut reports: Vec<(usize, Report)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads.min(jobs.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(n, seed)) = jobs.get(k) else { break };
+                        out.push((k, run(n, seed, days, hour)));
+                    }
+                    out
+                })
+            })
+            .collect();
+        hs.into_iter()
+            .flat_map(|h| h.join().expect("scenario thread"))
+            .collect()
     });
+    reports.sort_by_key(|r| r.0);
+    let reports: Vec<Report> = reports.into_iter().map(|r| r.1).collect();
     println!("scenario,population,cars_mean,pair_ticks,worst_at_once,deepest_m,where");
     for r in &reports {
         let kinds: Vec<String> = r.kinds.iter().map(|(k, n)| format!("{k}: {n}")).collect();

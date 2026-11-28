@@ -156,6 +156,8 @@ pub(super) struct Front {
     pub(super) d_line: f32,
     /// Where this vehicle stops before the line (`stop_back_m`).
     pub(super) back: f32,
+    /// A long vehicle (the junction's long tables apply).
+    pub(super) long: bool,
     pub(super) speed: f32,
     pub(super) eta: f32,
     pub(super) wait: u32,

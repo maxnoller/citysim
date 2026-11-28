@@ -18,14 +18,10 @@ pub(crate) struct RingCar {
 
 impl RingCar {
     pub(crate) fn new(j: &crate::junction::JunctionState, movement: usize, d: f32, speed: f32, half: f32) -> RingCar {
-        let (pos, dir) = j.movements.get(movement).map_or(([0.0; 2], [1.0, 0.0]), |m| {
-            if d >= 0.0 {
-                m.pose_at(d)
-            } else {
-                let (p, dir) = m.pose_at(0.0);
-                ([p[0] + dir[0] * d, p[1] + dir[1] * d], dir)
-            }
-        });
+        let (pos, dir) = j
+            .movements
+            .get(movement)
+            .map_or(([0.0; 2], [1.0, 0.0]), |m| m.chord_at(d, half));
         RingCar {
             movement,
             d,
@@ -143,19 +139,16 @@ pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: 
             return f32::INFINITY;
         };
         // From just ahead of the car to `look` beyond, straight on past
-        // the end of its path (onto its exit lane).
-        let last = px.samples.len() - 1;
+        // the end of its path (onto its exit lane): its body there.
+        let Some(mx) = j.movements.get(x.movement) else {
+            return f32::INFINITY;
+        };
         let start = (x.d.max(0.0) / SAMPLE_M).round() as usize + 1;
         let steps = (look / SAMPLE_M) as usize;
+        let _ = px;
         (start..start + steps)
             .find(|&k| {
-                let (c, d) = if k <= last {
-                    (px.samples[k], px.dirs[k])
-                } else {
-                    let (e, d) = (px.samples[last], px.dirs[last]);
-                    let over = (k - last) as f32 * SAMPLE_M;
-                    ([e[0] + d[0] * over, e[1] + d[1] * over], d)
-                };
+                let (c, d) = mx.chord_at(k as f32 * SAMPLE_M, x.half);
                 // A car behind this one (its centre behind this one's rear
                 // at that point) is not in the way.
                 if geom::dot(geom::sub(y.pos, c), d) < -x.half && geom::dot(y.dir, d) > 0.0 {
@@ -228,21 +221,7 @@ pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: 
 /// Half a car's width (trucks a little more), metres.
 pub(super) const CAR_HALF_W: f32 = 1.05;
 
-/// Do two oriented rectangles `(centre, unit dir, half length, half
-/// width)` overlap? (Separating axes: only products and sums.)
-pub(super) fn boxes_overlap(a: ([f32; 2], [f32; 2], f32, f32), b: ([f32; 2], [f32; 2], f32, f32)) -> bool {
-    let t = geom::sub(b.0, a.0);
-    for &axis in &[a.1, [-a.1[1], a.1[0]], b.1, [-b.1[1], b.1[0]]] {
-        let proj = |bx: &([f32; 2], [f32; 2], f32, f32)| {
-            let r = [-bx.1[1], bx.1[0]];
-            bx.2 * geom::dot(bx.1, axis).abs() + bx.3 * geom::dot(r, axis).abs()
-        };
-        if geom::dot(t, axis).abs() > proj(&a) + proj(&b) {
-            return false;
-        }
-    }
-    true
-}
+pub(super) use crate::geom::boxes_overlap;
 
 /// A car on the ring about to leave across the outer lane (or merge into
 /// it): the distance it must stop within, if a car in that lane would

@@ -50,35 +50,19 @@ pub fn destination_pos(world: &World, id: VehicleId) -> Option<[f32; 2]> {
     access_pos(&world.roads, d)
 }
 
-/// Every car's body as an oriented rectangle at its exact drawing pose
-/// (`drive::vehicle_pose`), corners in order.
+/// Every vehicle's body as an oriented rectangle at its exact pose
+/// (`drive::body_pose`, `drive::vehicle_body`), corners in order.
 pub fn car_bodies(world: &World) -> Vec<(VehicleId, [[f32; 2]; 4])> {
     world
         .vehicles
         .iter()
         .map(|(id, v)| {
-            let (p, d) = crate::drive::vehicle_pose(world, v);
-            let truck = world
-                .traffic
-                .trips
-                .get(id)
-                .is_some_and(|t| t.purpose == TripPurpose::Goods);
-            let [l, w] = if truck {
-                balance::TRUCK_BODY_M
-            } else {
-                balance::CAR_BODY_M
-            };
+            let (p, d) = crate::drive::body_pose(world, id, v);
+            let b = crate::drive::vehicle_body(world, id);
+            let (l, w) = (b.half_len, b.half_w);
             let r = [-d[1], d[0]];
             let c = |a: f32, b: f32| [p[0] + d[0] * a + r[0] * b, p[1] + d[1] * a + r[1] * b];
-            (
-                id,
-                [
-                    c(l / 2.0, -w / 2.0),
-                    c(l / 2.0, w / 2.0),
-                    c(-l / 2.0, w / 2.0),
-                    c(-l / 2.0, -w / 2.0),
-                ],
-            )
+            (id, [c(l, -w), c(l, w), c(-l, w), c(-l, -w)])
         })
         .collect()
 }

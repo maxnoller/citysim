@@ -84,11 +84,13 @@ impl RoadKind {
                     2.375
                 }
             }
+            // 12 m: two 2.8 m lanes each way (lorries pass side by side),
+            // shoulders.
             RoadKind::Highway => {
                 if l == 0 {
-                    3.6
+                    4.35
                 } else {
-                    1.3
+                    1.55
                 }
             }
         }
@@ -117,7 +119,7 @@ impl RoadKind {
         match self {
             RoadKind::Street => 2.75,
             RoadKind::Avenue => 6.5,
-            RoadKind::Highway => 5.0,
+            RoadKind::Highway => 6.0,
         }
     }
 

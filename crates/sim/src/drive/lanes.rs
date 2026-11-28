@@ -38,6 +38,24 @@ pub(super) fn lane_changes(world: &mut World) {
             (seg.lane_count() >= 2).then(|| (lane_key(s, v.forward, v.lane) as u32, v.progress, v.speed, id))
         })
         .collect();
+    // A car still easing out of a lane is in it too: nobody moves into the
+    // room it is leaving before it has left.
+    let easing: Vec<(u32, f32, f32, VehicleId)> = lanes
+        .iter()
+        .filter_map(|&(_, p, speed, id)| {
+            let v = &vehicles[id];
+            if v.junction.is_some() || v.lane_shift.abs() <= 0.05 {
+                return None;
+            }
+            let old = if v.lane_shift > 0.0 {
+                v.lane.saturating_add(1)
+            } else {
+                v.lane.saturating_sub(1)
+            };
+            Some((lane_key(v.segment?, v.forward, old) as u32, p, speed, id))
+        })
+        .collect();
+    lanes.extend(easing);
     if lanes.is_empty() {
         return;
     }
