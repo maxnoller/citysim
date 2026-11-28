@@ -448,7 +448,19 @@ half): always re-check ids held across frames.
   `walk::zebra_line_at(world, node, segment)` gives any arm's crossing line.
 - `Crossing { key: CrossingKey { segment, at }, node, arm, from_a, center, dir, kind, half_width, ends, points, ring
   }`, `outline()` for drawing. Ring zebras have `node: None`, `ring: Some(node)` and count as mid-block zebras.
-- Doors: `walk::door(building)` = the middle of the lot's front edge, `DOOR_INSET_M` (1.5 m) inside it.
+- Doors: people step out and in at the doors the building's model draws. `walk::doors(building)` (sim metres, on the
+  ground at the facade; four for a terrace, one per house) reads `walk::model_doors(kind, (width, built rows), level,
+  variant)`, a table written from the game's models (`walk/door_table.rs`, by the game's ignored test
+  `write_door_table`; `the_simulation_knows_where_every_model_has_its_doors` checks they agree; variant =
+  `seed % DOOR_VARIANTS` (32)). `walk::door_for(building, who)`: the door a household uses (the same each time);
+  `walk::door_path(..)`: the door and the point straight out from it on the lot's front edge, where a walk joins the
+  pavements (people do not cut across gardens, forecourts or car parks). The model's fit squeezing a building beside
+  a curved road is not known to the sim: there the drawn door may be up to about a metre off.
+- Spread: each person walks at a personal offset across the pavement (`walk::base_offset`, `WALK_OFFSET_M` −0.35 to
+  0.42 m right of its middle line) and keeps it across a zebra. People waiting at one kerb of a crossing stand
+  `KERB_SLOT_ACROSS` (3) abreast `KERB_SLOT_GAP_M` (0.55 m) apart across the crossing's width, further arrivals in rows
+  `KERB_ROW_M` (0.5 m) behind, those waiting longest at the front; they walk to their places and step off from there
+  (`along` below zero while waiting: behind the kerb).
 - Walkers: `world.walking.walkers` (`Walkers`: keyed by the leading citizen; `get`, `iter`, `len`, ...). `Walker {
   party, from, to, route, leg, along, speed, offset, seed, pos, heading, state: WalkState::{Walking, Waiting,
   Crossing}, walked_m, .. }`, `done_m()`, `left_m()`, `ahead()` (the rest of the way from `pos`), `crossing()`.
@@ -840,5 +852,5 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 - People on foot: gfx draws them in `gfx/people.rs` (figures from `gfx/person_gen.rs`: 8 builds x 8 walk poses plus
   standing, colours per person by `MeshTag` and the palette lists in the day buffer, `city.wesl` kinds 10-13), sampled
   every fixed update and drawn at the cars' drawn moment; ui hovers and follows them (`FollowOn::Walker`,
-  `DrawnPoses::walkers`). gfx publishes front doors from its models (`buildings::BuildingDoors`) for walkers to use one
-  day; the sim still uses `walk::door`.
+  `DrawnPoses::walkers`). gfx publishes front doors from its models (`buildings::BuildingDoors`); the sim lets people in
+  and out at the same doors (`walk::doors`, from the door table the game's test keeps in step with the models).

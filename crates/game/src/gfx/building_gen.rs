@@ -1503,6 +1503,22 @@ mod tests {
 mod door_tests {
     use super::*;
 
+    /// Every model key that grows (kind, built cells, level, variant).
+    fn keys() -> impl Iterator<Item = ModelKey> {
+        Zone::ALL.into_iter().flat_map(|kind| {
+            (1..=3u8).flat_map(move |level| {
+                [(1, 1), (1, 2), (2, 1), (2, 2)].into_iter().flat_map(move |cells| {
+                    (0..VARIANTS as u8).map(move |variant| ModelKey {
+                        kind,
+                        cells,
+                        level,
+                        variant,
+                    })
+                })
+            })
+        })
+    }
+
     #[test]
     fn every_model_has_a_front_door_in_its_lot_and_all_levels_agree() {
         for kind in Zone::ALL {
@@ -1526,6 +1542,71 @@ mod door_tests {
                 }
             }
         }
+    }
+
+    /// The simulation lets people in and out where the models draw their
+    /// doors (`walk::model_doors`, a table written from the models by
+    /// `write_door_table`): after changing where a generator puts a door,
+    /// run `cargo test -p citysim --bin citysim write_door_table -- --ignored`.
+    #[test]
+    fn the_simulation_knows_where_every_model_has_its_doors() {
+        assert_eq!(VARIANTS, citysim_sim::walk::DOOR_VARIANTS);
+        for key in keys() {
+            let drawn: Vec<Vec3> = generate(key, Lod::Mid).doors;
+            let sim = citysim_sim::walk::model_doors(key.kind, key.cells, key.level, key.variant);
+            assert_eq!(drawn.len(), sim.len(), "{key:?}: run write_door_table");
+            for (d, s) in drawn.iter().zip(&sim) {
+                assert!(
+                    (d.x - s[0]).abs() < 0.011 && (d.z - s[1]).abs() < 0.011,
+                    "{key:?}: drawn {d}, sim {s:?}: run write_door_table"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes crates/sim/src/walk/door_table.rs from the models"]
+    fn write_door_table() {
+        let mut start = Vec::new();
+        let mut doors = Vec::new();
+        for key in keys() {
+            start.push(doors.len());
+            for d in generate(key, Lod::Mid).doors {
+                doors.push([(d.x * 100.0).round() as i16, (d.z * 100.0).round() as i16]);
+            }
+        }
+        start.push(doors.len());
+        let mut out = String::from(
+            "//! Where each building model has its doors, written from the models by\n\
+             //! `cargo test -p citysim --bin citysim write_door_table -- --ignored` (the\n\
+             //! game's test `the_simulation_knows_where_every_model_has_its_doors` checks\n\
+             //! they agree). Do not edit by hand.\n\n\
+             /// Index of each model's first door in [`DOORS`] (the next entry ends it), by\n\
+             /// kind, level, width, built rows and variant (see `model_doors`).\n",
+        );
+        out += &format!("#[rustfmt::skip]\npub(super) const START: [u16; {}] = [\n", start.len());
+        for c in start.chunks(16) {
+            out += "    ";
+            out += &c.iter().map(|x| format!("{x},")).collect::<Vec<_>>().join(" ");
+            out += "\n";
+        }
+        out += "];\n\n/// Doors: model x and z in centimetres (the model's front is +z; its built\n/// part is centred on the origin).\n";
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) const DOORS: [[i16; 2]; {}] = [\n",
+            doors.len()
+        );
+        for c in doors.chunks(8) {
+            out += "    ";
+            out += &c
+                .iter()
+                .map(|d| format!("[{}, {}],", d[0], d[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out += "\n";
+        }
+        out += "];\n";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim/src/walk/door_table.rs");
+        std::fs::write(path, out).expect("write the door table");
     }
 }
 

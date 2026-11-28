@@ -184,8 +184,9 @@ and the followed body holds still on screen).
 - Lots are fitted clear of the drawn roads (`land::fit`); after a road edit only buildings near the changed buckets
   are refitted.
 - `buildings::BuildingDoors { version, doors }`: each finished building's front doors in sim metres, from the models
-  (every level of detail records the same), for walkers one day (issue 51). Nothing reads them yet: the sim uses the
-  middle of the lot's front edge.
+  (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
+  `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table
+  -- --ignored`, which `door_tests` checks).
 - `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low.
 
 ## What moves

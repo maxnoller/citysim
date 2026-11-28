@@ -324,3 +324,69 @@ fn turning_cars_wait_for_people_inside_the_junction_not_at_the_line() {
     assert!(h[2] > 0, "turners wait in the box: {h:?}");
     assert!(h[1] > 0, "cars wait at the line for their own arm's zebra: {h:?}");
 }
+
+/// People leave and enter at the door their building's model draws
+/// (`walk::doors`), walking straight out to the lot's front edge first
+/// rather than across the garden, forecourt or car park.
+#[test]
+fn walks_start_and_end_at_the_models_doors() {
+    let mut w = organic_at(3, 2, 8);
+    let mut checked = 0;
+    for _ in 0..2_000 {
+        w.step();
+        for (_, wk) in w.walking.walkers.iter() {
+            let (Some(from), Some(to)) = (wk.from.and_then(|b| w.buildings.get(b)), w.buildings.get(wk.to)) else {
+                continue;
+            };
+            if wk.done_m() > 0.5 {
+                continue;
+            }
+            let pts = &wk.route.pts;
+            let near = |p: [f32; 2], ds: &[[f32; 2]]| ds.iter().any(|d| (d[0] - p[0]).hypot(d[1] - p[1]) < 0.01);
+            assert!(near(pts[0], &walk::doors(from)), "starts at a door of {:?}", wk.from);
+            assert!(near(*pts.last().unwrap(), &walk::doors(to)), "ends at a door");
+            // Out of the door: straight ahead, towards the road.
+            let f = from.front_dir();
+            let d = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]];
+            let l = d[0].hypot(d[1]);
+            if l > 0.05 {
+                assert!((d[0] * f[0] + d[1] * f[1]) / l > 0.99, "door path {d:?} vs front {f:?}");
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 50, "{checked} walks looked at");
+    // Terraces have a door per house: households use their own.
+    let terrace = w.buildings.values().find(|b| walk::doors(b).len() == 4);
+    assert!(terrace.is_some(), "the town has a terrace");
+}
+
+/// People waiting at the same kerb stand side by side and in rows, never
+/// on top of each other.
+#[test]
+fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
+    let mut w = organic_at(4, 2, 7);
+    let mut crowded = 0;
+    for _ in 0..3_000 {
+        w.step();
+        let waiting: Vec<([f32; 2], Option<walk::CrossingKey>, u32)> = w
+            .walking
+            .walkers
+            .values()
+            .filter(|x| x.state == WalkState::Waiting)
+            .map(|x| (x.pos, x.crossing(), x.kerb_ticks))
+            .collect();
+        for (i, a) in waiting.iter().enumerate() {
+            for b in &waiting[i + 1..] {
+                // Both settled into their places (they walk there).
+                if a.1 != b.1 || a.2 < 40 || b.2 < 40 {
+                    continue;
+                }
+                let d = (a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]);
+                crowded += 1;
+                assert!(d > 0.4, "two people waiting {d:.2} m apart at {:?}", a.1);
+            }
+        }
+    }
+    assert!(crowded > 20, "{crowded} pairs waited together");
+}

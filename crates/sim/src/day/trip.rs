@@ -312,7 +312,8 @@ pub(super) fn walk_choice(
         _ => daily(seed, world.time.day, 0x3A20 + purpose.index() as u64),
     };
     let (a, b) = (world.buildings.get(from)?, world.buildings.get(to)?);
-    if geom::dist(crate::walk::door(a), crate::walk::door(b)) > max {
+    let who = crate::idmap::key_index(c.household) as u64;
+    if geom::dist(crate::walk::door_for(a, who), crate::walk::door_for(b, who)) > max {
         return None;
     }
     let commute = matches!(purpose, TripPurpose::ToWork | TripPurpose::ToHome);
@@ -331,6 +332,6 @@ pub(super) fn walk_choice(
         balance::WALK_MAX_H
     };
     let max = max.min(hours * HOUR as f32 / TICKS_PER_SECOND as f32 * crate::walk::pace(world, id));
-    let route = crate::walk::route_between(world, from, to, max)?;
+    let route = crate::walk::route_between(world, from, to, who, max)?;
     (draw < k * crate::walk::walk_share(route.len, senior)).then_some(route)
 }
