@@ -162,22 +162,30 @@ pub(crate) fn ring_exit_held(walking: &Walking, roads: &crate::RoadNetwork, n: N
 }
 
 /// Must a car about to enter junction `n` from arm `from` wait at its line
-/// for people on the zebra of its own arm (just past its stop line)? The
-/// crossing it waits for. The zebra it turns onto (arm `_to`) does not keep
-/// it at the line: like a driver turning into a side street it pulls into
-/// the junction and waits there, short of that zebra, so the cars behind it
-/// are not held by people it alone has to let across.
+/// for people on the zebras it would cross? The crossing it waits for. The
+/// zebra of its own arm (just past its stop line) always keeps it there.
+/// Without signals the zebra it turns onto (arm `to`) does not: like a
+/// driver turning into a side street it pulls into the junction and waits
+/// there, short of that zebra, so the cars behind it are not held by people
+/// it alone has to let across. At signals (`signal`) it waits at the line:
+/// people cross at the start of the green, and a car left in the box when
+/// the green ends would hold the next phase.
 pub(crate) fn blocks_entry(
     walking: &Walking,
     roads: &crate::RoadNetwork,
     n: NodeId,
     from: u8,
-    _to: Option<u8>,
+    to: Option<u8>,
+    signal: bool,
 ) -> Option<u32> {
     if held_at(walking, roads, n, from, true) {
         return walking.net.at_arm(n, from);
     }
-    None
+    if !signal {
+        return None;
+    }
+    to.filter(|&b| held_at(walking, roads, n, b, false))
+        .and_then(|b| walking.net.at_arm(n, b))
 }
 
 /// The nearest mid-block zebra ahead of `progress` on segment `s` driven
