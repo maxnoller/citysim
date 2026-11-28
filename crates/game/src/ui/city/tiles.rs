@@ -1,0 +1,266 @@
+//! The live figures: the header's subtitle, the statistics and people tiles, the note on why people are jobless.
+
+use super::*;
+
+#[allow(clippy::type_complexity)]
+pub(super) fn update_header(
+    ui: Res<UiState>,
+    sim: Res<SimWorld>,
+    mut texts: Query<(&HeaderText, &mut Text)>,
+    mut last: Local<Option<(Option<CityPage>, u32, u32, u32, u32)>>,
+) {
+    let Some(page) = ui.window else {
+        *last = None;
+        return;
+    };
+    let w = &sim.world;
+    let step = ((w.time.hour() * 6.0) as u32).min(143);
+    let key = (
+        Some(page),
+        w.time.day,
+        step,
+        w.stats.population,
+        w.people.stats.households,
+    );
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    for (which, mut text) in &mut texts {
+        let v = match which {
+            HeaderText::Title => page.title().to_uppercase(),
+            HeaderText::Subtitle => subtitle(w, page),
+            HeaderText::Clock => format!(
+                "Live · {} · {:02}:{:02}",
+                crate::ui::bar::day_label(w.time.day),
+                step / 6,
+                step % 6 * 10
+            )
+            .to_uppercase(),
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+    }
+}
+
+pub(super) fn subtitle(w: &World, page: CityPage) -> String {
+    let name = crate::ui::top::city_name(w.seed);
+    match page {
+        CityPage::Stats => format!(
+            "{name} · {} residents · {} jobs",
+            format::group(w.stats.population as u64),
+            format::group(w.stats.jobs as u64)
+        ),
+        CityPage::People => format!(
+            "{name} · {} residents in {} households",
+            format::group(w.people.stats.population as u64),
+            format::group(w.people.stats.households as u64)
+        ),
+        CityPage::Budget if w.economy.history.is_empty() => format!(
+            "{name} · {} in the bank · the first day is booked at midnight",
+            format::money(w.economy.money)
+        ),
+        CityPage::Budget => format!(
+            "{name} · {} in the bank · {} an hour, settled at midnight",
+            format::money(w.economy.money),
+            format::signed_money(w.economy.last_day.net() / 24)
+        ),
+    }
+}
+
+/// "+40%": how much longer car trips take than on empty roads.
+pub fn delay_stat(w: &World) -> (&'static str, String, Color) {
+    let f = citysim_sim::traffic::delay_factor(w);
+    let extra = f - 1.0;
+    (
+        "Trip delay",
+        if w.stats.vehicles_on_road == 0 && extra < 0.005 {
+            "\u{2014}".into()
+        } else {
+            format!("+{}", crate::ui::context::pct(extra))
+        },
+        if extra > 1.0 {
+            t::NEGATIVE
+        } else if extra > 0.5 {
+            t::WARNING
+        } else {
+            t::TEXT
+        },
+    )
+}
+
+/// Trips made on foot today against all trips started (by car, lift or on
+/// foot): yesterday's until today has a few.
+pub(super) fn walk_stat(w: &World) -> (&'static str, String, Color) {
+    let st = &w.walking.stats;
+    let (on_foot, other) = if st.walked_today + st.other_today >= 50 {
+        (st.walked_today, st.other_today)
+    } else {
+        (st.walked_yesterday, st.other_yesterday)
+    };
+    let all = on_foot + other;
+    (
+        "Trips on foot today",
+        if all == 0 {
+            "\u{2014}".into()
+        } else {
+            format!(
+                "{} · {}",
+                crate::ui::context::pct(on_foot as f32 / all as f32),
+                format::group(on_foot as u64)
+            )
+        },
+        t::TEXT,
+    )
+}
+
+/// The statistics page's live figures (what the statistics drawer showed).
+pub(super) fn stats_tiles(w: &World, standing: f32) -> [(&'static str, String, Color); STATS_TILES] {
+    let s = &w.stats;
+    let g = |v: u32| format::group(v as u64);
+    [
+        ("Residents", g(s.population), t::TEXT),
+        walk_stat(w),
+        ("Workforce", g(s.workforce), t::TEXT),
+        ("Employed", g(s.employed), t::TEXT),
+        (
+            "Jobless",
+            g(s.unemployed),
+            if s.unemployment > 0.15 { t::NEGATIVE } else { t::TEXT },
+        ),
+        ("Jobs", g(s.jobs), t::TEXT),
+        ("Vacant jobs", g(s.vacant_jobs), t::TEXT),
+        (
+            "Avg commute",
+            crate::ui::bar::commute_text(s.avg_commute_s),
+            crate::ui::bar::commute_color(s.avg_commute_s),
+        ),
+        (
+            "Cars · people on foot",
+            format!("{} · {}", g(s.vehicles_on_road), g(w.walking.walkers.len() as u32)),
+            t::TEXT,
+        ),
+        (
+            "Cars standing",
+            crate::ui::context::pct(standing),
+            if standing > 0.5 { t::WARNING } else { t::TEXT },
+        ),
+        delay_stat(w),
+        (
+            "Homes · shops · industry",
+            format!(
+                "{} · {} · {}",
+                s.buildings_by_kind[0], s.buildings_by_kind[1], s.buildings_by_kind[2]
+            ),
+            t::TEXT,
+        ),
+    ]
+}
+
+pub(super) fn people_tiles(w: &World) -> [(&'static str, String, Color); PEOPLE_TILES] {
+    let st = &w.people.stats;
+    let g = |v: u32| format::group(v as u64);
+    let h = st.avg_happiness;
+    [
+        ("Residents", g(st.population), t::TEXT),
+        ("Households", g(st.households), t::TEXT),
+        (
+            "Happiness",
+            format!("{} · {}", (h * 100.0).round() as i64, people::mood_word(h)),
+            t::mood_color(h),
+        ),
+        (
+            "Unhappy",
+            g(st.unhappy),
+            if st.unhappy as f32 > st.population as f32 * 0.15 {
+                t::WARNING
+            } else {
+                t::TEXT
+            },
+        ),
+        ("Average savings", format::money(st.avg_money as i64), t::TEXT),
+        ("Rent of income", format::percent(st.avg_rent_burden), t::TEXT),
+    ]
+}
+
+/// Why people are out of work, with the free jobs and the land for work.
+pub(super) fn jobs_note(w: &World) -> (String, Color) {
+    use citysim_sim::demand::JoblessReason as R;
+    let j = citysim_sim::demand::jobs_view(w);
+    let mut parts = vec![format!(
+        "{} jobless · {}",
+        format::percent((j.rate() * 1000.0).round() / 1000.0),
+        j.reason.text()
+    )];
+    if j.vacancies > 0 {
+        parts.push(if j.vacancies_reachable < j.vacancies {
+            format!(
+                "{} free jobs, {} within reach",
+                format::group(j.vacancies as u64),
+                format::group(j.vacancies_reachable as u64)
+            )
+        } else {
+            format!("{} free jobs", format::group(j.vacancies as u64))
+        });
+    }
+    if let Some(z) = j.short_of {
+        parts.push(format!(
+            "short of {} land",
+            crate::ui::widgets::zone_name(Some(z)).to_lowercase()
+        ));
+    }
+    let c = match j.reason {
+        R::None => t::TEXT_MUTED,
+        R::Searching => t::SLOT_INK,
+        _ => t::WARNING,
+    };
+    (parts.join(" · "), c)
+}
+
+pub(super) fn update_tiles(
+    time: Res<Time<Real>>,
+    ui: Res<UiState>,
+    sim: Res<SimWorld>,
+    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), Without<JobsNote>>,
+    mut note: Query<(&mut Text, &mut TextColor), With<JobsNote>>,
+    mut age: Local<f32>,
+    mut smooth: Local<Smoothed>,
+) {
+    smooth.add(sim.world.traffic.stopped_share, time.delta_secs());
+    let Some(page) = ui.window else { return };
+    *age += time.delta_secs();
+    if *age < 0.3 && !ui.is_changed() {
+        return;
+    }
+    *age = 0.0;
+    let w = &sim.world;
+    let stats = (page == CityPage::Stats).then(|| stats_tiles(w, smooth.0));
+    if page == CityPage::Stats
+        && let Ok((mut text, mut color)) = note.single_mut()
+    {
+        let (v, c) = jobs_note(w);
+        if text.0 != v {
+            text.0 = v;
+        }
+        color.set_if_neq(TextColor(c));
+    }
+    let ppl = (page == CityPage::People).then(|| people_tiles(w));
+    for (tile, mut text, mut color) in &mut tiles {
+        let row = match tile.0 {
+            CityPage::Stats => stats.as_ref().and_then(|s| s.get(tile.1)),
+            CityPage::People => ppl.as_ref().and_then(|s| s.get(tile.1)),
+            CityPage::Budget => None,
+        };
+        let Some((c, v, col)) = row else { continue };
+        let (v, col) = if tile.2 {
+            (c.to_uppercase(), t::TEXT_MUTED)
+        } else {
+            (v.clone(), *col)
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+        color.set_if_neq(TextColor(col));
+    }
+}
