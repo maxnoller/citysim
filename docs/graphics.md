@@ -30,11 +30,14 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   visual variation (never used for rules), per-frame budgets.
 
 `gfx::heights` holds the heights of flat overlays (zones 0.045 m, ghost 0.24 m, highlight 0.27 m) so they do not
-z-fight. Tests live in files of their own: `reload_tests.rs` (a replaced world) and `follow_tests.rs` (following a
-car on a scripted clock with uneven frame times, 1x, 12x and a pause: the ring and diamond stay on the drawn body,
-the followed body holds still on screen at 1x and stays in its box at 12x) and `highlight_tests.rs` (a highlighted building that is rebuilt keeps
-its glow and its route glow on the new entity in the same frame: `draw_highlight` and `draw_route` run after
-`buildings::BuildingsSync`).
+z-fight. Tests live in files of their own:
+- `reload_tests.rs`: a replaced world;
+- `follow_tests.rs`: following a car or a person on a scripted clock with uneven frame times, 1x, 12x and a pause:
+  the ring and diamond stay on the drawn body, the body holds still on screen at 1x and stays in its box at 12x
+  while the view changes speed far more gently than it, and a long glide starts without a jolt;
+- `highlight_tests.rs`: a highlighted building that is rebuilt keeps its glow and its route glow on the new entity
+  in the same frame (`draw_highlight` and `draw_route` run after `buildings::BuildingsSync`);
+- `lod_tests.rs`: near and middle building models cross-fade in a shared band.
 
 ## Following the simulation
 
