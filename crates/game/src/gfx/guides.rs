@@ -288,11 +288,6 @@ fn snap_glyph(m: &mut MeshBuilder, t: SnapTarget, suspended: bool) {
                 col,
             );
         }
-        SnapTarget::Spacing => {
-            band(m, Vec2::new(-2.4, -1.4), Vec2::new(-2.4, 1.4), 0.35, y, col);
-            band(m, Vec2::new(2.4, -1.4), Vec2::new(2.4, 1.4), 0.35, y, col);
-            band(m, Vec2::new(-2.2, 0.0), Vec2::new(2.2, 0.0), 0.3, y, col);
-        }
         SnapTarget::Angle => {
             ring(m, o, 2.0, 0.35, y, col, 4);
             disc(m, o, 0.6, y, col);
