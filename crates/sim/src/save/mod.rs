@@ -54,8 +54,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
 /// 6: people on foot; 7: version 6 plus the roundabouts.
 /// 8: version 7 plus buildings of several uses and the use each job is for;
-/// 9: version 8 plus the town centre and trips by mode.
-pub const EXTENSION_VERSION: u32 = 9;
+/// 9: version 8 plus the town centre and trips by mode; 10: version 9 plus
+/// building forms.
+pub const EXTENSION_VERSION: u32 = 10;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -424,6 +425,48 @@ impl ExtensionV9 {
     }
 }
 
+/// Extension block, version 10: version 9 plus the forms of buildings
+/// (detached, semi-detached, terrace, row, corner) that differ from what
+/// their zone and level imply.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV10 {
+    v9: ExtensionV9,
+    forms: Vec<(BuildingId, crate::Form)>,
+}
+
+impl ExtensionV10 {
+    pub(crate) fn of(w: &World) -> ExtensionV10 {
+        ExtensionV10 {
+            v9: ExtensionV9::of(w),
+            forms: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.form != crate::buildings::default_form(b.zone, b.level))
+                .map(|(id, b)| (id, b.form))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        let walking = self.v9.restore(w);
+        set_default_forms(w);
+        for (id, f) in self.forms {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.form = f;
+            }
+        }
+        walking
+    }
+}
+
+/// Every building's form as its zone and level imply (saves before forms,
+/// and the buildings block 10 does not list).
+fn set_default_forms(w: &mut World) {
+    for b in w.buildings.values_mut() {
+        b.form = crate::buildings::default_form(b.zone, b.level);
+    }
+}
+
 /// The use a worker of `workplace` works for when the save does not say:
 /// its first workplace use.
 fn default_work(w: &World, workplace: BuildingId) -> Option<crate::Use> {
@@ -492,7 +535,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV9::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV10::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -566,6 +609,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             }
             9 => {
                 let e = postcard::from_bytes::<ExtensionV9>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world));
+                set_default_forms(&mut world);
+            }
+            10 => {
+                let e = postcard::from_bytes::<ExtensionV10>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
             }
             _ => {}

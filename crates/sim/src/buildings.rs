@@ -68,6 +68,54 @@ impl Use {
     }
 }
 
+/// How a building stands on its lot and meets its neighbours. Chosen when
+/// it grows (`growth`), from its zone, level and surroundings; it sets the
+/// homes per metre of street and how it is drawn. Variants are only ever
+/// appended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum Form {
+    /// Free-standing with garden all round (the edge of town; at the top
+    /// level a block of flats standing in green space).
+    #[default]
+    Detached,
+    /// One of a pair joined on one side, at the edge of town.
+    Semi,
+    /// A terraced house: the full width of its narrow lot, at the front,
+    /// joined to its neighbours, the garden behind.
+    Terrace,
+    /// A row building of a perimeter block: four or five storeys at the
+    /// front of its lot, joined to its neighbours, the courtyard behind.
+    Row,
+    /// A row building on a corner lot, turning the corner (fronts on both
+    /// roads).
+    Corner,
+}
+
+impl Form {
+    /// Joined to its neighbours at the front of its lot (narrow frontage:
+    /// its lot is never widened).
+    pub fn joined(self) -> bool {
+        matches!(self, Form::Terrace | Form::Row | Form::Corner)
+    }
+
+    /// Stable index (declaration order).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The form a building of `zone` at `level` has when nothing says
+/// otherwise (buildings from saves before forms: as they were drawn).
+pub(crate) fn default_form(zone: Zone, level: u8) -> Form {
+    match (zone, level) {
+        (Zone::Residential, 0 | 1) => Form::Detached,
+        (Zone::Residential, 2) => Form::Terrace,
+        (Zone::Residential, _) => Form::Row,
+        (Zone::Commercial | Zone::Mixed, _) => Form::Row,
+        (Zone::Industrial, _) => Form::Detached,
+    }
+}
+
 /// The two business tax lines (`economy::Budget::commercial_tax` and
 /// `industrial_tax`) and the two kinds of job demand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -254,6 +302,9 @@ pub struct Building {
     pub seed: u32,
     /// `world.time.tick` when the building appeared (for grow-in animations).
     pub created_tick: u64,
+    /// How it stands on its lot and meets its neighbours (saved in the
+    /// extension block).
+    pub form: Form,
 }
 
 /// A building as the save's body stores it (the layout of every format
@@ -299,6 +350,7 @@ impl From<BuildingBody> for Building {
             facing: b.facing,
             seed: b.seed,
             created_tick: b.created_tick,
+            form: default_form(b.kind, b.level),
         }
     }
 }

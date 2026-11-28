@@ -28,7 +28,7 @@ use crate::derived::zone_index;
 use crate::lots;
 pub use crate::lots::{front_cells, has_frontage, place_cells};
 use crate::side::SideTable;
-use crate::{Building, BuildingId, Use, UseSlot, Uses, World, Zone, balance, households};
+use crate::{Building, BuildingId, Form, Use, UseSlot, Uses, World, Zone, balance, households};
 
 /// Per-building bookkeeping not needed by renderers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -163,6 +163,83 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
     }
 }
 
+/// The form of a building of zone `z` at `level` on `fp` (fronting
+/// `facing`), `was` its form before an upgrade:
+/// * town centre and shops: a row of the perimeter block, a corner
+///   building on a corner lot;
+/// * housing: in town (at least `balance::TOWN_NEIGHBOURS` buildings within
+///   `TOWN_RADIUS_M`) a terrace, at level 3 a row of flats (a corner block
+///   on a corner); at the edge of town detached, or semi-detached beside a
+///   detached house, the top level a block of flats in green space; a
+///   detached house in town is rebuilt as a terrace at level 2;
+/// * industry: free-standing works.
+pub fn form_for(
+    world: &World,
+    z: Zone,
+    level: u8,
+    fp: &crate::Footprint,
+    facing: crate::Facing,
+    was: Option<Form>,
+) -> Form {
+    let corner = lots::front_cells(fp, facing)
+        .first()
+        .and_then(|&c| world.zoning.cell(c))
+        .is_some_and(|x| x.fronts.count_ones() >= 2);
+    let row = if corner { Form::Corner } else { Form::Row };
+    match z {
+        Zone::Industrial => Form::Detached,
+        Zone::Commercial | Zone::Mixed => row,
+        Zone::Residential => {
+            let in_town = || town_neighbours(world, fp.center) >= balance::TOWN_NEIGHBOURS;
+            match was {
+                Some(Form::Terrace | Form::Row | Form::Corner) if level >= 3 => row,
+                Some(f @ (Form::Terrace | Form::Row | Form::Corner)) => f,
+                Some(Form::Detached) if level == 2 && in_town() => Form::Terrace,
+                Some(f) => f,
+                None if in_town() => Form::Terrace,
+                None if beside_detached(world, fp, facing) => Form::Semi,
+                None => Form::Detached,
+            }
+        }
+    }
+}
+
+/// Buildings standing within `balance::TOWN_RADIUS_M` of `p`.
+fn town_neighbours(world: &World, p: [f32; 2]) -> usize {
+    let r2 = balance::TOWN_RADIUS_M * balance::TOWN_RADIUS_M;
+    world
+        .buildings
+        .values()
+        .filter(|b| {
+            let d = [b.footprint.center[0] - p[0], b.footprint.center[1] - p[1]];
+            d[0] * d[0] + d[1] * d[1] <= r2
+        })
+        .count()
+}
+
+/// Is a detached house the next lot along the front of `fp`?
+fn beside_detached(world: &World, fp: &crate::Footprint, facing: crate::Facing) -> bool {
+    let front = lots::front_cells(fp, facing);
+    front.iter().any(|&c| {
+        crate::Facing::ALL
+            .into_iter()
+            .filter(|&f| f != facing && f != crate::blocks::opposite(facing))
+            .filter_map(|f| world.zoning.cell(c.step(f))?.building)
+            .any(|id| world.buildings[id].zone == Zone::Residential && world.buildings[id].form == Form::Detached)
+    })
+}
+
+/// What grows on land of zone `z` in `form` at `level` on `area` built
+/// cells: housing by form (`balance::HOMES_PER_CELL`), everything else as
+/// [`uses_for`].
+pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Uses {
+    if z != Zone::Residential {
+        return uses_for(z, level, area, seed);
+    }
+    let l = (level.clamp(1, 3) - 1) as usize;
+    Uses::one(Use::Homes, balance::HOMES_PER_CELL[form.index()][l] * area)
+}
+
 /// A free cell of zone `z`.
 fn free_for(world: &World, c: crate::zoning::CellRef, z: Zone) -> bool {
     world.zoning.cell(c).is_some_and(|x| x.free() && x.zone == Some(z))
@@ -195,6 +272,7 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         return false;
     };
     let (footprint, facing) = (lot.footprint, lot.facing);
+    let form = form_for(world, z, 1, &footprint, facing, None);
     let b = Building {
         zone: z,
         footprint,
@@ -203,13 +281,14 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         facing,
         seed: world.rng.next_u64() as u32,
         created_tick: world.time.tick,
+        form,
     };
     debug_assert!(
         has_frontage(world, &footprint, facing),
         "{footprint:?} {facing:?} has no frontage"
     );
     let mut b = b;
-    b.uses = uses_for(z, 1, footprint.built_area(), b.seed);
+    b.uses = uses_for_form(z, form, 1, footprint.built_area(), b.seed);
     let id = world.buildings.insert(b);
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
@@ -238,10 +317,19 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     }
     let id = eligible[world.rng.below(eligible.len() as u32) as usize];
     world.buildings[id].level += 1;
-    lots::widen(world, id);
+    let (level, fp, facing, old) = {
+        let b = &world.buildings[id];
+        (b.level, b.footprint, b.facing, b.form)
+    };
+    let form = form_for(world, z, level, &fp, facing, Some(old));
+    world.buildings[id].form = form;
+    // Joined buildings keep their narrow frontage.
+    if !form.joined() {
+        lots::widen(world, id);
+    }
     let b = &mut world.buildings[id];
     // Each use grows (never shrinks); a use the new level adds starts empty.
-    let grown = uses_for(z, b.level, b.footprint.built_area(), b.seed);
+    let grown = uses_for_form(z, form, b.level, b.footprint.built_area(), b.seed);
     let mut slots: Vec<UseSlot> = Vec::new();
     for g in grown.iter() {
         let old = b.uses.get(g.kind).copied().unwrap_or(UseSlot::new(g.kind, 0));

@@ -23,6 +23,16 @@ pub const MAX_LEVEL: [u8; 4] = [3, 3, 2, 3];
 /// buildings hold about a quarter more jobs than for ~0.45, so the city
 /// needs no more land for its jobs.)
 pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10]];
+/// Residents per built cell of housing by form `[detached, semi-detached,
+/// terrace, row, corner]` and level 1, 2, 3. Terraces and rows put more
+/// homes on a metre of street; detached houses at the edge of town fewer
+/// (at level 3 a block of flats in green space).
+pub const HOMES_PER_CELL: [[u32; 3]; 5] = [[3, 6, 14], [4, 7, 14], [6, 10, 18], [6, 10, 18], [6, 10, 18]];
+/// A new house is in town (a terrace) when at least `TOWN_NEIGHBOURS`
+/// buildings stand within `TOWN_RADIUS_M` of it; else it is at the edge of
+/// town (detached or semi-detached).
+pub const TOWN_RADIUS_M: f32 = 48.0;
+pub const TOWN_NEIGHBOURS: usize = 4;
 /// A town-centre building per footprint cell at levels 1, 2, 3, from the
 /// street up: the ground floor's shop jobs, the offices of level 3 (one
 /// floor), the flats above (residents). About the housing of a residential

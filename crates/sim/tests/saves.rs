@@ -37,6 +37,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
             facing: Facing::PlusY,
             seed: 1,
             created_tick: 0,
+            form: citysim_sim::Form::Detached,
         });
         citysim_sim::growth::place_cells(w, id);
         w.growth.meta.insert(id, Default::default());
