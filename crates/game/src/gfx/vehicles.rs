@@ -48,6 +48,7 @@ use citysim_sim::Place;
 use super::building_gen::Lod;
 use super::city_material::TAG_BRAKE;
 use super::mesh_util::add_gpu;
+use super::motion::lerp_angle;
 use super::noise::hash;
 use super::palette;
 use super::road_geom::{ROAD_Y, lane_offset};
@@ -494,12 +495,6 @@ fn boxes_overlap(a: (Vec2, f32, f32, f32), b: (Vec2, f32, f32, f32), slack: f32)
         }
     }
     true
-}
-
-/// Whether two drawn vehicles' footprints overlap.
-fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    let d = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-    a + d * t
 }
 
 /// After every fixed update: a new sample of every drawn vehicle when the
