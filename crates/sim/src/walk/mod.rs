@@ -1,0 +1,354 @@
+//! People on foot: the walking network, walkers and the crossing rules.
+//!
+//! * **The network** ([`WalkNet`], derived from the roads, rebuilt when
+//!   `versions.roads` changes, not saved): a pavement along both sides of
+//!   every street and avenue (none along the highway), kerb corners round
+//!   every junction, a zebra crossing across each arm of a junction where
+//!   it fits (the zebras renderers draw, inside the junction margin), and
+//!   mid-block crossings on long stretches ([`balance::MIDBLOCK_MIN_M`]).
+//!   Doors join it where people step out ([`door`], the nearest pavement).
+//! * **Walkers** ([`Walker`], `world.walking.walkers`, keyed by the citizen
+//!   leading them; saved): a walked trip is a polyline found once when it
+//!   starts (A* over the network) and walked at the party's pace. They
+//!   wait at the kerb when they may not cross, and step onto the zebra
+//!   when they may.
+//! * **Crossing rules**: at signals people cross with the parallel green
+//!   (their arm has no green movement in the phase, and it is not a
+//!   protected-left phase) and call it when they wait; everywhere cars give
+//!   way to anyone on the zebra or stepping onto it (cars about to enter a
+//!   junction, turning in it, approaching a mid-block crossing), and nobody
+//!   steps in front of a car that cannot stop (`PED_SAFETY_M`). Without
+//!   signals people cross in groups and give the cars a turn once a car
+//!   has waited (`CAR_PATIENCE_S`, `CAR_TURN_S`).
+//!
+//! Per tick: [`prepare`] (who holds which half of which zebra, from the
+//! walkers' places) runs before the cars move; [`tick`] (which zebras a
+//! car is over or cannot stop for, then the walkers move) after.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::citizens::{CitizenId, Location, TravelMode};
+use crate::idmap::key_index;
+use crate::junction::{JunctionControl, SignalStage};
+use crate::roads::{NodeId, RoadKind, SegmentId};
+use crate::{BuildingId, TICKS_PER_SECOND, World, balance, geom};
+
+mod crossings;
+mod net;
+mod poly;
+mod walkers;
+pub use crossings::*;
+pub use net::*;
+pub use poly::*;
+pub use walkers::*;
+
+const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
+/// Spatial buckets of pavement edges (door snapping), metres.
+const BUCKET_M: f32 = 32.0;
+const BUCKETS: i32 = (crate::MAP_SIZE_M / BUCKET_M) as i32;
+
+// ------------------------------------------------------------ walkers ----
+
+/// Everything about people on foot (`world.walking`): walkers and crossing
+/// timers are saved (extension block 6); the network and the per-tick
+/// crossing states are derived.
+#[derive(Debug, Clone, Default)]
+pub struct Walking {
+    pub walkers: Walkers,
+    pub net: WalkNet,
+    /// By crossing index.
+    pub timers: Vec<CrossTimers>,
+    pub now: Vec<CrossNow>,
+    /// Crossings whose `now` was set this tick (reset next tick).
+    touched: Vec<u32>,
+    /// Signal calls of people waiting: (node slot, arm), sorted.
+    calls: Vec<(usize, u8)>,
+    /// The tick `now` / `calls` were gathered for.
+    prepared_for: u64,
+    /// `versions.roads` the walkers' routes were found on (they find their
+    /// way again when the roads change; saved).
+    pub routes_for: u64,
+    /// Walks made today / yesterday on the map, timed off screen, and car
+    /// trips started (for the share of trips on foot), and by hour today.
+    pub stats: WalkStats,
+}
+
+/// Walkers and statistics compare; the network and per-tick states are
+/// derived.
+impl PartialEq for Walking {
+    fn eq(&self, o: &Self) -> bool {
+        self.walkers == o.walkers && self.stats == o.stats
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WalkStats {
+    /// Trips started on foot today (drawn or timed) and by car / otherwise.
+    pub walked_today: u32,
+    pub other_today: u32,
+    pub walked_yesterday: u32,
+    pub other_yesterday: u32,
+    pub walked_by_hour: [u32; 24],
+    pub other_by_hour: [u32; 24],
+    pub walked_by_hour_yesterday: [u32; 24],
+    pub other_by_hour_yesterday: [u32; 24],
+}
+
+impl WalkStats {
+    /// Share of today's trips (yesterday's while today has few) made on
+    /// foot.
+    pub fn share(&self) -> f32 {
+        let (w, o) = if self.walked_today + self.other_today >= 50 {
+            (self.walked_today, self.other_today)
+        } else {
+            (self.walked_yesterday, self.other_yesterday)
+        };
+        if w + o == 0 { 0.0 } else { w as f32 / (w + o) as f32 }
+    }
+}
+
+/// The walking network, rebuilt if the roads changed.
+pub(crate) fn ensure_net(world: &mut World) {
+    if world.walking.net.roads_version == world.versions.roads && !world.walking.net.points.is_empty() {
+        if world.walking.routes_for != world.versions.roads {
+            world.walking.routes_for = world.versions.roads;
+            reroute_all(world);
+        }
+        return;
+    }
+    crate::traffic::sync_junctions(world);
+    let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
+    let old_timers = std::mem::take(&mut world.walking.timers);
+    let net = build(world);
+    let mut timers = vec![CrossTimers::default(); net.crossings.len()];
+    for (k, t) in old_keys.iter().zip(old_timers) {
+        if let Some((i, _)) = net.crossing(*k) {
+            timers[i as usize] = t;
+        }
+    }
+    world.walking.net = net;
+    world.walking.timers = timers;
+    world.walking.now = vec![CrossNow::default(); world.walking.net.crossings.len()];
+    world.walking.touched.clear();
+    if world.walking.routes_for != world.versions.roads {
+        world.walking.routes_for = world.versions.roads;
+        reroute_all(world);
+    }
+}
+
+/// Loading a save: walkers, crossing timers and counts back in place.
+pub(crate) fn restore(
+    world: &mut World,
+    walkers: Vec<(CitizenId, Walker)>,
+    timers: Vec<(CrossingKey, CrossTimers)>,
+    stats: WalkStats,
+    routes_for: u64,
+) {
+    // The network now; the walkers find their way again where they would
+    // have (the first time the network is looked at after a road edit).
+    world.walking.routes_for = world.versions.roads;
+    ensure_net(world);
+    world.walking.routes_for = routes_for;
+    world.walking.walkers = walkers.into_iter().collect();
+    for (k, t) in timers {
+        if let Some((i, _)) = world.walking.net.crossing(k) {
+            world.walking.timers[i as usize] = t;
+        }
+    }
+    world.walking.stats = stats;
+}
+
+/// Before the cars move: which zebras people hold, who calls a signal.
+pub(crate) fn prepare(world: &mut World) {
+    let built = world.walking.net.roads_version;
+    ensure_net(world);
+    // Worked out at the end of the last walkers' tick (while they were
+    // still warm in the cache), unless the network changed or the world was
+    // just loaded.
+    if world.walking.prepared_for == world.time.tick && built == world.walking.net.roads_version {
+        return;
+    }
+    gather(world);
+}
+
+/// After the cars moved: walkers move (see the module docs).
+pub(crate) fn tick(world: &mut World) {
+    let tick = world.time.tick;
+    if world.time.tick_of_day == 0 {
+        let s = &mut world.walking.stats;
+        s.walked_yesterday = std::mem::take(&mut s.walked_today);
+        s.other_yesterday = std::mem::take(&mut s.other_today);
+        s.walked_by_hour_yesterday = std::mem::take(&mut s.walked_by_hour);
+        s.other_by_hour_yesterday = std::mem::take(&mut s.other_by_hour);
+    }
+    if world.walking.walkers.is_empty() {
+        return;
+    }
+    // Crossings people wait at while others are on them (and may cross:
+    // not red, not the cars' turn): do cars stand waiting for them? Looked
+    // at every `WAIT_CHECK` ticks.
+    if tick.is_multiple_of(WAIT_CHECK) {
+        for k in 0..world.walking.touched.len() {
+            let ci = world.walking.touched[k];
+            let st = world.walking.now[ci as usize];
+            if st.calling && st.people > 0 && could_cross(world, ci) {
+                evaluate(world, ci);
+            }
+        }
+    }
+    for ci in std::mem::take(&mut world.cache.walk_waits) {
+        if let Some(st) = world.walking.now.get_mut(ci as usize) {
+            st.car_waiting = true;
+            world.walking.touched.push(ci);
+        }
+    }
+    // People give the cars a turn once one has waited long enough.
+    let patience = secs(balance::CAR_PATIENCE_S) as u32;
+    if tick.is_multiple_of(WAIT_CHECK) {
+        let Walking {
+            timers, now, touched, ..
+        } = &mut world.walking;
+        for &ci in touched.iter() {
+            let (t, st) = (&mut timers[ci as usize], &now[ci as usize]);
+            if st.car_waiting && st.people > 0 {
+                t.car_wait += WAIT_CHECK as u32;
+                if t.car_wait >= patience {
+                    t.turn_until = tick + secs(balance::CAR_TURN_S);
+                    t.car_wait = 0;
+                }
+            } else if st.evaluated && !st.car_waiting {
+                t.car_wait = 0;
+            }
+        }
+    }
+    let mut walkers = std::mem::take(&mut world.walking.walkers);
+    let mut arrived: Vec<(CitizenId, Vec<CitizenId>)> = Vec::new();
+    let mut lost: Vec<CitizenId> = Vec::new();
+    for (&id, w) in walkers.iter_mut() {
+        // Still on this walk? (Looked at now and then, and on arrival: the
+        // citizens are big and far apart in memory.)
+        let to = w.to;
+        let bench = w.bench;
+        let still = |world: &World| {
+            bench
+                || world.citizens.get(id).is_some_and(|c| {
+                matches!(c.location, Location::Travelling(j) if j.mode == TravelMode::Walking && j.to == to && j.arrive_tick.is_none())
+            })
+        };
+        if (tick + key_index(id) as u64).is_multiple_of(16) && !still(world) {
+            lost.push(id);
+            continue;
+        }
+        let mut step = w.speed * DT;
+        // Plain walking along a leg: nothing else to read.
+        if w.state == WalkState::Walking && w.along + step < w.leg_len {
+            w.along += step;
+            w.walked_m += step;
+            w.update_pose();
+            continue;
+        }
+        loop {
+            let leg = w.leg as usize;
+            if leg + 1 >= w.route.pts.len() {
+                if still(world) && !bench {
+                    arrived.push((id, w.party.clone()));
+                } else {
+                    lost.push(id);
+                }
+                break;
+            }
+            if w.state == WalkState::Waiting && !(tick + w.seed as u64).is_multiple_of(WAIT_CHECK) && w.kerb_ticks > 0 {
+                w.waited_ticks += 1;
+                w.kerb_ticks += 1;
+                break;
+            }
+            if w.state == WalkState::Waiting {
+                let go = match w.crossing_index(&world.walking.net) {
+                    Some(ci) => {
+                        let c = &world.walking.net.crossings[ci as usize];
+                        let cross_s = (2.0 * (c.half_width + pavement_m(c.kind))) / w.speed.max(0.3);
+                        let go = could_cross(world, ci) && {
+                            evaluate(world, ci);
+                            may_cross(world, ci, cross_s, w.kerb_ticks)
+                        };
+                        world.walking.touched.push(ci);
+                        let st = &mut world.walking.now[ci as usize];
+                        if go {
+                            if st.people == 0 {
+                                world.walking.timers[ci as usize].group_start = tick;
+                            }
+                            st.people += 1 + w.party.len() as u16;
+                            st.held = [true, true];
+                        } else {
+                            st.calling = true;
+                        }
+                        go
+                    }
+                    // The crossing is gone (a road edit): walk on.
+                    None => true,
+                };
+                if !go {
+                    w.waited_ticks += 1;
+                    w.kerb_ticks += 1;
+                    break;
+                }
+                w.kerb_ticks = 0;
+                w.state = WalkState::Crossing;
+            }
+            let rem = w.leg_len - w.along;
+            if step < rem {
+                w.along += step;
+                w.walked_m += step;
+                break;
+            }
+            step -= rem.max(0.0);
+            w.walked_m += rem.max(0.0);
+            w.leg_start_m += w.leg_len;
+            w.leg += 1;
+            w.along = 0.0;
+            w.enter_leg();
+            w.state = if w.next_mark == w.leg && (w.leg as usize) + 1 < w.route.pts.len() {
+                WalkState::Waiting
+            } else {
+                WalkState::Walking
+            };
+        }
+        w.update_pose();
+    }
+    for id in &lost {
+        walkers.remove(id);
+    }
+    for (id, _) in &arrived {
+        walkers.remove(id);
+    }
+    world.walking.walkers = walkers;
+    for (id, party) in arrived {
+        crate::day::walk_arrived(world, id, &party);
+    }
+    // The next tick's zebra states, while the walkers are warm in memory.
+    gather(world);
+    world.walking.prepared_for = tick + 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_floats_round_trip() {
+        for x in [0.0f32, 1.5, 1e6, 3.25] {
+            assert_eq!(from_ord(ord(x)), x);
+        }
+        assert!(ord(1.0) < ord(2.0));
+    }
+
+    #[test]
+    fn polyline_slices_go_both_ways() {
+        let p = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        assert_eq!(poly_slice(&p, 5.0, 15.0), vec![[5.0, 0.0], [10.0, 0.0], [10.0, 5.0]]);
+        assert_eq!(poly_slice(&p, 15.0, 5.0), vec![[10.0, 5.0], [10.0, 0.0], [5.0, 0.0]]);
+        assert!((poly_len(&p) - 20.0).abs() < 1e-5);
+    }
+}
