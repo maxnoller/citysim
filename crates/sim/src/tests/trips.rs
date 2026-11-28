@@ -466,3 +466,76 @@ fn lunch_breaks_go_back_to_work_and_the_day_free_go_out_for_lunch() {
         assert!(ok, "{id:?} on a break is {:?} at {:?}", c.activity, c.location);
     }
 }
+
+#[test]
+fn every_destination_search_keeps_to_one_rule() {
+    let mut w = town(41);
+    let homes: Vec<BuildingId> = w.buildings.keys().filter(|&b| w.buildings[b].has_homes()).collect();
+    let (keep, exclude) = (homes[0], homes[1]);
+    // Refused by the cost or excluded:
+    // never chosen.
+    for _ in 0..200 {
+        let got = day::destination(&mut w, day::Pool::Homes, 4, Some(exclude), f32::MIN, |_, b, _| {
+            (b != keep).then_some(1.0)
+        });
+        assert!(got.is_some_and(|g| g != keep && g != exclude && w.buildings[g].has_homes()));
+    }
+    // The pool is the use asked for: shops are drawn from the shop floors.
+    for _ in 0..50 {
+        let got = day::destination(&mut w, day::Pool::Shops, 2, None, f32::MIN, |_, _, _| Some(0.0));
+        assert!(got.is_some_and(|g| w.buildings[g].has_customers()));
+    }
+    // A search compares acceptable places: one free home among full ones is
+    // found most of the time (draws over full homes do not use up the
+    // search, as they did for every search but the newcomers').
+    let free = homes[2];
+    for &h in &homes {
+        let s = w.buildings[h].slot_mut(crate::Use::Homes).unwrap();
+        s.capacity = s.occupied + u32::from(h == free);
+    }
+    let found = (0..100)
+        .filter(|_| day::pick_home(&mut w, 1, None, f32::MIN, |_, _, _| Some(0.0)) == Some(free))
+        .count();
+    let n = homes.len() as f64;
+    let draws = (balance::HOME_SEARCH_SAMPLES * balance::DESTINATION_DRAWS_PER_SAMPLE) as f64;
+    let blind = 100.0 * (1.0 - (1.0 - 1.0 / n).powf(balance::HOME_SEARCH_SAMPLES as f64));
+    let expected = 100.0 * (1.0 - (1.0 - 1.0 / n).powf(draws));
+    assert!(
+        found as f64 > blind && found as f64 >= 0.7 * expected,
+        "found the one free home of {n} {found} times in 100 (expected {expected:.0}, blind draws {blind:.0})"
+    );
+    // A good-enough place ends the search: the first acceptable draw.
+    let first = day::pick_home(&mut w, 0, None, 0.0, |_, _, _| Some(0.0));
+    assert!(first.is_some());
+}
+
+#[test]
+fn a_trip_off_the_map_arrives_by_one_rule() {
+    let mut w = town(42);
+    let (id, _, far) = driver_at_home(&mut w);
+    let (a, b) = (centre(&w, w.households[w.citizens[id].household].home), centre(&w, far));
+    w.traffic.delay_factor = 2.0;
+    let now = w.time.tick;
+    let whole = day::offmap_arrival(&w, id, TravelMode::Driving, Some(a), a, b, now) - now;
+    // In today's traffic, whatever the trip is for.
+    let free = day::free_s(TravelMode::Driving, a, b, 1.0);
+    assert!((whole as f32 - free * 2.0 * crate::TICKS_PER_SECOND as f32).abs() <= 2.0);
+    // From half way: the rest of the way.
+    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let rest = day::offmap_arrival(&w, id, TravelMode::Driving, Some(mid), a, b, now) - now;
+    assert!(rest < whole && rest * 2 >= whole - 4 * crate::TICKS_PER_SECOND as u64);
+    // Where it is unknown: the whole way less the time already under way,
+    // never before the next tick.
+    let gone = whole / 3;
+    let unknown = day::offmap_arrival(&w, id, TravelMode::Driving, None, a, b, now - gone) - now;
+    assert_eq!(unknown, whole - gone);
+    assert_eq!(day::offmap_arrival(&w, id, TravelMode::Driving, None, a, b, 0), now + 1);
+    // Without a car it takes longer; on foot traffic does not matter.
+    let nocar = day::offmap_arrival(&w, id, TravelMode::NoCar, Some(a), a, b, now) - now;
+    assert!(nocar > whole);
+    let pace = crate::walk::pace(&w, id);
+    let walk = day::offmap_s(&w, TravelMode::Walking, day::free_s(TravelMode::Walking, a, b, pace));
+    w.traffic.delay_factor = 6.0;
+    let walk_jam = day::offmap_s(&w, TravelMode::Walking, day::free_s(TravelMode::Walking, a, b, pace));
+    assert_eq!(walk, walk_jam);
+}

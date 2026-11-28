@@ -100,6 +100,27 @@ fn undo(w: &mut World, serial: u64, zones: &[([f32; 2], Zone)], recs: &[Building
     }
 }
 
+/// Cells of the demolished lots now under a road (they lost their zone),
+/// and those that kept their zone.
+fn under_and_kept(w: &World, recs: &[BuildingRecord]) -> (u32, u32) {
+    let (mut under, mut kept) = (0, 0);
+    for r in recs {
+        for &(_, at) in &r.cells {
+            let Some(x) = w.zoning.cell_at(at).and_then(|c| w.zoning.cell(c)) else {
+                under += 1;
+                continue;
+            };
+            if x.blocked == Some(Blocked::Road) {
+                under += 1;
+                assert!(x.zone.is_none(), "a cell under the road is still zoned");
+            } else if x.zone == Some(r.building.zone) {
+                kept += 1;
+            }
+        }
+    }
+    (under, kept)
+}
+
 fn geom_dist(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
@@ -107,7 +128,18 @@ fn geom_dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 #[test]
 fn a_street_through_homes_takes_them_down_and_pays_for_it() {
     let mut w = town();
-    let curve = *through_homes(&w, 30.0).first().expect("a street through a home");
+    // Through a lot of which the road leaves a part (tried on a copy).
+    let curve = through_homes(&w, 30.0)
+        .into_iter()
+        .find(|&c| {
+            let mut t = w.clone();
+            let Ok(p) = t.preview(&clearing(c, RoadKind::Street)) else {
+                return false;
+            };
+            let recs: Vec<BuildingRecord> = p.buildings.iter().filter_map(|&b| t.building_record(b)).collect();
+            t.apply(clearing(c, RoadKind::Street)).is_ok() && under_and_kept(&t, &recs).1 > 0
+        })
+        .expect("a street through part of a home's lot");
     let cmd = clearing(curve, RoadKind::Street);
     let preview = w.preview(&cmd).unwrap();
     assert!(!preview.buildings.is_empty());
@@ -146,21 +178,7 @@ fn a_street_through_homes_takes_them_down_and_pays_for_it() {
     assert!(w.citizens.len() + residents as usize <= people, "the residents left");
     // The lots' cells the road's reserve now covers lost their zone; the
     // rest of the land kept it.
-    let (mut under, mut kept) = (0, 0);
-    for r in &recs {
-        for &(_, at) in &r.cells {
-            let Some(x) = w.zoning.cell_at(at).and_then(|c| w.zoning.cell(c)) else {
-                under += 1;
-                continue;
-            };
-            if x.blocked == Some(Blocked::Road) {
-                under += 1;
-                assert!(x.zone.is_none(), "a cell under the road is still zoned");
-            } else if x.zone == Some(r.building.zone) {
-                kept += 1;
-            }
-        }
-    }
+    let (under, kept) = under_and_kept(&w, &recs);
     assert!(under > 0 && kept > 0, "{under} under the road, {kept} kept");
     // Nothing stands in the new road's reserve.
     assert!(w.buildings_in_reserve(&curve, RoadKind::Street).is_empty());

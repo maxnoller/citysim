@@ -8,7 +8,7 @@
 
 use crate::derived::rect_center;
 use crate::traffic::{self, Departure, Place, TripPurpose};
-use crate::{Building, BuildingId, Use, World, balance, geom, households, people};
+use crate::{Building, BuildingId, Use, World, balance, people};
 
 /// Relative goods traffic by hour of day (most of it in the middle of the
 /// day, between the rush hours).
@@ -65,22 +65,14 @@ fn deliveries(world: &mut World) {
         };
         let Some(sb) = world.buildings.get(shop) else { continue };
         let to = rect_center(sb.footprint);
-        // Nearest of a few random factories with workers.
+        // Nearest of a few workshops with workers.
         let f = world.cache.factories.len();
-        let mut best: Option<(f32, [f32; 2], BuildingId)> = None;
-        if f > 0 && world.rng.next_f32() >= balance::GOODS_IMPORT_SHARE {
-            for _ in 0..balance::DELIVERY_SAMPLES {
-                let b = world.cache.factories[world.rng.below(f as u32) as usize];
-                let Some(fb) = world.buildings.get(b) else { continue };
-                if fb.uses.occupied(Use::Industry) == 0 || !households::connected(world, fb.footprint) {
-                    continue;
-                }
-                let p = rect_center(fb.footprint);
-                let d = geom::dist(p, to);
-                if best.is_none_or(|x| d < x.0) {
-                    best = Some((d, p, b));
-                }
-            }
+        let mut best: Option<([f32; 2], BuildingId)> = None;
+        if f > 0
+            && world.rng.next_f32() >= balance::GOODS_IMPORT_SHARE
+            && let Some(b) = crate::day::pick_supplier(world, to)
+        {
+            best = Some((rect_center(world.buildings[b].footprint), b));
         }
         // Most deliveries happen off screen (the truck share): the goods
         // arrive at once.
@@ -89,9 +81,9 @@ fn deliveries(world: &mut World) {
             delivered(world, Place::At(to), Some(shop));
             continue;
         }
-        let from = best.map_or(Place::Entry, |b| Place::At(b.1));
+        let from = best.map_or(Place::Entry, |b| Place::At(b.0));
         let mut d = Departure::new(world, TripPurpose::Goods, from, Place::At(to));
-        d.from_building = best.map(|b| b.2);
+        d.from_building = best.map(|b| b.1);
         d.to_building = Some(shop);
         d.cargo = balance::TRUCK_LOAD;
         traffic::request_trip(world, d);
@@ -122,11 +114,14 @@ fn exports(world: &mut World) {
             world.traffic.errand_acc[1] = 0.0;
             break;
         }
-        let b = world.cache.factories[world.rng.below(f as u32) as usize];
-        let Some(fb) = world.buildings.get(b) else { continue };
-        if fb.uses.occupied(Use::Industry) == 0 || !households::connected(world, fb.footprint) {
+        // One workshop with workers, at random (the destination sampler
+        // with one draw).
+        let Some(b) = crate::day::destination(world, crate::day::Pool::Workshops, 1, None, f32::MIN, |_, _, fb| {
+            (fb.uses.occupied(Use::Industry) > 0).then_some(0.0)
+        }) else {
             continue;
-        }
+        };
+        let fb = &world.buildings[b];
         if world.rng.next_f32() >= traffic::truck_share(world) {
             people::count_trip(world, TripPurpose::Goods);
             continue;

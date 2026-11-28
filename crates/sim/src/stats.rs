@@ -108,9 +108,13 @@ pub(crate) fn update(world: &mut World) {
     };
     for b in world.buildings.values() {
         s.buildings_by_kind[crate::derived::zone_index(b.zone)] += 1;
-        s.residential_capacity += b.home_capacity();
-        s.commercial_jobs += b.uses.jobs_in(Business::Commercial);
-        s.industrial_jobs += b.uses.jobs_in(Business::Industrial);
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => s.residential_capacity += u.capacity,
+                Some(Business::Commercial) => s.commercial_jobs += u.capacity,
+                Some(Business::Industrial) => s.industrial_jobs += u.capacity,
+            }
+        }
     }
     s.jobs = s.commercial_jobs + s.industrial_jobs;
     (s.population, s.employed, s.workforce) = labour(world);

@@ -67,8 +67,8 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             if let TripEnd::GaveUp(s) = e.end {
                 record_commute(world, id, j.purpose, s, true);
             }
-            let from = e.at.unwrap_or_else(|| pos_of(world, j.from));
-            let t = now + secs_to_ticks(trip_s(world, j.purpose, from, pos_of(world, Some(j.to))));
+            let (from, to) = (pos_of(world, j.from), pos_of(world, Some(j.to)));
+            let t = offmap_arrival(world, id, TravelMode::Driving, e.at, from, to, j.departed_tick);
             for m in std::iter::once(id).chain(riders) {
                 if let Location::Travelling(mj) = world.citizens[m].location {
                     let nj = Journey {
@@ -85,8 +85,8 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             // Could not start in time: off screen, counted as a hopeless
             // commute (the driveway or the network was jammed).
             record_commute(world, id, j.purpose, balance::MAX_DEPARTURE_WAIT_S, true);
-            let est = trip_s(world, j.purpose, pos_of(world, j.from), pos_of(world, Some(j.to)));
-            let t = now + secs_to_ticks(est);
+            let (from, to) = (pos_of(world, j.from), pos_of(world, Some(j.to)));
+            let t = offmap_arrival(world, id, TravelMode::Driving, Some(from), from, to, now);
             for m in std::iter::once(id).chain(riders) {
                 if let Location::Travelling(mj) = world.citizens[m].location {
                     let nj = Journey {
@@ -169,14 +169,10 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
         // Off screen: the estimated drive (the commute a car would have,
         // in today's traffic; on foot without it).
         let (a, b) = (pos_of(world, j.from), pos_of(world, Some(j.to)));
-        let s = offscreen_s(
-            world,
-            match j.mode {
-                TravelMode::Walking => estimate_s(a, b),
-                TravelMode::NoCar => road_s(world, a, b) * balance::CARLESS_TIME_FACTOR,
-                _ => road_s(world, a, b),
-            },
-        );
+        let s = match j.mode {
+            TravelMode::Walking => estimate_s(a, b),
+            m => offmap_s(world, m, free_s(m, a, b, 1.0)),
+        };
         world.citizens[id].last_commute_s = s;
     }
     // Commuters' time lost in traffic costs business (by the driver /
