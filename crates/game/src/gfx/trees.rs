@@ -19,7 +19,6 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use citysim_sim::{CELL_SIZE, Cell, MAP_CELLS, MAP_SIZE_M, World};
 
-use super::budget::FrameBudget;
 use super::greens::{Greens, GreensUpdate};
 use super::land::RoadEdges;
 use super::mesh_util::MeshBuilder;
@@ -93,7 +92,9 @@ pub struct TreesPlugin;
 
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TreeCount>().add_systems(
+        app.init_resource::<TreeCount>()
+            .init_resource::<super::budget::SharedRemesh>()
+            .add_systems(
             Update,
             (rebuild_trees, rebuild_outside)
                 .in_set(GameSet::Render)
@@ -385,6 +386,7 @@ fn rebuild_trees(
     edges: Res<RoadEdges>,
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
+    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
 ) {
     state.since_ghost += time.delta_secs();
     let quality = drawn_quality(applied.as_deref(), *requested);
@@ -457,7 +459,7 @@ fn rebuild_trees(
     } else {
         &*full.get_or_insert_with(|| Taken::new(world))
     };
-    let mut budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let mut budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     // Chunks whose land changed first (nearest the change of the road
     // being drawn or built), then those of another quality; at least one a
@@ -555,6 +557,7 @@ fn rebuild_trees(
             state.chunks.insert(c, (hash, ents, placed, quality));
         }
     }
+    remesh.end(&budget);
     count.0 = state.chunks.values().map(|(_, _, n, _)| n).sum();
     // Kept only while chunks wait for the new quality.
     if state.stale {
@@ -570,6 +573,7 @@ fn rebuild_outside(
     mats: Res<WorldMaterials>,
     mut state: Local<TreeChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
+    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
@@ -593,7 +597,7 @@ fn rebuild_outside(
         state.outside_entry = entry_key;
     }
     let dens = quality_settings(quality).tree_density * 0.55;
-    let budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     let mut done = true;
     for j in 0..n {
@@ -672,6 +676,7 @@ fn rebuild_outside(
             }
         }
     }
+    remesh.end(&budget);
     if done {
         state.outside_key = Some(key);
     }

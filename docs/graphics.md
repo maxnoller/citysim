@@ -287,7 +287,8 @@ gfx only draws what ui publishes.
   day in the `DayParams` buffer. Swapping an entity's material handle (signal lenses) or editing a material few meshes
   use (lamp pools) is fine.
 - **No frame rebuilds the whole city.** Large work is spread over frames by `gfx/budget.rs` `FrameBudget`:
-  - re-meshing road and tree chunks after an edit or quality switch: `scene::QUALITY_REMESH_MS` (2 ms), at least one
+  - re-meshing road and tree chunks after an edit or quality switch: `scene::QUALITY_REMESH_MS` (2 ms) a frame shared
+    by roads, trees and the trees outside the map (`budget::SharedRemesh`), at least one
     chunk (trees: a row) a frame;
   - filling `FitCache` in the background: `land::WARM_MS` (1.5 ms, `warm_fits`), so the zone overlay's first
     showing does not fit a whole city in one frame;

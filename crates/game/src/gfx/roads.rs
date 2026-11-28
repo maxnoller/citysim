@@ -8,7 +8,6 @@ use std::hash::Hasher;
 
 use bevy::prelude::*;
 
-use super::budget::FrameBudget;
 use super::buildings::DrivewayMouths;
 use super::mesh_util::MeshBuilder;
 use super::road_geom::{self, chunk_of};
@@ -82,6 +81,7 @@ pub struct RoadsPlugin;
 impl Plugin for RoadsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SharedLayout>()
+            .init_resource::<super::budget::SharedRemesh>()
             .add_systems(PreStartup, init_pools)
             .add_systems(Update, update_layout.after(GameSet::Sim).before(GameSet::Render))
             .add_systems(
@@ -133,6 +133,7 @@ fn rebuild_roads(
     (requested, applied): (Res<GraphicsQuality>, Option<Res<QualityApplied>>),
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
+    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let roads_key = sim.key(sim.world.versions.roads);
@@ -201,7 +202,7 @@ fn rebuild_roads(
             }
         }
     }
-    let budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     // In a fixed order, so a quality change spread over frames finishes.
     let mut order: Vec<(IVec2, u64)> = hashes.iter().map(|(c, h)| (*c, *h)).collect();
     order.sort_by_key(|(c, _)| (c.y, c.x));
@@ -287,6 +288,7 @@ fn rebuild_roads(
             (None, true) => {}
         }
     }
+    remesh.end(&budget);
     debug!("roads: rebuilt {rebuilt} of {} chunks", state.chunks.len());
     state.layout = Some((layout_key, layout));
 }
