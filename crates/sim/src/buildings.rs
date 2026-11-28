@@ -92,6 +92,14 @@ pub enum Form {
 }
 
 impl Form {
+    pub const ALL: [Form; 5] = [Form::Detached, Form::Semi, Form::Terrace, Form::Row, Form::Corner];
+
+    /// The form a building of `zone` at `level` has when nothing says
+    /// otherwise.
+    pub fn default_for(zone: Zone, level: u8) -> Form {
+        default_form(zone, level)
+    }
+
     /// Joined to its neighbours at the front of its lot (narrow frontage:
     /// its lot is never widened).
     pub fn joined(self) -> bool {
@@ -106,7 +114,7 @@ impl Form {
 
 /// The form a building of `zone` at `level` has when nothing says
 /// otherwise (buildings from saves before forms: as they were drawn).
-pub(crate) fn default_form(zone: Zone, level: u8) -> Form {
+pub fn default_form(zone: Zone, level: u8) -> Form {
     match (zone, level) {
         (Zone::Residential, 0 | 1) => Form::Detached,
         (Zone::Residential, 2) => Form::Terrace,

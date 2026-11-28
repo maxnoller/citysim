@@ -773,24 +773,54 @@ fn garage(m: &mut MeshBuilder, x0: f32, x1: f32, z0: f32, z1: f32, st: &HouseSty
 /// windows on some, chimney stacks on the party walls, small front
 /// gardens behind low walls or hedges.
 pub(super) fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32) {
+    terrace_with(m, rng, lot, storeys, false);
+}
+
+/// Terraced houses of the town: the full width of the lot, a small front
+/// garden behind a low wall, rendered in the town's pastels under a steep
+/// red or brown roof, joined to the next lot's.
+pub(super) fn town_terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32) {
+    terrace_with(m, rng, lot, storeys, true);
+}
+
+fn terrace_with(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, joined: bool) {
     lot_ground(m, lot, lawn_color(rng));
-    let units = if lot.w() > 12.0 { 4 } else { 2 };
-    let front_yard = rng.range(1.4, 2.0);
-    let depth = (lot.d() - front_yard - 1.0).min(6.0);
-    let inner = lot.w() - 0.8;
+    let units = if joined {
+        ((lot.w() / 6.0).round() as u32).max(1)
+    } else if lot.w() > 12.0 {
+        4
+    } else {
+        2
+    };
+    let front_yard = if joined {
+        rng.range(0.8, 1.4)
+    } else {
+        rng.range(1.4, 2.0)
+    };
+    let depth = (lot.d() - front_yard - 1.0).min(if joined { 9.0 } else { 6.0 });
+    let side = if joined { 0.0 } else { 0.4 };
+    let inner = lot.w() - 2.0 * side;
     let uw = inner / units as f32;
-    let roof = rng.pick(&palette::HOUSE_ROOFS);
-    let front_gables = rng.chance(0.4);
-    let hip_ends = !front_gables && rng.chance(0.4);
-    let pitch = rng.range(0.75, 1.0);
+    let roof = if joined {
+        rng.pick(&palette::TOWN_ROOFS)
+    } else {
+        rng.pick(&palette::HOUSE_ROOFS)
+    };
+    let front_gables = !joined && rng.chance(0.4);
+    let hip_ends = !front_gables && !joined && rng.chance(0.4);
+    let pitch = if joined {
+        rng.range(1.0, 1.25)
+    } else {
+        rng.range(0.75, 1.0)
+    };
     // The whole row shares a finish: all brick, or rendered in colours.
-    let brick_row = rng.chance(0.35);
+    let brick_row = rng.chance(if joined { 0.1 } else { 0.35 });
     let row_brick = rng.pick(&palette::BRICKS);
     let bays = rng.chance(0.5);
     let dormers = storeys == 2 && !front_gables && rng.chance(0.35);
     let boundary = rng.below(3);
     for u in 0..units {
-        let x0 = lot.x0 + 0.4 + uw * u as f32;
+        let x0 = lot.x0 + side + uw * u as f32;
         let body_r = Rect {
             x0,
             x1: x0 + uw,
@@ -802,6 +832,9 @@ pub(super) fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys:
         if brick_row {
             st.wall = row_brick;
             st.finish = Some(Glow::Brick);
+        } else if joined {
+            st.finish = None;
+            st.wall = rng.pick(&palette::TOWN_RENDERS);
         } else if st.finish == Some(Glow::Brick) {
             st.finish = None;
             st.wall = rng.pick(&palette::HOUSE_WALLS);
@@ -827,8 +860,8 @@ pub(super) fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys:
             // The row's roof: hipped or gabled ends, dormers per unit,
             // chimney stacks on the party walls.
             let row = Rect {
-                x0: lot.x0 + 0.4,
-                x1: lot.x0 + 0.4 + inner,
+                x0: lot.x0 + side,
+                x1: lot.x0 + side + inner,
                 ..body_r
             };
             let rise = row.d() * 0.5 * pitch;

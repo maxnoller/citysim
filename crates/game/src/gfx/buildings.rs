@@ -106,7 +106,7 @@ impl BuildingModels {
     /// side by side (a loaded city needs hundreds at once).
     pub fn prepare(&mut self, keys: impl IntoIterator<Item = ModelKey>, meshes: &mut Assets<Mesh>) {
         let mut todo: Vec<ModelKey> = keys.into_iter().filter(|k| !self.meshes.contains_key(k)).collect();
-        todo.sort_by_key(|k| (k.kind as u8, k.cells, k.level, k.variant));
+        todo.sort_by_key(|k| (k.kind as u8, k.form as u8, k.cells, k.level, k.variant));
         todo.dedup();
         if todo.is_empty() {
             return;
@@ -133,7 +133,7 @@ impl BuildingModels {
             .into_iter()
             .filter(|k| self.meshes.get(k).is_some_and(|m| m.near.is_none()))
             .collect();
-        todo.sort_by_key(|k| (k.kind as u8, k.cells, k.level, k.variant));
+        todo.sort_by_key(|k| (k.kind as u8, k.form as u8, k.cells, k.level, k.variant));
         todo.dedup();
         todo.truncate(cap);
         if todo.is_empty() {
@@ -449,6 +449,7 @@ pub fn model_key(b: &Building) -> ModelKey {
     let office_ground = b.zone == citysim_sim::Zone::Mixed && b.uses.first().is_some_and(|u| u.kind == Use::Offices);
     ModelKey {
         kind: b.zone,
+        form: b.form,
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
         variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
