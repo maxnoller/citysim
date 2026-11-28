@@ -403,6 +403,40 @@ fn paint_color(base: vec3<f32>, wp: vec3<f32>, near: f32) -> vec3<f32> {
     return mix(base, vec3<f32>(0.05, 0.052, 0.056), k);
 }
 
+fn seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let k = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - a - ab * k);
+}
+
+// Red cycle track: `t` metres along in the direction of travel, `a` 0..1
+// across from the footway (1.1 m). Fine-grained red asphalt, a white line
+// on the footway side, a white bicycle every 25 m.
+fn cycle_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a: f32, ft: f32, near: f32) -> vec3<f32> {
+    let p = wp.xz;
+    let grain = hash21(floor(p / 0.1)) - 0.5;
+    var c = base * (0.9 + 0.14 * vnoise(p / 6.0) + 0.08 * grain * pattern_fade(ft / 0.1));
+    let white = vec3<f32>(0.8, 0.79, 0.74);
+    var ink = 1.0 - smoothstep(0.045, 0.07, a);
+    let u = (fract(t / 25.0) - 0.5) * 25.0;
+    if abs(u) < 0.7 {
+        let q = vec2<f32>(u, (a - 0.5) * 1.1);
+        let r = vec2<f32>(-0.32, -0.08);
+        let f = vec2<f32>(0.32, -0.08);
+        let cr = vec2<f32>(-0.03, -0.08);
+        let st = vec2<f32>(-0.12, 0.16);
+        let hb = vec2<f32>(0.24, 0.2);
+        var d = min(abs(length(q - r) - 0.17), abs(length(q - f) - 0.17));
+        d = min(d, min(seg_dist(q, r, cr), seg_dist(q, cr, st)));
+        d = min(d, min(seg_dist(q, st, r), seg_dist(q, st, hb)));
+        d = min(d, min(seg_dist(q, cr, hb), seg_dist(q, hb, f)));
+        d = min(d, seg_dist(q, hb, hb + vec2<f32>(-0.08, 0.06)));
+        ink = max(ink, 1.0 - smoothstep(0.025, 0.045, d));
+    }
+    c = mix(c, paint_color(white, wp, near), ink);
+    return c;
+}
+
 // River water: `shore` metres from the bank. Returns the colour; `n` gets
 // the wave normal. Waves run downstream (+z) with the time; sky and sun come
 // from the lighting (a glossy surface) and a fresnel mix towards the sky.
@@ -533,6 +567,8 @@ fn fragment(
         pbr_input.N = n;
         pbr_input.material.perceptual_roughness = 0.07;
         pbr_input.material.reflectance = vec3<f32>(0.6);
+    } else if kind == 32u {
+        pbr_input.material.base_color = vec4<f32>(cycle_color(base, wp, cu, ca, fcu, near), 1.0);
     } else if kind == 31u {
         pbr_input.material.base_color = vec4<f32>(soil_color(base, wp, cu, ca, fw), 1.0);
     } else if kind == 9u {

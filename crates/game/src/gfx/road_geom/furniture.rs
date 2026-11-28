@@ -431,15 +431,15 @@ pub(super) fn sign_gantry(m: &mut MeshBuilder, p: Vec2, dir: Vec2, h: f32) {
         m.box_yaw(lift(c, 0.0), Vec3::new(0.35, 6.6, 0.35), 0.0, steel, steel);
     }
     m.box_yaw(lift(p, 6.0), Vec3::new(2.0 * w + 0.4, 0.45, 0.4), yaw, steel, steel);
-    // A green board over each carriageway, facing the traffic.
+    // A blue board over each carriageway, facing the traffic.
     for side in [1.0f32, -1.0] {
         let c = p + n * side * h * 0.5 + dir * side * 0.3;
         m.box_yaw(
             lift(c, 5.0),
             Vec3::new(h * 0.8, 1.8, 0.12),
             yaw,
-            palette::SIGN_GREEN,
-            palette::SIGN_GREEN,
+            palette::SIGN_BLUE,
+            palette::SIGN_BLUE,
         );
         // White text bars.
         let face = c + dir * side * 0.07 * -1.0;

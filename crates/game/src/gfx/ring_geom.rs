@@ -184,7 +184,7 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         outline.push(a.center - perp(a.dir) * a.style.h);
         let kerb = piece(r, a, b, 0.0, 0.0);
         outline.extend(&kerb);
-        let (wa, wb) = (a.style.walk.max(0.5), b.style.walk.max(0.5));
+        let (wa, wb) = (a.style.side().max(0.5), b.style.side().max(0.5));
         let mid = pavement(r);
         // Pavement round the outside, the arms' sidewalks blending into it.
         let outer_a = piece(r, a, b, wa, mid);

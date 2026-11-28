@@ -128,6 +128,36 @@ pub fn box_fan(m: &mut MeshBuilder, center: Vec2, ring: &[Vec2], col: [f32; 4], 
     });
 }
 
+/// A red cycle track beside a footway on side `side` (+1 right of `a -> b`), from offset `o` outwards, `w` wide,
+/// level with the pavement: tagged `Glow::Cycle` (`uv.y` metres along, alpha 0..1 across from the footway) for
+/// its surface, edge line and bicycle symbols.
+pub fn cycle_track(m: &mut MeshBuilder, f: &Frame, t0: f32, t1: f32, side: f32, o: f32, w: f32) {
+    let col = lin(palette::CYCLE_TRACK);
+    let (a, b) = (side * o, side * (o + w));
+    m.glow(Glow::Cycle, 0.0, |m| {
+        ribbon(m, f, t0, t1, a.min(b), a.max(b), WALK_Y, col, |t, off| {
+            // Across runs from the footway; `t` counts along travel on
+            // this side (traffic on the right: `a -> b` on the right).
+            let across = ((off.abs() - o) / w).clamp(0.0, 1.0);
+            [if side > 0.0 { t } else { -t }, across]
+        });
+    });
+    let edge = side * (o + w);
+    let steps = f.line_at(t0, t1, edge);
+    for k in 0..steps.len().saturating_sub(1) {
+        let (_, d) = f.pose(t0 + (t1 - t0) * (k as f32 + 0.5) / (steps.len() - 1) as f32);
+        vface(
+            m,
+            steps[k],
+            steps[k + 1],
+            0.0,
+            WALK_Y,
+            perp(d) * side,
+            shade(palette::KERB, 0.92),
+        );
+    }
+}
+
 /// Painted markings drawn by `f` get the worn-paint look.
 pub fn paint(m: &mut MeshBuilder, f: impl FnOnce(&mut MeshBuilder)) {
     m.glow(Glow::Paint, 0.0, f);

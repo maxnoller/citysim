@@ -80,8 +80,12 @@ pub enum Glow {
     Water = 29,
     /// Road paint: worn in places, near the camera only.
     Paint = 30,
-    /// Bare ground: soil, gravel, worn paths (`uv.y`: 0 soil, 1 gravel).
+    /// Bare ground: soil, gravel, worn paths (`uv.y`: the `SOIL_*` mode).
     Soil = 31,
+    /// Red cycle track: `uv.y` metres along in the direction of travel,
+    /// alpha 0..1 across from the footway. A white edge line and bicycle
+    /// symbols.
+    Cycle = 32,
 }
 
 /// `Glow::Ground` modes (`uv.y`): open grass (meadow, dry patches,

@@ -71,7 +71,10 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
     surface::verges(m, f, t0, t1, &st);
     if st.walk > 0.0 {
         for side in [1.0f32, -1.0] {
-            surface::pavement_along(m, f, t0, t1, side * h, side * st.outer(), &s.drops);
+            surface::pavement_along(m, f, t0, t1, side * h, side * (h + st.walk), &s.drops);
+            if st.cycle > 0.0 {
+                surface::cycle_track(m, f, t0, t1, side, h + st.walk, st.cycle);
+            }
         }
     } else {
         // Highway: hard shoulders (in the asphalt), a gravel verge, exposed

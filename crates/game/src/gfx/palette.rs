@@ -50,7 +50,10 @@ pub const GRAVEL: Color = c(0x9C9584);
 pub const BARRIER: Color = c(0xBDB8AD);
 pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
-pub const SIGN_GREEN: Color = c(0x2E7D4F);
+/// Motorway direction signs.
+pub const SIGN_BLUE: Color = c(0x1F4F9C);
+/// Red surfacing of cycle tracks.
+pub const CYCLE_TRACK: Color = c(0xA5503F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);
 
 // ------------------------------------------------------------ water

@@ -168,7 +168,7 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
         ring.extend(&kerb);
         // The sidewalk round the corner, dropped where a zebra meets it.
         if a.style.walk > 0.0 && b.style.walk > 0.0 {
-            let outer = corner(node.pos, a, b, a.style.walk, b.style.walk);
+            let outer = corner(node.pos, a, b, a.style.side(), b.style.side());
             let len = surface::poly_len(&kerb);
             let mut drops = Vec::new();
             if zebras[i] {
@@ -196,11 +196,11 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
         } else {
             if a.style.walk > 0.0 {
                 let p = a.center + perp(a.dir) * a.style.h;
-                walk_end(m, p, p + perp(a.dir) * a.style.walk, -a.dir);
+                walk_end(m, p, p + perp(a.dir) * a.style.side(), -a.dir);
             }
             if b.style.walk > 0.0 {
                 let p = b.center - perp(b.dir) * b.style.h;
-                walk_end(m, p, p - perp(b.dir) * b.style.walk, -b.dir);
+                walk_end(m, p, p - perp(b.dir) * b.style.side(), -b.dir);
             }
             if !arms.iter().any(|x| x.style.walk > 0.0) {
                 // Highway pieces: exposed slab edge.

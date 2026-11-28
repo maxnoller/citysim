@@ -336,6 +336,7 @@ pub fn hash_node<H: Hasher>(n: &NodeLayout, h: &mut H) {
             a.setback,
             a.style.h,
             a.style.walk,
+            a.style.cycle,
         ] {
             hf(h, v);
         }
