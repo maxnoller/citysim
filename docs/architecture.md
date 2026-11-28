@@ -113,19 +113,19 @@ The other derived state follows lazily, keyed on the version counters:
 | road index, cell sets, places, access fields (`world.cache`) | versions and lengths | `Derived::ensure_*` at use |
 | junction states (`traffic.junction_states`), per-node inputs (`cache.junction_inputs`) | `versions.roads`, per node | `traffic::sync_junctions`: only nodes whose inputs changed, every ring |
 | driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables` |
-| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: a full rebuild, then every walker re-routed |
+| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: a full rebuild, then the walkers near what changed (`Walking::redo`) re-routed |
 
 #### Saves
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((7, ExtensionV7))  optional; older readers ignore trailing bytes
+                                   | postcard((8, ExtensionV8))  optional; older readers ignore trailing bytes
 
-ExtensionV7 { v6: ExtensionV6 { v5: ExtensionV5 { v4: ... { v1: ExtensionV1 { .. } .. } .. }, walkers .. }, rings .. }
+ExtensionV8 { v7: ExtensionV7 { v6: ExtensionV6 { v5: .. { v1: ExtensionV1 { .. } .. }, walkers .. }, rings .. }, walk_redo }
   block 1 budgets, unreachable_since      block 5 per-day traffic losses, advanced_today
   block 2 junction minor-road counters    block 6 walkers, crossing timers, walk stats
   block 3 traffic losses, trip times      block 7 roundabouts and their upkeep
-  block 4 strips of curved roads
+  block 4 strips of curved roads          block 8 where roads changed since the walkers found their way
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
@@ -418,7 +418,8 @@ Behaviour did not change. After every stage these were compared with recordings 
 
 Still as described in section 2, for later rounds:
 - `drive::step` is one function of about 1,100 lines.
-- Every road edit re-plans every car and rebuilds the walking network.
+- Every road edit rebuilds the walking network (only the cars and walkers near the edit find their way again since
+  the scale work; see `docs/performance.md`).
 - Previews scan the whole city.
 - Destination choice and trip mode are spread over several modules, with differing rules.
 - gfx's per-module caches have no single dependency graph.

@@ -112,8 +112,20 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
     }
     world.traffic.roads_version = world.versions.roads;
     let _p = crate::prof::span("roads.reanchor_cars");
+    // What the edit changed, if known: only the cars it concerns are
+    // looked at and re-plan (without it, every car).
+    let change = world
+        .cache
+        .road_change
+        .take()
+        .filter(|c| c.version == world.versions.roads);
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     for id in ids {
+        if let Some(ch) = &change
+            && !concerns(world, id, ch)
+        {
+            continue;
+        }
         // Inside a junction box: keep the movement if the junction still
         // has it, else put the car back at the stop line it came from.
         let mut ok = false;
@@ -181,6 +193,50 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             world.vehicles[id].route.clear();
         }
     }
+}
+
+/// Does a road edit concern this car: is it on, inside a junction of, or
+/// routed over a changed piece, routed through a junction a changed road
+/// meets (a new road there may be quicker), or bound for a place whose
+/// nearest road may have changed?
+fn concerns(world: &World, id: VehicleId, ch: &crate::derived::RoadChange) -> bool {
+    let v = &world.vehicles[id];
+    let Some(s) = v.segment else { return true };
+    if ch.segments.contains(&s) {
+        return true;
+    }
+    if let Some(jm) = v.junction {
+        let at = world.roads.nodes.get(jm.node).map(|n| n.pos);
+        if ch.segments.contains(&jm.from)
+            || ch.segments.contains(&jm.to)
+            || ch.nodes.contains(&jm.node)
+            || at.is_none_or(|p| ch.near(p, p, 1.0))
+        {
+            return true;
+        }
+    }
+    let ahead = world
+        .roads
+        .segments
+        .get(s)
+        .map(|seg| if v.forward { seg.b } else { seg.a });
+    if ahead.is_none_or(|n| ch.nodes.contains(&n)) {
+        return true;
+    }
+    for &r in &v.route {
+        if ch.segments.contains(&r) {
+            return true;
+        }
+        match world.roads.segments.get(r) {
+            Some(seg) if !ch.nodes.contains(&seg.a) && !ch.nodes.contains(&seg.b) => {}
+            _ => return true,
+        }
+    }
+    let Some(t) = world.traffic.trips.get(id) else {
+        return false;
+    };
+    let reach = (balance::ACCESS_SEARCH_CELLS + 1) as f32 * crate::CELL_SIZE;
+    t.dest.is_none_or(|d| ch.segments.contains(&d.segment)) || matches!(t.to, Place::At(p) if ch.near(p, p, reach))
 }
 
 /// Rebuild junction geometry / control for the current road graph (no-op

@@ -26,6 +26,30 @@ pub struct Access {
 
 type RoadsKey = (u64, usize, usize);
 
+/// An axis-aligned box `(lo, hi)`, metres.
+pub(crate) type Box2 = ([f32; 2], [f32; 2]);
+
+/// What one road edit changed: the segments made, changed (curve, kind) or
+/// removed, the nodes at the ends of those that exist and of changed
+/// rings, and the boxes of their old and new centre lines and rings.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RoadChange {
+    /// `versions.roads` after the edit.
+    pub(crate) version: u64,
+    pub(crate) segments: std::collections::BTreeSet<SegmentId>,
+    pub(crate) nodes: std::collections::BTreeSet<NodeId>,
+    pub(crate) boxes: Vec<Box2>,
+}
+
+impl RoadChange {
+    /// Does a box come within `m` of a changed piece?
+    pub(crate) fn near(&self, lo: [f32; 2], hi: [f32; 2], m: f32) -> bool {
+        self.boxes
+            .iter()
+            .any(|(blo, bhi)| lo[0] <= bhi[0] + m && hi[0] >= blo[0] - m && lo[1] <= bhi[1] + m && hi[1] >= blo[1] - m)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
     roads_key: Option<RoadsKey>,
@@ -69,6 +93,12 @@ pub(crate) struct Derived {
     pub(crate) queued: Vec<NodeId>,
     pub(crate) queued_for: Option<u64>,
     pub(crate) jammed: Option<(u64, u32)>,
+    /// What the last road edit changed (`blocks::sync`), for the cars to
+    /// re-plan and the walkers to find their way again only near it.
+    pub(crate) road_change: Option<RoadChange>,
+    /// Junctions made into roundabouts (or back) since the last
+    /// `blocks::sync`: node and the box of land the ring took or gave back.
+    pub(crate) ring_changes: Vec<(NodeId, Box2)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

@@ -43,6 +43,34 @@ const SHRINK: f32 = 0.5;
 /// this much per side, comes closer than the reserve to the centre line.
 const ROAD_SHRINK: f32 = 0.75;
 
+/// Note what this road edit changed (`derived::RoadChange`) for traffic,
+/// and add its boxes to the walkers' list of places to find their way
+/// again (`walk::Walking::redo`).
+fn record_change(world: &mut World, changed: &BTreeSet<SegmentId>) {
+    let mut ch = crate::derived::RoadChange {
+        version: world.versions.roads,
+        ..Default::default()
+    };
+    for &s in changed {
+        if let Some((c, _)) = world.zoning.built_for.get(&s) {
+            ch.boxes.push(c.bounds());
+        }
+        if let Some(seg) = world.roads.segments.get(s) {
+            ch.boxes.push(seg.curve.bounds());
+            ch.nodes.extend([seg.a, seg.b]);
+        }
+        ch.segments.insert(s);
+    }
+    for (n, b) in std::mem::take(&mut world.cache.ring_changes) {
+        ch.nodes.insert(n);
+        ch.boxes.push(b);
+    }
+    if let Some(redo) = &mut world.walking.redo {
+        redo.extend(ch.boxes.iter().copied());
+    }
+    world.cache.road_change = Some(ch);
+}
+
 /// Regenerate blocks for changed segments and recompute the cells around
 /// them. Returns buildings whose cells a road now covers (to demolish).
 pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
@@ -67,6 +95,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             changed.insert(s);
         }
     }
+    record_change(world, &changed);
+    let roads: &RoadNetwork = &world.roads;
     if changed.is_empty() {
         return Vec::new();
     }

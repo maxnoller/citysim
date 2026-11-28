@@ -52,8 +52,9 @@ const UNLOADABLE_VERSIONS: [u32; 1] = [5];
 /// Oldest version that still loads.
 pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
-/// 6: people on foot; 7: version 6 plus the roundabouts.
-pub const EXTENSION_VERSION: u32 = 7;
+/// 6: people on foot; 7: version 6 plus the roundabouts; 8: version 7 plus
+/// where the roads changed since the walkers found their way.
+pub const EXTENSION_VERSION: u32 = 8;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -323,6 +324,25 @@ impl ExtensionV7 {
     }
 }
 
+/// Extension block, version 8: version 7 plus `walk::Walking::redo` (where
+/// the roads changed since the walkers' routes were found), so a world
+/// saved between a road edit and the next step finds the same walkers'
+/// ways again as the one that was not saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV8 {
+    v7: ExtensionV7,
+    walk_redo: Option<Vec<([f32; 2], [f32; 2])>>,
+}
+
+impl ExtensionV8 {
+    pub(crate) fn of(w: &World) -> ExtensionV8 {
+        ExtensionV8 {
+            v7: ExtensionV7::of(w),
+            walk_redo: w.walking.redo.clone(),
+        }
+    }
+}
+
 /// Blocks before version 5 kept the traffic loss of the last booked day
 /// only (`Economy::last_day_traffic`): it goes to that day, the days
 /// before stay empty.
@@ -370,7 +390,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV7::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV8::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -408,6 +428,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     }
     let ext = crate::prof::span("load.extension");
     let mut walking: Option<ExtensionV6> = None;
+    let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) =
             postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(format!("extension: {e}")))?;
@@ -443,6 +464,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             7 => {
                 let e = postcard::from_bytes::<ExtensionV7>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
+            }
+            8 => {
+                let e = postcard::from_bytes::<ExtensionV8>(rest).map_err(bad)?;
+                walk_redo = e.walk_redo;
+                walking = Some(e.v7.restore(&mut world));
             }
             _ => {}
         }
@@ -490,6 +516,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         let _p = crate::prof::span("load.walking");
         crate::walk::restore(&mut world, e.walkers, e.timers, e.stats, e.routes_for);
     }
+    // The walkers' pending ways: as saved, or nothing pending when they
+    // were found on these roads (an older save between an edit and the
+    // next step: all are found again).
+    world.walking.redo = match walk_redo {
+        Some(r) => Some(r),
+        None if world.walking.routes_for == world.versions.roads => Some(Vec::new()),
+        None => None,
+    };
     {
         // Derived state built now rather than on the first step or edit
         // (the same content whenever it is built).
