@@ -6,18 +6,7 @@
 mod common;
 
 use citysim_sim::*;
-use common::{DAY, HOUR, check_consistency, check_full};
-
-/// The two-district grid town, grown for a day and a half (everyone
-/// housed, shops and works staffed).
-fn town() -> World {
-    let mut w = World::new(5);
-    scenarios::prebuilt(&mut w, |w| scenarios::two_districts(w, true));
-    while w.time.tick < DAY + 6 * HOUR {
-        w.step();
-    }
-    w
-}
+use common::{DAY, HOUR, check_consistency, check_full, town};
 
 /// The building's own outline, pulled in a little (so the neighbours stay).
 fn inside(w: &World, b: BuildingId) -> [[f32; 2]; 4] {

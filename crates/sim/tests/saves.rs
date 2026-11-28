@@ -1,0 +1,86 @@
+//! Old saves: the first format (version 3) still loads, its grid-era
+//! buildings merged onto the lots of today's zoning.
+
+mod common;
+
+use citysim_sim::*;
+use common::*;
+
+#[test]
+fn version_3_saves_load_and_second_row_buildings_are_merged() {
+    // A format-3 town with a building in the second row behind a house.
+    let mut w = World::new(6);
+    build(&mut w, (11, 128), (30, 128), RoadKind::Street).unwrap();
+    scenarios::zone(&mut w, (12, 126), (29, 127), Zone::Residential);
+    for _ in 0..DAY / 2 {
+        w.step();
+    }
+    let front = c(25, 127);
+    let back = c(25, 126);
+    for cell in [front, back] {
+        assert_eq!(
+            w.grid_view().get(cell).unwrap().occupant,
+            Occupant::Empty,
+            "{cell:?} free"
+        );
+    }
+    let mk = |cell: Cell, w: &mut World| {
+        let id = w.buildings.insert(Building {
+            kind: Zone::Residential,
+            footprint: citysim_sim::Footprint::world(CellRect::single(cell), Facing::PlusY),
+            level: 1,
+            capacity: 4,
+            occupied: 0,
+            facing: Facing::PlusY,
+            seed: 1,
+            created_tick: 0,
+        });
+        citysim_sim::growth::place_cells(w, id);
+        w.growth.meta.insert(id, Default::default());
+        id
+    };
+    let f = mk(front, &mut w);
+    let b = mk(back, &mut w);
+    let hh = w.households.insert(Household::without_citizens(b, 2, 3));
+    w.buildings[b].occupied = 2;
+    w.versions.buildings += 1;
+    w.versions.grid += 1;
+    let old = citysim_sim::save::v3::save_as_v3(&w);
+    assert_eq!(&old[4..8], &3u32.to_le_bytes());
+    let mut loaded = World::load(&old).expect("format-3 save loads");
+    assert!(!loaded.buildings.contains_key(b), "second-row building merged");
+    let fb = &loaded.buildings[f];
+    assert_eq!(fb.footprint.rect(), CellRect::from_corners(back, front));
+    assert_eq!((fb.capacity, fb.occupied), (8, 2));
+    assert_eq!(loaded.households[hh].home, f);
+    assert_eq!(loaded.growth.legacy_lots_merged, 1);
+    loaded.check_invariants().unwrap();
+    loaded.check_sim_invariants().unwrap();
+    // It keeps running, and saves in the new format.
+    for _ in 0..HOUR {
+        loaded.step();
+    }
+    loaded.check_sim_invariants().unwrap();
+    let new = loaded.save();
+    assert_eq!(&new[4..8], &save::FORMAT_VERSION.to_le_bytes());
+    assert!(World::load(&new).unwrap() == loaded);
+}
+
+#[test]
+fn a_real_version_3_save_still_loads() {
+    // Written by the first released build (commit b848ce3, format 3): a town of ~1,150
+    // residents in the morning rush, cars on the road.
+    let bytes = include_bytes!("data/v3_town.citysave");
+    let mut w = World::load(bytes).expect("format-3 save loads");
+    assert!(w.stats.population > 500, "{}", w.stats.population);
+    assert!(!w.vehicles.is_empty());
+    w.check_invariants().unwrap();
+    w.check_sim_invariants().unwrap();
+    let pop = w.stats.population;
+    for _ in 0..2 * HOUR {
+        w.step();
+    }
+    w.check_sim_invariants().unwrap();
+    assert!(w.stats.population > pop / 2);
+    assert!(junction::junction_nodes(&w).count() > 0);
+}

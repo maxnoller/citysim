@@ -1,10 +1,9 @@
 //! Road, zoning, bulldoze, preview and save/load rules.
 
-use citysim_sim::*;
+mod common;
 
-fn c(x: i32, y: i32) -> Cell {
-    Cell::new(x, y)
-}
+use citysim_sim::*;
+use common::c;
 
 fn road(w: &mut World, a: (i32, i32), b: (i32, i32)) -> Result<Outcome, CommandError> {
     w.apply(Command::BuildRoad {

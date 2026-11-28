@@ -9,24 +9,6 @@ use std::time::{Duration, Instant};
 use citysim_sim::*;
 use common::*;
 
-fn road(w: &mut World, a: (i32, i32), b: (i32, i32)) {
-    w.apply(Command::BuildRoad {
-        from: c(a.0, a.1),
-        to: c(b.0, b.1),
-        kind: citysim_sim::RoadKind::Street,
-    })
-    .unwrap();
-}
-
-fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
-    w.apply(Command::SetZone {
-        min: c(a.0, a.1),
-        max: c(b.0, b.1),
-        zone: Some(z),
-    })
-    .unwrap();
-}
-
 /// A square mesh of streets every `step` cells over `x0..=x1`, `y0..=y1`,
 /// joined to the highway stub.
 fn mesh(w: &mut World, x0: i32, x1: i32, y0: i32, y1: i32, step: usize) {

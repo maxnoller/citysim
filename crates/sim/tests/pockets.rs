@@ -3,13 +3,12 @@
 //! of the through lanes, signals give them their own phase when the pocket
 //! fills, and a full pocket spills back into the inner lane.
 
+mod common;
+
 use citysim_sim::capacity::{self, Bench, run, run_traced};
 use citysim_sim::junction::{self, Turn};
-use citysim_sim::{Cell, JunctionSetting as S, RoadKind as K, World, balance, drive, scenarios};
-
-fn c(x: i32, y: i32) -> Cell {
-    Cell::new(x, y)
-}
+use citysim_sim::{JunctionSetting as S, RoadKind as K, World, balance, drive, scenarios};
+use common::c;
 
 fn pockets_of(w: &World) -> Vec<junction::TurnPocket> {
     let mut out = Vec::new();

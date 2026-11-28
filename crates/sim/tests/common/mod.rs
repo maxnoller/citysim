@@ -23,6 +23,53 @@ pub fn c(x: i32, y: i32) -> Cell {
     Cell::new(x, y)
 }
 
+/// A new world with money that never runs out (seed 5).
+pub fn world() -> World {
+    let mut w = World::new(5);
+    w.economy.money = i64::MAX / 4;
+    w
+}
+
+/// Build a street between two cells (must succeed).
+pub fn road(w: &mut World, a: (i32, i32), b: (i32, i32)) {
+    w.apply(Command::BuildRoad {
+        from: c(a.0, a.1),
+        to: c(b.0, b.1),
+        kind: citysim_sim::RoadKind::Street,
+    })
+    .unwrap();
+}
+
+/// Zone the cell rectangle between two corners (must succeed).
+pub fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
+    w.apply(Command::SetZone {
+        min: c(a.0, a.1),
+        max: c(b.0, b.1),
+        zone: Some(z),
+    })
+    .unwrap();
+}
+
+/// The two-district grid town, grown for a day and a half (everyone
+/// housed, shops and works staffed).
+pub fn town() -> World {
+    let mut w = World::new(5);
+    scenarios::prebuilt(&mut w, |w| scenarios::two_districts(w, true));
+    while w.time.tick < DAY + 6 * HOUR {
+        w.step();
+    }
+    w
+}
+
+/// Build a road of `kind` between two cells.
+pub fn build(w: &mut World, a: (i32, i32), b: (i32, i32), kind: RoadKind) -> Result<Outcome, CommandError> {
+    w.apply(Command::BuildRoad {
+        from: c(a.0, a.1),
+        to: c(b.0, b.1),
+        kind,
+    })
+}
+
 // ------------------------------------------------------------- checks ----
 
 /// Consistency checks beyond `check_sim_invariants`, cheap enough to run

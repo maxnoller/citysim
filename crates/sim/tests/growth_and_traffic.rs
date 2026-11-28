@@ -1,15 +1,11 @@
-//! Phase-2 simulation behaviour: demand, growth, households, traffic,
+//! The city as a whole: demand, growth, households, traffic,
 //! determinism, save/load and robustness under road edits.
+
+mod common;
 
 use citysim_sim::scenarios::{self, GridPlayer};
 use citysim_sim::*;
-
-const DAY: u64 = balance::TICKS_PER_DAY as u64;
-const HOUR: u64 = balance::TICKS_PER_HOUR as u64;
-
-fn c(x: i32, y: i32) -> Cell {
-    Cell::new(x, y)
-}
+use common::{DAY, HOUR, c};
 
 /// Step until `tick`, letting the player act.
 fn run_to(w: &mut World, p: &mut Option<GridPlayer>, tick: u64) {
