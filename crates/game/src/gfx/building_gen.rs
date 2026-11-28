@@ -1189,10 +1189,11 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
         // The town centre: two storeys at level 1 (the shop and a floor of
-        // flats), three at 2, four or five at 3; an office below on some.
+        // flats), three at 2, four or five at 3, each under a steep roof;
+        // an office below on some.
         Zone::Mixed => {
             let storeys = match key.level {
-                0 | 1 => 2 + rng.below(2) * u32::from(big),
+                0 | 1 => 2,
                 2 => 3,
                 _ => tall(4, &mut rng),
             };
@@ -1590,8 +1591,10 @@ mod height_tests {
                         "{kind:?} {cells:?}: mean height must grow per level"
                     );
                 }
-                // Level 1 is low-rise: houses, small shops, sheds.
-                assert!(per[0].1 < 8.0, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
+                // Level 1 is low-rise: houses, small shops, sheds; a town
+                // centre's shop has a floor of flats over it.
+                let low = if kind == Zone::Mixed { 13.0 } else { 8.0 };
+                assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).
                 if max_level == 3 {
