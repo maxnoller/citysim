@@ -319,7 +319,7 @@ fn place_name(w: &World, c: CitizenId, b: Option<BuildingId>) -> String {
         return "work".into();
     }
     match w.buildings.get(b) {
-        Some(bb) => format!("{:?} {:?}", bb.kind, b),
+        Some(bb) => format!("{:?} {:?}", bb.zone, b),
         None => format!("a building that is gone ({b:?})"),
     }
 }
@@ -392,7 +392,7 @@ impl Sanity {
             match c.location {
                 Location::In(b) => {
                     if c.activity == Activity::Sleeping && b != home {
-                        self.flag("asleep away from home", at(&format!("{:?}", w.buildings[b].kind)));
+                        self.flag("asleep away from home", at(&format!("{:?}", w.buildings[b].zone)));
                     }
                     if c.activity == Activity::Shopping
                         && !(balance::SHOP_OPEN_H..balance::SHOP_CLOSE_H + balance::SHOP_DURATION_H).contains(&h)
@@ -502,11 +502,14 @@ impl Sanity {
         let vacancies: Vec<([f32; 2], u32)> = w
             .buildings
             .values()
-            .filter(|b| b.kind != Zone::Residential && b.occupied < b.capacity)
+            .filter(|b| b.uses.vacancy().is_some())
             .map(|b| {
                 (
                     derived::rect_center(b.footprint),
-                    people::wage_of(people::job_tier(b), false),
+                    people::wage_of(
+                        people::job_tier(b, b.uses.vacancy().map_or(Use::Shops, |s| s.kind)),
+                        false,
+                    ),
                 )
             })
             .collect();

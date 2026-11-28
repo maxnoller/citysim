@@ -540,7 +540,7 @@ fn a_ring_takes_its_land_and_undo_brings_the_buildings_back() {
         let cells: Vec<CellRef> = rec.cells.iter().filter_map(|&(_, p)| w.zoning.cell_at(p)).collect();
         w.apply(Command::ZoneCells {
             cells,
-            zone: Some(rec.building.kind),
+            zone: Some(rec.building.zone),
         })
         .unwrap();
     }

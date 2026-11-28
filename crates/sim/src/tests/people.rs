@@ -4,7 +4,7 @@
 use crate::citizens::{Activity, CitizenId, HouseholdRole, LifeEvent, LifeStage, Location};
 use crate::scenarios;
 use crate::traffic::TripPurpose;
-use crate::{BuildingId, Cell, Command, HouseholdId, RoadKind, World, Zone, balance, households, life, people};
+use crate::{BuildingId, Cell, Command, HouseholdId, RoadKind, Use, World, Zone, balance, households, life, people};
 
 const DAY: u64 = balance::TICKS_PER_DAY as u64;
 
@@ -30,7 +30,7 @@ fn town(seed: u64, days: u64) -> World {
 fn homes(w: &World) -> Vec<BuildingId> {
     w.buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Residential)
+        .filter(|(_, b)| b.has_homes())
         .map(|(id, _)| id)
         .collect()
 }
@@ -38,8 +38,8 @@ fn homes(w: &World) -> Vec<BuildingId> {
 /// No room anywhere: every home's capacity set to its occupancy.
 fn fill_all_homes(w: &mut World) {
     for b in w.buildings.values_mut() {
-        if b.kind == Zone::Residential {
-            b.capacity = b.occupied.max(1);
+        if let Some(h) = b.slot_mut(Use::Homes) {
+            h.capacity = h.occupied.max(1);
         }
     }
 }
@@ -61,10 +61,11 @@ fn household(w: &mut World, ages: &[(u32, HouseholdRole)], spare: u32) -> Househ
     let n = ages.len() as u32;
     let home = homes(w)
         .into_iter()
-        .find(|&b| w.buildings[b].capacity >= w.buildings[b].occupied + n + spare)
+        .find(|&b| w.buildings[b].room_for(n + spare))
         .unwrap_or_else(|| {
             let b = homes(w)[0];
-            w.buildings[b].capacity = w.buildings[b].occupied + n + spare;
+            let h = w.buildings[b].slot_mut(Use::Homes).unwrap();
+            h.capacity = h.occupied + n + spare;
             b
         });
     let hid = households::arrive(w, home, ages);
@@ -105,12 +106,13 @@ fn ageing_goes_through_every_stage() {
     let wp = w
         .buildings
         .iter()
-        .find(|(_, b)| b.kind != Zone::Residential)
+        .find(|(_, b)| b.has_jobs())
         .map(|(id, _)| id)
         .expect("a workplace");
-    w.buildings[wp].capacity += 1;
-    let shift = life::shift_for(&mut w, wp, false);
-    people::hire(&mut w, parent, wp, shift);
+    let work = w.buildings[wp].uses.work().next().unwrap().kind;
+    w.buildings[wp].slot_mut(work).unwrap().capacity += 1;
+    let shift = life::shift_for(&mut w, wp, work, false);
+    people::hire(&mut w, parent, wp, work, shift);
     assert!(w.citizens[parent].job.is_some());
     set_age(&mut w, parent, balance::SENIOR_AGE_YEARS);
     life::age_household(&mut w, hid);
@@ -137,7 +139,7 @@ fn a_child_is_born_only_where_there_is_room() {
     assert_eq!(w.households[hid].citizens.len(), 2, "no room: no baby");
     // Room for one more at home.
     let home = w.households[hid].home;
-    w.buildings[home].capacity += 1;
+    w.buildings[home].slot_mut(Use::Homes).unwrap().capacity += 1;
     let mut born = false;
     for _ in 0..400 {
         all_at_home(&mut w, hid);
@@ -157,7 +159,7 @@ fn a_child_is_born_only_where_there_is_room() {
             .iter()
             .any(|e| e.event == LifeEvent::ChildBorn(baby))
     );
-    assert_eq!(w.buildings[home].occupied, w.buildings[home].capacity);
+    assert_eq!(w.buildings[home].residents(), w.buildings[home].home_capacity());
     w.check_sim_invariants().unwrap();
 }
 
@@ -177,7 +179,7 @@ fn a_young_adult_moves_out_only_when_a_home_is_free() {
     // Free one place elsewhere.
     let home = w.households[hid].home;
     let other = homes(&w).into_iter().find(|&b| b != home).expect("another home");
-    w.buildings[other].capacity += 1;
+    w.buildings[other].slot_mut(Use::Homes).unwrap().capacity += 1;
     for _ in 0..300 {
         all_at_home(&mut w, hid);
         life::events(&mut w, hid);

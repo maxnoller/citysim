@@ -24,7 +24,7 @@ use crate::citizens::{Activity, Citizen, CitizenId, HouseholdRole, LifeEvent, Li
 use crate::derived::rect_center;
 use crate::people::{self, habit};
 use crate::traffic::{self, Place, TripPurpose};
-use crate::{BuildingId, VehicleId, World, Zone, balance};
+use crate::{BuildingId, Use, VehicleId, World, balance};
 
 mod arrivals;
 mod leaving;
@@ -252,7 +252,7 @@ impl Household {
 
 /// Can a building be reached from the highway?
 pub(crate) fn connected(world: &World, f: crate::Footprint) -> bool {
-    crate::growth::footprint_connected(world, f)
+    crate::lots::connected(world, f)
 }
 
 pub(crate) fn place_of(world: &World, b: BuildingId) -> Option<Place> {

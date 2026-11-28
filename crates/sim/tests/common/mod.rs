@@ -171,11 +171,14 @@ pub fn check_consistency(w: &World, after_step: bool) {
     }
     // Buildings: footprint cells point back and stay zoned for the kind.
     for (bid, b) in w.buildings.iter() {
-        assert!(b.level >= 1 && b.capacity > 0, "tick {tick}: {bid:?} {b:?}");
+        assert!(
+            b.level >= 1 && b.uses.iter().all(|u| u.capacity > 0),
+            "tick {tick}: {bid:?} {b:?}"
+        );
         for cell in b.footprint.cells() {
             let cd = w.zoning.cell(cell).expect("footprint cell exists");
             assert_eq!(cd.building, Some(bid), "tick {tick}: {cell:?}");
-            assert_eq!(cd.zone, Some(b.kind), "tick {tick}: {cell:?} zone under {bid:?}");
+            assert_eq!(cd.zone, Some(b.zone), "tick {tick}: {cell:?} zone under {bid:?}");
         }
     }
     // Every building cell belongs to a live building.

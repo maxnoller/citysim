@@ -177,11 +177,14 @@ pub fn building_name(world: &World, b: BuildingId) -> String {
         return "A building that is gone".into();
     };
     let who = family_name(bd.seed);
-    match bd.kind {
-        Zone::Residential if bd.capacity > 6 => format!("{who} House flats"),
-        Zone::Residential => format!("The {who} home"),
-        Zone::Commercial if bd.level >= 3 => format!("{who} Offices"),
-        Zone::Commercial => format!("{who}'s shop"),
-        Zone::Industrial => format!("{who} Works"),
+    // Named for its ground floor.
+    match bd.uses.first().map(|s| s.kind) {
+        Some(Use::Homes) | None if bd.home_capacity() > 6 => format!("{who} House flats"),
+        Some(Use::Homes) | None => format!("The {who} home"),
+        Some(Use::Shops) if bd.has_homes() => format!("{who}'s, with flats above"),
+        Some(Use::Offices) => format!("{who} Offices"),
+        Some(Use::Shops) if bd.level >= 3 => format!("{who} Offices"),
+        Some(Use::Shops) => format!("{who}'s shop"),
+        Some(Use::Industry) => format!("{who} Works"),
     }
 }

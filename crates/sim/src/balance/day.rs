@@ -28,6 +28,11 @@ pub const AUSTERITY_BUY_DAYS: f32 = 1.2;
 /// takes this long in the shop.
 pub const SHOP_FREE_H: f32 = 2.0;
 pub const SHOP_DURATION_H: f32 = 0.75;
+/// Every destination search (`day::destination`) compares this many
+/// acceptable places, drawing at most `DESTINATION_DRAWS_PER_SAMPLE` times as
+/// many at random (full homes, shut shops and places cut off from the
+/// highway are drawn and passed over).
+pub const DESTINATION_DRAWS_PER_SAMPLE: usize = 3;
 /// Shops compared when choosing one; a shop without all that is wanted
 /// counts as this much farther, metres.
 pub const SHOP_SAMPLES: usize = 6;

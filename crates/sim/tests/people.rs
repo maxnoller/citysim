@@ -284,18 +284,12 @@ fn read_api_matches_the_state() {
     }
     for (bid, b) in w.buildings.iter() {
         let bv = inspect::building(&w, bid).unwrap();
-        match b.kind {
-            Zone::Residential => {
-                assert_eq!(inspect::residents(&w, bid).count() as u32, b.occupied);
-                let rent: i64 = bv.households.iter().map(|&h| w.households[h].rent).sum();
-                assert_eq!(bv.rent_per_day, rent);
-            }
-            _ => {
-                assert_eq!(bv.workers.len() as u32, b.occupied);
-                for &c in bv.workers {
-                    assert_eq!(w.citizens[c].workplace(), Some(bid));
-                }
-            }
+        assert_eq!(inspect::residents(&w, bid).count() as u32, b.residents());
+        let rent: i64 = bv.households.iter().map(|&h| w.households[h].rent).sum();
+        assert_eq!(bv.rent_per_day, rent);
+        assert_eq!(bv.workers.len() as u32, b.uses.workers());
+        for &c in bv.workers {
+            assert_eq!(w.citizens[c].workplace(), Some(bid));
         }
     }
     for (cid, c) in w.citizens.iter().take(500) {

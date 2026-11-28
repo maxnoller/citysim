@@ -582,7 +582,7 @@ pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     for id in ids {
         let cells: Vec<CellRef> = world.buildings[id].footprint.cells().collect();
-        crate::growth::claim(world, cells.into_iter(), Some(id));
+        crate::lots::claim(world, cells.into_iter(), Some(id));
     }
     // Other lattices (diagonal roads) give way to the buildings.
     if world.zoning.lattices().nth(1).is_some() {

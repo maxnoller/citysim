@@ -419,11 +419,13 @@ half): always re-check ids held across frames.
   drawn at `TRUCK_SHARE` (0.5) of the car share (`traffic::truck_share`); an undrawn delivery arrives at once.
 - Delay factor (`traffic::delay_factor(world)`, at least 1): a moving average of commuting car trips' door-to-door
   time over their free-flow estimate (straight-line distance × 1.3 at 10 m/s + 6 s), each weighted by its length,
-  capped at `DELAY_FACTOR_MAX` (8). Off-screen commutes take the free-flow time times the delay factor, so a jammed
-  town makes every commuter late; other off-screen trips take the free-flow estimate. An off-screen trip takes at most
-  `OFFSCREEN_MAX_TRIP_H` (2.5 in-game hours), longer in proportion to `delay_factor / DELAY_OK_FACTOR` when traffic is
-  bad. Without a free car a trip takes `CARLESS_TIME_FACTOR` (1.8) times as long. An empty city forgets its delay
-  factor and average commute.
+  capped at `DELAY_FACTOR_MAX` (8). One rule times every trip off the map (`day::offmap_s`, `day::offmap_arrival`):
+  the free-flow time of its mode (by car the estimate; without a car `CARLESS_TIME_FACTOR` (1.8) times it; on foot the
+  walk), anything on the roads times the delay factor whatever the trip is for, so a jammed town makes everyone late,
+  and at most `OFFSCREEN_MAX_TRIP_H` (2.5 in-game hours), longer in proportion to `delay_factor / DELAY_OK_FACTOR` when
+  traffic is bad. A trip that leaves the map part-way (its car given up, removed or lost, a walker without a way)
+  arrives by the rest of its way from where it was, or, where that is unknown, the whole way less the time already
+  under way. An empty city forgets its delay factor and average commute.
 - Statistics: `traffic.avg_commute_s` (moving average of commutes driven on the road, door to door; residential
   demand follows it), `avg_speed` (mean speed of the cars moving this tick), `stopped_share` (share of cars on the
   road standing: at a light, in a queue, giving way), `congestion_share` (share of segments with a direction above
@@ -574,27 +576,40 @@ half): always re-check ids held across frames.
 
 ## Buildings and growth (`growth`)
 
-- `Building { kind, footprint, level, capacity, occupied, facing, seed, created_tick }`. `facing` is relative to the
+- `Building { zone, footprint, level, uses, facing, seed, created_tick }`. `zone` is the zone it grew on (the land
+  rule); what it holds is `uses: Uses`, from the street up (the ground floor first), at most `MAX_USES` (3), each use
+  once: `UseSlot { kind: Use, capacity, occupied }` with `Use::{Homes, Shops, Offices, Industry}` (homes: residents;
+  shops: jobs, customers for shopping, nights out and lunch, goods on the shelves; offices: jobs; industry: jobs, the
+  goods shops sell, exports). Rules ask what a building has, never what kind it is: `has_homes()`, `has_jobs()`,
+  `has_customers()`, `makes_goods()`, `residents()`, `home_capacity()`, `room_for(n)`, `uses.jobs()`,
+  `uses.workers()`, `uses.jobs_in(Business)` / `workers_in` (`Use::business()`: the commercial or industrial tax line),
+  `uses.vacancy()`, `uses.empty()`. A job names the use it works for (`Job::work`). Today every zone grows buildings of
+  one use (`growth::uses_for`: residential homes, commercial shops, industrial industry). `facing` is relative to the
   building's lattice; draw with `rotation()` (radians, the direction the front faces) / `front_dir()`. `center()`,
   `size()` = (width along the front, depth), `corners()` (front-left, front-right, back-right, back-left), `cells()`.
 - `Footprint { lattice, min, max, center, rotation, size: [width, depth] }`: `cells()`, `contains(CellRef)`, `area()`,
   `built_area()`, `yard_depth()`, `corners()`, `rect()` (lattice rectangle), `Footprint::new(..)`,
   `Footprint::world(CellRect, Facing)` (a lattice-0 footprint). Draw the building on the front `BUILT_DEPTH` (2) rows of
   the lot (inside `lot_quad` on a strip); the rows behind are its yard. Capacity counts the built area only.
-- Lots: a building always fronts a road connected to the highway (its front cells are front-row cells of that road's
+- Lots (`lots`, the one module that reads and writes which cells a building holds): `lots::plan` (the lot for a new
+  building on a front-row cell, `Lot { facing, cells, footprint }`), `take`, `release`, `widen` (on upgrade),
+  `has_frontage`, `front_cells`, `place_cells`, `placed` (moved clear of every road's reserve), `connected`, `reseat`
+  (onto the lots of zoning made again), `convert_legacy_lots`. Growth decides when and what; the zoning code makes the
+  cells and never moves a building. A building always fronts a road connected to the highway (its front cells are front-row cells of that road's
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
   hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
-  no land is left) upgrades a full building (at least 90 % full and an eighth of a day old) one level; levels up to
+  no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
+  each use growing to the new level's capacity and never shrinking; levels up to
   `MAX_LEVEL` [3, 3, 2]. Capacity per cell `CAPACITY_PER_CELL`: residents [4, 9, 18], shop jobs [4, 8, 13], industry
   jobs [5, 10, 10] by level. Candidate lists change only with zoning or roads.
 - Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
   checked every in-game hour, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS` (2)
   consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
-- Helpers: `growth::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
-  id)` (marks a hand-inserted building's cells). `derived::rect_center(footprint)` is the footprint's centre.
+- Helpers: `lots::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
+  id)` (marks a hand-inserted building's cells; also re-exported from `growth`). `derived::rect_center(footprint)` is the footprint's centre.
 
 ## People
 
@@ -618,7 +633,20 @@ half): always re-check ids held across frames.
 
 - Citizens think in `THINK_BUCKETS` (10) rotating buckets, when their activity is over or a trip ends. They wake at
   about 06:30 and go to bed at about 22:30 (±1 h personal).
-- Work: shift starts per workplace `INDUSTRY_START_H` 6.5-8.5, `OFFICE_START_H` 8.5-9.5 (commercial level 3),
+- Three choices behind every trip, each in one place (`day/choose.rs`):
+  - where to go, `day::destination(world, pool, samples, exclude, enough, cost)`: buildings drawn at random from the
+    pool of the use asked for (`Pool::{Homes, Shops, Workshops}`) until `samples` acceptable ones were seen (at most
+    `DESTINATION_DRAWS_PER_SAMPLE` (3) draws each); acceptable: exists, not excluded, reached from the highway, and
+    the caller's cost accepts it; the lowest cost wins, a cost at or below `enough` ends the search. Shops
+    (`pick_shop`: nearest with goods, `SHOP_SHORT_STOCK_M` for one short of what is wanted), venues (`pick_venue`:
+    restoration over distance), lunch (`pick_lunch`), the workshop a delivery comes from (`pick_supplier`), exports,
+    newcomers' homes and every move (`pick_home`: cheaper, roomier, free, nearer work) all use it;
+  - how to travel, `day::mode(world, &Ask) -> Choice { mode, walk, free_s }`: on foot when the walking rule accepts the
+    pavement route (below; a lunch break may be walked though the car is at work), else by car with the car they
+    have or a free one at home, else `NoCar`. The trip is made with the choice the checks before it used (shopping
+    before closing, a night out home in time, lunch near enough). Public transport and parking plug in here;
+  - when an off-map trip arrives: the one rule under "How much traffic is drawn".
+- Work: shift starts per workplace `INDUSTRY_START_H` 6.5-8.5, `OFFICE_START_H` 8.5-9.5 (offices, and shops at level 3),
   `SHOP_START_H` 8-9.5; shifts of `SHIFT_H` 8.5 h (part-time 4), personal spread ±1.8 h, daily wobble ±0.4 h, two days
   off a week. The late shop shift (`LATE_SHIFT_SHARE` 0.35) starts `LATE_SHIFT_OFFSET_H` (4 h) later with a narrow
   spread; `NIGHT_SHIFT_SHARE` (0.08) of industry works nights. Workers leave home their last commute's door-to-door
@@ -766,7 +794,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 7 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 8 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -774,8 +802,12 @@ half): always re-check ids held across frames.
   5. per-day traffic losses, `Economy::advanced_today`;
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
-     made for them. In the body a roundabout's control is written as `Priority`.
-- What loads: format 7 with any block 1-7 (a block older than 6 leaves walks timed off screen); block grids are found
+     made for them. In the body a roundabout's control is written as `Priority`;
+  8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
+     each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
+     zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
+     build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
+- What loads: format 7 with any block 1-8 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
