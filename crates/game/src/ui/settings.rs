@@ -160,8 +160,7 @@ fn save_settings(
             let Some(dir) = &file.dir else {
                 return;
             };
-            let res =
-                std::fs::create_dir_all(dir).and_then(|_| std::fs::write(dir.join(SETTINGS_FILE), now.to_text()));
+            let res = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(dir.join(SETTINGS_FILE), now.to_text()));
             if let Err(e) = res {
                 warn!("cannot save settings to {}: {e}", dir.display());
             }

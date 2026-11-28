@@ -703,7 +703,12 @@ mod tests {
         w.economy.money = 10_000_000;
         let (x0, y0) = (92.0, 1028.0);
         let (x1, y1) = (x0 + side, y0 + side);
-        for (a, b) in [([x0, y0], [x1, y0]), ([x1, y0], [x1, y1]), ([x1, y1], [x0, y1]), ([x0, y1], [x0, y0])] {
+        for (a, b) in [
+            ([x0, y0], [x1, y0]),
+            ([x1, y0], [x1, y1]),
+            ([x1, y1], [x0, y1]),
+            ([x0, y1], [x0, y0]),
+        ] {
             w.apply(Command::BuildCurve {
                 curve: Curve::straight(a, b),
                 kind: RoadKind::Street,
@@ -726,7 +731,12 @@ mod tests {
         assert!(!on_a.is_empty());
         let on_b = s.fill.cells(&b, 1, at);
         assert_eq!(on_b, zoning::fill_area(&b, at, FILL_LIMIT));
-        assert!(on_b.len() > on_a.len(), "{} cells on the larger square, {}", on_b.len(), on_a.len());
+        assert!(
+            on_b.len() > on_a.len(),
+            "{} cells on the larger square, {}",
+            on_b.len(),
+            on_a.len()
+        );
         // Replacing the world drops every cache and whatever was still to go out.
         s.outbox.push_back((Command::SetTaxRate(0.1), 1.0));
         s.ring_cache = Some((

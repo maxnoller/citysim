@@ -107,7 +107,11 @@ pub fn settings_dir(
     explicit: Option<std::path::PathBuf>,
     player: impl FnOnce() -> std::path::PathBuf,
 ) -> Option<std::path::PathBuf> {
-    if scripted { explicit } else { Some(explicit.unwrap_or_else(player)) }
+    if scripted {
+        explicit
+    } else {
+        Some(explicit.unwrap_or_else(player))
+    }
 }
 
 fn env_f32(name: &str) -> Option<f32> {
@@ -248,6 +252,9 @@ mod tests {
         let explicit = || Some(PathBuf::from("/tmp/cfg"));
         assert_eq!(settings_dir(true, explicit(), || PathBuf::from("/player")), explicit());
         assert_eq!(settings_dir(false, explicit(), || PathBuf::from("/player")), explicit());
-        assert_eq!(settings_dir(false, None, || PathBuf::from("/player")), Some(PathBuf::from("/player")));
+        assert_eq!(
+            settings_dir(false, None, || PathBuf::from("/player")),
+            Some(PathBuf::from("/player"))
+        );
     }
 }

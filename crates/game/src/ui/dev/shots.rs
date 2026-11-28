@@ -726,7 +726,9 @@ fn steps() -> Vec<Step> {
             wait: 1.4,
             setup: |w| {
                 reset(w);
-                let Some((p, d)) = home_front(w, RoadKind::Avenue) else { return };
+                let Some((p, d)) = home_front(w, RoadKind::Avenue) else {
+                    return;
+                };
                 *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
                 let b = add(p, d, 40.0);
                 // A curve on from the first piece, bending too tightly for an avenue.
@@ -843,6 +845,45 @@ fn steps() -> Vec<Step> {
                 *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
                 w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
                 point(w, Some(add(p, right_of(d), 12.0)));
+                look(w, p, 260.0);
+            },
+        },
+        Step {
+            // Right after `zone-fill`, with the pointer on the same spot: another world comes in whose version
+            // counters, day and building count are those of the one before (as a load can), a dead-end street
+            // into the filled land. The fill must be this world's (tool caches are keyed on the generation).
+            name: "zone-fill-new-world",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = street_spot(w, false) else { return };
+                let at = add(p, right_of(d), 12.0);
+                let old = sim(w).clone();
+                let base = crate::ui::plan::scratch(&old);
+                let before = citysim_sim::zoning::fill_area(&old, at, 6000);
+                // A dead end into the land beside the street that takes no building and changes the fill.
+                let cut = (-6..=6).find_map(|k| {
+                    let from = add(p, d, k as f32 * 16.0);
+                    let op =
+                        crate::ui::plan::road_op(Curve::straight(from, add(from, right_of(d), 48.0)), RoadKind::Street);
+                    let (e, after) = crate::ui::plan::evaluate(&base, std::slice::from_ref(&op));
+                    let fits = e.first_error().is_none() && e.buildings().is_empty();
+                    (fits && citysim_sim::zoning::fill_area(&after, at, 6000) != before)
+                        .then(|| e.steps.iter().filter_map(|s| s.cmd.clone()).collect::<Vec<_>>())
+                });
+                let Some(cmds) = cut else { return };
+                stash_world(w);
+                let mut new = old.clone();
+                new.economy.money += 1_000_000;
+                for c in cmds {
+                    let _ = new.apply(c);
+                }
+                new.economy.money = old.economy.money;
+                new.versions = old.versions.clone();
+                w.resource_mut::<SimWorld>().replace(new);
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
+                w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
+                point(w, Some(at));
                 look(w, p, 260.0);
             },
         },
