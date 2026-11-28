@@ -27,9 +27,7 @@ use crate::junction::{self, JunctionState, Turn};
 use crate::path::{self, Target};
 use crate::roads::RoadSegment;
 use crate::side::SideTable;
-use crate::{
-    BuildingId, HouseholdId, NodeId, RoadNetwork, SegmentId, TICKS_PER_SECOND, World, balance, geom, households,
-};
+use crate::{BuildingId, HouseholdId, NodeId, RoadNetwork, SegmentId, TICKS_PER_SECOND, World, balance, geom};
 
 new_key_type! {
     /// Stable id of a [`Vehicle`].
@@ -760,9 +758,7 @@ pub(crate) fn tick(world: &mut World) {
     let mut budget = budget.max(total / 2);
     depart_some(world, &mut budget, &mut ended);
     update_loads(world);
-    for e in ended {
-        households::trip_ended(world, e);
-    }
+    crate::day::end_trips(world, ended);
 }
 
 fn replan_some(world: &mut World, budget: &mut i64, ended: &mut Vec<Ended>) {

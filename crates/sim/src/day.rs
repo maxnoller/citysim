@@ -1063,6 +1063,14 @@ pub(crate) fn walk_arrived(world: &mut World, id: CitizenId, party: &[CitizenId]
     }
 }
 
+/// Trips that could not go on or ended (cars removed, routes lost,
+/// arrivals), in order: each traveller's day carries on.
+pub(crate) fn end_trips(world: &mut World, ended: Vec<Ended>) {
+    for e in ended {
+        trip_ended(world, e);
+    }
+}
+
 /// A car trip ended (traffic callback).
 pub(crate) fn trip_ended(world: &mut World, e: Ended) {
     if e.purpose == TripPurpose::Goods {

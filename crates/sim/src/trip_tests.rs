@@ -240,7 +240,7 @@ fn a_car_taken_off_the_road_leaves_its_people_on_their_way() {
         let mut ended = Vec::new();
         traffic::remove_vehicle(&mut w, v, end, &mut ended);
         for e in ended {
-            crate::households::trip_ended(&mut w, e);
+            crate::day::trip_ended(&mut w, e);
         }
         let now = w.time.tick;
         match end {

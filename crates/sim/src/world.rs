@@ -118,16 +118,27 @@ impl World {
     /// are removed).
     pub fn roads_edited(&mut self) {
         self.versions.roads += 1;
+        self.after_edit();
+    }
+
+    /// What follows every change to the roads, zoning or buildings, in
+    /// this order: the zone blocks of changed roads are made again
+    /// (buildings now under a road go), cars are re-anchored on the changed
+    /// graph (trips that cannot go on end), then the HUD figures.
+    fn after_edit(&mut self) {
+        self.sync_blocks();
+        let mut ended = Vec::new();
+        traffic::sync_network(self, &mut ended);
+        crate::day::end_trips(self, ended);
+        stats::update(self);
+    }
+
+    /// Zone blocks follow the roads; buildings a road now covers are removed.
+    fn sync_blocks(&mut self) {
         let doomed = crate::blocks::sync(self);
         if !doomed.is_empty() {
             growth::remove_buildings(self, &doomed);
         }
-        let mut ended = Vec::new();
-        traffic::sync_network(self, &mut ended);
-        for e in ended {
-            households::trip_ended(self, e);
-        }
-        stats::update(self);
     }
 
     /// Map-edge cell where the highway stub starts.
@@ -145,16 +156,7 @@ impl World {
     pub fn apply(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
         let plan = command::plan(self, &cmd)?;
         let outcome = command::execute(self, plan);
-        let doomed = crate::blocks::sync(self);
-        if !doomed.is_empty() {
-            growth::remove_buildings(self, &doomed);
-        }
-        let mut ended = Vec::new();
-        traffic::sync_network(self, &mut ended);
-        for e in ended {
-            households::trip_ended(self, e);
-        }
-        stats::update(self);
+        self.after_edit();
         if self.time.tick == 0 {
             // The clock never ran (a new game, paused from the start):
             // demand follows every command at once.
@@ -167,10 +169,7 @@ impl World {
     pub fn step(&mut self) {
         // Roads edited directly (tools, tests): their blocks follow.
         if self.zoning.roads_version != self.versions.roads {
-            let doomed = crate::blocks::sync(self);
-            if !doomed.is_empty() {
-                growth::remove_buildings(self, &doomed);
-            }
+            self.sync_blocks();
         }
         let new_day = self.time.advance();
         demand::tick(self);

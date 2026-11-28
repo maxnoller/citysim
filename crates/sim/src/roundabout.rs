@@ -952,9 +952,7 @@ pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
     for id in lifted {
         crate::traffic::remove_vehicle(world, id, crate::traffic::TripEnd::Vanished, &mut ended);
     }
-    for e in ended {
-        crate::households::trip_ended(world, e);
-    }
+    crate::day::end_trips(world, ended);
 }
 
 // -------------------------------------------------------------- driving ----

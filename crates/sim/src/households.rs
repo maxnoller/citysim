@@ -529,11 +529,6 @@ pub(crate) fn buildings_removed(world: &mut World, ids: &[BuildingId]) {
     }
 }
 
-/// A trip ended (called by traffic).
-pub(crate) fn trip_ended(world: &mut World, e: traffic::Ended) {
-    crate::day::trip_ended(world, e);
-}
-
 // ----------------------------------------------------------- arrivals ----
 
 /// Household types arriving, with relative weights for the current city
