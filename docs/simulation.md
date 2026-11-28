@@ -572,7 +572,11 @@ half): always re-check ids held across frames.
   boundary), `lot_quad(&footprint)` (front-left, front-right, back-right, back-left; on a strip it narrows or
   widens), `block_corners` (four corners only).
 - World cells: `World::grid_view() -> GridView` (build once a frame): `get(Cell) -> Option<CellData { zone, occupant:
-  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial}` (`citysim_sim::Zone`).
+  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed}` (`citysim_sim::Zone`): the palette of a
+  European town, kept small: housing (houses, terraces, small blocks of flats), the town centre (`Mixed`: shops,
+  cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is the first three
+  (the scripted `GridPlayer` zones those). In the save's body `Mixed` is written as `Residential`; block 9 keeps the
+  town centre.
 
 ## Buildings and growth (`growth`)
 
@@ -599,6 +603,13 @@ half): always re-check ids held across frames.
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+- Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
+  per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
+  it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
+  Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
+  commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
+  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand; it grows at 16 an hour at demand 1, up to
+  level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
   hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
   no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
@@ -662,6 +673,9 @@ half): always re-check ids held across frames.
   in 10:00-13:00, to a venue nearby, for 0.75 h plus up to 0.5 h; children at home come along. Both are `Leisure`
   trips. Lunch gives way to slow roads: in full while the delay factor is at most `LUNCH_DELAY[0]` (2.0), not at all
   from `LUNCH_DELAY[1]` (3.0), linearly between.
+- A trip within one building (down from the flat to the shop or the office below) is walked off the map in
+  `DOWNSTAIRS_S` (40 s). `People::modes_today` / `modes_yesterday` count citizens' trips by `TravelMode` (drivers, not
+  their passengers; a household moving in once).
 - Without a free car an adult rides with a member going to a workplace nearby (`CARSHARE_WINDOW_H`,
   `CARSHARE_RADIUS_M`) or travels off screen (`NoCar`); children travel only as passengers or walk with an adult.
 - Goods: shops order a truck (`TRUCK_LOAD` 50) when stock falls below half; deliveries come from a nearby factory with
@@ -722,6 +736,9 @@ half): always re-check ids held across frames.
 - Residential: a base `RES_BASE_DEMAND` (0.35), plus free jobs beyond the unemployed, plus happiness above neutral,
   minus housing vacancy above `RES_VACANCY_OK`, average commutes over `COMMUTE_OK_S`, the delay factor over
   `DELAY_OK_FACTOR` (2.5, by `DELAY_DEMAND_PER_UNIT` 0.5 a unit), taxes above the default, cut services and debt.
+- `Demand::of(zone)`: the demand of any zone (the town centre's mixed, see "Buildings and growth"). Jobs and homes
+  are counted by use, whatever the zone: the shop floors of the town centre meet commercial demand and its flats
+  residential demand.
 - Commercial: shop jobs wanted (`SHOP_JOBS_PER_WORKER` 0.44 per member of the workforce) against those that exist;
   industrial: `INDUSTRY_PER_SHOP` (1.5) times that. Unemployment pushes both (`UNEMPLOYMENT_JOB_BOOST` 4.5: a quarter to
   each kind, the other half by their shortfall, so a town short of industrial land shows industry near 1); unfilled
@@ -733,7 +750,8 @@ half): always re-check ids held across frames.
   BuildingsComing}` with `text()`. O(buildings + zone cells): every few frames at most.
 - `world.stats` (HUD): `population`, `households`, `workforce` (adults 18-64 but stay-at-home parents, plus teens
   with a part-time job), `employed`, `unemployed`, `unemployment` (unemployed / workforce), `vacant_jobs`, `jobs`,
-  `avg_commute_s`, `avg_speed`, `congestion_share`, `buildings_by_kind`, `road_cells` / `avenue_cells` (length /
+  `avg_commute_s`, `avg_speed`, `congestion_share`, `buildings_by_kind` (residential, commercial, industrial), `buildings_mixed` (the town
+  centre's), `road_cells` / `avenue_cells` (length /
   8 m). `employed + unemployed == workforce`.
 
 ## Money (`economy`)
@@ -794,7 +812,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 8 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 9 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -803,11 +821,13 @@ half): always re-check ids held across frames.
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
      made for them. In the body a roundabout's control is written as `Priority`;
+  9. the town centre: its cells and buildings (written as residential in the body), its pending growth
+     (`GrowthState::acc_mixed`), and the day's trips by mode;
   8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
      each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
      zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
      build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
-- What loads: format 7 with any block 1-8 (a block older than 6 leaves walks timed off screen); block grids are found
+- What loads: format 7 with any block 1-9 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
@@ -825,7 +845,9 @@ half): always re-check ids held across frames.
   `single_artery()`, `act`, `build_ahead`; keeps $5,000 beyond the price of its next block; every block hangs off the
   `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
   `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
-  `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `rings` (roundabouts of every size), helpers `road`,
+  `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `town_centre(w, mixed)` (a compact grid town zoned as a town centre or
+  apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle and
+  housing round it), `rings` (roundabouts of every size), helpers `road`,
   `avenue`, `zone`, `curve_road`, `zone_quad`, `first_hit`. Static layouts cost more than a new game's money: build them
   inside `scenarios::prebuilt(w, f)`.
 - Junction bench (`capacity`): `Bench::crossing(main, cross, setting)`, `.turning(left, right)`, `.tee()`,
