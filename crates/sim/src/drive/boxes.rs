@@ -1,0 +1,214 @@
+//! Phase 5 of a driving tick: cars inside junction boxes follow their movement (and the car ahead on it) and join
+//! their out-lane at its start; at a roundabout every car of the ring moves at once, following whatever its path
+//! runs into.
+
+use super::*;
+
+/// Move every car inside a box (`queues.boxed`), handing those that reach
+/// the end of their movement to their out-lane (`queues.rear` follows).
+pub(super) fn move_boxed(
+    net: &Net<'_>,
+    traffic: &TrafficState,
+    cache: &mut crate::derived::Derived,
+    vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
+    queues: &mut Queues,
+) {
+    let boxed = &queues.boxed;
+    let rear = &mut queues.rear;
+    let mut i = 0;
+    while i < boxed.len() {
+        let (slot, mv, _, _) = boxed[i];
+        let node = vehicles[boxed[i].3].junction.expect("boxed").node;
+        if let Some(ring) = traffic.junction_states.get(node).and_then(|j| j.ring_geom.0.clone()) {
+            // Roundabouts: every car of the ring at once.
+            let mut e = i;
+            while e < boxed.len() && boxed[e].0 == slot {
+                e += 1;
+            }
+            let ids: Vec<VehicleId> = boxed[i..e].iter().map(|b| b.3).collect();
+            move_ring(net, traffic, vehicles, node, &ring, &ids, rear);
+            i = e;
+            continue;
+        }
+        let mut e = i;
+        while e < boxed.len() && boxed[e].0 == slot && boxed[e].1 == mv {
+            e += 1;
+        }
+        move_movement(net, traffic, cache, vehicles, &boxed[i..e], rear);
+        i = e;
+    }
+}
+
+/// A car reaching the end of its movement joins its out-lane at the box
+/// exit (`exit_start`), behind the lane's last car, and takes the out-lane
+/// off its route.
+fn leave_box(
+    roads: &RoadNetwork,
+    v: &mut traffic::Vehicle,
+    jm: &JunctionMove,
+    m_length: f32,
+    exit_start: f32,
+    rear: &mut [f32],
+) {
+    let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
+    let exit_len = roads.segments[jm.to].length;
+    let over = jm.distance - m_length;
+    v.junction = None;
+    v.segment = Some(jm.to);
+    v.forward = jm.to_forward;
+    v.lane = jm.to_lane;
+    v.lane_shift = 0.0;
+    let mut p = exit_start + over;
+    if rear[ek].is_finite() {
+        p = p.min((rear[ek] - balance::MIN_GAP_M).max(exit_start));
+    }
+    v.progress = p.min(exit_len);
+    if v.route.first() == Some(&jm.to) {
+        v.route.remove(0);
+    }
+    traffic::set_pose(roads, v);
+    rear[ek] = rear[ek].min(v.progress);
+}
+
+/// The cars of one ring, all at once.
+fn move_ring(
+    net: &Net<'_>,
+    traffic: &TrafficState,
+    vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
+    node: NodeId,
+    ring: &crate::roundabout::Ring,
+    ids: &[VehicleId],
+    rear: &mut [f32],
+) {
+    let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
+    let j = traffic.junction_states.get(node).expect("ring junction");
+    let ring_cars: Vec<crate::roundabout::RingCar> = ids
+        .iter()
+        .map(|&id| {
+            let v = &vehicles[id];
+            let jm = v.junction.expect("boxed");
+            let half = stop_back_m(is_truck(traffic.trips.get(id))) - balance::STOP_LINE_M;
+            crate::roundabout::RingCar::new(j, jm.movement as usize, jm.distance, v.speed, half)
+        })
+        .collect();
+    let free = crate::roundabout::free_ahead(ring, j, &ring_cars);
+    for (x, &id) in ids.iter().enumerate() {
+        let hold = crate::roundabout::crossing_hold(ring, j, &ring_cars[x], &ring_cars);
+        let truck = is_truck(traffic.trips.get(id));
+        let v = &mut vehicles[id];
+        let mut jm = v.junction.expect("boxed");
+        let Some(m) = j.movements.get(jm.movement as usize) else {
+            continue;
+        };
+        let Some(path) = m.ring_path() else { continue };
+        let exit_seg = &roads.segments[jm.to];
+        let (exit_start, _) = lane_range(setbacks, jm.to, jm.to_forward, exit_seg.length);
+        let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
+        let lane_v = ring.size.lane_speed(path.ring_lane) * if truck { balance::RING_TRUCK_SPEED } else { 1.0 };
+        let mut target = if jm.distance < path.entry_len + path.arc_len {
+            lane_v
+        } else {
+            // Leaving: speeding up to the road's limit.
+            let out = jm.distance - path.entry_len - path.arc_len;
+            (lane_v + out * 0.8).min(exit_seg.speed_limit)
+        } * driver(v.seed);
+        let f = free[x];
+        if f.is_finite() {
+            target = target.min(f / balance::RING_HEADWAY_S).min(stop_speed(f - 0.2));
+        }
+        if let Some(h) = hold {
+            target = target.min(stop_speed(h));
+        }
+        // People on the zebra of its exit: stop between the ring and the
+        // zebra, a car length out (walk.rs).
+        if crate::walk::ring_exit_held(walking, roads, jm.node, jm.to) {
+            let half = if truck {
+                balance::TRUCK_BODY_M[0]
+            } else {
+                balance::CAR_BODY_M[0]
+            } * 0.5;
+            let stop = m.length + balance::RING_ZEBRA_M - balance::ZEBRA_WIDTH_M * 0.5 - balance::STOP_LINE_M - half;
+            if jm.distance <= stop + 0.05 {
+                target = target.min(stop_speed(stop - jm.distance));
+            }
+        }
+        if rear[ek].is_finite() {
+            let hw = headway_of(exit_seg.kind);
+            target = target.min(follow_speed(m.length - jm.distance + rear[ek] - exit_start, hw));
+        }
+        let speed = (v.speed + balance::ACCELERATION * DT).min(target).max(0.0);
+        v.braking = speed + 0.01 < v.speed;
+        v.speed = speed;
+        jm.distance += speed * DT;
+        if jm.distance >= m.length {
+            leave_box(roads, v, &jm, m.length, exit_start, rear);
+        } else {
+            let (p, d) = m.pose_at(jm.distance);
+            v.pos = p;
+            v.heading = libm::atan2f(d[1], d[0]);
+            v.junction = Some(jm);
+        }
+    }
+}
+
+/// The cars on one movement of an ordinary junction, furthest in first:
+/// each follows the one ahead on it, the first the rear of its out-lane.
+fn move_movement(
+    net: &Net<'_>,
+    traffic: &TrafficState,
+    cache: &mut crate::derived::Derived,
+    vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
+    on_movement: &[(u32, u16, f32, VehicleId)],
+    rear: &mut [f32],
+) {
+    let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
+    let mut lead: Option<f32> = None;
+    for &(_, _, _, id) in on_movement {
+        let v = &mut vehicles[id];
+        let mut jm = v.junction.expect("boxed");
+        let Some(j) = traffic.junction_states.get(jm.node) else {
+            continue;
+        };
+        let Some(m) = j.movements.get(jm.movement as usize) else {
+            continue;
+        };
+        let exit_seg = &roads.segments[jm.to];
+        let (exit_start, _) = lane_range(setbacks, jm.to, jm.to_forward, exit_seg.length);
+        let mut target = turn_speed(m.turn, exit_seg.speed_limit) * driver(v.seed);
+        let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
+        let hw = headway_of(exit_seg.kind);
+        match lead {
+            Some(d) => target = target.min(follow_speed(d - jm.distance, hw)),
+            None => {
+                if rear[ek].is_finite() {
+                    target = target.min(follow_speed(m.length - jm.distance + rear[ek] - exit_start, hw));
+                }
+            }
+        }
+        // People on the zebra it turns onto: wait short of it (walk.rs).
+        if let Some(b) = j.arm_of(jm.to)
+            && crate::walk::held_at(walking, roads, jm.node, b as u8, false)
+        {
+            let half = stop_back_m(is_truck(traffic.trips.get(id))) - balance::STOP_LINE_M;
+            let near = m.length - balance::ZEBRA_INSET_M - balance::ZEBRA_WIDTH_M;
+            if jm.distance + half <= near {
+                target = target.min(stop_speed(near - balance::STOP_LINE_M - half - jm.distance));
+                cache.walk_holds[2] += 1;
+            }
+        }
+        let speed = (v.speed + balance::ACCELERATION * DT).min(target).max(0.0);
+        v.braking = speed + 0.01 < v.speed;
+        v.speed = speed;
+        jm.distance += speed * DT;
+        if jm.distance >= m.length {
+            leave_box(roads, v, &jm, m.length, exit_start, rear);
+            lead = None;
+        } else {
+            let (p, d) = m.pose_at(jm.distance);
+            v.pos = p;
+            v.heading = libm::atan2f(d[1], d[0]);
+            v.junction = Some(jm);
+            lead = Some(jm.distance);
+        }
+    }
+}
