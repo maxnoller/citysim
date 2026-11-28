@@ -19,6 +19,7 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use citysim_sim::{CELL_SIZE, Cell, MAP_CELLS, MAP_SIZE_M, World};
 
+use super::budget::FrameBudget;
 use super::greens::{Greens, GreensUpdate};
 use super::land::RoadEdges;
 use super::mesh_util::MeshBuilder;
@@ -456,7 +457,7 @@ fn rebuild_trees(
     } else {
         &*full.get_or_insert_with(|| Taken::new(world))
     };
-    let start = std::time::Instant::now();
+    let mut budget = FrameBudget::start(QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     // Chunks whose land changed first (nearest the change of the road
     // being drawn or built), then those of another quality; at least one a
@@ -467,12 +468,14 @@ fn rebuild_trees(
     // all at once, while it loads.
     let whole = state.chunks.is_empty() || state.generation != Some(sim.generation);
     state.generation = Some(sim.generation);
-    let budget = if whole { f64::INFINITY } else { QUALITY_REMESH_MS };
+    if whole {
+        budget = budget.unlimited();
+    }
     let mut todo = changed;
     todo.extend(other_quality);
     state.stale = false;
     for (i, (c, hash)) in todo.into_iter().enumerate() {
-        if i >= 1 && start.elapsed().as_secs_f64() * 1000.0 > budget {
+        if i >= 1 && budget.spent() {
             state.stale = true;
             break;
         }
@@ -506,7 +509,7 @@ fn rebuild_trees(
                     }
                 }
                 p.row += 1;
-                if start.elapsed().as_secs_f64() * 1000.0 > budget {
+                if budget.spent() {
                     break;
                 }
             }
@@ -590,7 +593,7 @@ fn rebuild_outside(
         state.outside_entry = entry_key;
     }
     let dens = quality_settings(quality).tree_density * 0.55;
-    let start = std::time::Instant::now();
+    let budget = FrameBudget::start(QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     let mut done = true;
     for j in 0..n {
@@ -599,7 +602,7 @@ fn rebuild_outside(
             if state.outside.get(index).is_some_and(|(_, q)| *q == quality) {
                 continue;
             }
-            if !urgent && start.elapsed().as_secs_f64() * 1000.0 > QUALITY_REMESH_MS {
+            if !urgent && budget.spent() {
                 done = false;
                 continue;
             }

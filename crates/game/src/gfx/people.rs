@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use citysim_sim::walk::{WalkState, Walker};
 use citysim_sim::{CitizenId, LifeStage, World};
 
+use super::motion::lerp_angle;
 use super::noise::hash;
 use super::person_gen::{self, BUILDS, POSES, STAND, WALK_POSES};
 use super::road_geom::{ROAD_Y, WALK_Y};
@@ -107,11 +108,6 @@ fn sample(w: &Walker, slot: u8) -> ((Vec2, f32, f32, f32), bool, bool) {
         p
     };
     ((p, w.heading, w.walked_m, ground), standing, hidden)
-}
-
-fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    let d = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-    a + d * t
 }
 
 struct SyncState {
