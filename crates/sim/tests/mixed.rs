@@ -19,7 +19,7 @@ fn grown(mixed: bool, seed: u64, days: u64) -> World {
 
 #[test]
 fn a_town_centre_grows_shops_below_and_flats_above_and_counts_both() {
-    let mut w = grown(true, 3, 2);
+    let w = grown(true, 3, 2);
     w.check_invariants().unwrap();
     w.check_sim_invariants().unwrap();
     let centre: Vec<&Building> = w.buildings.values().filter(|b| b.zone == Zone::Mixed).collect();
