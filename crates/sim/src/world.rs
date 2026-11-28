@@ -154,6 +154,10 @@ impl World {
         w.buildings = self.buildings.clone();
         w.growth = self.growth.clone();
         w.economy = self.economy.clone();
+        // Junction settings and rings: ring land, ring fits and the undo
+        // record of an action read them.
+        w.traffic.junction_states = self.traffic.junction_states.clone();
+        w.traffic.control_version = self.traffic.control_version;
         w.time = self.time.clone();
         w.versions = self.versions.clone();
         // Distinct from the fresh world's versions so its lazily built indices

@@ -53,6 +53,10 @@ pub(crate) enum Plan {
         tick: u64,
         amount: i64,
     },
+    Undo {
+        rec: Box<crate::undo::EditRecord>,
+        plan: crate::undo::UndoPlan,
+    },
 }
 
 pub(super) fn cells_m(m: f32) -> u32 {
@@ -172,6 +176,11 @@ impl Plan {
             }
             Plan::Refund { amount, .. } => Preview {
                 cost: -amount,
+                ..Preview::default()
+            },
+            Plan::Undo { rec, plan } => Preview {
+                cost: -rec.cost(),
+                buildings: plan.doomed.clone(),
                 ..Preview::default()
             },
         }
@@ -348,6 +357,10 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             } => plan_kind(world, segment, from_m, to_m, kind, true),
             _ => Err(CommandError::NotARoadCommand),
         },
+        Command::Undo(rec) => {
+            let plan = crate::undo::plan(world, rec).map_err(CommandError::CannotUndo)?;
+            Ok(Plan::Undo { rec: rec.clone(), plan })
+        }
         &Command::Refund { tick, amount } => {
             if !world.economy.receipts.holds(tick, amount) {
                 return Err(CommandError::NoSuchReceipt);

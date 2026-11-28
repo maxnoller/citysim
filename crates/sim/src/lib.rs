@@ -64,6 +64,7 @@ mod side;
 mod stats;
 mod time;
 pub mod traffic;
+mod undo;
 pub mod walk;
 mod world;
 pub mod zoning;
@@ -105,6 +106,7 @@ pub use side::SideTable;
 pub use stats::Stats;
 pub use time::SimTime;
 pub use traffic::{Departure, JunctionMove, Place, TrafficState, Trip, TripPurpose, Vehicle, VehicleId};
+pub use undo::{EditRecord, UndoProblem};
 pub use world::{Versions, World};
 pub use zoning::{Block, Blocked, CellRef, Lattice, LatticeId, Side, ZoneCell, Zoning};
 

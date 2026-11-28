@@ -261,6 +261,22 @@ impl Receipts {
         }
     }
 
+    /// Payments in `self` that `before` does not hold (what was issued
+    /// since `before` was copied).
+    pub(crate) fn issued_since(&self, before: &Receipts) -> Vec<(u64, i64)> {
+        let mut old: Vec<(u64, i64)> = before.paid.iter().copied().collect();
+        let mut out = Vec::new();
+        for &r in &self.paid {
+            match old.iter().position(|&o| o == r) {
+                Some(k) => {
+                    old.remove(k);
+                }
+                None => out.push(r),
+            }
+        }
+        out
+    }
+
     pub(crate) fn redeem(&mut self, tick: u64, amount: i64) -> bool {
         match self.paid.iter().position(|&r| r == (tick, amount)) {
             Some(k) => {

@@ -748,19 +748,44 @@ half): always re-check ids held across frames.
   `overbuilt` mesh) loses money every day; zero tax is no growth button. A new town's first building appears within
   30 real seconds of its first street and zoning, residents within 45 s.
 
-## Undo of demolitions (`restore`)
+## Undo (`undo`, `restore`)
 
-- Before sending a command that demolishes buildings, the interface takes `World::building_record(id) ->
-  Option<BuildingRecord { building, cells, households, workers }>` of each (the building, its lot cells with their
-  centres, its households with members, its staff). Session only: nothing of it is saved.
-- `Command::RestoreBuilding(Box<BuildingRecord>)` puts back the same building (kind, level, footprint, facing, seed,
-  age) under a new id, with its households (they had left the city) and its former staff who are still jobless;
-  members get their old jobs back where there is room; the demolition cost is refunded. Refused with
+- `EditRecord::new(before, after, people)`: what one action (the commands of one click) changed, from the world (or
+  its `command_scratch`) before and after its commands, with nothing else in between; `people` is the world the
+  commands go to, before them (households, residents and staff of what is taken down). It holds the road graph's
+  changed slots (ids, curves, serials, the ids to come), the junctions' settings and rings, every changed zone cell,
+  block and lattice, the buildings taken down (`BuildingRecord`s), lots changed, and what the action cost.
+  Session only: nothing of it is saved. `buildings()`, `cost()`, `is_empty()`, `changes_roads()`.
+- `Command::Undo(Box<EditRecord>)` takes it back. Refused with `CommandError::CannotUndo(UndoProblem::{RoadsChanged,
+  Nothing})` when the roads are no longer as the action left them (take later actions back first) or the record is
+  empty. `Preview::cost` is minus what the action cost; `Preview::buildings` the buildings that go with the undo.
+- **The rule: undo is exact.** If nothing but the action happened since, taking it back gives the world as it was:
+  the same roads (ids, curves, serials, a split road one piece again, and the same ids handed out next, whatever the
+  length of a piece), junction settings and rings, zoning cell for cell, buildings with their ids and lots, the same
+  households and residents with their ids, homes, jobs (workplace, shift, wage, since), money, journals and places,
+  and the same money to the dollar (the action's whole cost back; the undo costs nothing). Several actions taken back
+  last first give the world before the first. `tests/undo.rs` searches this with random actions on grown towns.
+- **What is deliberately not as it was:**
+  - Cars and people on foot whose way a removed road cut finished their trip off screen; undo does not put them
+    back on the road. A resident who was on the road when their home went comes back where their day puts them.
+  - When time has passed since the action: the roads, junction settings and rings and the money still come back
+    exactly (an Auto junction's control follows the traffic after a midnight). Buildings grown since on the land the
+    action made or changed are taken down (residents leave, as the bulldozer's); a zoning action's cells built on
+    since keep building and zone. Buildings come back under their ids unless another building took the id since
+    (then a new id), households and residents likewise. Residents are placed where their day puts them at this hour
+    (at work during a shift, asleep at night, otherwise at home) without any trip starting; former staff still
+    without a job get it back and, if idle at home, go to work if on shift; a job someone else took meanwhile stays
+    theirs. Former residents' own records (journal, job history, commute) come back as they were.
+  - The job-search queue and the day's statistics of trips; the day's counts of households that left and jobs lost
+    are taken back on the same day.
+- `World::building_record(id) -> Option<BuildingRecord { building, cells, households, workers, guests, place }>`:
+  a building, its lot cells with centres, households with members, staff (`WorkerRecord { citizen, seed, shift, was
+  }`), visitors inside, and its stock. `Command::RestoreBuilding(Box<BuildingRecord>)` still puts one back on its own
+  (a new building id; households and residents keep their ids where free; the demolition cost refunded), refused with
   `CommandError::CannotRestore(RestoreProblem::{LandChanged, BuiltOn, Rezoned, NoRoad})`; a lattice made anew is
   matched by cell centres (within 0.3 m). `preview` agrees with `apply`.
-- The interface's undo of a road or a roundabout: take the road back (or `SetRoundabout(before)` and
-  `SetNodeControl(before)`), put the zoning its land took back by cell centre, `RestoreBuilding` for each building,
-  then `Refund` the road cost. Undo records are dropped when the world is replaced (new game, load).
+- The interface's undo sends one `Undo` per action. Undo records are dropped when the world is replaced (new game,
+  load).
 - Every road of a grown town can be removed and built again (`tests/restore.rs`, `--example rebuildprobe`).
 
 ## Saves (`save`)

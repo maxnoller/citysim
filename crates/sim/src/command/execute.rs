@@ -92,6 +92,7 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
                 world.economy.money += amount;
             }
         }
+        Plan::Undo { rec, plan } => crate::undo::execute(world, &rec, &plan),
         Plan::Junction { change, .. } => {
             crate::traffic::sync_junctions(world);
             if let Some(j) = world.traffic.junction_states.get_mut(change.node) {
