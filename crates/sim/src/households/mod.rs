@@ -259,10 +259,6 @@ pub(crate) fn place_of(world: &World, b: BuildingId) -> Option<Place> {
     world.buildings.get(b).map(|b| Place::At(rect_center(b.footprint)))
 }
 
-// ----------------------------------------------------------- members ----
-
-// ----------------------------------------------------------- arrivals ----
-
 // --------------------------------------------------------------- tick ----
 
 /// Per-tick population logic.

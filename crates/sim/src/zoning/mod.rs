@@ -563,8 +563,6 @@ impl Zoning {
     }
 }
 
-// ----------------------------------------------------------------- queries ----
-
 // ------------------------------------------------------------- invariants ----
 
 /// After loading an older save: zones and buildings of its world grid move

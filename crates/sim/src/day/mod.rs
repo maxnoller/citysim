@@ -158,5 +158,3 @@ pub(crate) fn decide(world: &mut World, id: CitizenId) {
         Location::In(b) => away(world, id, b),
     }
 }
-
-// -------------------------------------------------------------- trips ----

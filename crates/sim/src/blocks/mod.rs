@@ -184,5 +184,3 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     world.versions.grid += 1;
     doomed
 }
-
-// ------------------------------------------------------------ land shapes ----
