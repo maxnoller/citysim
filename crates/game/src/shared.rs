@@ -147,8 +147,6 @@ pub struct SimCommand(pub Command);
 #[derive(Resource, Default, Debug)]
 pub struct LastCommand {
     pub result: Option<(Command, Result<Outcome, CommandError>)>,
-    /// Real time (seconds since start) when it was applied.
-    pub at: f32,
 }
 
 // ---------------------------------------------------------------- tools & modes
@@ -270,7 +268,7 @@ pub enum OverlayMode {
 /// slow noticeably. Below `CONGESTION_BUSY` = free flow (green), up to
 /// `CONGESTION_JAM` = busy (amber), from it on = jammed (red).
 pub const CONGESTION_BUSY: f32 = 0.5;
-pub const CONGESTION_JAM: f32 = 0.8;
+pub const CONGESTION_JAM: f32 = citysim_sim::balance::JAMMED_CONGESTION;
 
 /// Rendering quality preset (written by ui, applied by gfx).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -431,17 +429,12 @@ pub struct Guide {
 pub struct SnapFeedback {
     /// The snapped point (a cell centre), sim metres.
     pub point: Option<[f32; 2]>,
-    /// Its cell.
-    pub cell: Option<Cell>,
     /// The strongest rule that placed the point.
     pub target: SnapTarget,
     /// Every rule that agreed on it (includes `target`), e.g. Node + Angle.
     pub matched: Vec<SnapTarget>,
     /// Guide lines to draw.
     pub guides: Vec<Guide>,
-    /// With `SnapTarget::Spacing` (or a parallel snap): the spacing to the
-    /// neighbouring road in cells, shown as a label by ui.
-    pub spacing_cells: Option<i32>,
     /// True while the player holds snapping off (Alt).
     pub suspended: bool,
 }
@@ -485,8 +478,6 @@ pub struct RoadStretch {
     pub segments: Vec<SegmentId>,
     /// Its centre line as a polyline, sim metres (node positions).
     pub points: Vec<[f32; 2]>,
-    /// Grid cells it covers.
-    pub cells: Vec<Cell>,
 }
 
 /// Something in the world the interface points at.
@@ -857,7 +848,6 @@ fn apply_commands(
     mut sim: ResMut<SimWorld>,
     mut cmds: MessageReader<SimCommand>,
     mut last: ResMut<LastCommand>,
-    time: Res<Time<Real>>,
     mut took: ResMut<CommandTime>,
 ) {
     let started = std::time::Instant::now();
@@ -869,7 +859,6 @@ fn apply_commands(
             debug!("command {cmd:?} rejected: {e}");
         }
         last.result = Some((cmd.clone(), res));
-        last.at = time.elapsed_secs();
     }
     let ms = if any {
         started.elapsed().as_secs_f32() * 1e3
