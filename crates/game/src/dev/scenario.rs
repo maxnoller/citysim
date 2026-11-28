@@ -96,7 +96,7 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
                 env::<u32>("CITYSIM_DEMO_POP").unwrap_or(if kind == DemoKind::Organic { 3_800 } else { 3_000 });
             let mut refused = Vec::new();
             if kind == DemoKind::Rings {
-                scenarios::prebuilt(&mut w, |w| refused = super::rings::rings(w));
+                scenarios::prebuilt(&mut w, |w| refused = scenarios::rings(w));
             } else if kind == DemoKind::Organic {
                 scenarios::prebuilt(&mut w, |w| {
                     refused = scenarios::organic(w)

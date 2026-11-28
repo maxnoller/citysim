@@ -4,6 +4,9 @@
 //! The highway stub ends at cell `(11, 128)`. All layouts here grow east of
 //! it around the avenue `y = 128`.
 
+mod rings;
+pub use rings::rings;
+
 use crate::{Cell, Command, RoadKind, World, Zone};
 
 fn c(x: i32, y: i32) -> Cell {

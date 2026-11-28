@@ -16,7 +16,6 @@
 
 mod autoshot;
 mod control;
-mod rings;
 mod scenario;
 mod shapes;
 pub mod sheet;
