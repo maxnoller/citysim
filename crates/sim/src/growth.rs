@@ -322,8 +322,12 @@ fn refresh_around(world: &mut World, fps: &[Footprint]) {
     // to lattice-0 cells only needs the version bump.
     let multi = world.zoning.lattices().nth(1).is_some();
     if multi {
+        // Nothing stands over a road; should a building be found there
+        // (a damaged save), it goes as any building under a road does.
         let doomed = crate::blocks::refresh_boxes(world, &boxes);
-        debug_assert!(doomed.is_empty(), "a building over a road");
+        if !doomed.is_empty() {
+            remove_buildings(world, &doomed);
+        }
     } else {
         world.versions.grid += 1;
     }

@@ -33,6 +33,7 @@ not (
   | test(=commuters_leave_early_enough)
   | test(=debt_cuts_services_then_residents_leave_and_it_recovers)
   | test(=disconnected_islands)
+  | test(=many_damaged_saves_load_or_are_refused)
   | test(=economy_books_taxes_and_upkeep_daily)
   | test(=enormous_dead_end_tree)
   | test(=fuzz_a_busy_city_through_rush_hour)

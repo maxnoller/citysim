@@ -1,0 +1,561 @@
+//! Checks on a loaded world, so a damaged file is refused with a [`LoadError`] instead of crashing or hanging the
+//! game later: every index, count and number the loader and the simulation trust.
+//!
+//! Two passes. [`structure`] runs on the decoded body before anything uses it (and [`strips`], [`rings`],
+//! [`walkers`] on the extension block's parts before they are put in): references between objects, sizes and
+//! ranges that loops and tables are built from, numbers that must be finite. [`settled`] runs on the finished world:
+//! lots and cells agree, and the people's invariants (`World::check_sim_invariants`) hold, as the simulation keeps
+//! them on every step and command.
+
+use std::fmt;
+
+use crate::citizens::Location;
+use crate::geom;
+use crate::zoning::LatticeId;
+use crate::{MAP_SIZE_M, World, balance};
+
+/// Why a save is refused as damaged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Corruption {
+    /// The part of the file that is wrong.
+    pub part: SavePart,
+    pub kind: Damage,
+    /// What exactly, for logs and bug reports (not for decisions).
+    pub detail: String,
+}
+
+/// Where in a save file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavePart {
+    /// The body: the world itself.
+    Body,
+    /// The extension block of this version.
+    Extension(u32),
+}
+
+/// What is damaged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Damage {
+    /// The bytes do not decode: cut off, or not what the format says.
+    Unreadable,
+    /// The road graph (nodes, segments, their curves and numbers).
+    Roads,
+    /// Zoning lattices, blocks and cells (strips of curved roads included).
+    Zoning,
+    /// Buildings and their lots.
+    Buildings,
+    /// Residents, households and who lives and works where.
+    People,
+    /// Vehicles, trips and junctions.
+    Traffic,
+    /// People on foot.
+    Walkers,
+    /// Roundabouts.
+    Roundabouts,
+    /// Money, tax and the clock.
+    Economy,
+}
+
+impl Corruption {
+    pub(crate) fn new(part: SavePart, kind: Damage, detail: impl Into<String>) -> Corruption {
+        Corruption {
+            part,
+            kind,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl fmt::Display for Damage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Damage::Unreadable => "unreadable",
+            Damage::Roads => "the roads",
+            Damage::Zoning => "the zoning",
+            Damage::Buildings => "the buildings",
+            Damage::People => "the residents",
+            Damage::Traffic => "the traffic",
+            Damage::Walkers => "the people on foot",
+            Damage::Roundabouts => "the roundabouts",
+            Damage::Economy => "the money or the clock",
+        })
+    }
+}
+
+impl fmt::Display for Corruption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let part = match self.part {
+            SavePart::Body => "the city".to_string(),
+            SavePart::Extension(v) => format!("extension block {v}"),
+        };
+        if self.kind == Damage::Unreadable {
+            write!(f, "{part} is unreadable ({})", self.detail)
+        } else {
+            write!(f, "{} in {part} ({})", self.kind, self.detail)
+        }
+    }
+}
+
+/// How far outside the map a position may lie (roads end on the map; lots
+/// and strips reach a little beyond).
+const MARGIN_M: f32 = 512.0;
+/// The largest lattice coordinate a cell, block or lot may have.
+const CELL_LIMIT: i32 = 1 << 14;
+/// The most cells a block may span along its road, and rows deep.
+const BLOCK_COLUMNS: i32 = 2048;
+/// The most cells a lot may span either way.
+const LOT_CELLS: i32 = 16;
+
+fn near_map(p: [f32; 2]) -> bool {
+    p.iter()
+        .all(|x| x.is_finite() && (-MARGIN_M..=MAP_SIZE_M + MARGIN_M).contains(x))
+}
+
+fn unit(d: [f32; 2]) -> bool {
+    d.iter().all(|x| x.is_finite()) && (geom::dot(d, d) - 1.0).abs() < 0.01
+}
+
+fn unit_or_zero(d: [f32; 2]) -> bool {
+    d.iter().all(|x| x.is_finite()) && geom::dot(d, d) < 1.01
+}
+
+fn cell_ok(i: i32, j: i32) -> bool {
+    i.abs() <= CELL_LIMIT && j.abs() <= CELL_LIMIT
+}
+
+/// The decoded body, before anything is built from it.
+pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
+    let bad = |kind: Damage, detail: String| Err(Corruption::new(SavePart::Body, kind, detail));
+    // Roads.
+    for (n, node) in w.roads.nodes.iter() {
+        if !near_map(node.pos) {
+            return bad(Damage::Roads, format!("{n:?} lies off the map"));
+        }
+    }
+    for (s, seg) in w.roads.segments.iter() {
+        let positive = |x: f32| x.is_finite() && x > 0.0;
+        if !positive(seg.length) || !positive(seg.speed_limit) || !seg.capacity.into_iter().all(positive) {
+            return bad(
+                Damage::Roads,
+                format!("{s:?} has a bad length, speed limit or capacity"),
+            );
+        }
+        if !seg.load.iter().all(|x| x.is_finite() && *x >= 0.0) {
+            return bad(Damage::Roads, format!("{s:?} has a bad load"));
+        }
+        if !seg.curve.p.iter().all(|&p| near_map(p)) || seg.length > 4.0 * MAP_SIZE_M {
+            return bad(Damage::Roads, format!("{s:?} has a curve off the map"));
+        }
+    }
+    if let Err(e) = w.roads.validate() {
+        return bad(Damage::Roads, e);
+    }
+    // Zoning.
+    let z = &w.zoning;
+    if z.lattice(LatticeId::WORLD).is_none() {
+        return bad(Damage::Zoning, "no world lattice".into());
+    }
+    if z.lattices.len() > u16::MAX as usize {
+        return bad(Damage::Zoning, "too many lattices".into());
+    }
+    for (id, l) in z.lattices() {
+        if !near_map(l.origin) || !unit(l.u) {
+            return bad(Damage::Zoning, format!("{id:?} has a bad origin or direction"));
+        }
+        if let Some((&(i, j), _)) = l.cells.iter().find(|((i, j), _)| !cell_ok(*i, *j)) {
+            return bad(Damage::Zoning, format!("{id:?} has a cell at ({i}, {j})"));
+        }
+    }
+    for b in &z.blocks {
+        if z.lattice(b.lattice).is_none() || !w.roads.segments.contains_key(b.segment) {
+            return bad(Damage::Zoning, "a zone block points nowhere".into());
+        }
+        let (cols, rows) = (b.max[0] - b.min[0], b.max[1] - b.min[1]);
+        if !cell_ok(b.min[0], b.min[1])
+            || !cell_ok(b.max[0], b.max[1])
+            || !(0..BLOCK_COLUMNS).contains(&cols)
+            || !(0..BLOCK_COLUMNS).contains(&rows)
+        {
+            return bad(
+                Damage::Zoning,
+                format!("a block of {:?} spans {:?}..{:?}", b.segment, b.min, b.max),
+            );
+        }
+    }
+    for (c, x) in z.cells() {
+        if x.building.is_some_and(|b| !w.buildings.contains_key(b)) {
+            return bad(Damage::Zoning, format!("{c:?} holds a missing building"));
+        }
+    }
+    // Buildings.
+    for (id, b) in w.buildings.iter() {
+        let fp = &b.footprint;
+        if z.lattice(fp.lattice).is_none() {
+            return bad(Damage::Buildings, format!("{id:?} stands on a missing lattice"));
+        }
+        let (cols, rows) = (fp.max[0] - fp.min[0], fp.max[1] - fp.min[1]);
+        if !cell_ok(fp.min[0], fp.min[1])
+            || !cell_ok(fp.max[0], fp.max[1])
+            || !(0..LOT_CELLS).contains(&cols)
+            || !(0..LOT_CELLS).contains(&rows)
+            || fp.size.iter().any(|&s| s == 0 || s as i32 > LOT_CELLS)
+        {
+            return bad(
+                Damage::Buildings,
+                format!("{id:?} has a lot of {:?}..{:?}", fp.min, fp.max),
+            );
+        }
+        if !near_map(fp.center) || !fp.rotation.is_finite() {
+            return bad(Damage::Buildings, format!("{id:?} stands off the map"));
+        }
+        let max_level = balance::MAX_LEVEL[crate::derived::zone_index(b.kind)];
+        if !(1..=max_level).contains(&b.level) {
+            return bad(Damage::Buildings, format!("{id:?} has level {}", b.level));
+        }
+        if version >= 5 && b.occupied > b.capacity {
+            return bad(Damage::Buildings, format!("{id:?} holds more than it can"));
+        }
+        // From version 6 on a lot holds its cells (older lots are converted
+        // after they are read).
+        if version >= 6 && fp.cells().any(|c| z.cell(c).and_then(|x| x.building) != Some(id)) {
+            return bad(Damage::Buildings, format!("{id:?} does not hold its lot"));
+        }
+    }
+    // People.
+    if version >= 5 {
+        people(w)?;
+    }
+    for (hid, h) in w.households.iter() {
+        if version < 5 && !h.citizens.is_empty() {
+            return bad(Damage::People, format!("{hid:?} has citizens in an old save"));
+        }
+        if h.vehicle.is_some_and(|v| !w.vehicles.contains_key(v)) {
+            return bad(Damage::People, format!("{hid:?} has a missing car"));
+        }
+        if !h.last_commute_s.is_finite() {
+            return bad(Damage::People, format!("{hid:?} has bad numbers"));
+        }
+    }
+    // Traffic.
+    traffic(w)?;
+    // Money and the clock.
+    let tax = w.economy.tax_rate;
+    if !(tax.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&tax)) {
+        return bad(Damage::Economy, format!("tax rate {tax}"));
+    }
+    let t = &w.time;
+    if t.tick_of_day >= balance::TICKS_PER_DAY {
+        return bad(Damage::Economy, format!("time of day {}", t.tick_of_day));
+    }
+    Ok(())
+}
+
+/// References between citizens, households and buildings (saves from
+/// version 5 on).
+fn people(w: &World) -> Result<(), Corruption> {
+    let bad = |detail: String| Err(Corruption::new(SavePart::Body, Damage::People, detail));
+    let building = |b: crate::BuildingId| w.buildings.contains_key(b);
+    for (id, c) in w.citizens.iter() {
+        let Some(h) = w.households.get(c.household) else {
+            return bad(format!("{id:?} has no household"));
+        };
+        if !h.citizens.contains(&id) {
+            return bad(format!("{id:?} not in its household"));
+        }
+        if c.job.is_some_and(|j| !building(j.workplace)) {
+            return bad(format!("{id:?} works nowhere"));
+        }
+        if !c.leisure_need.is_finite() || !c.happiness.total.is_finite() || !c.last_commute_s.is_finite() {
+            return bad(format!("{id:?} has bad numbers"));
+        }
+        match &c.location {
+            Location::In(b) if !building(*b) => return bad(format!("{id:?} is in a missing building")),
+            // (Where they come from or go may have gone since: looked up.)
+            Location::Travelling(j)
+                if j.vehicle.is_some_and(|v| !w.vehicles.contains_key(v))
+                    || j.driver.is_some_and(|d| !w.citizens.contains_key(d)) =>
+            {
+                return bad(format!("{id:?} rides a missing car"));
+            }
+            _ => {}
+        }
+    }
+    for (hid, h) in w.households.iter() {
+        if !building(h.home) {
+            return bad(format!("{hid:?} has no home"));
+        }
+        if h.job.is_some_and(|b| !building(b)) {
+            return bad(format!("{hid:?} works nowhere"));
+        }
+        for &c in &h.citizens {
+            if w.citizens.get(c).is_none_or(|c| c.household != hid) {
+                return bad(format!("{hid:?} lists a stranger"));
+            }
+        }
+        if h.members as usize != h.citizens.len() && !h.citizens.is_empty() {
+            return bad(format!("{hid:?} counts its members wrong"));
+        }
+        if !h.goods.is_finite() {
+            return bad(format!("{hid:?} has bad goods"));
+        }
+    }
+    let p = &w.people;
+    for (b, pl) in p.places.iter() {
+        if !pl.stock.is_finite() || !pl.sold_today.is_finite() || !pl.sold_yesterday.is_finite() {
+            return bad("bad stock".into());
+        }
+        if !building(b) {
+            continue;
+        }
+        if pl.households.iter().any(|&h| !w.households.contains_key(h))
+            || pl
+                .workers
+                .iter()
+                .chain(&pl.guests)
+                .any(|&c| !w.citizens.contains_key(c))
+        {
+            return bad(format!("{b:?} lists someone missing"));
+        }
+    }
+    if p.seekers.iter().any(|&c| !w.citizens.contains_key(c)) && p.seekers.len() > 4 * w.citizens.len() + 64 {
+        return bad("too many job seekers".into());
+    }
+    if p.restock.len() > 4 * w.buildings.len() + 64 || p.night.len() > 4 * w.households.len() + 64 {
+        return bad("absurd queues".into());
+    }
+    Ok(())
+}
+
+/// Vehicles, trips and the junctions' tables.
+fn traffic(w: &World) -> Result<(), Corruption> {
+    let bad = |detail: String| Err(Corruption::new(SavePart::Body, Damage::Traffic, detail));
+    for (id, v) in w.vehicles.iter() {
+        let on = v.segment.and_then(|s| w.roads.segments.get(s));
+        let Some(seg) = on else {
+            return bad(format!("{id:?} is on no road"));
+        };
+        if !near_map(v.pos)
+            || !v.heading.is_finite()
+            || !v.speed.is_finite()
+            || !v.lane_shift.is_finite()
+            || !(-0.01..=seg.length + 0.01).contains(&v.progress)
+        {
+            return bad(format!("{id:?} has bad numbers"));
+        }
+        if v.lane > 8 || v.route.iter().any(|&s| !w.roads.segments.contains_key(s)) {
+            return bad(format!("{id:?} has a bad lane or route"));
+        }
+        if v.destination.is_some_and(|n| !w.roads.nodes.contains_key(n)) {
+            return bad(format!("{id:?} heads for a missing node"));
+        }
+        if let Some(m) = &v.junction {
+            let state = w.traffic.junction_states.get(m.node);
+            let fits = state.is_some_and(|j| (m.movement as usize) < j.movements.len());
+            if !fits
+                || !w.roads.segments.contains_key(m.from)
+                || !w.roads.segments.contains_key(m.to)
+                || !m.distance.is_finite()
+                || !m.length.is_finite()
+            {
+                return bad(format!("{id:?} is in a junction that does not hold it"));
+            }
+        }
+    }
+    for (n, j) in w.traffic.junction_states.iter() {
+        let Some(node) = w.roads.nodes.get(n) else {
+            continue;
+        };
+        let arms = j.arms.len();
+        if arms != node.segments.len() || j.arms.iter().zip(&node.segments).any(|(a, &s)| a.segment != s) {
+            // Stale geometry is rebuilt on load.
+            continue;
+        }
+        let arm_ok = |a: u8| (a as usize) < arms;
+        if j.queue.len() != arms
+            || j.conflicts.len() != j.movements.len()
+            || j.movements.len() > 128
+            || j.movements
+                .iter()
+                .any(|m| !arm_ok(m.from_arm) || !arm_ok(m.to_arm) || !m.length.is_finite())
+            || j.arms
+                .iter()
+                .any(|a| !a.setback.is_finite() || a.opposite.is_some_and(|o| !arm_ok(o)))
+        {
+            return bad(format!("{n:?} has bad junction tables"));
+        }
+        if let Some(plan) = &j.plan {
+            let phases = plan.phases.len();
+            if phases == 0
+                || phases > 32
+                || !arm_ok(plan.main)
+                || plan.phases.iter().any(|p| p.arms.iter().any(|&a| !arm_ok(a)))
+                || j.signal.phase as usize >= phases
+                || j.signal.next as usize >= phases
+            {
+                return bad(format!("{n:?} has a bad signal plan"));
+            }
+        }
+    }
+    let place_ok = |p: &crate::traffic::Place| match p {
+        crate::traffic::Place::Entry => true,
+        crate::traffic::Place::At(p) => near_map(*p),
+    };
+    for (v, t) in w.traffic.trips.iter() {
+        let access_ok = t.dest.is_none_or(|a| {
+            w.roads
+                .segments
+                .get(a.segment)
+                .is_some_and(|s| (0.0..=s.length).contains(&a.from_a))
+        });
+        if !place_ok(&t.to) || !place_ok(&t.from) || !access_ok || !t.cargo.is_finite() {
+            return bad(format!("the trip of {v:?} goes nowhere"));
+        }
+        // (Its people and buildings may have gone since: they are looked up.)
+    }
+    for d in &w.traffic.pending {
+        if !place_ok(&d.from) || !place_ok(&d.to) {
+            return bad("a waiting departure goes nowhere".into());
+        }
+    }
+    if w.traffic.pending.len() > 16 * w.citizens.len() + 4096 || w.traffic.replan.len() > 4 * w.vehicles.len() + 64 {
+        return bad("absurd queues".into());
+    }
+    Ok(())
+}
+
+/// The strips of extension block 4 (`(lattice, strip)`), before they are
+/// put in: each needs at least one column, finite frames on the map with
+/// unit normals, and a lattice to belong to.
+pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: SavePart) -> Result<(), Corruption> {
+    for (id, st) in strips {
+        let bad = |d: &str| {
+            Err(Corruption::new(
+                part,
+                Damage::Zoning,
+                format!("strip of lattice {id}: {d}"),
+            ))
+        };
+        if w.zoning.lattices.get(*id as usize).is_none_or(|l| l.is_none()) {
+            return bad("no such lattice");
+        }
+        if st.frames.len() < 2 || st.frames.len() > BLOCK_COLUMNS as usize {
+            return bad("too few or too many frames");
+        }
+        if st.i0.abs() > CELL_LIMIT {
+            return bad("first column out of range");
+        }
+        // (A block grid's rows are stretched: its directions are not unit.)
+        let direction = |d: [f32; 2]| d.iter().all(|x| x.is_finite()) && (0.01..100.0).contains(&geom::dot(d, d));
+        if st.frames.iter().any(|(p, d)| !near_map(*p) || !direction(*d)) {
+            return bad("a frame off the map or not a direction");
+        }
+        if st.frames.windows(2).any(|f| geom::dist(f[0].0, f[1].0) < 0.01) {
+            return bad("a column of no width");
+        }
+        if !near_map(st.lo) || !near_map(st.hi) {
+            return bad("bounds off the map");
+        }
+    }
+    Ok(())
+}
+
+/// The roundabouts of extension block 7.
+pub(crate) fn rings(
+    w: &World,
+    rings: &[(crate::NodeId, crate::roundabout::RoundaboutSize)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    for &(n, _) in rings {
+        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 3) || w.traffic.junction_states.get(n).is_none() {
+            return Err(Corruption::new(part, Damage::Roundabouts, format!("a ring at {n:?}")));
+        }
+    }
+    if rings.len() > w.roads.nodes.len() {
+        return Err(Corruption::new(part, Damage::Roundabouts, "more rings than junctions"));
+    }
+    Ok(())
+}
+
+/// The walkers of extension block 6 (or 7).
+pub(crate) fn walkers(
+    w: &World,
+    walkers: &[(crate::CitizenId, crate::walk::Walker)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    for (c, wk) in walkers {
+        let bad = |d: &str| Err(Corruption::new(part, Damage::Walkers, format!("{c:?}: {d}")));
+        if !w.citizens.contains_key(*c) {
+            return bad("no such citizen");
+        }
+        let pts = &wk.route.pts;
+        let numbers = [
+            wk.along,
+            wk.speed,
+            wk.offset,
+            wk.heading,
+            wk.walked_m,
+            wk.leg_start_m,
+            wk.leg_len,
+            wk.route.len,
+        ];
+        if pts.len() < 2
+            || pts.len() > 1 << 16
+            || pts.iter().any(|&p| !near_map(p))
+            || !near_map(wk.pos)
+            || !near_map(wk.leg_a)
+            || !unit_or_zero(wk.leg_d)
+            || numbers.iter().any(|x| !x.is_finite())
+        {
+            return bad("a bad route or position");
+        }
+        if wk.route.marks.iter().any(|&(i, _)| i as usize >= pts.len()) {
+            return bad("a crossing beyond its route");
+        }
+        if wk.party.len() > 16
+            || wk.party.iter().any(|&m| !w.citizens.contains_key(m))
+            || !w.buildings.contains_key(wk.to)
+            || wk.from.is_some_and(|b| !w.buildings.contains_key(b))
+        {
+            return bad("a party or place that does not exist");
+        }
+    }
+    if walkers.len() > w.citizens.len() {
+        return Err(Corruption::new(part, Damage::Walkers, "more walkers than residents"));
+    }
+    Ok(())
+}
+
+/// The finished world holds together the way the simulation keeps it on
+/// every step and command: lots and their cells point at each other, and
+/// the people's invariants (`World::check_sim_invariants`: homes, jobs,
+/// places, counters, cars) hold.
+pub(crate) fn settled(w: &World) -> Result<(), Corruption> {
+    let z = &w.zoning;
+    for (c, cell) in z.cells() {
+        if let Some(b) = cell.building
+            && w.buildings.get(b).is_none_or(|bb| !bb.footprint.contains(c))
+        {
+            return Err(Corruption::new(
+                SavePart::Body,
+                Damage::Zoning,
+                format!("{c:?} holds {b:?}, which does not stand there"),
+            ));
+        }
+    }
+    for (id, b) in w.buildings.iter() {
+        if b.footprint
+            .cells()
+            .any(|c| z.cell(c).and_then(|x| x.building) != Some(id))
+        {
+            return Err(Corruption::new(
+                SavePart::Body,
+                Damage::Buildings,
+                format!("{id:?} does not hold its lot"),
+            ));
+        }
+    }
+    if let Err(e) = w.check_sim_invariants() {
+        return Err(Corruption::new(SavePart::Body, Damage::People, e));
+    }
+    Ok(())
+}

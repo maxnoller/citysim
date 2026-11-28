@@ -283,7 +283,10 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 cells: Vec::new(),
             })
         }
-        Command::BulldozeArea { quad } => plan_area(world, quad, None),
+        Command::BulldozeArea { quad } => {
+            on_map(quad)?;
+            plan_area(world, quad, None)
+        }
         &Command::Bulldoze { min, max } => {
             let rect = CellRect::from_corners(min, max)
                 .clamp_to_map()
@@ -300,7 +303,10 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 zone,
             ))
         }
-        Command::ZoneArea { quad, zone } => Ok(zone_list(world, crate::zoning::cells_in_quad(world, quad), *zone)),
+        Command::ZoneArea { quad, zone } => {
+            on_map(quad)?;
+            Ok(zone_list(world, crate::zoning::cells_in_quad(world, quad), *zone))
+        }
         Command::ZoneCells { cells, zone } => Ok(zone_list(world, cells.clone(), *zone)),
         &Command::SetTaxRate(r) => {
             if r.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&r) {
@@ -348,6 +354,23 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             }
             Ok(Plan::Refund { tick, amount })
         }
+    }
+}
+
+/// An area a tool drew: finite, and no further off the map than a map's
+/// width (refused with `OffMap` at the first point that is not).
+pub(super) fn on_map(quad: &[[f32; 2]; 4]) -> Result<(), CommandError> {
+    let m = crate::MAP_SIZE_M;
+    let ok = |x: f32| x.is_finite() && (-m..=2.0 * m).contains(&x);
+    match quad.iter().find(|p| !ok(p[0]) || !ok(p[1])) {
+        Some(p) => Err(CommandError::OffMap {
+            at: if p[0].is_finite() && p[1].is_finite() {
+                *p
+            } else {
+                [0.0, 0.0]
+            },
+        }),
+        None => Ok(()),
     }
 }
 

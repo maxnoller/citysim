@@ -871,11 +871,14 @@ fn building_visual_fields_round_trip() {
         footprint: citysim_sim::Footprint::world(CellRect::from_corners(c(1, 1), c(2, 3)), Facing::MinusX),
         level: 3,
         capacity: 20,
-        occupied: 5,
+        occupied: 0,
         facing: Facing::MinusX,
         seed: 0xDEAD_BEEF,
         created_tick: 1234,
     });
+    // (A hand-placed building takes its cells: a save whose lots and cells
+    // disagree is refused as damaged.)
+    citysim_sim::growth::place_cells(&mut w, id);
     let loaded = World::load(&w.save()).unwrap();
     let b = &loaded.buildings[id];
     assert_eq!(

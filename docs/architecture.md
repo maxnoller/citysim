@@ -133,7 +133,9 @@ ExtensionV7 { v6: ExtensionV6 { v5: ExtensionV5 { v4: ... { v1: ExtensionV1 { ..
 - **Version 6** decodes as the current body; its zoning is made again.
 - **Version 7** is current.
 - **Compatibility rule:** a field added to the state goes into a new extension block, never into the body. That keeps saves loadable both ways.
-- **`World::load` checks the structure** (`check_loaded`) and returns `LoadError` instead of panicking.
+- **`World::load` checks what it trusts** (`save/check.rs`: references, sizes, ranges and numbers before anything is built
+  from them, the world's own invariants once it is made) and returns a typed `LoadError` instead of panicking
+  (`tests/damaged_saves.rs` damages valid saves of every format and block and loads them).
 
 ### The game crate
 

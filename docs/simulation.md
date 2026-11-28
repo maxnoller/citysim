@@ -131,7 +131,8 @@ half): always re-check ids held across frames.
   one road change, so zoning, junctions and indices follow once (undo of a large road goes in batches). Removal is
   never refused for money; the highway cannot be removed.
 - `Bulldoze { min, max }` (world-cell rectangle) and `BulldozeArea { quad }` (convex quad, sim metres, either
-  winding): road parts whose centre line runs inside and buildings overlapping it. Never refused for money;
+  winding; `OffMap` for a corner that is not finite or lies more than a map's width off it, as for `ZoneArea`):
+  road parts whose centre line runs inside and buildings overlapping it. Never refused for money;
   `BULLDOZE_COST_PER_CELL` ($1) per road or lot cell cleared (removing a road you just built also pays it).
 - `Clearing(Box<Command>)` around `BuildRoad`, `BuildCurve` or `SetRoadKind`: see "Roads through buildings".
 - `Refund { tick, amount }`: gives back, once, a payment a road command (or a roundabout) made for its road at `tick`.
@@ -783,7 +784,17 @@ half): always re-check ids held across frames.
   in `save::frozen`) and get plausible citizens, money, goods and cars on load (`households::adopt`); their clocks
   keep the time of day on the longer day; format-3 second-row buildings merge into the lot in front where possible,
   the rest stay until rebuilt. Format 5 is refused (`LoadError::UnsupportedVersion(5)`), as is anything below 3.
-- `World::load` rejects structurally damaged saves (`LoadError::Corrupt`). Fixtures in `crates/sim/tests/data/`:
+- `World::load` refuses a damaged save instead of loading it to crash later: `LoadError::Corrupt(Corruption { part:
+  SavePart::{Body, Extension(v)}, kind: Damage::{Unreadable, Roads, Zoning, Buildings, People, Traffic, Walkers,
+  Roundabouts, Economy}, detail })` (`detail` is for logs). Checked before anything is built from them
+  (`save/check.rs`): every reference between objects, the sizes and ranges loops and tables are made from (blocks,
+  lots, lattice cells, junction tables, signal phases, routes), numbers that must be finite and positions near the
+  map; the strips, rings and walkers of the extension block before they are put in (a strip needs two frames). Once
+  made, the world must hold together as the simulation keeps it: lots and cells point at each other and
+  `check_sim_invariants` holds, so a world put together by writing fields (tests, tools) must keep them to load. A
+  walk the file holds no walker for (a block older than 6) is timed off screen. `tests/damaged_saves.rs` damages
+  valid saves of every format and block (flipped bits, truncation, absurd lengths and counts, spliced chunks), loads
+  them and plays those that load: never a panic, an endless loop or a huge allocation. Fixtures in `crates/sim/tests/data/`:
   `v3_town.citysave`, `curves_v6.citysave`, `hand_blocks_v7.citysave`.
 - Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices).
 
