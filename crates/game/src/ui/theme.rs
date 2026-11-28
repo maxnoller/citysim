@@ -357,3 +357,27 @@ impl UiFonts {
 pub fn caps_spacing(size: f32, em: f32) -> LetterSpacing {
     LetterSpacing::Px(size * em)
 }
+
+/// The colour of a text tone (`readout::Tone`).
+pub fn tone_color(tone: super::readout::Tone) -> Color {
+    use super::readout::Tone;
+    match tone {
+        Tone::Normal => TEXT,
+        Tone::Muted => TEXT_MUTED,
+        Tone::Accent => ACCENT_TEXT,
+        Tone::Good => POSITIVE,
+        Tone::Warn => WARNING,
+        Tone::Bad => NEGATIVE,
+    }
+}
+
+/// The colour of a happiness (0..1): content, middling, unhappy.
+pub fn mood_color(h: f32) -> Color {
+    if h >= 0.7 {
+        POSITIVE
+    } else if h >= citysim_sim::balance::UNHAPPY_BELOW {
+        WARNING
+    } else {
+        NEGATIVE
+    }
+}

@@ -981,12 +981,13 @@ fn subtitle(w: &World, page: CityPage) -> String {
     }
 }
 
-/// A per-tick share eased over a few seconds (it jumps with every light).
+/// A per-tick share eased over a few seconds (it jumps with every light);
+/// the city window and the maps drawer each keep their own.
 #[derive(Default)]
-struct Smoothed(f32, bool);
+pub(super) struct Smoothed(pub(super) f32, bool);
 
 impl Smoothed {
-    fn add(&mut self, v: f32, dt: f32) {
+    pub(super) fn add(&mut self, v: f32, dt: f32) {
         if !self.1 {
             *self = Smoothed(v, true);
         } else {
@@ -1094,7 +1095,7 @@ fn people_tiles(w: &World) -> [(&'static str, String, Color); PEOPLE_TILES] {
         (
             "Happiness",
             format!("{} · {}", (h * 100.0).round() as i64, people::mood_word(h)),
-            mood_color(h),
+            t::mood_color(h),
         ),
         (
             "Unhappy",
@@ -1142,16 +1143,6 @@ fn jobs_note(w: &World) -> (String, Color) {
         _ => t::WARNING,
     };
     (parts.join(" · "), c)
-}
-
-pub fn mood_color(h: f32) -> Color {
-    if h >= 0.7 {
-        t::POSITIVE
-    } else if h >= citysim_sim::balance::UNHAPPY_BELOW {
-        t::WARNING
-    } else {
-        t::NEGATIVE
-    }
 }
 
 fn update_tiles(
@@ -1447,7 +1438,7 @@ pub fn chart_data(id: u32, w: &World, losses: &[(u32, i64, f32)]) -> ChartData {
             |d| {
                 let h = d.avg_happiness;
                 (
-                    vec![(h * 100.0, mood_color(h))],
+                    vec![(h * 100.0, t::mood_color(h))],
                     format!("{} · {}", (h * 100.0).round() as i64, people::mood_word(h)),
                 )
             },

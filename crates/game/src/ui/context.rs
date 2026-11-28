@@ -17,7 +17,7 @@ use super::UiState;
 use super::format;
 use super::fsnap;
 use super::plate::{PlateAnim, PlateStyle};
-use super::readout::{self, Readout, Symbol, Tone};
+use super::readout::{self, Readout, Symbol};
 use super::theme::{self as t, UiFonts, icon};
 use super::tools::{ToolOptions, ToolState};
 use super::widgets::{approach, figure, label, layout, plate_node, zone_icon};
@@ -233,17 +233,6 @@ pub fn road_price(kind: RoadChoice) -> i64 {
     super::tools::road_kind(kind).cost_per_cell()
 }
 
-fn tone_color(t: Tone) -> Color {
-    match t {
-        Tone::Normal => t::TEXT,
-        Tone::Muted => t::TEXT_MUTED,
-        Tone::Accent => t::ACCENT_TEXT,
-        Tone::Good => t::POSITIVE,
-        Tone::Warn => t::WARNING,
-        Tone::Bad => t::NEGATIVE,
-    }
-}
-
 /// A card showing a readout.
 pub fn readout_card(r: &Readout) -> Card {
     let (glyph, color) = match r.symbol {
@@ -263,7 +252,7 @@ pub fn readout_card(r: &Readout) -> Card {
     card.rows = r
         .lines
         .iter()
-        .map(|l| Row::new(l.label.clone(), l.value.clone(), tone_color(l.tone)))
+        .map(|l| Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)))
         .collect();
     card.rows.truncate(MAX_ROWS);
     card.hint = r.hint.clone();
@@ -314,7 +303,7 @@ pub fn tool_card(
                         // The land it takes, as a road clearing its way says it.
                         for l in readout::loss_lines(world, &p.buildings, Some(p.demolition_cost)) {
                             card.rows
-                                .push(Row::new(l.label.clone(), l.value.clone(), tone_color(l.tone)));
+                                .push(Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)));
                         }
                         card.hint = "Click: build it · Ctrl+Z: undo".into();
                     }
@@ -463,7 +452,7 @@ fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<Card> {
     card.title = title;
     for l in lines.iter().take(MAX_ROWS - 1) {
         card.rows
-            .push(Row::new(l.label.clone(), l.value.clone(), tone_color(l.tone)));
+            .push(Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)));
     }
     card.rows.push(Row::new("Speed", kmh(v.speed), t::TEXT_MUTED));
     card.hint = "Click to see who is in it".into();

@@ -1,0 +1,319 @@
+//! Keeping the drawer current: the page shown, sliding in and out, the figures, enabled and shown rows, the
+//! junction and maps pages' live values.
+
+use super::*;
+
+/// Show the page that belongs to the tool / info slot.
+#[allow(clippy::type_complexity)]
+pub(super) fn show_page(
+    tool: Res<ActiveTool>,
+    modes: Res<ToolModes>,
+    ui: Res<UiState>,
+    mut root: Query<&mut TrayRoot>,
+    mut pages: Query<(&Page, &mut Node)>,
+) {
+    let Ok(mut r) = root.single_mut() else { return };
+    let want = current_page(*tool, *modes, &ui);
+    // Switch pages only while the drawer is down (it sinks, then rises).
+    if r.t <= 0.001 && r.shown != want {
+        r.shown = want;
+        for (p, mut n) in &mut pages {
+            let d = if Some(*p) == want { Display::Flex } else { Display::None };
+            if n.display != d {
+                n.display = d;
+            }
+        }
+    }
+}
+
+pub(super) fn slide_tray(
+    time: Res<Time<Real>>,
+    tool: Res<ActiveTool>,
+    modes: Res<ToolModes>,
+    ui: Res<UiState>,
+    mut root: Query<(&mut TrayRoot, &mut UiTransform, &mut Visibility, &ComputedNode)>,
+    mut extent: ResMut<TrayExtent>,
+) {
+    let Ok((mut r, mut tf, mut vis, computed)) = root.single_mut() else {
+        return;
+    };
+    let want = current_page(*tool, *modes, &ui);
+    let up = if want.is_some() {
+        (computed.size.y * computed.inverse_scale_factor).max(t::TRAY_H)
+    } else {
+        0.0
+    };
+    extent.set_if_neq(TrayExtent(up));
+    let target = if want.is_some() && want == r.shown { 1.0 } else { 0.0 };
+    // Rise calmly, sink quickly (a switch between pages stays short).
+    let tau = if target > r.t { 0.07 } else { 0.035 };
+    r.t += (target - r.t) * approach(time.delta_secs(), tau);
+    if (target - r.t).abs() < 0.003 {
+        r.t = target;
+    }
+    let h = (computed.size.y * computed.inverse_scale_factor).max(t::TRAY_H);
+    let e = 1.0 - (1.0 - r.t).powi(2);
+    let y = Val2::px(0.0, (1.0 - e) * (h + 4.0));
+    if tf.translation != y {
+        tf.translation = y;
+    }
+    vis.set_if_neq(if r.t > 0.0 && r.shown.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn update_figures(
+    tool: Res<ActiveTool>,
+    modes: Res<ToolModes>,
+    state: Res<ToolState>,
+    opts: Res<ToolOptions>,
+    sim: Res<SimWorld>,
+    kind: Res<RoadChoice>,
+    mut figs: Query<(&FigText, &mut Text, &mut TextColor), Without<TrayLabel>>,
+    mut labels: Query<(&TrayLabel, &mut Text, &mut TextColor), Without<FigText>>,
+) {
+    let plan = &state.plan;
+    let road = match *tool {
+        ActiveTool::Road if modes.road.draws() || modes.road == RoadMode::Upgrade => {
+            let mut f = readout::road_figures(modes.road, plan);
+            // An upgrade pointed at shows its own cost.
+            let pointing = matches!(&plan.pending, crate::ui::tools::Pending::Upgrade { ops, .. } if !ops.is_empty());
+            if state.draft.is_empty() && !matches!(plan.pending, crate::ui::tools::Pending::Road { .. }) && !pointing {
+                // Nothing drawn yet: what a cell of this road costs.
+                let k = crate::ui::tools::road_kind(*kind);
+                f[2] = Figure {
+                    caption: "Per 8 m",
+                    value: format::money(k.cost_per_cell()),
+                    tone: Tone::Accent,
+                };
+            }
+            Some(f)
+        }
+        _ => None,
+    };
+    let zone = matches!(*tool, ActiveTool::Zone(_)).then(|| readout::zone_figures(plan));
+    for (f, mut text, mut color) in &mut figs {
+        let set = match f.0 {
+            Page::Road => road.as_ref(),
+            Page::Zone => zone.as_ref(),
+            _ => None,
+        };
+        let Some(set) = set else { continue };
+        let fig = &set[f.1];
+        let (v, c) = if f.2 {
+            (fig.caption.to_uppercase(), t::TEXT_MUTED)
+        } else {
+            (fig.value.clone(), t::tone_color(fig.tone))
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+        color.set_if_neq(TextColor(c));
+    }
+    let w = &sim.world;
+    for (l, mut text, mut color) in &mut labels {
+        let (v, c) = match l {
+            TrayLabel::Block => (format!("{} m", opts.block_m() as i64), t::TEXT),
+            TrayLabel::Parallel => (format!("{} m", opts.parallel_m() as i64), t::TEXT),
+            TrayLabel::RoadPrice(k) => (format::money(road_price(*k)), t::POSITIVE),
+            TrayLabel::ZoneDemand(z) => {
+                let d = match z {
+                    Zone::Residential => w.demand.residential,
+                    Zone::Commercial => w.demand.commercial,
+                    Zone::Industrial => w.demand.industrial,
+                };
+                let (word, c) = demand_word(d);
+                (word.to_uppercase(), c)
+            }
+            TrayLabel::ZoneHint => (String::new(), t::TEXT_MUTED),
+            _ => continue,
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+        color.set_if_neq(TextColor(c));
+    }
+}
+
+/// Plain reading of a demand value (`-1..=1`).
+pub fn demand_word(v: f32) -> (&'static str, Color) {
+    if v >= 0.5 {
+        ("High", t::POSITIVE)
+    } else if v >= 0.15 {
+        ("Some", t::TEXT)
+    } else if v > -0.15 {
+        ("None", t::TEXT_MUTED)
+    } else {
+        ("Surplus", t::WARNING)
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn update_conditions(
+    mut commands: Commands,
+    modes: Res<ToolModes>,
+    opts: Res<ToolOptions>,
+    overlay: Res<OverlayMode>,
+    highlight: Res<WorldHighlight>,
+    state: Res<ToolState>,
+    mut shows: Query<(&ShowWhen, &mut Node)>,
+    enables: Query<(Entity, &EnableWhen, Has<Disabled>)>,
+) {
+    let hovered_junction = matches!(highlight.hovered, Some(WorldTarget::Junction { .. }));
+    for (w, mut n) in &mut shows {
+        let show = match w {
+            ShowWhen::GridMode => modes.road == RoadMode::Grid,
+            ShowWhen::ParallelOn => opts.rule(SnapRule::Parallel),
+            ShowWhen::TrafficMap => *overlay == OverlayMode::Traffic,
+            ShowWhen::ZonesMap => *overlay == OverlayMode::Zones,
+            ShowWhen::NoMap => *overlay == OverlayMode::None,
+            ShowWhen::JunctionHovered => hovered_junction,
+            ShowWhen::NoJunctionHovered => !hovered_junction,
+        };
+        let d = if show { Display::Flex } else { Display::None };
+        if n.display != d {
+            n.display = d;
+        }
+    }
+    for (e, w, disabled) in &enables {
+        let on = match w {
+            EnableWhen::Frontage => modes.zone == ZoneMode::Frontage,
+            EnableWhen::CanUndo => state.can_undo(),
+        };
+        if on && disabled {
+            commands.entity(e).remove::<Disabled>();
+        } else if !on && !disabled {
+            commands.entity(e).insert(Disabled);
+        }
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(super) fn update_junction(
+    time: Res<Time<Real>>,
+    tool: Res<ActiveTool>,
+    modes: Res<ToolModes>,
+    sim: Res<SimWorld>,
+    highlight: Res<WorldHighlight>,
+    mut rows: Query<(&JunctionRow, &mut Node)>,
+    mut labels: Query<(&TrayLabel, &mut Text, &mut TextColor)>,
+    mut age: Local<f32>,
+) {
+    if !(*tool == ActiveTool::Road && modes.road == RoadMode::Junction) {
+        return;
+    }
+    *age += time.delta_secs();
+    if *age < 0.2 && !highlight.is_changed() {
+        return;
+    }
+    *age = 0.0;
+    let card = match &highlight.hovered {
+        Some(WorldTarget::Junction { node, .. }) => junction_card(&sim.world, *node),
+        _ => None,
+    };
+    let n = card.as_ref().map_or(0, |c| c.rows.len().min(JUNCTION_ROWS));
+    for (r, mut node) in &mut rows {
+        let d = if r.0 < n { Display::Flex } else { Display::None };
+        if node.display != d {
+            node.display = d;
+        }
+    }
+    let Some(card) = card else {
+        for (l, mut text, _) in &mut labels {
+            if matches!(l, TrayLabel::JunctionTitle) && !text.0.is_empty() {
+                text.0.clear();
+            }
+        }
+        return;
+    };
+    for (l, mut text, mut color) in &mut labels {
+        let (v, c) = match l {
+            TrayLabel::JunctionTitle => (card.title.clone(), t::TEXT),
+            TrayLabel::JunctionHint => (card.hint.to_uppercase(), t::TEXT_FAINT),
+            TrayLabel::JunctionLabel(i) => match card.rows.get(*i) {
+                Some(r) => (r.label.to_uppercase(), t::TEXT_MUTED),
+                None => continue,
+            },
+            TrayLabel::JunctionValue(i) => match card.rows.get(*i) {
+                Some(r) => (r.value.clone(), r.color),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+        color.set_if_neq(TextColor(c));
+    }
+}
+
+pub(super) type MapsKey = (OverlayMode, u32, u32, [u32; 3], u32, u32);
+
+/// Figures beside the maps legend.
+pub(super) const MAP_FIGS: usize = 4;
+
+pub(super) fn update_maps(
+    time: Res<Time<Real>>,
+    ui: Res<UiState>,
+    overlay: Res<OverlayMode>,
+    sim: Res<SimWorld>,
+    mut labels: Query<(&TrayLabel, &mut Text)>,
+    mut last: Local<Option<MapsKey>>,
+    mut smooth: Local<crate::ui::city::Smoothed>,
+) {
+    if ui.tray != Some(InfoTray::Maps) {
+        return;
+    }
+    smooth.add(sim.world.traffic.stopped_share, time.delta_secs());
+    let s = &sim.world.stats;
+    let delay = crate::ui::city::delay_stat(&sim.world);
+    let key = (
+        *overlay,
+        (s.avg_speed * 10.0) as u32,
+        (s.congestion_share * 1000.0) as u32,
+        s.buildings_by_kind,
+        (smooth.0 * 100.0) as u32,
+        (citysim_sim::traffic::delay_factor(&sim.world) * 100.0) as u32,
+    );
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    let figs: [(&str, String); MAP_FIGS] = match *overlay {
+        OverlayMode::Traffic | OverlayMode::None => [
+            (
+                "Moving at",
+                if s.avg_speed > 0.0 {
+                    crate::ui::context::kmh(s.avg_speed)
+                } else {
+                    "\u{2014}".into()
+                },
+            ),
+            ("Standing", pct(smooth.0)),
+            (delay.0, delay.1),
+            ("Busy roads", pct(s.congestion_share)),
+        ],
+        OverlayMode::Zones => [
+            ("Buildings", format::group(s.buildings as u64)),
+            ("Residents", format::group(s.population as u64)),
+            ("Jobs", format::group(s.jobs as u64)),
+            ("Vacant jobs", format::group(s.vacant_jobs as u64)),
+        ],
+    };
+    for (l, mut text) in &mut labels {
+        let v = match l {
+            TrayLabel::MapFigure(i, cap) => {
+                let (c, v) = &figs[*i];
+                if *cap { c.to_uppercase() } else { v.clone() }
+            }
+            TrayLabel::ZoneCount(i) => format!("{} buildings", format::group(s.buildings_by_kind[*i] as u64)),
+            _ => continue,
+        };
+        if text.0 != v {
+            text.0 = v;
+        }
+    }
+}
