@@ -329,14 +329,14 @@ const FOLLOW_JUMP_M: f32 = 12.0;
 /// From this sim speed index (6x) the focus follows a smoothed path of the
 /// target.
 pub(super) const SMOOTH_FROM_SPEED: usize = 2;
-/// How fast the smoothed focus takes on the target's velocity (1/s).
-const SMOOTH_RATE: f32 = 10.0;
-/// How strongly it is pulled back onto the target (1/s).
-const SMOOTH_PULL: f32 = 4.0;
+/// How tightly the smoothed focus tracks the target (rad/s of a critically
+/// damped spring that also takes on the target's velocity: no lag on a
+/// straight run, a turn or a stop spread over about `1 / SMOOTH_W` s).
+const SMOOTH_W: f32 = 3.5;
 /// Most the smoothed focus may lag the target: this share of the camera
 /// distance (the body stays well inside the view), metres.
 pub(super) fn smooth_box(distance: f32) -> f32 {
-    (distance * 0.15).clamp(3.0, 30.0)
+    (distance * 0.25).clamp(4.0, 40.0)
 }
 
 /// What the camera follows and how far it still is from it.
@@ -352,6 +352,9 @@ struct FollowState {
     offset_vel: Vec3,
     goal: Vec3,
     goal_vel: Vec3,
+    /// The glide's spring rate: slower for a far target, so a long glide
+    /// eases in.
+    glide_w: f32,
     /// The target's own speed is not known yet (its first frame).
     target_unknown: bool,
     /// At 6x and 12x: the smoothed point followed instead of the target,
@@ -370,6 +373,13 @@ fn spring(e: Vec3, v: Vec3, w: f32, dt: f32) -> (Vec3, Vec3) {
     ((e + c * dt) * k, (v - c * (w * dt)) * k)
 }
 
+/// The glide's spring rate for a target `d` metres away: `FOLLOW_GLIDE` up
+/// close, slower for a far one (its accelerations scale with the square of
+/// the rate, its first jerk with the fourth power).
+fn glide_rate(d: f32) -> f32 {
+    (FOLLOW_GLIDE * (40.0 / d.max(1.0)).sqrt()).clamp(4.5, FOLLOW_GLIDE)
+}
+
 /// The glide's two springs over `dt`: `goal` springs to zero (exactly),
 /// the offset is pulled towards the goal (`-w^2 (offset - goal) - 2w
 /// (offset' - goal')`, in small semi-implicit steps), so the offset's own
@@ -377,7 +387,7 @@ fn spring(e: Vec3, v: Vec3, w: f32, dt: f32) -> (Vec3, Vec3) {
 fn glide(st: &mut FollowState, dt: f32) {
     let n = (dt / (1.0 / 240.0)).ceil().max(1.0) as usize;
     let h = dt / n as f32;
-    let w = FOLLOW_GLIDE;
+    let w = st.glide_w;
     for _ in 0..n {
         let acc = -(st.offset - st.goal) * (w * w) - (st.offset_vel - st.goal_vel) * (2.0 * w);
         st.offset_vel += acc * h;
@@ -388,14 +398,21 @@ fn glide(st: &mut FollowState, dt: f32) {
     }
 }
 
-/// The smoothed point after `dt` following `p` (moving at `vel`): its
-/// velocity eases towards the target's (plus a pull back onto it), and it
-/// never lags more than `box_m`.
+/// The smoothed point after `dt` following `p` (moving at `vel`):
+/// `f'' = w^2 (p - f) + 2w (vel - f')`, in small semi-implicit steps, never
+/// lagging more than `box_m`.
 fn smooth_step(s: (Vec3, Vec3), p: Vec3, vel: Vec3, box_m: f32, dt: f32) -> (Vec3, Vec3) {
     let (mut f, mut u) = s;
-    let want = vel + (p - f) * SMOOTH_PULL;
-    u += (want - u) * (1.0 - (-SMOOTH_RATE * dt).exp());
-    f += u * dt;
+    let n = (dt / (1.0 / 240.0)).ceil().max(1.0) as usize;
+    let h = dt / n as f32;
+    // The target moves on through the steps.
+    let p0 = p - vel * dt;
+    for k in 1..=n {
+        let pk = p0 + vel * (h * k as f32);
+        let acc = (pk - f) * (SMOOTH_W * SMOOTH_W) + (vel - u) * (2.0 * SMOOTH_W);
+        u += acc * h;
+        f += u * h;
+    }
     let d = f - p;
     if d.length() > box_m {
         f = p + d.normalize() * box_m;
@@ -456,6 +473,7 @@ fn follow_drawn(
             state.offset_vel = state.focus_vel;
             state.goal = state.offset;
             state.goal_vel = state.offset_vel;
+            state.glide_w = glide_rate(state.offset.length());
             state.target_unknown = true;
             state.smooth = None;
         } else {

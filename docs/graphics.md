@@ -32,7 +32,7 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 `gfx::heights` holds the heights of flat overlays (zones 0.045 m, ghost 0.24 m, highlight 0.27 m) so they do not
 z-fight. Tests live in files of their own: `reload_tests.rs` (a replaced world) and `follow_tests.rs` (following a
 car on a scripted clock with uneven frame times, 1x, 12x and a pause: the ring and diamond stay on the drawn body,
-and the followed body holds still on screen) and `highlight_tests.rs` (a highlighted building that is rebuilt keeps
+the followed body holds still on screen at 1x and stays in its box at 12x) and `highlight_tests.rs` (a highlighted building that is rebuilt keeps
 its glow and its route glow on the new entity in the same frame: `draw_highlight` and `draw_route` run after
 `buildings::BuildingsSync`).
 
@@ -219,8 +219,13 @@ its glow and its route glow on the new entity in the same frame: `draw_highlight
 - `DrawnPoses` carries only what is highlighted, followed or routed; for a car the body centre and `half_length` of
   its own model.
 - **Following**: `camera::follow_drawn` puts the focus on the drawn body, marker or figure (`CameraFollow::focus` is
-  the fallback). It glides onto a new target with a critically damped spring starting at the camera's own speed,
-  then locks to it, so the followed thing holds still on screen.
+  the fallback). It glides onto a new target through two critically damped springs in series (an offset pulled
+  towards a goal that springs to zero), starting at the camera's own speed with no acceleration, slower the further
+  the target (`glide_rate`), then locks to it up to 3x, so the followed thing holds still on screen. At 6x and 12x
+  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead: a spring that also takes on the target's
+  velocity (`SMOOTH_W`), so straight runs have no lag and turns and stops are spread over about 0.3 s, never more
+  than `smooth_box` (a quarter of the camera distance) behind. `follow_tests.rs` checks both, and that a glide over
+  300 m starts gently.
 
 ## Camera
 

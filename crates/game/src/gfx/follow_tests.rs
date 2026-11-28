@@ -282,13 +282,13 @@ fn follow_one(
             .distance(ring.with_y(0.0))
             .max(body.distance(dia.with_y(0.0)));
         worst_mark = worst_mark.max(mark);
-        // After the glide in (2 s of frames), the body holds still in
+        // After the glide in (3 s of frames), the body holds still in
         // the camera's view (up to 3x).
         let view = in_view(app, body);
         let fast = speed_of(app) >= super::camera::SMOOTH_FROM_SPEED && !pause.contains(&i);
         let (focus, distance) = rig_focus(app);
         let dt = if i.is_multiple_of(2) { 0.008 } else { 0.025 };
-        if i > start + 120 {
+        if i > start + 180 {
             if fast {
                 let sm = &mut steps.smooth;
                 if body.distance(focus) > sm.lag.0 {
@@ -302,9 +302,6 @@ fn follow_one(
                     if let Some((bv0, fv0)) = vel {
                         sm.body_dv = sm.body_dv.max((bv - bv0).length());
                         sm.focus_dv = sm.focus_dv.max((fv - fv0).length());
-                        if (fv - fv0).length() > 15.0 {
-                            eprintln!("DBG i {i} dt {dt} bv {bv:?} bv0 {bv0:?} fv {fv:?} fv0 {fv0:?} lag {}", body.distance(focus));
-                        }
                     }
                     last_bf = Some((body, focus, Some((bv, fv))));
                 } else {
@@ -334,7 +331,11 @@ fn check_smooth(what: &str, sm: Smooth) {
          lag up to {:.1} m at {:.0} m",
         sm.body_dv, sm.focus_dv, sm.outside_box, sm.lag.0, sm.lag.1
     );
-    assert!(sm.outside_box <= 0.05, "{what}: the body left the box by {} m", sm.outside_box);
+    assert!(
+        sm.outside_box <= 0.05,
+        "{what}: the body left the box by {} m",
+        sm.outside_box
+    );
     assert!(
         sm.focus_dv <= sm.body_dv * 0.5 + 0.5,
         "{what}: the view changed speed by {} m/s in a frame (the body by {})",
@@ -346,7 +347,7 @@ fn check_smooth(what: &str, sm: Smooth) {
 #[test]
 fn a_followed_car_holds_still_with_its_marks_on_it() {
     for (speed, pause) in [(0, 200..260), (3, 0..0)] {
-        let (checked, mark, moved, smooth) = follow(speed, 400, pause, false);
+        let (checked, mark, moved, smooth) = follow(speed, 700, pause, false);
         println!("speed {speed}: {checked} frames, marks {mark:.5} m off, body moved {moved:.5} m in view");
         assert!(checked > 100, "speed {speed}: only {checked} frames followed");
         assert!(mark < 1e-3, "speed {speed}: a mark is {mark} m off the body");
@@ -398,7 +399,10 @@ fn a_glide_onto_a_far_target_starts_without_a_jolt() {
         rig.current.focus = far;
         rig.target.focus = far;
     }
-    step(&mut app, 1.0 / 60.0);
+    // Still there for a moment (the camera at rest).
+    for _ in 0..3 {
+        step(&mut app, 1.0 / 60.0);
+    }
     let mut focus = vec![rig_focus(&mut app).0];
     for i in 0..240 {
         let world = app.world_mut();
