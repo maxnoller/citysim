@@ -117,13 +117,25 @@ pub(super) fn person_car(w: &citysim_sim::World, c: citysim_sim::CitizenId) -> O
 /// Keep the camera on whoever is followed, and highlight where they are.
 pub(super) fn follow(
     sim: Res<SimWorld>,
-    ui: Res<UiState>,
+    mut ui: ResMut<UiState>,
     mut view: ResMut<PeopleView>,
     mut cam: ResMut<CameraFollow>,
     mut highlight: ResMut<WorldHighlight>,
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut owner_of: Local<Option<(citysim_sim::VehicleId, citysim_sim::CitizenId)>>,
+    mut generation: Local<u64>,
 ) {
+    routes.on_world(sim.generation);
+    // A new world (a load, a new game): what was shown belonged to the one before, whose ids mean other things here.
+    if *generation != sim.generation {
+        *generation = sim.generation;
+        view.stack.clear();
+        *owner_of = None;
+        highlight.selected = None;
+        if ui.following {
+            ui.following = false;
+        }
+    }
     let w = &sim.world;
     // Who the car shown belongs to (its trip goes when it arrives).
     if let Some(Target::Vehicle(v)) = view.current()

@@ -177,7 +177,9 @@ impl ToolPlan {
     }
 }
 
-type WorldKey = (u64, u64, u64, u64, i64);
+/// The world a cached tool result belongs to: `SimWorld::generation` (a new game or a load), the version counters
+/// and the money.
+pub type WorldKey = (u64, u64, u64, u64, i64);
 
 fn world_key(sim: &SimWorld) -> WorldKey {
     let w = &sim.world;
@@ -210,9 +212,9 @@ pub struct ToolState {
     stroke_last: Option<[f32; 2]>,
     last_click: Option<(f32, [f32; 2])>,
     pub undo: Vec<UndoRecord>,
-    /// The world the undo records belong to (`SimWorld::generation`): a
-    /// new game or a load drops them.
-    undo_generation: u64,
+    /// The world the undo records and every cache here belong to (`SimWorld::generation`): a new game or a load
+    /// drops them all (`on_world`).
+    generation: u64,
     /// The plan shown and the inputs it came from.
     pub plan: ToolPlan,
     plan_key: Option<(Pending, WorldKey)>,
@@ -241,9 +243,10 @@ pub struct ToolState {
     /// A plan was sent this frame (its parts' results are summarised by
     /// the tool, not toasted one by one).
     pub batch_frame: bool,
-    /// The junction tool's roundabout preview under the cursor: junction,
-    /// size, world versions and money it was made for, and the result.
+    /// The junction tool's roundabout preview under the cursor (`None` when the tool shows none this frame).
     pub ring_preview: Option<(RingKey, Result<citysim_sim::Preview, CommandError>)>,
+    /// The last roundabout preview made, kept while the pointer stays on its junction and nothing changes.
+    ring_cache: Option<(RingKey, Result<citysim_sim::Preview, CommandError>)>,
     /// A junction tool click made while a plan was still going out in
     /// parts: done once the last part has gone, on the world it leaves (it
     /// must not land between the parts, which were checked without it).
@@ -255,12 +258,12 @@ pub struct ToolState {
 #[derive(Default)]
 struct FillCache(std::sync::Mutex<Option<(FillKey, CellRef, Vec<CellRef>)>>);
 
-/// The world a fill was worked out on: seed, versions (zoning bumps the
-/// grid's), day, buildings.
+/// The world a fill was worked out on: generation, versions (zoning bumps the grid's), day, buildings.
 type FillKey = (u64, u64, u64, u64, u64, usize);
 
 impl FillCache {
-    fn cells(&self, world: &World, at: [f32; 2]) -> Vec<CellRef> {
+    /// The cells a fill from `at` takes on `world`, whose `SimWorld::generation` is `generation`.
+    fn cells(&self, world: &World, generation: u64, at: [f32; 2]) -> Vec<CellRef> {
         let z = &world.zoning;
         // Started on usable land: the fill depends only on that cell.
         let Some(start) = z.cell_at(at).filter(|&c| z.cell(c).is_some_and(|x| x.usable())) else {
@@ -268,7 +271,7 @@ impl FillCache {
         };
         let v = &world.versions;
         let key = (
-            world.seed,
+            generation,
             v.roads,
             v.grid,
             v.buildings,
@@ -327,6 +330,28 @@ const SEND_BUDGET_MS: f32 = 3.0;
 const STALE_DIM_S: f32 = 0.15;
 
 impl ToolState {
+    /// The world was replaced (a load or a new game, a new `SimWorld::generation`): drop the undo records, every
+    /// cached result and whatever was still to be sent, all of which belong to the world before.
+    pub fn on_world(&mut self, generation: u64) {
+        if self.generation == generation {
+            return;
+        }
+        self.generation = generation;
+        self.undo.clear();
+        self.fill = FillCache::default();
+        self.ring_preview = None;
+        self.ring_cache = None;
+        self.plan = ToolPlan::default();
+        self.plan_key = None;
+        self.waited = None;
+        self.stale_since = None;
+        self.scratch = None;
+        self.job = None;
+        self.outbox.clear();
+        self.junction_wait = None;
+        self.reset();
+    }
+
     /// Something can be taken back with Ctrl+Z.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -496,10 +521,7 @@ fn use_tool(
 ) {
     state.batch_frame = false;
     let state = state.as_mut();
-    if state.undo_generation != sim.generation {
-        state.undo.clear();
-        state.undo_generation = sim.generation;
-    }
+    state.on_world(sim.generation);
     let now = time.elapsed_secs();
     // An action waiting for its plan, then whatever is queued to send.
     drive_job(state, &sim, &mut toasts);
@@ -673,6 +695,54 @@ mod tests {
             radius: 8.0,
             ..default()
         }
+    }
+
+    /// A closed square of streets, `side` metres, its north-west corner where `town`'s street starts.
+    fn square(side: f32) -> World {
+        let mut w = World::new(1);
+        w.economy.money = 10_000_000;
+        let (x0, y0) = (92.0, 1028.0);
+        let (x1, y1) = (x0 + side, y0 + side);
+        for (a, b) in [([x0, y0], [x1, y0]), ([x1, y0], [x1, y1]), ([x1, y1], [x0, y1]), ([x0, y1], [x0, y0])] {
+            w.apply(Command::BuildCurve {
+                curve: Curve::straight(a, b),
+                kind: RoadKind::Street,
+            })
+            .unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn a_fill_is_not_carried_from_one_world_to_the_next() {
+        // Two worlds of the same seed and the same version counters, as after a load: only the generation tells
+        // them apart.
+        let (a, b) = (square(160.0), square(200.0));
+        let (va, vb) = (&a.versions, &b.versions);
+        assert_eq!((va.roads, va.grid, va.buildings), (vb.roads, vb.grid, vb.buildings));
+        let at = [150.0, 1040.0];
+        let mut s = state_at(at);
+        let on_a = s.fill.cells(&a, 0, at);
+        assert!(!on_a.is_empty());
+        let on_b = s.fill.cells(&b, 1, at);
+        assert_eq!(on_b, zoning::fill_area(&b, at, FILL_LIMIT));
+        assert!(on_b.len() > on_a.len(), "{} cells on the larger square, {}", on_b.len(), on_a.len());
+        // Replacing the world drops every cache and whatever was still to go out.
+        s.outbox.push_back((Command::SetTaxRate(0.1), 1.0));
+        s.ring_cache = Some((
+            RingKey {
+                node: a.roads.nodes.iter().next().expect("a corner").0,
+                size: citysim_sim::RoundaboutSize::Mini,
+                world: world_key(&SimWorld {
+                    world: a.clone(),
+                    generation: 0,
+                }),
+            },
+            Err(CommandError::ZeroLength),
+        ));
+        s.on_world(1);
+        assert!(s.outbox.is_empty() && s.ring_cache.is_none() && s.undo.is_empty());
+        assert!(s.fill.0.lock().unwrap().is_none());
     }
 
     #[test]

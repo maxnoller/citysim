@@ -45,6 +45,7 @@ pub(super) fn draw_sheets(
     mut pips: Query<(&Pip, &Of, &mut BackgroundColor)>,
     mut shown: Local<Shown>,
 ) {
+    routes.on_world(sim.generation);
     shown.age += time.delta_secs();
     if shown.age < 0.25 && !view.is_changed() && !ui.is_changed() && !hl.is_changed() && !folds.is_changed() {
         return;

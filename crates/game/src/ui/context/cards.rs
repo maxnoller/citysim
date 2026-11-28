@@ -62,7 +62,7 @@ pub fn tool_card(
                 if let Some(now) = now {
                     card.rows.push(Row::new("Now", ring_name(now), t::TEXT_MUTED));
                 }
-                match state.ring_preview.as_ref().filter(|p| p.0.0 == *node && p.0.1 == size) {
+                match state.ring_preview.as_ref().filter(|p| p.0.node == *node && p.0.size == size) {
                     Some((_, Ok(p))) => {
                         card.rows.push(Row::new("Price", format::money(p.cost), t::TEXT));
                         card.rows.push(Row::new(

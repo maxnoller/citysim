@@ -97,7 +97,6 @@ pub(super) fn publish(
     ),
     mut last_view: Local<CurveToolView>,
     mut hover: Local<(Option<HoverKey>, Option<WorldTarget>)>,
-    mut ring_cache: Local<Option<(RingKey, Result<citysim_sim::Preview, CommandError>)>>,
 ) {
     let state = state.as_mut();
     let w = &sim.world;
@@ -204,16 +203,13 @@ pub(super) fn publish(
         && let Some(size) = opts.ring_brush
         && let Some(WorldTarget::Junction { node, .. }) = &hover.1
     {
-        let key: RingKey = (
-            *node,
+        let key = RingKey {
+            node: *node,
             size,
-            w.versions.roads,
-            w.versions.buildings,
-            w.versions.grid,
-            w.economy.money,
-        );
-        if ring_cache.as_ref().is_none_or(|c| c.0 != key) {
-            *ring_cache = Some((
+            world: world_key(&sim),
+        };
+        if state.ring_cache.as_ref().is_none_or(|c| c.0 != key) {
+            state.ring_cache = Some((
                 key,
                 w.preview(&Command::SetRoundabout {
                     node: *node,
@@ -221,7 +217,7 @@ pub(super) fn publish(
                 }),
             ));
         }
-        if let Some((_, res)) = ring_cache.as_ref() {
+        if let Some((_, res)) = state.ring_cache.as_ref() {
             tp.roundabout = Some((*node, size));
             match res {
                 Ok(p) => {
@@ -231,7 +227,7 @@ pub(super) fn publish(
                 Err(e) => tp.error = Some(e.clone()),
             }
         }
-        state.ring_preview = ring_cache.clone();
+        state.ring_preview = state.ring_cache.clone();
     }
     preview.set_if_neq(tp);
     let mut hl = WorldHighlight {
