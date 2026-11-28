@@ -14,6 +14,10 @@ pub const MIN_ARM_ANGLE_DEG: f32 = 25.0;
 /// existing road (and farther from its nodes) splits it into a T, metres.
 pub const SNAP_NODE_M: f32 = 1.5;
 pub const SNAP_ROAD_M: f32 = 0.75;
+/// A road end put on an existing road this close (metres, along it) to that
+/// road's end, the new road leaving along it towards that end, continues
+/// from the end instead (a click a little short of a road's end).
+pub const CONTINUE_SNAP_M: f32 = 2.0 * MIN_SEGMENT_M;
 /// Two roads may not run closer side by side than this (centre lines,
 /// metres) except where they meet at a node.
 pub const MIN_ROAD_SPACING_M: f32 = 8.0;

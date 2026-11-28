@@ -120,7 +120,9 @@ half): always re-check ids held across frames.
 ### Road commands (`Command`, `Clone`, not `Copy`)
 
 - `BuildCurve { curve, kind }`: a road anywhere, at any angle or curve. An end within `SNAP_NODE_M` (1.5 m) of a node
-  joins it; an end within `SNAP_ROAD_M` (0.75 m) of a road splits it into a T; every crossing splits both roads into a
+  joins it; an end within `SNAP_ROAD_M` (0.75 m) of a road splits it into a T, unless it lies within
+  `CONTINUE_SNAP_M` (8 m) of that road's end and the new road leaves along the road towards it (under
+  `MIN_ARM_ANGLE_DEG`): then it continues from that end (a click a little short of the end of the road it continues); every crossing splits both roads into a
   junction (diagonals may cross between cell centres). A straight curve laid exactly along a straight road changes
   that stretch's kind (redrawing a built piece as the other kind upgrades or downgrades it).
 - `BuildRoad { from, to, kind }`: shorthand for a straight road between two cell centres (horizontal, vertical or
