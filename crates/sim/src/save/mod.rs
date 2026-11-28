@@ -402,6 +402,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         let _p = crate::prof::span("load.check");
         check_loaded(&world).map_err(LoadError::Corrupt)?;
         if version >= 5 {
+            let _p = crate::prof::span("load.check_people");
             check_people(&world).map_err(LoadError::Corrupt)?;
         }
     }
@@ -496,7 +497,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         crate::traffic::remember_junction_inputs(&mut world);
         crate::drive::ensure_tables(&mut world);
         for j in world.traffic.junction_states.values_mut() {
-            j.ensure_clear();
+            j.restore_caches();
         }
     }
     Ok(world)
@@ -638,7 +639,10 @@ fn check_loaded(w: &World) -> Result<(), String> {
             return Err(format!("{s:?} has a bad load"));
         }
     }
-    w.roads.validate()?;
+    {
+        let _p = crate::prof::span("load.check_roads");
+        w.roads.validate()?;
+    }
     let tax = w.economy.tax_rate;
     if !(tax.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&tax)) {
         return Err(format!("tax rate {tax}"));
