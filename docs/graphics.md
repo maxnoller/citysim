@@ -11,6 +11,7 @@ poses) in [`dev-tools.md`](dev-tools.md). Dev tooling that drives gfx internals 
 `GfxPlugin` (`gfx/mod.rs`) adds one plugin per thing drawn. Drawing runs in `GameSet::Render`; camera control runs
 in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `SimStep`.
 
+- `water`: the river west of the map, its banks, the motorway bridge and quays.
 - `scene`: sky dome, countryside ground into the fog, map boundary, sun and fill light, the per-camera look (tone
   mapping, fog, shadows, AO, anti-aliasing) by `GraphicsQuality`, `WorldMaterials`, the quality switch.
 - `daynight`: sun, moon, sky, fog, ambient and stars from the sim's time of day; the city material's night inputs.
@@ -108,8 +109,11 @@ z-fight. Tests live in files of their own:
 - **Time-of-day inputs** live in one storage buffer, `WorldMaterials::day` (`DayParams`: night, lit-window share,
   cloud strength, wind and cloud size, then the people's colour lists at `PERSON_COLOURS_AT`). `daynight` rewrites
   the buffer's contents, which costs nothing, and never touches the material.
-- `SkyMaterial` (`sky.wesl`): a gradient from the horizon haze (the fog colour) to the zenith, a glow and disc
-  towards the sun, the moon and stars, all uniforms from `daynight`.
+- `SkyMaterial` (`sky.wesl`): a gradient from the horizon haze (the fog colour) to the zenith, a glow, disc and
+  corona towards the sun, the moon and stars, and clouds on a layer 1.2 km up drawn from the same drifting field as
+  the cloud shadows (`SkyParams::clouds`: the wind and size of `DayParams`), lit by the time of day; all uniforms
+  from `daynight`. The fog starts a few hundred metres out (`tune_fog_and_shadows`), so the far side of a town
+  reads further away.
 - `RouteMaterial` (`route.rs`, `route.wesl`): unlit, vertex-coloured, trimmed per entity (see Route).
 - Small `StandardMaterial`s serve marks only a handful of meshes use: guides, rings, zones, the lamp light pools
   (whose brightness `daynight` sets).
@@ -126,6 +130,19 @@ z-fight. Tests live in files of their own:
 | 9 `Body` | a far building's body: a faint warm glow at night by the share of lit windows |
 | 10-13 `PersonSkin`, `PersonHair`, `PersonTop`, `PersonBottom` | colour slots, never glow |
 | 20-24 `Roof`, `Siding`, `Brick`, `Cladding`, `Membrane` | surface patterns, fading with distance |
+| 25 `Asphalt`, 26 `AsphaltOpen` | road surface: `uv.y` metres along, alpha the lane coordinate from the kerb (lane `k` spans `k..k+1`, below 0 a hard shoulder, below `surface::BOX_LANE` a junction box): tone, wheel tracks, an oil line, patches, cracks, a concrete gutter (not on open roads), rumble strips on shoulders, darker stained boxes |
+| 27 `Paving` | pavement: `uv.y` metres along, alpha metres from the kerb edge (negative `-(d + 1)` on a dropped kerb: tactile paving in its first 0.8 m): a band of setts, 0.5 m slabs |
+| 28 `Kerb` | granite kerb stones (`uv.y` metres along), joints every metre |
+| 29 `Water` | river: `uv.y` metres from the shore; moving waves (the normal), glossy, sky in it, shallows and foam |
+| 30 `Paint` | road markings, worn in places near the camera |
+| 31 `Soil` | bare ground by `uv.y` (`SOIL_EARTH`, `SOIL_GRAVEL`, `SOIL_WORN`: a path worn into grass, alpha -1..1 across) |
+| 32 `Cycle` | red cycle track: `uv.y` metres along travel, alpha 0..1 across; an edge line and bicycle symbols |
+
+Surfaces with coordinates (25-32) carry the second coordinate in the vertex colour's alpha
+(`MeshBuilder::tri_surf`, `quad_surf_up`); the shader resets the alpha, so every city surface stays opaque. A mesh
+drawn with a blending material must call `MeshBuilder::opaque` first (the road tool's ghost does). `Ground` (8) takes
+a mode in `uv.y` too: `GROUND_OPEN` (meadow tufts, dry patches, wildflowers near the camera, farmland beyond the
+map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road .. 1: longer grass, a dirt line).
 
 - Surfaces are tagged with `MeshBuilder::surface(kind, f)`; the far model keeps its `Body` tag, so only the detailed
   models carry patterns. Industry walls and roofs are `Cladding`.
@@ -143,7 +160,22 @@ z-fight. Tests live in files of their own:
   - `junction_mesh.rs`: junction boxes with rounded kerb corners (quadratic fillets) and pavements, a zebra square
     to each arm just inside its cut, round caps on dead ends, straight-through nodes; the highway entry continues
     off the map.
-  - `furniture.rs`: medians, turn arrows and pocket marks, lamps and their light pools, sign gantries, guardrails.
+  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light pools,
+  sign gantries (blue boards), guardrails.
+- `surface.rs`: the road surfaces the shader details (see the tag table): `asphalt` (the carriageway in two halves
+  with lane coordinates, a highway's hard shoulders), `box_fan` (junction boxes, caps, wedges, ring carriageways),
+  `pavement_along` / `pavement_poly` / `pavement` (granite kerb, slabs, the outer face; kerbs dropped over
+  `SegLayout::drops` and at junction zebras, with ramps of `RAMP`), `cycle_track`, `verges` (grass beyond the road
+  on open land, under every lot and yard) and `paint` (wraps markings).
+- **A new road kind** gets this look through the same path: give it a `Style` in `road_geom::style` (half width,
+  footway `walk`, `median`, `lanes`, `cycle` track width, `highway` for an open road without kerbs). `mesh_segment`
+  then draws its asphalt with lane coordinates from `lane_w` (so wheel tracks sit in its lanes), its pavements and
+  cycle tracks, verges and the dropped kerbs at its zebras; junctions, caps and rings take their corners from the
+  same style. Markings are chosen by style in `mesh_segment` (a broken centre line for a street, lane lines and
+  arrows with a median, motorway lines and a barrier for `highway`): a kind that needs others adds a branch there
+  and draws them inside `surface::paint`. Kerb bays, parking marks or other surfaces along a road are ribbons over
+  the segment's `Frame` (`surface::ribbon` with a tag and coordinates); a new pattern is a new tag in
+  `mesh_util::Glow` and a branch in `city.wesl`.
 - `road_geom::Frame` samples a centre line from the curve's flattening: two points when straight, more where it
   bends. Everything along a road is a ribbon over the frame at an offset right of travel (`a -> b`).
   Cross-sections: `road_geom::style(kind)`; lane offsets are the sim's (`RoadKind::lane_offset_m`).
@@ -180,6 +212,11 @@ z-fight. Tests live in files of their own:
   so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once.
 - `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park, recomputed per face when its
   signature changes. Wild trees keep out (`trees` reads `Greens`).
+- `water`: the river beyond the west edge of the map (the sim has no water; nothing can be built there): a strip
+  of ground from `strip_west()` (a line of the ground grid, whose cells there are left out) to the map edge with the
+  meandering river (`centre_x`), sloping banks, reeds and willows, meshed once; a bridge where the highway leaves
+  the map and quays (brick wall, granite coping, a paved walk with bollards and lamps) beside roads within
+  `QUAY_REACH` of the west edge, re-meshed when the roads change. Trees keep off it (`near_river`).
 - `trees`: woods from a noise field, kept off zoned, built and road land; cheaper trees in the countryside out to
   the fog, clear of the highway corridor. Density follows the quality.
 
