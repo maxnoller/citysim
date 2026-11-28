@@ -72,8 +72,8 @@ pub struct Stats {
 /// The float fields are never NaN.
 impl Eq for Stats {}
 
-/// `(population, employed, workforce)` from the citizens (and, the way
-/// round 2 counted them, from legacy households that have no citizens yet).
+/// `(population, employed, workforce)` from the citizens (and, by member
+/// count and job, from legacy households that have no citizens yet).
 pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
     let (mut pop, mut jobs, mut wf) = (0, 0, 0);
     if world.people.known_households != world.households.len() || world.citizens.is_empty() {

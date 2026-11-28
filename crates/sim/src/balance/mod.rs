@@ -28,8 +28,8 @@
 //!
 //! # Day length
 //!
-//! Round 2 had a 4-minute day. The day is now [`DAY_SCALE`] (4) times as
-//! long, which makes a drive a plausible part of a day, and still shows a
+//! The day is [`DAY_SCALE`] (4) times as long as the earlier 4-minute day,
+//! which makes a drive a plausible part of a day, and still shows a
 //! night every few minutes at the faster speeds (a 30-minute session at
 //! 2.5x sees about five days). Every per-day amount of money and every rate
 //! per in-game hour or day that sets the pace of the city (growth, moving
@@ -38,7 +38,7 @@
 //! player reaches about 5,000 residents in about 30 real minutes at 2.5x.
 //! Routines stay per day (one commute each way, shopping every couple of
 //! days, a night out every few days). Ages: one in-game day is one year of
-//! age ([`DAYS_PER_YEAR`]), half round 3's pace of life per real minute,
+//! age ([`DAYS_PER_YEAR`]), half the earlier pace of life per real minute,
 //! so a 30-minute session spans about five years.
 
 mod day;

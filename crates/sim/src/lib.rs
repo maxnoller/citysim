@@ -4,7 +4,7 @@
 //! crate owns a [`World`], sends it [`Command`]s, calls [`World::step`] on a
 //! fixed timestep and draws what it reads from the World's public fields.
 //!
-//! # People (round 3)
+//! # People
 //!
 //! Every resident is a [`Citizen`] in a [`Household`]: an age on a
 //! compressed calendar (`balance::DAYS_PER_YEAR` days a year), a life stage,
@@ -17,7 +17,7 @@
 //! (payday, ageing, births, moving out, couples, deaths, happiness, leaving,
 //! the job search), `households` (arrivals by household type, leaving),
 //! `errands` (goods deliveries driven by shop sales), `people`
-//! (bookkeeping). Read API for the interface: [`inspect`]. Round-2 fields
+//! (bookkeeping). Read API for the interface: [`inspect`]. Some fields
 //! (`Household::job`, `Stats::population`, `Stats::workforce`, the budget)
 //! are derived from the citizens.
 //!

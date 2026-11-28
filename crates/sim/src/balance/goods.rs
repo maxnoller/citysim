@@ -17,5 +17,6 @@ pub const DELIVERY_SAMPLES: usize = 8;
 /// Delivery trucks sent per errand round at most.
 pub const DELIVERIES_PER_ROUND: usize = 8;
 /// Industry ships goods out of the city: trucks per filled industrial job
-/// per day (mostly 05:00-19:00; round 3's 0.03 per 4-minute day).
+/// per day (mostly 05:00-19:00; 0.03 per earlier 4-minute day, scaled by
+/// `DAY_SCALE`).
 pub const EXPORT_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY: f32 = 0.12;

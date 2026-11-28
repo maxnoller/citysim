@@ -2,7 +2,7 @@
 
 /// Length of an in-game day at 1x, real minutes.
 pub const DAY_MINUTES: u32 = 16;
-/// The day is this many times as long as round 2's 4-minute day; per-day
+/// The day is this many times as long as the earlier 4-minute day; per-day
 /// amounts and per-hour rates that set the city's pace are scaled by it
 /// (see the module docs).
 pub const DAY_SCALE: u32 = DAY_MINUTES / 4;

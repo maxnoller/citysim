@@ -34,7 +34,7 @@ pub(crate) fn adopt(world: &mut World) {
     world.people.known_households = world.households.len();
 }
 
-/// Generate the members of a legacy household (round-1 and round-2 saves:
+/// Generate the members of a legacy household (format-3 and format-4 saves:
 /// a home, maybe one job, a member count, maybe a car on the road).
 pub(super) fn populate(world: &mut World, hid: HouseholdId) {
     let h = &world.households[hid];

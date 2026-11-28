@@ -58,7 +58,7 @@ pub struct World {
     pub traffic: TrafficState,
     /// Growth accumulators and per-building bookkeeping.
     pub growth: GrowthState,
-    /// Every resident (round 3). Each belongs to one of `households`.
+    /// Every resident. Each belongs to one of `households`.
     pub citizens: IdMap<CitizenId, Citizen>,
     /// Population bookkeeping: who lives and works where, counters, daily
     /// trip and life-event counts, city statistics (`people.stats`).

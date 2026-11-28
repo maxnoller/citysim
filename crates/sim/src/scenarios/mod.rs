@@ -196,7 +196,7 @@ const PLAYER_RESERVE: i64 = 5_000;
 /// How a [`GridPlayer`] lays out its roads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
-    /// Streets only (the round-1 player).
+    /// Streets only.
     Streets,
     /// A road hierarchy: the trunk `y = 128` and every third block row
     /// (`y = 113, 143, ...`), and every second block column (`x = 20, 40,

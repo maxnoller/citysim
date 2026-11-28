@@ -6,7 +6,8 @@ use super::*;
 pub const GROWTH_INTERVAL_TICKS: u64 = 10;
 /// New buildings (or upgrades) per in-game hour at demand 1.0, per zone
 /// `[residential, commercial, industrial]`. Scales linearly with demand.
-/// (Round 2's `[5.0, 2.7, 2.8]` per 10-second hour, per real minute.)
+/// (The earlier 4-minute day's `[5.0, 2.7, 2.8]` per hour, scaled by
+/// `DAY_SCALE`: the same per real minute.)
 pub const GROWTH_PER_HOUR: [f32; 3] = [20.0, 10.8, 11.2];
 /// Fraction of growth events that upgrade an existing full building
 /// instead of building a new one (when both are possible).
@@ -18,9 +19,9 @@ pub const UPGRADE_MIN_AGE_TICKS: u64 = TICKS_PER_DAY as u64 / 8;
 /// Highest level per zone `[R, C, I]`.
 pub const MAX_LEVEL: [u8; 3] = [3, 3, 2];
 /// Residents (R) or jobs (C, I) per footprint cell at levels 1, 2, 3.
-/// (Round 3: every adult has a job of their own, ~0.6 workers per resident
-/// instead of round 2's ~0.45, so job buildings hold about a quarter more
-/// jobs and the city needs the same land for its jobs as before.)
+/// (Every adult has a job of their own, ~0.6 workers per resident; job
+/// buildings hold about a quarter more jobs than for ~0.45, so the city
+/// needs no more land for its jobs.)
 pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10]];
 /// Chance (percent) that a new C / I building tries a 2x2 footprint.
 pub const BIG_FOOTPRINT_PERCENT: [u32; 3] = [0, 35, 60];

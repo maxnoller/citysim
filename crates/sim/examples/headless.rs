@@ -42,7 +42,7 @@ struct Scenario {
 const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "hierarchy",
-        about: "round 2: avenues as arterials, streets inside the blocks, grows to 10,000",
+        about: "avenues as arterials, streets inside the blocks, grows to 10,000",
         days: 15,
     },
     Scenario {
@@ -67,7 +67,7 @@ const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "streets",
-        about: "round 2: the same blocks with streets only, grows to 10,000",
+        about: "the same blocks with streets only, grows to 10,000",
         days: 15,
     },
     Scenario {
@@ -82,7 +82,7 @@ const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "single_artery",
-        about: "round 2: the same blocks hanging off one spine, grows to 10,000",
+        about: "the same blocks hanging off one spine, grows to 10,000",
         days: 15,
     },
     Scenario {

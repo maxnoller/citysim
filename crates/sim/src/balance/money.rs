@@ -19,8 +19,8 @@
 //   10,000 (enough for the next district or an avenue upgrade, not
 //   hundreds of thousands), and the longest wait for money is a few real
 //   minutes.
-// * Traffic decides who comes out ahead (round 5): commuting time lost in
-//   jams costs business tax (`TRAFFIC_OUTPUT_PER_S`, shown as
+// * Traffic decides who comes out ahead: commuting time lost in jams
+//   costs business tax (`TRAFFIC_OUTPUT_PER_S`, shown as
 //   `economy::TrafficLoss`), jammed residents are unhappy, move nearer work
 //   or leave, and newcomers stay away. A road hierarchy earns back its
 //   extra construction and upkeep; the same blocks on streets only run
@@ -33,9 +33,9 @@ pub const STARTING_MONEY: i64 = 30_000;
 /// Cost of one cell of newly built road (per cell-to-cell piece of length).
 /// The main money sink: an expanding city spends most of its surplus here.
 pub const ROAD_COST_PER_CELL: i64 = 65;
-/// Cost of one cell of avenue (round 5: 140 -> 90, round 6: 75; a hierarchy
-/// must be affordable to the player who builds it). Upgrading a street to
-/// an avenue costs the difference; downgrading is free (no refund).
+/// Cost of one cell of avenue (a hierarchy must be affordable to the player
+/// who builds it). Upgrading a street to an avenue costs the difference;
+/// downgrading is free (no refund).
 pub const AVENUE_COST_PER_CELL: i64 = 75;
 /// Cost per cell cleared by the bulldozer (road cell or building cell).
 pub const BULLDOZE_COST_PER_CELL: i64 = 1;
@@ -43,10 +43,9 @@ pub const BULLDOZE_COST_PER_CELL: i64 = 1;
 /// Low enough that a sensible network built ahead of its town (2-3 road
 /// cells per resident while it fills) is carried by the town after a day
 /// or two; a mesh many times bigger than its town still sinks it.
-/// ($1 per 4 real minutes, as in round 2.)
+/// ($1 per 4 real minutes.)
 pub const ROAD_UPKEEP_PER_CELL_PER_DAY: i64 = 4;
-/// Daily upkeep per avenue cell (four lanes, more to maintain; round 5:
-/// 10 -> 8, round 6: 6).
+/// Daily upkeep per avenue cell (four lanes, more to maintain).
 pub const AVENUE_UPKEEP_PER_CELL_PER_DAY: i64 = 6;
 /// Daily upkeep of a junction with traffic lights (power, maintenance),
 /// part of road upkeep. Busy junctions get lights automatically, so a city
@@ -55,16 +54,16 @@ pub const SIGNAL_UPKEEP_PER_DAY: i64 = 80;
 /// Daily cost of city services per resident (police, fire, schools...,
 /// abstracted), charged at midnight with road upkeep. Keeps the margin per
 /// resident moderate (residents and their jobs pay ~$9 a day in taxes at
-/// the default rate), so a bigger city is not a money machine (round 5:
-/// 3.0 -> 3.6, with a gentler size term below).
+/// the default rate), so a bigger city is not a money machine (together
+/// with the gentle size term below).
 pub const SERVICES_COST_PER_RESIDENT_PER_DAY: f32 = 3.6;
 /// A bigger city needs more complex services (hospitals, a fire brigade
 /// with ladders, transit, courts): each resident costs up to this much more
 /// per day, `* pop² / (pop² + SERVICES_CITY_SIZE_POP²)`: little in a town
 /// ($0.1 at 3,000 residents), $0.6 at 10,000, $1.1 at 20,000. Total
 /// services therefore grow faster than the population, but a well-run
-/// bigger city keeps netting more per day as it grows (round 6: 2.2 at
-/// 9,000 made net income fall beyond 8,000 residents).
+/// bigger city keeps netting more per day as it grows (a steeper term, 2.2
+/// with half of it at 9,000, made net income fall beyond 8,000 residents).
 pub const SERVICES_CITY_SIZE_PER_RESIDENT: f32 = 1.5;
 /// Population at which half of [`SERVICES_CITY_SIZE_PER_RESIDENT`] applies.
 pub const SERVICES_CITY_SIZE_POP: f32 = 12_000.0;
@@ -75,7 +74,7 @@ pub const SERVICES_DENSITY_PER_RESIDENT: [f32; 3] = [0.0, 0.4, 1.0];
 
 /// Traffic costs business: every commute's time beyond
 /// `TRAFFIC_FREE_FACTOR` times its free-flow estimate (rush-hour traffic in
-/// a city that works costs nothing; round 6: 1.6 -> 2.0) is output lost at
+/// a city that works costs nothing) is output lost at
 /// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second ($10 an in-game hour
 /// of one worker), and the business tax on it (tax rate times that)
 /// is not paid, up to `TRAFFIC_LOSS_MAX_SHARE` of the day's business tax
@@ -114,8 +113,8 @@ pub const INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY: f32 = 56.0;
 // pensions) come in at midnight, the city's residential tax is taken from
 // the wages, rent goes out at midnight, goods are paid for in the shop.
 // The wages are set so that the residential tax per resident is about what
-// round 2's flat per-resident tax was (~$14 of taxable value per resident
-// per 4 real minutes). All amounts are [`DAY_SCALE`] times round 3's.
+// the earlier flat per-resident tax was (~$14 of taxable value per resident
+// per 4 real minutes). All amounts are scaled by [`DAY_SCALE`].
 
 /// Daily wage by job tier `[basic, skilled, professional]`.
 pub const WAGE_BY_TIER: [u32; 3] = [92, 112, 132];

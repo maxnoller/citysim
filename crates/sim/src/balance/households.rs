@@ -7,7 +7,8 @@ pub const JOB_MATCH_PER_ROUND: usize = 60;
 /// ... each comparing this many random vacancies and taking the nearest.
 pub const JOB_MATCH_SAMPLES: usize = 10;
 /// Move-ins per in-game hour per household of free housing (fills new
-/// houses within a few real minutes; round 2's 0.6 per 10-second hour) ...
+/// houses within a few real minutes; 0.6 per hour of the earlier 4-minute
+/// day, scaled by `DAY_SCALE`) ...
 pub const MOVE_IN_FILL_PER_HOUR: f32 = 2.4;
 /// ... at most this many per hour ...
 pub const MOVE_IN_MAX_PER_HOUR: f32 = 480.0;
@@ -19,9 +20,8 @@ pub const MOVE_IN_NIGHT_SHARE: f32 = 0.2;
 /// ignoring empty housing) is above this.
 pub const MOVE_IN_MIN_DEMAND: f32 = -0.25;
 /// A car commute longer than this (vehicle seconds, door to door: waiting
-/// to pull out included) is hopeless (round 3: 150 s, when only a sample of
-/// the commuters drove; with every car trip on the road the peaks are
-/// honest and longer) ...
+/// to pull out included) is hopeless (every car trip is on the road, so the
+/// rush-hour peaks are honest and long) ...
 pub const HOPELESS_COMMUTE_S: f32 = 300.0;
 /// ... and after this many hopeless commutes in a row the household leaves.
 pub const HOPELESS_COMMUTES_TO_LEAVE: u8 = 3;
@@ -44,7 +44,8 @@ pub const ARRIVAL_COUPLE_YEARS: [u32; 2] = [21, 50];
 pub const ARRIVAL_PARENT_YEARS: [u32; 2] = [23, 45];
 pub const ARRIVAL_SENIOR_YEARS: [u32; 2] = [63, 82];
 /// Average size of an arriving household (sets the arrival rate per free
-/// home place, like round 2's 2.6 people per household).
+/// home place: 2.6 people per household keeps the rate the earlier
+/// fixed-size households had).
 pub const ARRIVAL_AVG_SIZE: f32 = 2.6;
 /// Families arriving with one parent.
 pub const SINGLE_PARENT_SHARE: f32 = 0.15;

@@ -107,8 +107,8 @@ pub const OFFSCREEN_SPEED: f32 = 10.0;
 pub const OFFSCREEN_BASE_S: f32 = 6.0;
 /// Off-screen trips take their estimated drive time (vehicle seconds) times
 /// this in ticks of vehicle time: exactly as long as the drive on the road
-/// would (round 3 compressed them five-fold into calendar time, so a trip
-/// on screen and one off screen took wildly different times).
+/// would (compressed into calendar time, a trip on screen and one off
+/// screen would take wildly different times).
 pub const OFFSCREEN_CALENDAR_FACTOR: f32 = 1.0;
 /// Who walks: a route along the pavements of up to `WALK_NEAR_M` is walked
 /// by `WALK_SHARE_NEAR` of the people making it, the share falling by `1/e`

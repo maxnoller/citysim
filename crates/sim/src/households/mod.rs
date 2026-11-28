@@ -14,8 +14,8 @@
 //!   member's commute is hopeless again and again, when it has been unhappy
 //!   for days, in a debt crisis, or when its home is removed.
 //!
-//! The fields from round 2 (`job`, `members`, `state`, `vehicle`, ...) are
-//! kept and derived from the citizens (see each field).
+//! The household-level fields (`job`, `members`, `state`, `vehicle`, ...)
+//! are derived from the citizens (see each field).
 
 use serde::{Deserialize, Serialize};
 use slotmap::new_key_type;
@@ -158,7 +158,7 @@ pub struct Household {
     /// Day a member last set off to work.
     #[serde(default)]
     pub last_work_day: u32,
-    // ------------------------------------------------ round 3 ----
+    // ----------------------------------------------- citizens ----
     /// Kind, from the members.
     pub kind: HouseholdKind,
     /// Members, oldest household role first (heads, then dependants).
@@ -230,8 +230,8 @@ impl Household {
         }
     }
 
-    /// A household of `members` people living at `home`, written the round-2
-    /// way (tools, tests): it has no citizens yet; the population model
+    /// A household of `members` people living at `home`, written as a legacy
+    /// household (tools, tests): it has no citizens yet; the population model
     /// generates them (and money, goods, cars) at the next step or load.
     pub fn without_citizens(home: BuildingId, members: u8, seed: u32) -> Household {
         let mut h = Household::empty(home, seed, 0, 0);

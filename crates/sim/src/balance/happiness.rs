@@ -2,7 +2,7 @@
 
 /// Weights of the happiness components `[employment, commute,
 /// affordability, access, taxes, finances, housing]`.
-/// (Round 5: the commute weighs as much as having a job: a resident stuck in
+/// (The commute weighs as much as having a job: a resident stuck in
 /// traffic every day is clearly unhappy about it.)
 pub const HAPPINESS_WEIGHTS: [f32; 7] = [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04];
 /// A worker's commute happiness is the worse of its length

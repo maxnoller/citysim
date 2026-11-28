@@ -5,7 +5,7 @@ pub const HIGHWAY_STUB_CELLS: i32 = 12;
 
 // =============================================================== people ====
 //
-// Round 3: every resident is a citizen (see `citizens`, `day`, `life`).
+// Every resident is a citizen (see `citizens`, `day`, `life`).
 //
 // # The calendar
 //

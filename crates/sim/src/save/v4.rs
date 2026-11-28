@@ -1,7 +1,7 @@
-//! The round-2 save layout (format version 4), frozen.
+//! The save layout of format version 4, frozen.
 //!
-//! Copies of the round-2 definitions of every type whose layout changed in
-//! round 3 (households, departures, trips, the traffic state and the World
+//! Copies of the version-4 definitions of every type whose layout changed
+//! since (households, departures, trips, the traffic state and the World
 //! itself); unchanged types are reused from the live crate. Never edit
 //! them. `WorldV4::upgrade` turns a decoded version-4 world into a live
 //! one whose households have no citizens yet: `households::adopt`
@@ -285,7 +285,7 @@ impl WorldV4 {
     }
 }
 
-/// Buildings with round-2 occupancy: residents per home, one worker per
+/// Buildings with version-4 occupancy: residents per home, one worker per
 /// household job (what older saves hold).
 pub(crate) fn legacy_buildings(w: &World) -> IdMap<BuildingId, BuildingFrozen> {
     let mut b = buildings_of(&w.buildings);
@@ -303,8 +303,8 @@ pub(crate) fn legacy_buildings(w: &World) -> IdMap<BuildingId, BuildingFrozen> {
     b
 }
 
-/// Write a version-4 save of a world (round-2 layout): used by tests to
-/// check that round-2 saves load. Citizens and other round-3 state are
+/// Write a version-4 save of a world (its layout): used by tests to check
+/// that version-4 saves load. Citizens and other later state are
 /// dropped; each household keeps its home, first job and member count.
 pub fn save_as_v4(w: &World) -> Vec<u8> {
     let t = &w.traffic;

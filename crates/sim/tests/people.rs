@@ -373,7 +373,7 @@ fn unhappiness_has_reasons() {
     assert!(top[0].1 >= top.last().unwrap().1);
 }
 
-/// Round-2 saves (format 4) load with plausible citizens, keep running and
+/// Format-4 saves load with plausible citizens, keep running and
 /// save in the current format; damaged current saves never panic.
 #[test]
 fn version_4_saves_load_with_citizens() {

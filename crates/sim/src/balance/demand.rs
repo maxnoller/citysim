@@ -10,9 +10,10 @@ pub const RES_BASE_DEMAND: f32 = 0.35;
 /// Weight of (free jobs - unemployed) / households on residential demand.
 pub const RES_JOBS_WEIGHT: f32 = 2.0;
 /// Residential demand falls by this per unit of housing vacancy above
-/// [`RES_VACANCY_OK`] (round 3: 0.14 instead of 0.10, as newcomers leave
-/// a place free in bigger homes for births, [`RESERVE_FROM_CAPACITY`](super::RESERVE_FROM_CAPACITY)) (vacancy = empty places / (capacity + 2 *
-/// `DEMAND_SMALL_CITY`)).
+/// [`RES_VACANCY_OK`] (0.14 rather than 0.10, as newcomers leave a place
+/// free in bigger homes for births,
+/// [`RESERVE_FROM_CAPACITY`](super::RESERVE_FROM_CAPACITY)) (vacancy = empty
+/// places / (capacity + 2 * `DEMAND_SMALL_CITY`)).
 pub const RES_VACANCY_WEIGHT: f32 = 2.5;
 pub const RES_VACANCY_OK: f32 = 0.14;
 /// Commercial jobs (shops) wanted per member of the workforce (industry
@@ -47,8 +48,7 @@ pub const TAX_DEMAND_SLOPE: f32 = 4.0;
 pub const LOW_TAX_DEMAND_SLOPE: f32 = 1.0;
 pub const LOW_TAX_DEMAND_MAX: f32 = 0.06;
 /// Average car commutes longer than this (vehicle seconds) cut residential
-/// demand (round 3: 70 s with a sample of the commuters on the road; every
-/// car trip is on the road now, so rush hours are fuller) ...
+/// demand (every car trip is on the road, so rush hours are full) ...
 pub const COMMUTE_OK_S: f32 = 130.0;
 /// The city's traffic (`traffic::delay_factor`, commutes over free-flow
 /// time): up to `DELAY_OK_FACTOR` nobody minds; beyond it residential

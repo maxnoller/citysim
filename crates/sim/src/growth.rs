@@ -60,7 +60,8 @@ pub struct GrowthState {
     /// Smoothed residential demand ignoring empty housing: how much
     /// newcomers want to move in (`demand` module).
     pub attractiveness: f32,
-    /// Round-1 second-row buildings merged into the lot in front on load.
+    /// Second-row buildings of format-3 saves merged into the lot in front on
+    /// load.
     pub legacy_lots_merged: u32,
 }
 
@@ -527,7 +528,7 @@ fn geom_dot(a: [f32; 2], b: [f32; 2]) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-/// Round-1 saves may hold buildings in a second row (no road in front).
+/// Format-3 saves may hold buildings in a second row (no road in front).
 /// Merge each into the shallow lot of the same kind right in front of it
 /// (that building's residents / jobs and the absorbed one's move together);
 /// any that cannot be merged are kept as they are. Returns the number
