@@ -1,10 +1,10 @@
-//! The world-grid layouts of rounds 1-3, frozen: copies of the round-3
-//! definitions of every type whose layout changed with free-form roads (road
-//! segments without curves, buildings on a world-grid rectangle, the world
-//! grid, junction turn paths as quadratics). Never edit them. Formats 4 and
-//! 3 decode through these types. Format 5 itself (the unreleased first
-//! citizens layout) no longer loads: its people types changed with the
-//! 16-minute day.
+//! The world-grid layouts of save formats 3 and 4, frozen: copies of the
+//! last grid-based definitions of every type whose layout changed with
+//! free-form roads (road segments without curves, buildings on a world-grid
+//! rectangle, the world grid, junction turn paths as quadratics). Never edit
+//! them. Formats 4 and 3 decode through these types. (They were also the
+//! layout of format 5, the unreleased first citizens layout, which no longer
+//! loads: its people types changed with the 16-minute day.)
 //!
 //! Conversions: roads become straight curves (serials in slot order),
 //! buildings stand on lattice 0, zone cells and buildings move onto the
@@ -24,7 +24,7 @@ use crate::{Building, BuildingId, Facing, Footprint, HouseholdId, IdMap, Version
 // ------------------------------------------------------------------ roads ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct RoadSegmentV5 {
+pub(crate) struct RoadSegmentFrozen {
     pub a: NodeId,
     pub b: NodeId,
     pub kind: RoadKind,
@@ -35,13 +35,13 @@ pub(crate) struct RoadSegmentV5 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct RoadNetworkV5 {
+pub(crate) struct RoadNetworkFrozen {
     pub nodes: IdMap<NodeId, RoadNode>,
-    pub segments: IdMap<SegmentId, RoadSegmentV5>,
+    pub segments: IdMap<SegmentId, RoadSegmentFrozen>,
     pub entry: Option<NodeId>,
 }
 
-impl RoadNetworkV5 {
+impl RoadNetworkFrozen {
     /// Straight segments between the node positions; serials in slot
     /// order (the order of the slots is the closest thing to build order
     /// these saves have).
@@ -69,10 +69,10 @@ impl RoadNetworkV5 {
         }
     }
 
-    pub(crate) fn of(r: &RoadNetwork) -> RoadNetworkV5 {
-        RoadNetworkV5 {
+    pub(crate) fn of(r: &RoadNetwork) -> RoadNetworkFrozen {
+        RoadNetworkFrozen {
             nodes: r.nodes.clone(),
-            segments: r.segments.clone().map_values(|s| RoadSegmentV5 {
+            segments: r.segments.clone().map_values(|s| RoadSegmentFrozen {
                 a: s.a,
                 b: s.b,
                 kind: s.kind,
@@ -89,25 +89,25 @@ impl RoadNetworkV5 {
 // --------------------------------------------------------------- the grid ----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum OccupantV5 {
+pub(crate) enum OccupantFrozen {
     Empty,
     Road,
     Building(BuildingId),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub(crate) struct CellDataV5 {
+pub(crate) struct CellDataFrozen {
     pub zone: Option<Zone>,
-    pub occupant: OccupantV5,
+    pub occupant: OccupantFrozen,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct GridV5 {
+pub(crate) struct GridFrozen {
     pub size: i32,
-    pub cells: Vec<CellDataV5>,
+    pub cells: Vec<CellDataFrozen>,
 }
 
-impl GridV5 {
+impl GridFrozen {
     /// Zoned cells (zones under roads were never kept).
     pub(crate) fn zones(&self) -> Vec<(crate::Cell, Zone)> {
         let n = self.size.max(1);
@@ -116,37 +116,37 @@ impl GridV5 {
             .enumerate()
             .filter_map(|(i, c)| {
                 let z = c.zone?;
-                (c.occupant != OccupantV5::Road).then_some((crate::Cell::new(i as i32 % n, i as i32 / n), z))
+                (c.occupant != OccupantFrozen::Road).then_some((crate::Cell::new(i as i32 % n, i as i32 / n), z))
             })
             .collect()
     }
 
     /// The world grid of a live world (lattice 0, as old saves held it).
-    pub(crate) fn of_world(w: &World) -> GridV5 {
+    pub(crate) fn of_world(w: &World) -> GridFrozen {
         let view = w.grid_view();
         let n = crate::MAP_CELLS;
         let mut cells = Vec::with_capacity((n * n) as usize);
         for y in 0..n {
             for x in 0..n {
                 let c = view.get(crate::Cell::new(x, y)).expect("in bounds");
-                cells.push(CellDataV5 {
+                cells.push(CellDataFrozen {
                     zone: c.zone,
                     occupant: match c.occupant {
-                        crate::Occupant::Empty => OccupantV5::Empty,
-                        crate::Occupant::Road => OccupantV5::Road,
-                        crate::Occupant::Building(b) => OccupantV5::Building(b),
+                        crate::Occupant::Empty => OccupantFrozen::Empty,
+                        crate::Occupant::Road => OccupantFrozen::Road,
+                        crate::Occupant::Building(b) => OccupantFrozen::Building(b),
                     },
                 });
             }
         }
-        GridV5 { size: n, cells }
+        GridFrozen { size: n, cells }
     }
 }
 
 // -------------------------------------------------------------- buildings ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct BuildingV5 {
+pub(crate) struct BuildingFrozen {
     pub kind: Zone,
     pub footprint: CellRect,
     pub level: u8,
@@ -157,7 +157,7 @@ pub(crate) struct BuildingV5 {
     pub created_tick: u64,
 }
 
-impl BuildingV5 {
+impl BuildingFrozen {
     pub(crate) fn upgrade(self) -> Building {
         Building {
             kind: self.kind,
@@ -171,8 +171,8 @@ impl BuildingV5 {
         }
     }
 
-    pub(crate) fn of(b: &Building) -> BuildingV5 {
-        BuildingV5 {
+    pub(crate) fn of(b: &Building) -> BuildingFrozen {
+        BuildingFrozen {
             kind: b.kind,
             footprint: b.footprint.rect(),
             level: b.level,
@@ -185,18 +185,18 @@ impl BuildingV5 {
     }
 }
 
-pub(crate) fn upgrade_buildings(b: IdMap<BuildingId, BuildingV5>) -> IdMap<BuildingId, Building> {
-    b.map_values(BuildingV5::upgrade)
+pub(crate) fn upgrade_buildings(b: IdMap<BuildingId, BuildingFrozen>) -> IdMap<BuildingId, Building> {
+    b.map_values(BuildingFrozen::upgrade)
 }
 
-pub(crate) fn buildings_of(b: &IdMap<BuildingId, Building>) -> IdMap<BuildingId, BuildingV5> {
-    b.clone().map_values(|x| BuildingV5::of(&x))
+pub(crate) fn buildings_of(b: &IdMap<BuildingId, Building>) -> IdMap<BuildingId, BuildingFrozen> {
+    b.clone().map_values(|x| BuildingFrozen::of(&x))
 }
 
 // -------------------------------------------------------------- junctions ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct ArmV5 {
+pub(crate) struct ArmFrozen {
     pub segment: SegmentId,
     pub dir: [f32; 2],
     pub kind: RoadKind,
@@ -208,7 +208,7 @@ pub(crate) struct ArmV5 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct MovementV5 {
+pub(crate) struct MovementFrozen {
     pub from_arm: u8,
     pub to_arm: u8,
     pub from_lane: u8,
@@ -221,11 +221,11 @@ pub(crate) struct MovementV5 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct JunctionStateV5 {
+pub(crate) struct JunctionStateFrozen {
     pub setting: JunctionSetting,
     pub control: JunctionControl,
-    pub arms: Vec<ArmV5>,
-    pub movements: Vec<MovementV5>,
+    pub arms: Vec<ArmFrozen>,
+    pub movements: Vec<MovementFrozen>,
     pub conflicts: Vec<u128>,
     pub plan: Option<SignalPlan>,
     pub signal: SignalState,
@@ -239,7 +239,7 @@ pub(crate) struct JunctionStateV5 {
     pub phase_count: u16,
 }
 
-impl JunctionStateV5 {
+impl JunctionStateFrozen {
     /// A live state with the old arms and turn paths (rebuilt from the
     /// live geometry right after loading; settings and timers survive).
     pub(crate) fn upgrade(self) -> JunctionState {
@@ -285,14 +285,14 @@ impl JunctionStateV5 {
         }
     }
 
-    pub(crate) fn of(j: &JunctionState) -> JunctionStateV5 {
-        JunctionStateV5 {
+    pub(crate) fn of(j: &JunctionState) -> JunctionStateFrozen {
+        JunctionStateFrozen {
             setting: j.setting,
             control: j.control,
             arms: j
                 .arms
                 .iter()
-                .map(|a| ArmV5 {
+                .map(|a| ArmFrozen {
                     segment: a.segment,
                     dir: a.dir,
                     kind: a.kind,
@@ -311,7 +311,7 @@ impl JunctionStateV5 {
                     // The quadratic control point of a degree-elevated
                     // cubic.
                     let p1 = [c[0][0] + (c[1][0] - c[0][0]) * 1.5, c[0][1] + (c[1][1] - c[0][1]) * 1.5];
-                    MovementV5 {
+                    MovementFrozen {
                         from_arm: m.from_arm,
                         to_arm: m.to_arm,
                         from_lane: m.from_lane,
@@ -339,7 +339,7 @@ impl JunctionStateV5 {
     }
 }
 
-pub(crate) fn upgrade_junctions(t: SideTable<NodeId, JunctionStateV5>) -> SideTable<NodeId, JunctionState> {
+pub(crate) fn upgrade_junctions(t: SideTable<NodeId, JunctionStateFrozen>) -> SideTable<NodeId, JunctionState> {
     let mut out = SideTable::default();
     for (n, j) in t.iter() {
         out.insert(n, j.clone().upgrade());
@@ -347,10 +347,10 @@ pub(crate) fn upgrade_junctions(t: SideTable<NodeId, JunctionStateV5>) -> SideTa
     out
 }
 
-pub(crate) fn junctions_of(t: &SideTable<NodeId, JunctionState>) -> SideTable<NodeId, JunctionStateV5> {
+pub(crate) fn junctions_of(t: &SideTable<NodeId, JunctionState>) -> SideTable<NodeId, JunctionStateFrozen> {
     let mut out = SideTable::default();
     for (n, j) in t.iter() {
-        out.insert(n, JunctionStateV5::of(j));
+        out.insert(n, JunctionStateFrozen::of(j));
     }
     out
 }
@@ -358,7 +358,7 @@ pub(crate) fn junctions_of(t: &SideTable<NodeId, JunctionState>) -> SideTable<No
 // --------------------------------------------------------------- vehicles ----
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub(crate) struct JunctionMoveV5 {
+pub(crate) struct JunctionMoveFrozen {
     pub node: NodeId,
     pub from: SegmentId,
     pub to: SegmentId,
@@ -372,7 +372,7 @@ pub(crate) struct JunctionMoveV5 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct VehicleV5 {
+pub(crate) struct VehicleFrozen {
     pub pos: [f32; 2],
     pub heading: f32,
     pub segment: Option<SegmentId>,
@@ -385,12 +385,12 @@ pub(crate) struct VehicleV5 {
     pub seed: u32,
     pub lane: u8,
     pub lane_shift: f32,
-    pub junction: Option<JunctionMoveV5>,
+    pub junction: Option<JunctionMoveFrozen>,
     pub braking: bool,
     pub go: bool,
 }
 
-impl VehicleV5 {
+impl VehicleFrozen {
     pub(crate) fn upgrade(self) -> Vehicle {
         Vehicle {
             pos: self.pos,
@@ -422,8 +422,8 @@ impl VehicleV5 {
         }
     }
 
-    pub(crate) fn of(v: &Vehicle) -> VehicleV5 {
-        VehicleV5 {
+    pub(crate) fn of(v: &Vehicle) -> VehicleFrozen {
+        VehicleFrozen {
             pos: v.pos,
             heading: v.heading,
             segment: v.segment,
@@ -436,7 +436,7 @@ impl VehicleV5 {
             seed: v.seed,
             lane: v.lane,
             lane_shift: v.lane_shift,
-            junction: v.junction.map(|j| JunctionMoveV5 {
+            junction: v.junction.map(|j| JunctionMoveFrozen {
                 node: j.node,
                 from: j.from,
                 to: j.to,
@@ -454,18 +454,18 @@ impl VehicleV5 {
     }
 }
 
-pub(crate) fn upgrade_vehicles(v: IdMap<VehicleId, VehicleV5>) -> IdMap<VehicleId, Vehicle> {
-    v.map_values(VehicleV5::upgrade)
+pub(crate) fn upgrade_vehicles(v: IdMap<VehicleId, VehicleFrozen>) -> IdMap<VehicleId, Vehicle> {
+    v.map_values(VehicleFrozen::upgrade)
 }
 
-pub(crate) fn vehicles_of(v: &IdMap<VehicleId, Vehicle>) -> IdMap<VehicleId, VehicleV5> {
-    v.clone().map_values(|x| VehicleV5::of(&x))
+pub(crate) fn vehicles_of(v: &IdMap<VehicleId, Vehicle>) -> IdMap<VehicleId, VehicleFrozen> {
+    v.clone().map_values(|x| VehicleFrozen::of(&x))
 }
 
 // ---------------------------------------------------------------- growth ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct GrowthStateV5 {
+pub(crate) struct GrowthStateFrozen {
     pub acc: [f32; 3],
     pub move_in_acc: f32,
     pub meta: SideTable<BuildingId, BuildingMeta>,
@@ -474,7 +474,7 @@ pub(crate) struct GrowthStateV5 {
     pub legacy_lots_merged: u32,
 }
 
-impl GrowthStateV5 {
+impl GrowthStateFrozen {
     pub(crate) fn upgrade(self) -> GrowthState {
         GrowthState {
             acc: self.acc,
@@ -486,8 +486,8 @@ impl GrowthStateV5 {
         }
     }
 
-    pub(crate) fn of(g: &GrowthState) -> GrowthStateV5 {
-        GrowthStateV5 {
+    pub(crate) fn of(g: &GrowthState) -> GrowthStateFrozen {
+        GrowthStateFrozen {
             acc: g.acc,
             move_in_acc: g.move_in_acc,
             meta: g.meta.clone(),
@@ -499,13 +499,13 @@ impl GrowthStateV5 {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub(crate) struct VersionsV5 {
+pub(crate) struct VersionsFrozen {
     pub roads: u64,
     pub grid: u64,
     pub buildings: u64,
 }
 
-impl VersionsV5 {
+impl VersionsFrozen {
     /// Live counters, bumped so every renderer rebuilds.
     pub(crate) fn upgrade(self) -> Versions {
         Versions {
@@ -515,8 +515,8 @@ impl VersionsV5 {
         }
     }
 
-    pub(crate) fn of(v: &Versions) -> VersionsV5 {
-        VersionsV5 {
+    pub(crate) fn of(v: &Versions) -> VersionsFrozen {
+        VersionsFrozen {
             roads: v.roads,
             grid: v.grid,
             buildings: v.buildings,

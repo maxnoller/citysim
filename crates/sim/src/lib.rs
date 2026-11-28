@@ -65,9 +65,7 @@ mod world;
 pub mod zoning;
 
 #[cfg(test)]
-mod people_tests;
-#[cfg(test)]
-mod trip_tests;
+mod tests;
 
 pub use buildings::{Building, BuildingId, Facing, Footprint};
 pub use citizens::{

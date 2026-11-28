@@ -11,8 +11,8 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use super::frozen::{BuildingFrozen, GridFrozen, upgrade_buildings};
 use super::v4::{DepartureV4, HouseholdV4};
-use super::v5::{BuildingV5, GridV5, upgrade_buildings};
 use crate::derived::Access;
 use crate::economy::{Budget, DaySummary, Economy};
 use crate::growth::{BuildingMeta, GrowthState};
@@ -28,8 +28,8 @@ pub(crate) struct WorldV3 {
     rng: Rng,
     time: SimTime,
     roads: RoadNetworkV3,
-    grid: GridV5,
-    buildings: IdMap<BuildingId, BuildingV5>,
+    grid: GridFrozen,
+    buildings: IdMap<BuildingId, BuildingFrozen>,
     households: IdMap<HouseholdId, HouseholdV4>,
     vehicles: IdMap<VehicleId, VehicleV3>,
     economy: EconomyV3,
@@ -528,7 +528,7 @@ pub fn save_as_v3(w: &World) -> Vec<u8> {
         rng: w.rng.clone(),
         time: w.time.clone(),
         roads,
-        grid: GridV5::of_world(w),
+        grid: GridFrozen::of_world(w),
         buildings: super::v4::legacy_buildings(w),
         households: w.households.clone().map_values(|h| HouseholdV4::of(&h)),
         vehicles,

@@ -11,9 +11,9 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use super::v5::{
-    BuildingV5, GridV5, GrowthStateV5, JunctionStateV5, RoadNetworkV5, VehicleV5, VersionsV5, buildings_of,
-    junctions_of, upgrade_buildings, upgrade_junctions, upgrade_vehicles, vehicles_of,
+use super::frozen::{
+    BuildingFrozen, GridFrozen, GrowthStateFrozen, JunctionStateFrozen, RoadNetworkFrozen, VehicleFrozen,
+    VersionsFrozen, buildings_of, junctions_of, upgrade_buildings, upgrade_junctions, upgrade_vehicles, vehicles_of,
 };
 use crate::derived::Access;
 use crate::economy::Economy;
@@ -118,7 +118,7 @@ pub(crate) struct TripV4 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TrafficStateV4 {
     trips: SideTable<VehicleId, TripV4>,
-    junction_states: SideTable<NodeId, JunctionStateV5>,
+    junction_states: SideTable<NodeId, JunctionStateFrozen>,
     junctions_version: u64,
     pending: VecDeque<DepartureV4>,
     replan: VecDeque<VehicleId>,
@@ -186,17 +186,17 @@ pub(crate) struct WorldV4 {
     seed: u64,
     rng: Rng,
     time: SimTime,
-    roads: RoadNetworkV5,
-    grid: GridV5,
-    buildings: IdMap<BuildingId, BuildingV5>,
+    roads: RoadNetworkFrozen,
+    grid: GridFrozen,
+    buildings: IdMap<BuildingId, BuildingFrozen>,
     households: IdMap<HouseholdId, HouseholdV4>,
-    vehicles: IdMap<VehicleId, VehicleV5>,
+    vehicles: IdMap<VehicleId, VehicleFrozen>,
     economy: EconomyV4,
     demand: Demand,
     stats: Stats,
-    versions: VersionsV5,
+    versions: VersionsFrozen,
     traffic: TrafficStateV4,
-    growth: GrowthStateV5,
+    growth: GrowthStateFrozen,
 }
 
 /// A live trip from a frozen one: the driver is unknown (set when the
@@ -287,7 +287,7 @@ impl WorldV4 {
 
 /// Buildings with round-2 occupancy: residents per home, one worker per
 /// household job (what older saves hold).
-pub(crate) fn legacy_buildings(w: &World) -> IdMap<BuildingId, BuildingV5> {
+pub(crate) fn legacy_buildings(w: &World) -> IdMap<BuildingId, BuildingFrozen> {
     let mut b = buildings_of(&w.buildings);
     for x in b.values_mut() {
         x.occupied = 0;
@@ -333,15 +333,15 @@ pub fn save_as_v4(w: &World) -> Vec<u8> {
         seed: w.seed,
         rng: w.rng.clone(),
         time: w.time.clone(),
-        roads: RoadNetworkV5::of(&w.roads),
-        grid: GridV5::of_world(w),
+        roads: RoadNetworkFrozen::of(&w.roads),
+        grid: GridFrozen::of_world(w),
         buildings: legacy_buildings(w),
         households: w.households.clone().map_values(|h| HouseholdV4::of(&h)),
         vehicles: vehicles_of(&w.vehicles),
         economy: EconomyV4::of(&w.economy),
         demand: w.demand,
         stats: w.stats.clone(),
-        versions: VersionsV5::of(&w.versions),
+        versions: VersionsFrozen::of(&w.versions),
         traffic: TrafficStateV4 {
             trips,
             junction_states: junctions_of(&t.junction_states),
@@ -367,7 +367,7 @@ pub fn save_as_v4(w: &World) -> Vec<u8> {
             deadlocks_resolved: t.deadlocks_resolved,
             control_version: t.control_version,
         },
-        growth: GrowthStateV5::of(&w.growth),
+        growth: GrowthStateFrozen::of(&w.growth),
     };
     let mut out = Vec::new();
     out.extend_from_slice(super::MAGIC);

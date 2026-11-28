@@ -15,9 +15,9 @@
 //! unreleased first citizens layout and does not load. Older saves still
 //! load (their clock keeps its time of day on the longer day):
 //!
-//! * Version 4 (round 2: avenues, lanes, junction control, fiscal state)
-//!   decodes into the frozen round-2 types in [`v4`].
-//! * Version 3 (round 1) decodes into the frozen round-1 types in [`v3`] and
+//! * Version 4 (avenues, lanes, junction control, fiscal state) decodes into
+//!   the frozen types in [`v4`] (grid layouts in [`frozen`]).
+//! * Version 3 (the first saves) decodes into the frozen types in [`v3`] and
 //!   is upgraded (vehicles on lane 0, junctions on `Auto`, second-row
 //!   buildings merged into the lot in front where possible).
 //!
@@ -26,11 +26,12 @@
 //! are kept (the job goes to the first adult), a car on the road gets its
 //! household's worker as driver, shops start with full shelves.
 //!
-//! The extension block carries state added after format version 3 without
-//! breaking it: those fields are `#[serde(skip)]` in the World's types, so
-//! the body keeps exactly the version-3 layout. Saves written before the
-//! block existed load with defaults for it, and older builds read newer
-//! saves too (postcard ignores trailing bytes).
+//! The extension block carries state added without changing the body's
+//! layout: those fields are `#[serde(skip)]` in the World's types and travel
+//! in the block (each block version wraps the one before). Saves written
+//! before a block existed load with defaults for it, and older builds read
+//! newer saves of the same format version too (postcard ignores trailing
+//! bytes).
 
 use std::fmt;
 
@@ -38,9 +39,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Budget, BuildingId, World, balance};
 
+pub mod frozen;
 pub mod v3;
 pub mod v4;
-pub mod v5;
 
 pub const MAGIC: &[u8; 4] = b"CSIM";
 /// Bump when the World layout changes incompatibly.
