@@ -57,7 +57,11 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
 /// Recompute the cells with centres in the boxes.
 pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
     let mask = Mask::new(boxes);
-    let ctx = Ctx::new(world, &mask);
+    let ctx = {
+        let _p = crate::prof::span("resolve.ctx");
+        Ctx::new(world, &mask)
+    };
+    let cand_span = crate::prof::span("resolve.cand");
     let z = &world.zoning;
     // Candidate cells: block cells and existing cells with their centre in
     // a marked tile.
@@ -125,6 +129,8 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     }
     cand.sort_unstable();
     cand.dedup();
+    drop(cand_span);
+    let _cells = crate::prof::span("resolve.cells");
     let mut results: Vec<(CellRef, New)> = Vec::with_capacity(cand.len());
     let mut s2: Vec<u32> = Vec::new();
     for &c in &cand {
