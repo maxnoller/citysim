@@ -91,8 +91,8 @@ pub(super) fn move_lanes(
     queues: &Queues,
     ghosts: &[(u32, f32)],
 ) -> Moved {
-    let (roads, walking, setbacks, pockets, now) = (net.roads, net.walking, net.setbacks, net.pockets, net.now);
-    let (cars, rear) = (&queues.cars, &queues.rear);
+    let (roads, setbacks, now) = (net.roads, net.setbacks, net.now);
+    let cars = &queues.cars;
     let mut moved = Moved {
         entered: Vec::new(),
         done: Vec::new(),
@@ -109,128 +109,9 @@ pub(super) fn move_lanes(
             let seg = &roads.segments[s];
             let len = seg.length;
             let (_, stop) = lane_range(setbacks, s, v.forward, len);
-            // Congestion shows up through car following and the stop lines;
-            // the volume-delay curve is a routing estimate only (applied
-            // here too it slowed every car on a segment with a queue at its
-            // far end).
-            let mut target = seg.speed_limit * driver(v.seed);
-            let hw = headway_of(seg.kind);
             let trip = traffic.trips.get(id);
-            let mut arrive_at: Option<f32> = None;
-            if v.route.is_empty() {
-                let dest: Option<Access> = trip.and_then(|t| if t.needs_route { None } else { t.dest });
-                match dest {
-                    Some(d) if d.segment == s => {
-                        let at = if v.forward { d.from_a } else { len - d.from_a };
-                        arrive_at = Some(at.clamp(v.progress.min(stop), stop));
-                    }
-                    _ if trip.is_none() => arrive_at = Some(stop),
-                    _ => {}
-                }
-            }
-            let mut enter: Option<Front> = None;
-            // Half way through a lane change the car is still partly in the
-            // lane it left: keep the distance to the car ahead there too.
-            if v.lane_shift.abs() > 0.05 {
-                let ok = lane_key(s, v.forward, lane_left(v)) as u32;
-                let mut ahead: Option<f32> = None;
-                for c in queues.lane(ok) {
-                    if c.1 > v.progress {
-                        ahead = Some(c.1);
-                    } else {
-                        break;
-                    }
-                }
-                if let Some(p) = ahead {
-                    target = target.min(follow_speed(p - v.progress, hw));
-                }
-            }
-            {
-                let lo = ghosts.partition_point(|g| g.0 < key || (g.0 == key && g.1 <= v.progress));
-                if let Some(&(gk, gp)) = ghosts.get(lo)
-                    && gk == key
-                {
-                    target = target.min(follow_speed(gp - v.progress, hw));
-                }
-            }
-            // A left turner in the inner lane that has not got into its turn
-            // pocket (full) waits at the pocket's entry: the queue spills back
-            // into the inner lane.
-            if let Some(pl) = seg.kind.pocket_lane()
-                && v.lane + 1 == pl
-                && arrive_at.is_none()
-                && let Some(p0) = pocket_start(pockets, s, v.forward, stop)
-            {
-                let entry = p0 + balance::POCKET_ENTRY_M;
-                if v.progress <= entry + 0.5
-                    && entry - v.progress < 40.0
-                    && next_turn(roads, traffic, pockets, v).is_some_and(|(_, m)| m & (1 << pl) != 0)
-                {
-                    target = target.min(stop_speed(entry - v.progress));
-                }
-            }
-            // A mid-block zebra ahead: stop short of it for people on it, or
-            // while there is no room beyond it (keep it clear) (walk.rs).
-            if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress) {
-                let half = stop_back_m(is_truck(trip)) - balance::STOP_LINE_M;
-                if v.progress + half <= near + 0.05 {
-                    let full = leader.is_some_and(|lp| lp - balance::CAR_BODY_M[0] < far + 1.0);
-                    if held || full {
-                        target = target.min(stop_speed(near - balance::STOP_LINE_M - half - v.progress));
-                        cache.walk_holds[if held { 3 } else { 4 }] += 1;
-                    }
-                }
-            }
-            if let Some(lp) = leader {
-                target = target.min(follow_speed(lp - v.progress, hw));
-                if let Some(a) = arrive_at {
-                    target = target.min(stop_speed(a - v.progress + 0.3));
-                }
-            } else if let Some(a) = arrive_at {
-                target = target.min(stop_speed(a - v.progress + 0.3));
-            } else if let Some(f) = front {
-                let j = traffic.junction_states.get(f.node).expect("front junction");
-                let m = &j.movements[f.movement];
-                let tv = match j.ring_geom.0.as_ref() {
-                    Some(ring) => crate::roundabout::path_speed(ring, j, f.movement),
-                    None => turn_speed(f.turn, roads.segments[f.to].speed_limit),
-                };
-                target = target.min((tv * tv + 2.0 * balance::BRAKING * f.d_line).sqrt());
-                if f.permit {
-                    // The nearest car ahead from this lane inside the box,
-                    // else the rear of the out-lane.
-                    let mut gap = f32::INFINITY;
-                    if let Some(d) = queues.nearest_in_box_from(key as usize) {
-                        gap = f.d_line + d;
-                    }
-                    if gap.is_infinite() && rear[f.exit_key].is_finite() {
-                        gap = f.d_line + m.length + rear[f.exit_key] - f.exit_start;
-                    }
-                    if gap.is_finite() {
-                        target = target.min(follow_speed(gap, hw));
-                    }
-                    if f.reaches {
-                        enter = Some(f);
-                    }
-                } else {
-                    target = target.min(stop_speed(f.d_line - f.back));
-                    // At a roundabout the car just let in from this lane may
-                    // stand right beyond the line: keep the gap to it.
-                    if j.ring_geom.0.is_some()
-                        && let Some(d) = queues.nearest_in_box_from(key as usize)
-                    {
-                        target = target.min(follow_speed(f.d_line + d, hw));
-                    }
-                    // A car standing just beyond a short box (a bend, a join
-                    // of curves) is closer than the stop line: keep the gap.
-                    if rear[f.exit_key].is_finite() {
-                        target = target.min(follow_speed(f.d_line + m.length + rear[f.exit_key] - f.exit_start, hw));
-                    }
-                }
-            } else {
-                // Junction too far to decide, or no way on: stop at the line.
-                target = target.min(stop_speed(stop - v.progress - stop_back_m(is_truck(trip))));
-            }
+            let (target, arrive_at, enter) =
+                lane_target(net, traffic, cache, v, id, key, front, leader, queues, ghosts);
             let speed = (v.speed + balance::ACCELERATION * DT).min(target).max(0.0);
             v.braking = speed + 0.01 < v.speed;
             v.go = front.is_some_and(|f| f.permit);
@@ -291,6 +172,155 @@ pub(super) fn move_lanes(
         }
     }
     moved
+}
+
+/// The speed a car on a lane aims for this tick (`key` its lane, `front` its
+/// place at the junction ahead if it is the lane's front car, `leader` the
+/// progress of the car ahead on the lane once it moved): where it stops to
+/// arrive, and the front it enters the box as if it was let in and gets
+/// there.
+#[allow(clippy::too_many_arguments)]
+fn lane_target(
+    net: &Net<'_>,
+    traffic: &TrafficState,
+    cache: &mut crate::derived::Derived,
+    v: &traffic::Vehicle,
+    id: VehicleId,
+    key: u32,
+    front: Option<Front>,
+    leader: Option<f32>,
+    queues: &Queues,
+    ghosts: &[(u32, f32)],
+) -> (f32, Option<f32>, Option<Front>) {
+    let (roads, walking, setbacks, pockets) = (net.roads, net.walking, net.setbacks, net.pockets);
+    let rear = &queues.rear;
+    let s = v.segment.expect("checked");
+    let seg = &roads.segments[s];
+    let len = seg.length;
+    let (_, stop) = lane_range(setbacks, s, v.forward, len);
+    // Congestion shows up through car following and the stop lines;
+    // the volume-delay curve is a routing estimate only (applied
+    // here too it slowed every car on a segment with a queue at its
+    // far end).
+    let mut target = seg.speed_limit * driver(v.seed);
+    let hw = headway_of(seg.kind);
+    let trip = traffic.trips.get(id);
+    let mut arrive_at: Option<f32> = None;
+    if v.route.is_empty() {
+        let dest: Option<Access> = trip.and_then(|t| if t.needs_route { None } else { t.dest });
+        match dest {
+            Some(d) if d.segment == s => {
+                let at = if v.forward { d.from_a } else { len - d.from_a };
+                arrive_at = Some(at.clamp(v.progress.min(stop), stop));
+            }
+            _ if trip.is_none() => arrive_at = Some(stop),
+            _ => {}
+        }
+    }
+    let mut enter: Option<Front> = None;
+    // Half way through a lane change the car is still partly in the
+    // lane it left: keep the distance to the car ahead there too.
+    if v.lane_shift.abs() > 0.05 {
+        let ok = lane_key(s, v.forward, lane_left(v)) as u32;
+        let mut ahead: Option<f32> = None;
+        for c in queues.lane(ok) {
+            if c.1 > v.progress {
+                ahead = Some(c.1);
+            } else {
+                break;
+            }
+        }
+        if let Some(p) = ahead {
+            target = target.min(follow_speed(p - v.progress, hw));
+        }
+    }
+    {
+        let lo = ghosts.partition_point(|g| g.0 < key || (g.0 == key && g.1 <= v.progress));
+        if let Some(&(gk, gp)) = ghosts.get(lo)
+            && gk == key
+        {
+            target = target.min(follow_speed(gp - v.progress, hw));
+        }
+    }
+    // A left turner in the inner lane that has not got into its turn
+    // pocket (full) waits at the pocket's entry: the queue spills back
+    // into the inner lane.
+    if let Some(pl) = seg.kind.pocket_lane()
+        && v.lane + 1 == pl
+        && arrive_at.is_none()
+        && let Some(p0) = pocket_start(pockets, s, v.forward, stop)
+    {
+        let entry = p0 + balance::POCKET_ENTRY_M;
+        if v.progress <= entry + 0.5
+            && entry - v.progress < 40.0
+            && next_turn(roads, traffic, pockets, v).is_some_and(|(_, m)| m & (1 << pl) != 0)
+        {
+            target = target.min(stop_speed(entry - v.progress));
+        }
+    }
+    // A mid-block zebra ahead: stop short of it for people on it, or
+    // while there is no room beyond it (keep it clear) (walk.rs).
+    if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress) {
+        let half = stop_back_m(is_truck(trip)) - balance::STOP_LINE_M;
+        if v.progress + half <= near + 0.05 {
+            let full = leader.is_some_and(|lp| lp - balance::CAR_BODY_M[0] < far + 1.0);
+            if held || full {
+                target = target.min(stop_speed(near - balance::STOP_LINE_M - half - v.progress));
+                cache.walk_holds[if held { 3 } else { 4 }] += 1;
+            }
+        }
+    }
+    if let Some(lp) = leader {
+        target = target.min(follow_speed(lp - v.progress, hw));
+        if let Some(a) = arrive_at {
+            target = target.min(stop_speed(a - v.progress + 0.3));
+        }
+    } else if let Some(a) = arrive_at {
+        target = target.min(stop_speed(a - v.progress + 0.3));
+    } else if let Some(f) = front {
+        let j = traffic.junction_states.get(f.node).expect("front junction");
+        let m = &j.movements[f.movement];
+        let tv = match j.ring_geom.0.as_ref() {
+            Some(ring) => crate::roundabout::path_speed(ring, j, f.movement),
+            None => turn_speed(f.turn, roads.segments[f.to].speed_limit),
+        };
+        target = target.min((tv * tv + 2.0 * balance::BRAKING * f.d_line).sqrt());
+        if f.permit {
+            // The nearest car ahead from this lane inside the box,
+            // else the rear of the out-lane.
+            let mut gap = f32::INFINITY;
+            if let Some(d) = queues.nearest_in_box_from(key as usize) {
+                gap = f.d_line + d;
+            }
+            if gap.is_infinite() && rear[f.exit_key].is_finite() {
+                gap = f.d_line + m.length + rear[f.exit_key] - f.exit_start;
+            }
+            if gap.is_finite() {
+                target = target.min(follow_speed(gap, hw));
+            }
+            if f.reaches {
+                enter = Some(f);
+            }
+        } else {
+            target = target.min(stop_speed(f.d_line - f.back));
+            // At a roundabout the car just let in from this lane may
+            // stand right beyond the line: keep the gap to it.
+            if j.ring_geom.0.is_some()
+                && let Some(d) = queues.nearest_in_box_from(key as usize)
+            {
+                target = target.min(follow_speed(f.d_line + d, hw));
+            }
+            // A car standing just beyond a short box (a bend, a join
+            // of curves) is closer than the stop line: keep the gap.
+            if rear[f.exit_key].is_finite() {
+                target = target.min(follow_speed(f.d_line + m.length + rear[f.exit_key] - f.exit_start, hw));
+            }
+        }
+    } else {
+        // Junction too far to decide, or no way on: stop at the line.
+        target = target.min(stop_speed(stop - v.progress - stop_back_m(is_truck(trip))));
+    }
+    (target, arrive_at, enter)
 }
 
 /// The front car `f` crosses its stop line into the box, `over` metres
