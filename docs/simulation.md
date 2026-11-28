@@ -169,6 +169,11 @@ half): always re-check ids held across frames.
   does not give way still refuses it (`BuildingInTheWay`); any other inner command: `NotARoadCommand`. The plain
   commands are unchanged: a building in the way refuses them. A change of kind clears only where the new kind needs a
   wider reserve, which no kind does today.
+- A building whose yard alone is in the way stays: its lot keeps its front rows, as many as stay clear of the new
+  road's reserve and at least the `BUILT_DEPTH` rows the building stands on (the cells behind are free again, their
+  zone kept; those under the road lose it). `Preview::shortened: Vec<(BuildingId, Footprint)>` lists those lots with
+  the lot each keeps; only buildings whose built part is in the way are in `Preview::buildings` and paid for.
+  Shortening is free and does not change the building's capacity.
 - Lots stay clear of every road's reserve (growth and restore move a rectangle over curved cells off the road,
   `growth::placed`), so a road that stood can always be built again while nothing else changed.
 

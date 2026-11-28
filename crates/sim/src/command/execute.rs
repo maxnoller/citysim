@@ -7,7 +7,11 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
     match plan {
         Plan::Road { plan, .. } => {
             // The buildings in the way go first (as the bulldozer takes
-            // them: residents leave, staff lose the job).
+            // them: residents leave, staff lose the job); those with only
+            // their yard in the way keep a shorter lot.
+            for &(id, fp) in &plan.shortens {
+                build::shorten(world, id, fp);
+            }
             crate::growth::remove_buildings(world, &plan.clears);
             // Redrawing a road as it is changes nothing (and splits nothing).
             if !preview.pieces.is_empty() {

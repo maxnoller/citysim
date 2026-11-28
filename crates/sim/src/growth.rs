@@ -301,7 +301,7 @@ pub fn place_cells(world: &mut World, id: BuildingId) {
 
 /// Recompute the cells around footprints (other lattices' cells under a
 /// building are blocked, and free again when it goes).
-fn refresh_around(world: &mut World, fps: &[Footprint]) {
+pub(crate) fn refresh_around(world: &mut World, fps: &[Footprint]) {
     let boxes: Vec<([f32; 2], [f32; 2])> = fps
         .iter()
         .map(|f| {

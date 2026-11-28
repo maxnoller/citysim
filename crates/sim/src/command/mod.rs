@@ -318,6 +318,9 @@ pub struct Preview {
     pub road_cost: i64,
     /// Zoning: the cells that get (un)zoned.
     pub zone_cells: Vec<CellRef>,
+    /// Roads clearing their way: buildings that stay because only their
+    /// yard is in the way, with the shorter lot they keep, in id order.
+    pub shortened: Vec<(BuildingId, crate::Footprint)>,
 }
 
 /// One road piece of a [`Preview`].

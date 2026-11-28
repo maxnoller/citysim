@@ -57,6 +57,9 @@ pub(crate) struct RoadPlan {
     /// order; their demolition is `clear_cost` of `cost`.
     pub clears: Vec<BuildingId>,
     pub clear_cost: i64,
+    /// Buildings that stay, their lots shortened to clear the way (only
+    /// their yard was in it), with the lot they keep, in id order.
+    pub shortens: Vec<(BuildingId, crate::Footprint)>,
 }
 
 impl RoadPlan {
@@ -550,6 +553,24 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
     }
     clears.sort();
     clears.dedup();
+    // A building whose yard alone is in the way stays on a shorter lot.
+    let mut shortens = Vec::new();
+    if clear {
+        let curves: Vec<Curve> = pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::New(c) => Some(*c),
+                Piece::Existing { .. } => None,
+            })
+            .collect();
+        clears.retain(|&id| match shortened(world, id, &curves, kind) {
+            Some(fp) => {
+                shortens.push((id, fp));
+                false
+            }
+            None => true,
+        });
+    }
     let mut new_m = 0.0;
     let mut up = 0.0;
     let mut down = 0.0;
@@ -583,6 +604,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         downgraded_m: down,
         clears,
         clear_cost,
+        shortens,
     })
 }
 

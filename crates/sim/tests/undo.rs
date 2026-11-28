@@ -151,6 +151,29 @@ fn segment(w: &World, r: &mut Rng) -> Option<SegmentId> {
 
 /// One random command for `w`.
 fn command(w: &World, r: &mut Rng) -> Option<Command> {
+    // A street along the back of a lot: through its yard only (the lot is
+    // shortened) or its house.
+    if r.chance(0.08) && !w.buildings.is_empty() {
+        let bs: Vec<&Building> = w.buildings.values().collect();
+        let [fl, fr, br, bl] = bs[r.below(bs.len())].corners();
+        let t = 1.0 + 4.0 * r.f();
+        let back = [(br[0] + bl[0]) * 0.5, (br[1] + bl[1]) * 0.5];
+        let front = [(fl[0] + fr[0]) * 0.5, (fl[1] + fr[1]) * 0.5];
+        let d = ((front[0] - back[0]).powi(2) + (front[1] - back[1]).powi(2))
+            .sqrt()
+            .max(1e-3);
+        let p = [
+            back[0] + (front[0] - back[0]) / d * t,
+            back[1] + (front[1] - back[1]) / d * t,
+        ];
+        let a = [fr[0] - fl[0], fr[1] - fl[1]];
+        let l = (a[0] * a[0] + a[1] * a[1]).sqrt().max(1e-3) / (15.0 + 20.0 * r.f());
+        let curve = Curve::straight([p[0] - a[0] / l, p[1] - a[1] / l], [p[0] + a[0] / l, p[1] + a[1] / l]);
+        return Some(Command::Clearing(Box::new(Command::BuildCurve {
+            curve,
+            kind: RoadKind::Street,
+        })));
+    }
     let roll = r.f();
     if roll < 0.34 {
         let a = point(w, r);

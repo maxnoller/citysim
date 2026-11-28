@@ -78,6 +78,7 @@ impl Plan {
                 buildings: plan.clears.clone(),
                 demolition_cost: plan.clear_cost,
                 road_cost: plan.cost - plan.clear_cost,
+                shortened: plan.shortens.clone(),
                 ..Preview::default()
             },
             Plan::Kind {
