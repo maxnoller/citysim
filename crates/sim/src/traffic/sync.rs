@@ -103,6 +103,7 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
     {
         let _p = crate::prof::span("roads.cache");
         world.cache.ensure_roads(&world.roads, world.versions.roads);
+        let _z = crate::prof::span("roads.cache_zoning");
         world.cache.ensure_zoning(&world.zoning);
     }
     sync_junctions(world);

@@ -260,6 +260,7 @@ fn connected(world: &World, fp: &Footprint) -> bool {
 
 /// Put the building back on `fp` (from [`plan`]). Returns its new id.
 pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) -> BuildingId {
+    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(Building {
         footprint: fp,
         occupied: 0,

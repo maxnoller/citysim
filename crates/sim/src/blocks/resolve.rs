@@ -218,6 +218,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     let mut created: Vec<CellRef> = Vec::new();
     let mut emptied: Vec<CellRef> = Vec::new();
     let zm = &mut world.zoning;
+    let mut fresh_cell = false;
     for (c, n) in results {
         let l = zm.lattice_mut(c.lattice).expect("lattice");
         let entry = l.cells.get(&(c.i, c.j)).copied();
@@ -237,11 +238,17 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             if entry.is_none_or(|e| !e.usable()) && cell.usable() {
                 created.push(c);
             }
+            if entry.is_none() {
+                fresh_cell = true;
+            }
             l.cells.insert((c.i, c.j), cell);
         } else if entry.is_some() {
             l.cells.remove(&(c.i, c.j));
             emptied.push(c);
         }
+    }
+    if fresh_cell {
+        zm.index.0.clear();
     }
     // Land that became usable takes the zone of a cell of another lattice
     // at the same place that is not usable any more: an uncovered one (its

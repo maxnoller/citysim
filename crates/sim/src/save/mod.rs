@@ -218,6 +218,7 @@ impl ExtensionV4 {
         for (id, st) in self.strips {
             if let Some(Some(l)) = w.zoning.lattices.get_mut(id as usize) {
                 l.strip = Some(st);
+                w.zoning.index.0.clear();
             }
         }
     }

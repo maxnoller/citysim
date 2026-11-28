@@ -62,6 +62,7 @@ pub mod roundabout;
 pub mod save;
 pub mod scenarios;
 mod side;
+mod spatial;
 mod stats;
 mod time;
 pub mod traffic;

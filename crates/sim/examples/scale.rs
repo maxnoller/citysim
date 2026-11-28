@@ -76,6 +76,15 @@ fn main() {
                 }
             }
         }
+        // For a profiler: the long street previewed 300 times.
+        Some("previews") => {
+            let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
+            let t = Instant::now();
+            for _ in 0..300 {
+                let _ = w.preview(&long_street());
+            }
+            println!("{:.0} us each", t.elapsed().as_nanos() as f64 / 300e3);
+        }
         // For a profiler: one save, its next step on 20 clones.
         Some("steps") => {
             let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
@@ -338,6 +347,15 @@ fn sample_edits(w: &World) -> Vec<(&'static str, Command)> {
     out
 }
 
+/// A 100-cell street through grown blocks (buildings in its way cleared).
+fn long_street() -> Command {
+    Command::Clearing(Box::new(Command::BuildRoad {
+        from: Cell::new(40, 130),
+        to: Cell::new(140, 130),
+        kind: RoadKind::Street,
+    }))
+}
+
 struct Row {
     metric: &'static str,
     phases: Phases,
@@ -372,11 +390,7 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
     }
     // A long street through grown blocks (100 cells, buildings in its way
     // cleared), previewed only: what the road tool checks as it is drawn.
-    let long = Command::Clearing(Box::new(Command::BuildRoad {
-        from: Cell::new(40, 130),
-        to: Cell::new(140, 130),
-        kind: RoadKind::Street,
-    }));
+    let long = long_street();
     let (ok, phases, total) = best_of(3, || start.preview(&long).is_ok());
     if ok {
         rows.push(Row {

@@ -26,7 +26,7 @@ pub(crate) fn point_polygon_distance(p: [f32; 2], poly: &[[f32; 2]; 4]) -> f32 {
     point_polygon_dist(p, poly)
 }
 
-pub(super) fn point_polygon_dist(p: [f32; 2], poly: &[[f32; 2]; 4]) -> f32 {
+pub(crate) fn point_polygon_dist(p: [f32; 2], poly: &[[f32; 2]; 4]) -> f32 {
     if crate::zoning::in_quad(poly, p) {
         return 0.0;
     }
@@ -49,7 +49,7 @@ pub(crate) fn point_seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 /// Smallest distance between segment `a0-a1` and segment `b0-b1`.
-pub(super) fn seg_seg_dist(a0: [f32; 2], a1: [f32; 2], b0: [f32; 2], b1: [f32; 2]) -> f32 {
+pub(crate) fn seg_seg_dist(a0: [f32; 2], a1: [f32; 2], b0: [f32; 2], b1: [f32; 2]) -> f32 {
     if curve::segments_meet(a0, a1, b0, b1).is_some() {
         return 0.0;
     }

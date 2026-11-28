@@ -282,6 +282,12 @@ pub(crate) fn claim(world: &mut World, cells: impl Iterator<Item = CellRef>, b: 
         let Some(l) = world.zoning.lattice_mut(c.lattice) else {
             continue;
         };
+        if !l.cells.contains_key(&(c.i, c.j)) {
+            world.zoning.index.0.clear();
+        }
+        let Some(l) = world.zoning.lattice_mut(c.lattice) else {
+            continue;
+        };
         let e = l.cells.entry((c.i, c.j)).or_default();
         e.building = b;
         if b.is_none() && !e.covered && e.zone.is_none() {
@@ -370,6 +376,7 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         has_frontage(world, &footprint, facing),
         "{footprint:?} {facing:?} has no frontage"
     );
+    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
     claim(world, cells.into_iter(), Some(id));
     world.growth.meta.insert(id, BuildingMeta::default());
@@ -416,6 +423,7 @@ fn grow_lot(world: &mut World, id: BuildingId) -> Option<Footprint> {
     cells.extend(add.iter().copied());
     let nf = footprint_of(world, &cells, f);
     claim(world, add.into_iter(), Some(id));
+    world.cache.buildings_ix.clear();
     world.buildings[id].footprint = nf;
     refresh_around(world, &[nf]);
     Some(nf)
@@ -512,6 +520,7 @@ pub(crate) fn reseat(world: &mut World) -> u32 {
         let nf = footprint_of(world, &cells, f);
         claim(world, cells.into_iter(), Some(id));
         let b = &mut world.buildings[id];
+        world.cache.buildings_ix.clear();
         b.footprint = nf;
         b.facing = f;
         refresh_around(world, &[fp, nf]);
@@ -562,12 +571,14 @@ pub(crate) fn convert_legacy_lots(world: &mut World) -> u32 {
             }
         }
         let Some(fid) = front else { continue };
+        world.cache.buildings_ix.clear();
         let back = world.buildings.remove(back_id).expect("exists");
         world.growth.meta.remove(back_id);
         let fcell = world.buildings[fid].footprint.cells().next().expect("one cell");
         let facing = world.buildings[fid].facing;
         let nf = footprint_of(world, &[fcell, c], facing);
         let fb = &mut world.buildings[fid];
+        world.cache.buildings_ix.clear();
         fb.footprint = nf;
         fb.capacity += back.capacity;
         fb.occupied += back.occupied;
@@ -672,6 +683,7 @@ pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
     }
     let mut fps = Vec::new();
     for &id in ids {
+        world.cache.buildings_ix.clear();
         if let Some(b) = world.buildings.remove(id) {
             let held: Vec<CellRef> = b
                 .footprint
