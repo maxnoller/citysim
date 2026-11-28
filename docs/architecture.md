@@ -423,4 +423,5 @@ Still as described in section 2, for later rounds:
 - Destination choice and trip mode are spread over several modules, with differing rules.
 - gfx's per-module caches have no single dependency graph.
 - The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
-- ui decisions match label strings.
+- `LoadError::Corrupt(String)` and undo trimming an error's text (the interface's own decisions by label, colour
+  and message are typed since: `readout::Role`, `Tone`, `people::LinkKind`, `LoadFailure`).

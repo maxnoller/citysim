@@ -158,6 +158,7 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
     };
     TripBar {
         title: format!("{how} {}", reason_word(t.reason)),
+        on_foot: t.mode == TravelMode::Walking,
         left,
         late,
         progress,
@@ -271,13 +272,11 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         None if c.job_seeker() => "Looking for work".into(),
         None => capitalise(stage_word(c.stage)),
     };
-    let mut actions = vec![Link::new("Home", building_name(world, v.home), Target::Place(v.home))];
+    let mut actions = vec![Link::new("Home", building_name(world, v.home), Target::Place(v.home)).kind(LinkKind::Home)];
     if let Some(j) = c.job {
-        actions.push(Link::new(
-            "Work",
-            building_name(world, j.workplace),
-            Target::Place(j.workplace),
-        ));
+        actions.push(
+            Link::new("Work", building_name(world, j.workplace), Target::Place(j.workplace)).kind(LinkKind::Work),
+        );
     }
     let mood_reason = inspect::happiness_reasons(world, id).and_then(|rs| {
         rs.iter()
@@ -628,7 +627,7 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
         .filter(|t| t.vehicle == Some(id));
     let mut actions = Vec::new();
     if let Some(d) = v.driver.or(v.owner) {
-        actions.push(Link::new("Driver", name(world, d), Target::Person(d)));
+        actions.push(Link::new("Driver", name(world, d), Target::Person(d)).kind(LinkKind::Driver));
     }
     let mut s = Sheet {
         kind: SheetKind::Vehicle,

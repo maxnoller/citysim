@@ -396,7 +396,7 @@ fn current_alert(w: &citysim_sim::World, clock: &SimClock, ui: &UiState, transie
         return Some(a.clone());
     }
     if let Some(n) = super::fiscal::fiscal_note(w)
-        && n.color == t::NEGATIVE
+        && n.alarm()
     {
         let money = format::money(w.economy.money);
         return Some(Alert {

@@ -69,12 +69,16 @@ impl Band {
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn tone(self) -> Tone {
         match self {
-            Band::Free => t::POSITIVE,
-            Band::Busy => t::WARNING,
-            Band::Jammed => t::NEGATIVE,
+            Band::Free => Tone::Good,
+            Band::Busy => Tone::Warn,
+            Band::Jammed => Tone::Bad,
         }
+    }
+
+    pub fn color(self) -> Color {
+        t::tone_color(self.tone())
     }
 
     pub fn word(self) -> &'static str {
@@ -158,11 +162,11 @@ pub(super) fn compass_letter(d: [f32; 2]) -> &'static str {
     }
 }
 
-pub fn aspect_color(a: Aspect) -> Color {
+pub fn aspect_tone(a: Aspect) -> Tone {
     match a {
-        Aspect::Green => t::POSITIVE,
-        Aspect::Yellow => t::WARNING,
-        Aspect::Red => t::NEGATIVE,
+        Aspect::Green => Tone::Good,
+        Aspect::Yellow => Tone::Warn,
+        Aspect::Red => Tone::Bad,
     }
 }
 

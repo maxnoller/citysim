@@ -245,14 +245,12 @@ pub(super) fn panel_sheet(
         },
         ..Default::default()
     };
-    // "Avenue · 2 lanes each way · 152 m" -> title and headline.
-    let mut parts = card.title.splitn(2, " · ");
-    s.title = parts.next().unwrap_or_default().to_string();
-    s.headline = parts.next().unwrap_or_default().to_string();
+    s.title = card.title.clone();
+    s.headline = card.headline.clone();
     s.subtitle = card.hint.clone();
     let mut sec = people::Section::new("");
     for r in &card.rows {
-        sec.line(r.label.clone(), r.value.clone(), tone_of(r.color));
+        sec.line(r.label.clone(), r.text(), r.tone);
     }
     if let Some((f, _)) = card.bar {
         sec.bar("Load", format!("{}%", (f * 100.0).round() as i64), f);

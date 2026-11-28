@@ -567,9 +567,7 @@ pub(super) fn fit_full(
     window: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     mut full: Query<(&mut FullRoot, &mut UiTransform, &ComputedNode)>,
-    named: Query<(&Name, &ComputedNode), Without<FullRoot>>,
-    mut hint: Local<Option<Entity>>,
-    names: Query<(Entity, &Name)>,
+    hint: Query<&ComputedNode, (With<crate::ui::menu::HintRoot>, Without<FullRoot>)>,
 ) {
     let Ok((mut root, mut tf, computed)) = full.single_mut() else {
         return;
@@ -584,18 +582,10 @@ pub(super) fn fit_full(
     if extent.0 > 0.0 {
         bottom += extent.0 + 8.0;
     }
-    if ui.hint_visible {
-        if hint.is_none() {
-            *hint = names
-                .iter()
-                .find(|(_, n)| n.as_str() == "Getting started")
-                .map(|(e, _)| e);
-        }
-        if let Some(e) = *hint
-            && let Ok((_, c)) = named.get(e)
-        {
-            bottom = bottom.max(t::BAR_H + 150.0 + c.size.y * c.inverse_scale_factor + 8.0);
-        }
+    if ui.hint_visible
+        && let Ok(c) = hint.single()
+    {
+        bottom = bottom.max(t::BAR_H + 150.0 + c.size.y * c.inverse_scale_factor + 8.0);
     }
     let size = computed.size * computed.inverse_scale_factor;
     if size.y <= 0.0 {

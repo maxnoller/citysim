@@ -993,7 +993,7 @@ fn update_vitals(
     let net = w.economy.last_day.income() - w.economy.last_day.expenses();
     let note = super::fiscal::fiscal_note(w);
     let delta_color = if let Some(n) = &note {
-        n.color
+        n.color()
     } else if !booked {
         t::TEXT_MUTED
     } else if net >= 0 {
@@ -1001,7 +1001,7 @@ fn update_vitals(
     } else {
         t::NEGATIVE
     };
-    let alarm = broke || note.as_ref().is_some_and(|n| n.color == t::NEGATIVE);
+    let alarm = broke || note.as_ref().is_some_and(|n| n.alarm());
     for (which, mut text, mut color) in &mut texts {
         let (v, c): (String, Color) = match which {
             BarText::Money => (format::money(money_shown), if broke { t::NEGATIVE } else { t::TEXT }),

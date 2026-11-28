@@ -658,7 +658,7 @@ fn update_budget(
     cache.key = Some(key);
     let booked = !e.history.is_empty();
     let note = super::fiscal::fiscal_note(w);
-    let note_color = note.as_ref().map_or(t::POSITIVE, |n| n.color);
+    let note_color = note.as_ref().map_or(t::POSITIVE, |n| n.color());
     if let Ok(mut b) = bar.single_mut() {
         b.set_if_neq(BackgroundColor(note_color));
     }

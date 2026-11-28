@@ -238,7 +238,7 @@ pub(super) fn update_junction(
                 None => continue,
             },
             TrayLabel::JunctionValue(i) => match card.rows.get(*i) {
-                Some(r) => (r.value.clone(), r.color),
+                Some(r) => (r.text(), r.color()),
                 None => continue,
             },
             _ => continue,

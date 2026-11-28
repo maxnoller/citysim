@@ -22,12 +22,29 @@ pub enum Tone {
     Bad,
 }
 
-/// One label / value line ("" label: the value is a plain sentence).
+/// What a line says, where a layout treats it apart: the cursor tag puts the length and the tightest bend into its
+/// title and the price beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Role {
+    #[default]
+    Plain,
+    /// The length of what is drawn or removed.
+    Length,
+    /// The tightest bend's radius.
+    Bend,
+    /// What it costs (`detail`: the upkeep).
+    Price,
+}
+
+/// One label / value line ("" label: the value is a plain sentence). `detail` is a second part of the value, shown
+/// after it ("212 m · this piece 40 m"); a short form shows the value alone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub label: String,
     pub value: String,
+    pub detail: Option<String>,
     pub tone: Tone,
+    pub role: Role,
 }
 
 impl Line {
@@ -35,12 +52,27 @@ impl Line {
         Line {
             label: label.into(),
             value: value.into(),
+            detail: None,
             tone,
+            role: Role::Plain,
         }
     }
 
     pub fn text(value: impl Into<String>, tone: Tone) -> Line {
         Line::new("", value, tone)
+    }
+
+    /// The same line with a role.
+    pub fn role(self, role: Role) -> Line {
+        Line { role, ..self }
+    }
+
+    /// The same line with a second part.
+    pub fn detail(self, detail: impl Into<String>) -> Line {
+        Line {
+            detail: Some(detail.into()),
+            ..self
+        }
     }
 }
 
@@ -84,13 +116,13 @@ pub fn metres(m: f32) -> String {
 /// Price and daily upkeep.
 fn price_line(cost: i64, upkeep_per_day: f64) -> Line {
     let up = upkeep_per_day.round() as i64;
-    let value = match (cost > 0, up > 0) {
-        (true, true) => format!("{} · upkeep {}/day", format::money(cost), format::money(up)),
-        (true, false) => format::money(cost),
-        (false, true) => format!("free · upkeep {}/day", format::money(up)),
-        (false, false) => "free".into(),
-    };
-    Line::new("Price", value, Tone::Normal)
+    let price = if cost > 0 { format::money(cost) } else { "free".into() };
+    let line = Line::new("Price", price, Tone::Normal).role(Role::Price);
+    if up > 0 {
+        line.detail(format!("upkeep {}/day", format::money(up)))
+    } else {
+        line
+    }
 }
 
 /// A demolition this large in one action gets a stronger warning: more
@@ -281,13 +313,13 @@ pub fn road(
         ));
         lines.push(Line::new("Streets", format!("{} of road", metres(total)), Tone::Normal));
     } else {
-        let mut v = metres(total);
+        let mut length = Line::new("Length", metres(total), Tone::Normal).role(Role::Length);
         if curves.len() > 1
             && let Some(last) = curves.last()
         {
-            v = format!("{v} · this piece {}", metres(last.length()));
+            length = length.detail(format!("this piece {}", metres(last.length())));
         }
-        lines.push(Line::new("Length", v, Tone::Normal));
+        lines.push(length);
         // Angle to the previous piece, or to the road it starts from.
         let angle = match curves.as_slice() {
             [.., a, b] => Some(turn_words(turn_deg(a.end_dir(), b.start_dir()))),
@@ -310,11 +342,11 @@ pub fn road(
             } else {
                 Tone::Normal
             };
-            lines.push(Line::new(
-                "Tightest bend",
-                format!("radius {} · needs {}", metres(r), metres(min)),
-                tone,
-            ));
+            lines.push(
+                Line::new("Tightest bend", format!("radius {}", metres(r)), tone)
+                    .role(Role::Bend)
+                    .detail(format!("needs {}", metres(min))),
+            );
         }
     }
     let error = plan.error();
@@ -424,7 +456,7 @@ pub fn upgrade(world: &World, plan: &ToolPlan, dragging: bool) -> Option<Readout
                 _ => None,
             })
             .sum();
-        lines.push(Line::new("Length", metres(len), Tone::Normal));
+        lines.push(Line::new("Length", metres(len), Tone::Normal).role(Role::Length));
         lines.push(price_line(plan.eval.cost, len as f64 * kind.upkeep_per_m()));
         // What the change does to the daily bill (the other kind is what
         // is there now).
@@ -526,22 +558,23 @@ pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Re
     }
     if road > 0.0 {
         // "Length" joins the card's title ("Demolish road · 120 m").
-        lines.push(Line::new("Length", metres(road), Tone::Normal));
+        lines.push(Line::new("Length", metres(road), Tone::Normal).role(Role::Length));
     }
     lines.extend(loss_lines(world, &houses, None));
     if hint.is_none() && road == 0.0 && houses.is_empty() && plan.error().is_none() {
         lines.push(Line::text("Nothing to remove here", Tone::Muted));
     }
     if road > 0.0 || !houses.is_empty() {
-        lines.push(Line::new(
-            "Price",
-            if plan.eval.cost > 0 {
-                format!("{} · no refund", format::money(plan.eval.cost))
-            } else {
-                "Free · no refund".into()
-            },
-            Tone::Accent,
-        ));
+        let price = if plan.eval.cost > 0 {
+            format::money(plan.eval.cost)
+        } else {
+            "Free".into()
+        };
+        lines.push(
+            Line::new("Price", price, Tone::Accent)
+                .role(Role::Price)
+                .detail("no refund"),
+        );
     }
     if upkeep >= 0.5 {
         lines.push(Line::new(

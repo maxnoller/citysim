@@ -246,6 +246,9 @@ What the tools do:
 - `context/`, the cursor readout: a tag beside the cursor with what the next click does, its cost and the snap (red
   with the sim's reason when refused); with Inspect, the hovered thing with live numbers.
   - `cards.rs` holds the card builders the panel and the junction drawer use too (`inspect_card`, `junction_card`);
+    a card's rows carry a `readout::Tone` (their colour) and a `readout::Role` (length, tightest bend, price): the
+    tag puts the length and the bend into its title and the price beside it by role, never by a row's words or
+    colour.
     `words.rs` the words; `tag.rs` places it.
   - It never overlaps the city window or a drawer: it flips to the other side of the cursor, else hides.
 - `menu.rs`: the pause menu (resume, save, load, settings, keys, quit; `MenuFocus`, arrows and Enter) and the

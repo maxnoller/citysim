@@ -19,9 +19,8 @@ use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use citysim_sim::{Command, JunctionSetting, junction};
 
-use super::people::{self, FoldKey, Item, Portrait, Sheet, SheetKind, Target};
+use super::people::{self, FoldKey, Item, LinkKind, Portrait, Sheet, SheetKind, Target};
 use super::plate::{PlateCache, PlateMaterial, PlateStyle};
-use super::readout::Tone;
 use super::theme::{self as t, UiFonts, icon};
 use super::toasts::{Toast, ToastKind};
 use super::widgets::{

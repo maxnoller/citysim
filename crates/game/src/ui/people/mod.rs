@@ -35,12 +35,23 @@ pub enum Target {
     Vehicle(VehicleId),
 }
 
+/// What a link leads to, where the panel draws it apart (an action button's icon).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkKind {
+    #[default]
+    Other,
+    Home,
+    Work,
+    Driver,
+}
+
 /// A clickable line: a label, a value and where it leads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub label: String,
     pub value: String,
     pub target: Target,
+    pub kind: LinkKind,
 }
 
 impl Link {
@@ -49,7 +60,13 @@ impl Link {
             label: label.into(),
             value: value.into(),
             target,
+            kind: LinkKind::Other,
         }
+    }
+
+    /// The same link of a kind.
+    pub fn kind(self, kind: LinkKind) -> Link {
+        Link { kind, ..self }
     }
 }
 
@@ -155,6 +172,8 @@ pub enum SheetKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TripBar {
     pub title: String,
+    /// Walking (the bar's icon is a walker, else a car).
+    pub on_foot: bool,
     /// Expected time still to go ("0:40", hours:minutes of game time), or
     /// how late they are ("12 min late").
     pub left: String,
