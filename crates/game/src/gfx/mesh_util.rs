@@ -84,6 +84,18 @@ pub enum Glow {
     Soil = 31,
 }
 
+/// `Glow::Ground` modes (`uv.y`): open grass (meadow, dry patches,
+/// farmland beyond the map), a mown lawn (stripes), a road verge (the
+/// colour's alpha runs 0 at the pavement to 1 at the verge's outer edge).
+pub const GROUND_OPEN: f32 = 0.0;
+pub const GROUND_MOWN: f32 = 1.0;
+pub const GROUND_VERGE: f32 = 2.0;
+/// `Glow::Soil` modes (`uv.y`): bare soil, gravel, a path worn into grass
+/// (the vertex colour is the grass, the alpha runs -1..1 across the path).
+pub const SOIL_EARTH: f32 = 0.0;
+pub const SOIL_GRAVEL: f32 = 1.0;
+pub const SOIL_WORN: f32 = 2.0;
+
 /// Flat-shaded, vertex-coloured triangle soup.
 #[derive(Default, Clone, Debug)]
 pub struct MeshBuilder {

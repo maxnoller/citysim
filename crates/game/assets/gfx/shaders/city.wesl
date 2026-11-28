@@ -61,68 +61,149 @@ fn cloud_shadow(xz: vec2<f32>) -> f32 {
     return 1.0 - city.clouds * smoothstep(0.52, 0.72, n);
 }
 
-// Grass detail, wildflowers near the camera and farmland beyond the map.
-fn ground_color(base: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
+// Grass detail by `mode` (`mesh_util::GROUND_*`): 0 open grass (meadow
+// tufts and seed heads, dry patches, wildflowers near the camera, farmland
+// beyond the map), 1 a mown lawn (stripes), 2 a road verge (`a` 0 at the
+// pavement .. 1 at its outer edge: longer, darker grass, a dirt line).
+// `fw`: fwidth of the world position.
+fn ground_color(base: vec3<f32>, wp: vec3<f32>, mode: f32, a: f32, fw: vec3<f32>) -> vec3<f32> {
     let p = wp.xz;
     let n1 = vnoise(p / 23.0);
     let n2 = vnoise(p / 6.5 + vec2<f32>(31.0, 7.0));
     var c = base * (0.96 + 0.16 * (n1 - 0.5) + 0.1 * (n2 - 0.5));
+    let fine = pattern_fade(max(fw.x, fw.z) / 0.45);
+    if mode > 0.5 && mode < 1.5 {
+        // Mown lawn: light and dark bands from the mower, crisp and even.
+        let band = step(0.5, fract(dot(p, vec2<f32>(0.6, 0.8)) / 3.4));
+        let f = pattern_fade(max(fw.x, fw.z) / 1.7);
+        return c * (1.0 + 0.05 * (band * 2.0 - 1.0) * f) * vec3<f32>(1.0, 1.02, 0.97);
+    }
+    // Clumps of uncut grass (soft), round darker tufts and pale seed heads
+    // close by.
+    let clump = vnoise(p / 1.7 + vec2<f32>(3.0, 17.0)) * 0.6 + vnoise(p / 0.6) * 0.4;
+    c = c * (0.94 + 0.12 * clump * fine);
+    let cell = floor(p / 0.5);
+    let ht = hash21(cell + vec2<f32>(9.0, 2.0));
+    let off = vec2<f32>(hash21(cell + 2.7), hash21(cell + 8.3)) * 0.5 + 0.25;
+    let r = length(fract(p / 0.5) - off);
+    let tiny = pattern_fade(max(fw.x, fw.z) / 0.12);
+    c = c * (1.0 - 0.12 * step(0.72, ht) * (1.0 - smoothstep(0.12, 0.24, r)) * tiny);
+    c = mix(c, vec3<f32>(0.66, 0.64, 0.42), step(ht, 0.05) * (1.0 - smoothstep(0.03, 0.06, r)) * tiny * 0.7);
+    if mode > 1.5 {
+        // Verge: longer, darker grass by the road, a strip of trodden dirt
+        // right at the pavement edge.
+        let k = 1.0 - smoothstep(0.05, 0.9, a + 0.15 * (vnoise(p / 1.3) - 0.5));
+        c = c * (1.0 - 0.2 * k) * mix(vec3<f32>(1.0), vec3<f32>(0.95, 1.03, 0.88), k);
+        let edge = a + 0.08 * (vnoise(p / 0.7) - 0.5);
+        let dirt = 1.0 - smoothstep(0.07, 0.16, edge);
+        return mix(c, vec3<f32>(0.2, 0.17, 0.12) * (0.9 + 0.2 * n2), dirt * 0.8);
+    }
     // Drier, yellower patches.
-    let dry = smoothstep(0.66, 0.86, vnoise(p / 57.0 + vec2<f32>(7.0, 3.0)));
-    c = mix(c, c * vec3<f32>(1.1, 1.04, 0.78), dry * 0.4);
-    // Farmland patchwork beyond the playable map (2048 m square).
+    let dry = smoothstep(0.62, 0.86, vnoise(p / 57.0 + vec2<f32>(7.0, 3.0)));
+    c = mix(c, c * vec3<f32>(1.12, 1.04, 0.74), dry * 0.45);
+    // Farmland patchwork beyond the playable map (2048 m square): fields in
+    // regions of their own lie and size, hedgerows round them.
     let out = max(max(-p.x, p.x - 2048.0), max(-p.y, p.y - 2048.0));
     let farm = smoothstep(70.0, 260.0, out);
     if farm > 0.0 {
-        let size = vec2<f32>(170.0, 120.0);
-        let q = p + vec2<f32>(vnoise(p / 90.0) * 30.0, vnoise(p / 90.0 + 11.0) * 30.0);
+        let rid = floor(p / 760.0);
+        let rh = hash21(rid + vec2<f32>(5.0, 23.0));
+        let ang = (rh - 0.5) * 1.1;
+        let rot = mat2x2<f32>(cos(ang), sin(ang), -sin(ang), cos(ang));
+        let size = vec2<f32>(120.0 + 110.0 * fract(rh * 7.0), 90.0 + 70.0 * fract(rh * 13.0));
+        let pr = rot * p;
+        let q = pr + vec2<f32>(vnoise(p / 90.0) * 24.0, vnoise(p / 90.0 + 11.0) * 24.0);
         let id = floor(q / size);
         let f = fract(q / size);
-        let h = hash21(id + vec2<f32>(17.0, 41.0));
-        var crop = c;
-        if h < 0.22 {
-            crop = vec3<f32>(0.62, 0.5, 0.2);
-        } else if h < 0.4 {
-            crop = vec3<f32>(0.3, 0.42, 0.12);
-        } else if h < 0.55 {
-            crop = vec3<f32>(0.3, 0.2, 0.11);
-        } else if h < 0.68 {
-            crop = vec3<f32>(0.46, 0.5, 0.16);
+        let h = hash21(id + rid * 7.0 + vec2<f32>(17.0, 41.0));
+        var crop = c * vec3<f32>(0.95, 1.0, 0.9);
+        var rows = 0.06;
+        if h < 0.2 {
+            // Ripe wheat.
+            crop = vec3<f32>(0.62, 0.48, 0.18);
+        } else if h < 0.3 {
+            // Rapeseed in flower.
+            crop = vec3<f32>(0.78, 0.66, 0.06);
+            rows = 0.03;
+        } else if h < 0.45 {
+            // Young barley.
+            crop = vec3<f32>(0.27, 0.4, 0.11);
+        } else if h < 0.57 {
+            // Ploughed.
+            crop = vec3<f32>(0.25, 0.17, 0.1);
+            rows = 0.16;
+        } else if h < 0.67 {
+            // Maize.
+            crop = vec3<f32>(0.2, 0.32, 0.08);
+            rows = 0.12;
+        } else if h < 0.75 {
+            // Cut hay, pale.
+            crop = vec3<f32>(0.5, 0.5, 0.24);
         }
-        // Furrows across the field.
+        // Rows and furrows across the field.
         let along = select(q.x, q.y, hash21(id + 3.0) < 0.5);
-        crop = crop * (0.93 + 0.07 * step(0.5, fract(along / 2.6)));
-        // Hedgerows on the field edges.
+        crop = crop * (1.0 - rows + 2.0 * rows * step(0.5, fract(along / 2.4)));
+        crop = crop * (0.94 + 0.12 * vnoise(p / 31.0 + id));
+        // Hedgerows on the field edges, a darker band on the region's.
         let edge = min(min(f.x, 1.0 - f.x) * size.x, min(f.y, 1.0 - f.y) * size.y);
-        crop = mix(vec3<f32>(0.08, 0.16, 0.05), crop, smoothstep(1.2, 2.4, edge));
+        let rf = fract(p / 760.0);
+        let redge = min(min(rf.x, 1.0 - rf.x), min(rf.y, 1.0 - rf.y)) * 760.0;
+        crop = mix(vec3<f32>(0.08, 0.16, 0.05), crop, smoothstep(1.2, 2.6, min(edge, redge)));
         c = mix(c, crop, farm);
     }
-    // Wildflowers: tiny specks, only near the camera.
+    // Wildflowers: small clusters of specks in the meadowy parts, near the
+    // camera only.
     let dist = distance(view.world_position, wp);
-    if dist < 150.0 && farm < 0.5 {
-        let cell = floor(p / 1.1);
+    if dist < 90.0 && farm < 0.5 {
+        let cell = floor(p / 0.9);
         let h = hash21(cell);
         let meadow = smoothstep(0.45, 0.7, vnoise(p / 31.0 + vec2<f32>(5.0, 9.0)));
-        if h > 1.0 - 0.1 * meadow {
+        if h > 1.0 - 0.12 * meadow {
             let o = vec2<f32>(hash21(cell + 1.3), hash21(cell + 7.1)) * 0.5 + 0.25;
-            let l = length(fract(p / 1.1) - o);
-            if l < 0.2 {
+            let l = length(fract(p / 0.9) - o);
+            if l < 0.09 || length(fract(p / 0.9) - o - vec2<f32>(0.13, 0.05)) < 0.06 {
                 let k = fract(h * 113.0);
-                var fl = vec3<f32>(0.9, 0.85, 0.75);
+                var fl = vec3<f32>(0.9, 0.88, 0.8);
                 if k < 0.3 {
                     fl = vec3<f32>(0.85, 0.7, 0.1);
-                } else if k < 0.55 {
+                } else if k < 0.5 {
                     fl = vec3<f32>(0.55, 0.3, 0.75);
-                } else if k < 0.7 {
-                    fl = vec3<f32>(0.85, 0.25, 0.3);
+                } else if k < 0.62 {
+                    fl = vec3<f32>(0.8, 0.12, 0.1);
                 }
-                c = mix(c, fl, 1.0 - smoothstep(80.0, 150.0, dist));
+                c = mix(c, fl, 1.0 - smoothstep(50.0, 90.0, dist));
             }
         }
     }
     return c;
 }
 
+// Bare ground by `mode` (`mesh_util::SOIL_*`): 0 soil, 1 gravel, 2 a path
+// worn into grass (`base` is the grass; `a` runs -1..1 across the path).
+fn soil_color(base: vec3<f32>, wp: vec3<f32>, mode: f32, a: f32, fw: vec3<f32>) -> vec3<f32> {
+    let p = wp.xz;
+    let fine = pattern_fade(max(fw.x, fw.z) / 0.12);
+    if mode > 1.5 {
+        let edge = abs(a) + 0.4 * (vnoise(p / 0.8) - 0.5) + 0.25 * (vnoise(p / 3.1) - 0.5);
+        let w = 1.0 - smoothstep(0.3, 0.8, edge);
+        let soil = vec3<f32>(0.22, 0.17, 0.11) * (0.88 + 0.24 * vnoise(p / 0.5));
+        let grass = base * (0.9 + 0.1 * smoothstep(0.6, 1.2, edge));
+        return mix(grass, soil, w);
+    }
+    if mode > 0.5 {
+        // Gravel: stones of a hand's size, darker hollows and stains.
+        let g = hash21(floor(p / 0.08)) - 0.5;
+        var c = base * (1.0 + 0.24 * g * fine);
+        c = c * (0.9 + 0.16 * vnoise(p / 5.0 + vec2<f32>(4.0, 1.0)));
+        let stain = smoothstep(0.66, 0.86, vnoise(p / 3.3 + vec2<f32>(9.0, 9.0)));
+        return c * (1.0 - 0.25 * stain);
+    }
+    // Soil: lumpy, clods and pebbles close by, tyre ruts.
+    var c = base * (0.82 + 0.3 * vnoise(p / 2.3));
+    let h = hash21(floor(p / 0.25) + vec2<f32>(1.0, 6.0));
+    c = c * (1.0 - 0.18 * step(0.84, h) * fine + 0.2 * step(h, 0.04) * fine);
+    return c;
+}
 
 // 0 where a pattern of period-1 coordinate `x` is finer than a pixel or
 // two (no shimmer), 1 where it is drawn large.
@@ -249,8 +330,8 @@ fn asphalt_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a: f32, open: bool, ft:
         }
         // Cracks: thin dark lines where a slow noise crosses its middle.
         let q = vnoise(p / 1.9 + vec2<f32>(7.0, 1.0)) - 0.5;
-        let crack = (1.0 - smoothstep(0.0, 0.014, abs(q))) * smoothstep(0.66, 0.86, vnoise(p / 6.5));
-        c = c * (1.0 - 0.45 * crack * near);
+        let crack = (1.0 - smoothstep(0.0, 0.012, abs(q))) * smoothstep(0.7, 0.88, vnoise(p / 4.5));
+        c = c * (1.0 - 0.28 * crack * near);
         // The concrete gutter along the kerb, jointed every metre.
         if !open && a < 0.12 {
             var g = vec3<f32>(0.3, 0.29, 0.27) * (0.94 + 0.1 * n2);
@@ -320,6 +401,45 @@ fn paint_color(base: vec3<f32>, wp: vec3<f32>, near: f32) -> vec3<f32> {
     let chip = step(0.8, hash21(floor(wp.xz / 0.09)));
     let k = clamp(wear * 0.55 + chip * wear * 0.4, 0.0, 0.8) * near;
     return mix(base, vec3<f32>(0.05, 0.052, 0.056), k);
+}
+
+// River water: `shore` metres from the bank. Returns the colour; `n` gets
+// the wave normal. Waves run downstream (+z) with the time; sky and sun come
+// from the lighting (a glossy surface) and a fresnel mix towards the sky.
+fn water_color(base: vec3<f32>, wp: vec3<f32>, shore: f32, v: vec3<f32>, n: ptr<function, vec3<f32>>) -> vec3<f32> {
+    let p = wp.xz;
+    let t = globals.time;
+    var g = vec2<f32>(0.0);
+    // (direction, wavelength, amplitude, speed)
+    let waves = array<vec4<f32>, 4>(
+        vec4<f32>(0.2, 1.0, 7.0, 0.05),
+        vec4<f32>(-0.45, 1.0, 3.1, 0.03),
+        vec4<f32>(0.8, 0.6, 1.7, 0.016),
+        vec4<f32>(-0.1, 1.0, 0.9, 0.008),
+    );
+    for (var i = 0; i < 4; i = i + 1) {
+        let w = waves[i];
+        let d = normalize(w.xy);
+        let k = 6.2832 / w.z;
+        let ph = dot(d, p) * k - t * sqrt(9.8 * k) * 0.55;
+        g = g + d * (w.w * k * cos(ph));
+    }
+    // Fine ripples drifting downstream.
+    let r = vec2<f32>(0.0, t * 0.6);
+    let e = 0.15;
+    let h0 = vnoise((p - r) * 2.2);
+    g = g + vec2<f32>(vnoise((p - r + vec2<f32>(e, 0.0)) * 2.2) - h0, vnoise((p - r + vec2<f32>(0.0, e)) * 2.2) - h0) / e * 0.05;
+    *n = normalize(vec3<f32>(-g.x, 1.0, -g.y));
+    let depth = smoothstep(0.0, 9.0, shore);
+    var c = mix(base * vec3<f32>(1.35, 1.4, 1.15) + vec3<f32>(0.02, 0.022, 0.01), base, depth);
+    // The sky in the water, stronger at grazing angles.
+    let fres = pow(1.0 - clamp(dot(*n, v), 0.0, 1.0), 4.0);
+    let sky = mix(vec3<f32>(0.42, 0.58, 0.78), vec3<f32>(0.02, 0.035, 0.07), city.night);
+    c = mix(c, sky, 0.15 + 0.6 * fres);
+    // Foam and a pale wet band along the shore.
+    let f = 1.0 - smoothstep(0.0, 1.4, shore + 0.9 * (vnoise(p * 1.3 + vec2<f32>(0.0, t * 0.4)) - 0.5));
+    c = mix(c, vec3<f32>(0.75, 0.78, 0.76) * (1.0 - 0.85 * city.night), f * 0.55);
+    return c;
 }
 
 @fragment
@@ -405,7 +525,16 @@ fn fragment(
     } else if kind == 30u {
         pbr_input.material.base_color = vec4<f32>(paint_color(base, wp, near), 1.0);
     } else if kind == 8u {
-        pbr_input.material.base_color = vec4<f32>(ground_color(base, wp), 1.0);
+        pbr_input.material.base_color = vec4<f32>(ground_color(base, wp, cu, ca, fw), 1.0);
+    } else if kind == 29u {
+        var n = vec3<f32>(0.0, 1.0, 0.0);
+        let col = water_color(base, wp, cu, pbr_input.V, &n);
+        pbr_input.material.base_color = vec4<f32>(col, 1.0);
+        pbr_input.N = n;
+        pbr_input.material.perceptual_roughness = 0.07;
+        pbr_input.material.reflectance = vec3<f32>(0.6);
+    } else if kind == 31u {
+        pbr_input.material.base_color = vec4<f32>(soil_color(base, wp, cu, ca, fw), 1.0);
     } else if kind == 9u {
         // Distant building body (the far model, past the LOD switch): at
         // night the walls carry the average light of windows too small to

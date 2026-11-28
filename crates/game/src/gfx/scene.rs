@@ -210,7 +210,7 @@ pub fn grass_color(x: f32, z: f32) -> Color {
 }
 
 /// Grid coordinates along one axis: 32 m inside the map, widening outside.
-fn ground_axis() -> Vec<f32> {
+pub(super) fn ground_axis() -> Vec<f32> {
     let mut v = Vec::new();
     let mut d = 32.0;
     let mut x = 0.0f32;
@@ -237,14 +237,22 @@ fn ground_axis() -> Vec<f32> {
 fn ground_mesh() -> Mesh {
     let axis = ground_axis();
     let mut b = MeshBuilder::new();
-    b.tag = [super::mesh_util::Glow::Ground as u32 as f32, 0.0];
+    b.tag = [
+        super::mesh_util::Glow::Ground as u32 as f32,
+        super::mesh_util::GROUND_OPEN,
+    ];
     let col: Vec<Vec<[f32; 4]>> = axis
         .iter()
         .map(|&z| axis.iter().map(|&x| lin(grass_color(x, z))).collect())
         .collect();
+    // The river's strip west of the map is meshed by `water`.
+    let strip = super::water::strip_west();
     for j in 0..axis.len() - 1 {
         for i in 0..axis.len() - 1 {
             let (x0, x1, z0, z1) = (axis[i], axis[i + 1], axis[j], axis[j + 1]);
+            if x0 >= strip - 0.01 && x1 <= 0.01 {
+                continue;
+            }
             b.quad_c(
                 [
                     Vec3::new(x0, 0.0, z0),

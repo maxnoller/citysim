@@ -38,6 +38,7 @@ mod smoke;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
+mod water;
 mod yards;
 mod zones;
 
@@ -85,6 +86,7 @@ impl Plugin for GfxPlugin {
             dev::model_sheet::ModelSheetPlugin,
             people::PeoplePlugin,
         ));
+        app.add_plugins(water::WaterPlugin);
     }
 }
 

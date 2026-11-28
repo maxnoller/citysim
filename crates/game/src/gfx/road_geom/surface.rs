@@ -78,6 +78,38 @@ pub fn ribbon(
     }
 }
 
+/// Width of the verge drawn beyond a road's edge, metres.
+pub const VERGE_W: f32 = 1.8;
+/// Height of a verge: under every lot, yard and park, so it shows only on open land.
+pub const VERGE_Y: f32 = 0.012;
+
+/// Grass verges along both sides of a road where it runs through open land: darker, longer grass by the
+/// pavement fading into the ground's own grass (its colour at each point, so the join does not show).
+pub fn verges(m: &mut MeshBuilder, f: &Frame, t0: f32, t1: f32, st: &Style) {
+    if t1 - t0 < 1e-3 {
+        return;
+    }
+    let edge = if st.highway { st.h + SHOULDER + 1.0 } else { st.outer() };
+    let grass = |p: Vec2| crate::gfx::palette::lin(crate::gfx::scene::grass_color(p.x, p.y));
+    m.glow(Glow::Ground, crate::gfx::mesh_util::GROUND_VERGE, |m| {
+        for side in [1.0f32, -1.0] {
+            let steps = f.steps(t0, t1);
+            for w in steps.windows(2) {
+                let v = |t: f32, o: f32, a: f32| {
+                    let p = f.at(t, side * o);
+                    (lift(p, VERGE_Y), grass(p), [crate::gfx::mesh_util::GROUND_VERGE, a])
+                };
+                m.quad_surf_up([
+                    v(w[0], edge - 0.05, 0.0),
+                    v(w[1], edge - 0.05, 0.0),
+                    v(w[1], edge + VERGE_W, 1.0),
+                    v(w[0], edge + VERGE_W, 1.0),
+                ]);
+            }
+        }
+    });
+}
+
 /// A junction box (or cap, wedge, ring carriageway): a fan of asphalt without lanes.
 pub fn box_fan(m: &mut MeshBuilder, center: Vec2, ring: &[Vec2], col: [f32; 4], open: bool) {
     let tag = if open { Glow::AsphaltOpen } else { Glow::Asphalt };

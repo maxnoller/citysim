@@ -68,6 +68,7 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
         }
     });
     surface::asphalt(m, f, t0, t1, &st);
+    surface::verges(m, f, t0, t1, &st);
     if st.walk > 0.0 {
         for side in [1.0f32, -1.0] {
             surface::pavement_along(m, f, t0, t1, side * h, side * st.outer(), &s.drops);

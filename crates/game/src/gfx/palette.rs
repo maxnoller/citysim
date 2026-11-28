@@ -53,6 +53,16 @@ pub const LAMP_GLASS: Color = c(0xF4EED8);
 pub const SIGN_GREEN: Color = c(0x2E7D4F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);
 
+// ------------------------------------------------------------ water
+/// River water (deep): the shader lightens the shallows and adds the sky.
+pub const WATER: Color = c(0x2A5560);
+/// Wet mud of a river bank.
+pub const RIVER_MUD: Color = c(0x6B5B45);
+/// Reeds at the water's edge.
+pub const REED: Color = c(0x7D8A45);
+/// Brick of a quay wall.
+pub const QUAY_BRICK: Color = c(0x8E5A46);
+
 // ------------------------------------------------------------ houses
 pub const HOUSE_WALLS: [Color; 6] = [
     c(0xF2E6CF), // cream
