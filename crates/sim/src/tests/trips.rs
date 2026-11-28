@@ -55,7 +55,7 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
     let shop_pos: Vec<[f32; 2]> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Commercial)
+        .filter(|(_, b)| b.has_customers())
         .map(|(b, _)| centre(w, b))
         .collect();
     // The household with a car living nearest to a shop.
@@ -97,7 +97,7 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
     let mut shops: Vec<(f32, BuildingId)> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Commercial)
+        .filter(|(_, b)| b.has_customers())
         .map(|(b, _)| (geom::dist(hp, centre(w, b)), b))
         .collect();
     shops.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -286,18 +286,13 @@ fn a_driver_heading_for_a_shop_that_has_closed_turns_back() {
 fn services_cost_more_per_resident_in_a_bigger_denser_city() {
     let w = town(36);
     let small = economy::running_costs(&w);
-    let pop: u32 = w
-        .buildings
-        .values()
-        .filter(|b| b.kind == Zone::Residential)
-        .map(|b| b.occupied)
-        .sum();
+    let pop: u32 = w.buildings.values().map(|b| b.residents()).sum();
     assert!(pop > 0);
     // The same homes five times as full, one level denser.
     let mut big = w.clone();
     for b in big.buildings.values_mut() {
-        if b.kind == Zone::Residential {
-            b.occupied *= 5;
+        if let Some(h) = b.slot_mut(crate::Use::Homes) {
+            h.occupied *= 5;
             b.level = (b.level + 1).min(3);
         }
     }
@@ -332,7 +327,7 @@ fn nobody_goes_out_for_longer_on_the_way_than_at_the_venue() {
                 continue;
             }
             for (b, bb) in w.buildings.iter() {
-                if bb.kind == Zone::Commercial {
+                if bb.has_customers() {
                     let off = (day::estimate_s(centre(&w, h.home), centre(&w, b)) - 50.0).abs();
                     if best.is_none_or(|x| off < x.0) {
                         best = Some((off, hid, b));
@@ -356,8 +351,9 @@ fn nobody_goes_out_for_longer_on_the_way_than_at_the_venue() {
         }
         // The far shop is the only venue (the others become workshops).
         for (b, bb) in w.buildings.iter_mut() {
-            if b != far && bb.kind == Zone::Commercial {
-                bb.kind = Zone::Industrial;
+            if b != far && bb.has_customers() {
+                bb.zone = Zone::Industrial;
+                bb.uses = crate::Uses::one(crate::Use::Industry, bb.uses.jobs());
             }
         }
         w.versions.buildings += 1;

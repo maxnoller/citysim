@@ -14,7 +14,7 @@ pub(super) fn cheaper_home(world: &mut World, hid: HouseholdId, n: u32, rent: i6
     for _ in 0..balance::HOME_SEARCH_SAMPLES {
         let b = world.cache.homes[world.rng.below(homes as u32) as usize];
         let Some(bb) = world.buildings.get(b) else { continue };
-        if b == cur || bb.capacity < bb.occupied + n || !households::connected(world, bb.footprint) {
+        if b == cur || !bb.room_for(n) || !households::connected(world, bb.footprint) {
             continue;
         }
         let r = rent_for(world, b, n);
@@ -39,7 +39,7 @@ pub(super) fn roomier_home(world: &mut World, hid: HouseholdId, n: u32, rent: i6
     for _ in 0..balance::HOME_SEARCH_SAMPLES {
         let b = world.cache.homes[world.rng.below(homes as u32) as usize];
         let Some(bb) = world.buildings.get(b) else { continue };
-        if b == cur || bb.capacity < bb.occupied + n || !households::connected(world, bb.footprint) {
+        if b == cur || !bb.room_for(n) || !households::connected(world, bb.footprint) {
             continue;
         }
         let r = rent_for(world, b, n - 1);
@@ -65,7 +65,7 @@ pub(super) fn free_home(world: &mut World, near: [f32; 2], exclude: BuildingId) 
     for _ in 0..balance::HOME_SEARCH_SAMPLES {
         let b = world.cache.homes[world.rng.below(homes as u32) as usize];
         let Some(bb) = world.buildings.get(b) else { continue };
-        if b == exclude || bb.occupied >= bb.capacity || !households::connected(world, bb.footprint) {
+        if b == exclude || !bb.room_for(1) || !households::connected(world, bb.footprint) {
             continue;
         }
         let d = geom::dist(near, rect_center(bb.footprint));
@@ -98,7 +98,7 @@ pub(super) fn nearer_home(world: &mut World, hid: HouseholdId, n: u32, work: Bui
     for _ in 0..balance::HOME_SEARCH_SAMPLES {
         let b = world.cache.homes[world.rng.below(homes as u32) as usize];
         let Some(bb) = world.buildings.get(b) else { continue };
-        if b == cur || bb.capacity < bb.occupied + n || !households::connected(world, bb.footprint) {
+        if b == cur || !bb.room_for(n) || !households::connected(world, bb.footprint) {
             continue;
         }
         let d = geom::dist(wp, rect_center(bb.footprint));

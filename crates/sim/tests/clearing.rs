@@ -26,7 +26,7 @@ fn unit(v: [f32; 2]) -> [f32; 2] {
 /// because of a building.
 fn through_homes(w: &World, len: f32) -> Vec<Curve> {
     let mut out = Vec::new();
-    for (_, b) in w.buildings.iter().filter(|(_, b)| b.kind == Zone::Residential) {
+    for (_, b) in w.buildings.iter().filter(|(_, b)| b.has_homes()) {
         let c = b.center();
         let Some((s, _, _)) = w.roads.nearest_segment(c, 40.0) else {
             continue;
@@ -133,8 +133,7 @@ fn a_street_through_homes_takes_them_down_and_pays_for_it() {
         .buildings
         .iter()
         .map(|&b| &w.buildings[b])
-        .filter(|b| b.kind == Zone::Residential)
-        .map(|b| b.occupied)
+        .map(|b| b.residents())
         .sum();
     assert!(residents > 0);
     let (money, people, before) = (w.economy.money, w.citizens.len(), ids(&w));
@@ -157,7 +156,7 @@ fn a_street_through_homes_takes_them_down_and_pays_for_it() {
             if x.blocked == Some(Blocked::Road) {
                 under += 1;
                 assert!(x.zone.is_none(), "a cell under the road is still zoned");
-            } else if x.zone == Some(r.building.kind) {
+            } else if x.zone == Some(r.building.zone) {
                 kept += 1;
             }
         }

@@ -8,7 +8,7 @@
 
 use crate::derived::rect_center;
 use crate::traffic::{self, Departure, Place, TripPurpose};
-use crate::{Building, BuildingId, World, Zone, balance, geom, households, people};
+use crate::{Building, BuildingId, Use, World, balance, geom, households, people};
 
 /// Relative goods traffic by hour of day (most of it in the middle of the
 /// day, between the rush hours).
@@ -27,13 +27,9 @@ fn day_sum(f: fn(f32) -> f32) -> f32 {
     (0..24).map(|h| f(h as f32)).sum()
 }
 
-/// Shelf space of a shop, units.
+/// Shelf space of a building's shop floor (0 without one), units.
 pub fn stock_cap(b: &Building) -> f32 {
-    if b.kind == Zone::Commercial {
-        b.capacity as f32 * balance::SHOP_STOCK_PER_JOB
-    } else {
-        0.0
-    }
+    b.uses.capacity(Use::Shops) as f32 * balance::SHOP_STOCK_PER_JOB
 }
 
 /// A new (or newly loaded) shop starts with full shelves.
@@ -76,7 +72,7 @@ fn deliveries(world: &mut World) {
             for _ in 0..balance::DELIVERY_SAMPLES {
                 let b = world.cache.factories[world.rng.below(f as u32) as usize];
                 let Some(fb) = world.buildings.get(b) else { continue };
-                if fb.occupied == 0 || !households::connected(world, fb.footprint) {
+                if fb.uses.occupied(Use::Industry) == 0 || !households::connected(world, fb.footprint) {
                     continue;
                 }
                 let p = rect_center(fb.footprint);
@@ -107,12 +103,7 @@ fn deliveries(world: &mut World) {
 fn exports(world: &mut World) {
     let h = world.time.hour();
     let hours = balance::ERRAND_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
-    let factory_jobs: u32 = world
-        .buildings
-        .values()
-        .filter(|b| b.kind == Zone::Industrial)
-        .map(|b| b.occupied)
-        .sum();
+    let factory_jobs: u32 = world.buildings.values().map(|b| b.uses.occupied(Use::Industry)).sum();
     let acc = &mut world.traffic.errand_acc;
     acc[0] = 0.0;
     acc[1] += factory_jobs as f32 * balance::EXPORT_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY * goods_profile(h)
@@ -133,7 +124,7 @@ fn exports(world: &mut World) {
         }
         let b = world.cache.factories[world.rng.below(f as u32) as usize];
         let Some(fb) = world.buildings.get(b) else { continue };
-        if fb.occupied == 0 || !households::connected(world, fb.footprint) {
+        if fb.uses.occupied(Use::Industry) == 0 || !households::connected(world, fb.footprint) {
             continue;
         }
         if world.rng.next_f32() >= traffic::truck_share(world) {

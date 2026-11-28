@@ -5,11 +5,11 @@ use super::*;
 /// Who a building houses or employs.
 #[derive(Debug, Clone, Copy)]
 pub struct BuildingView<'a> {
-    pub kind: Zone,
-    /// Residents (homes) or job places filled (workplaces), and the
-    /// building's capacity.
-    pub occupied: u32,
-    pub capacity: u32,
+    /// The zone it grew on.
+    pub zone: Zone,
+    /// What it holds, from the street up, each use with its capacity and
+    /// occupancy (residents of the homes, workers of each workplace).
+    pub uses: crate::Uses,
     /// Households living here (homes).
     pub households: &'a [HouseholdId],
     /// Citizens employed here (workplaces).
@@ -46,9 +46,8 @@ pub fn building(world: &World, id: BuildingId) -> Option<BuildingView<'_>> {
         .map(|j| j.wage as i64)
         .sum();
     Some(BuildingView {
-        kind: b.kind,
-        occupied: b.occupied,
-        capacity: b.capacity,
+        zone: b.zone,
+        uses: b.uses,
         households,
         workers,
         staff_present: p.map_or(0, |p| p.staff_present),

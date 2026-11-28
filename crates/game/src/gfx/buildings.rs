@@ -447,7 +447,7 @@ pub fn model_key(b: &Building) -> ModelKey {
     let (w, _) = b.size();
     let d = built_rows(b);
     ModelKey {
-        kind: b.kind,
+        kind: b.zone,
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
         variant: (b.seed % VARIANTS) as u8,

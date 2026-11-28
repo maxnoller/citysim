@@ -90,7 +90,7 @@ pub(super) fn arrival_ages(world: &mut World, kind: HouseholdKind, room: u32) ->
 /// city): one in buildings of `balance::RESERVE_FROM_CAPACITY` places or
 /// more.
 pub(crate) fn reserve(b: &crate::Building) -> u32 {
-    u32::from(b.capacity >= balance::RESERVE_FROM_CAPACITY)
+    u32::from(b.home_capacity() >= balance::RESERVE_FROM_CAPACITY)
 }
 
 /// Daily costs a household of `n` expects (rent at level 1, goods), for
@@ -136,7 +136,7 @@ pub(crate) fn arrivals(world: &mut World) {
     let homes: Vec<BuildingId> = world
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Residential && b.occupied + reserve(b) < b.capacity)
+        .filter(|(_, b)| b.has_homes() && b.residents() + reserve(b) < b.home_capacity())
         .filter(|(_, b)| connected(world, b.footprint))
         .map(|(id, _)| id)
         .collect();
@@ -154,7 +154,7 @@ pub(crate) fn arrivals(world: &mut World) {
         for _ in 0..balance::HOME_SEARCH_SAMPLES {
             let h = homes[world.rng.below(homes.len() as u32) as usize];
             let b = &world.buildings[h];
-            let room = b.capacity.saturating_sub(b.occupied + reserve(b));
+            let room = b.home_capacity().saturating_sub(b.residents() + reserve(b));
             if room >= ages.len() as u32 {
                 best = Some((room, h));
                 break;
