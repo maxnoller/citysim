@@ -1,0 +1,843 @@
+# The simulation
+
+`crates/sim` (`citysim_sim`) holds all game state and every rule. This page is the contract between it and the game's
+graphics (`gfx`) and interface (`ui`): what the state means, which commands change it, and which read functions to
+use. Numbers in `balance::NAME` live in `crates/sim/src/balance/<topic>.rs` and are re-exported as `balance::NAME`.
+Module paths are the public ones (`junction::junction_view`, `walk::walker_of`, `drive::vehicle_pose`, ...); the
+modules are directories with submodules, re-exported at the old paths.
+
+## The model in short
+
+- `World` holds everything: `seed`, `rng`, `time`, `roads`, `buildings`, `households`, `vehicles`, `citizens`,
+  `economy`, `demand`, `stats`, `versions`, `traffic` (trips, junction states, queues), `growth`, `people`
+  (population bookkeeping and statistics), `zoning`, `walking` (people on foot) and a private cache of derived indices
+  (not saved, ignored by `==`).
+- State changes only through `World::apply(Command)` and `World::step()`. `World::preview(&cmd)` validates a command
+  without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
+  (`Outcome` is `Preview`). A refused command changes nothing.
+- `World::step()` advances one tick, in this order: zone blocks follow roads edited directly, the clock advances,
+  demand, growth, midnight booking (on a new day), the hourly money, households and citizens, goods errands,
+  `walk::prepare`, traffic, `walk::tick`, statistics.
+- `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
+  bookkeeping, money, clock) without people or traffic, for checking a plan of several commands ahead; previews and
+  results on it are what they would be on the world. A field that commands start to read must be copied there too.
+- `World::roads_edited()`: call after changing `world.roads` directly (tools, tests); bumps `versions.roads` and
+  remakes the zone blocks (buildings now under a road go).
+- Determinism: no Bevy; the only randomness is `world.rng`. Identical inputs give identical worlds on every machine.
+  `IdMap` (slotmap-like) serialises its free list, so a loaded world hands out the same ids as the original. The
+  pinned checksum in `crates/sim/tests/determinism.rs` moves with any rule change, any change in the order of random
+  draws or float operations and any save-layout change: update it only together with such a deliberate change.
+- `World::check_invariants()` (road graph, blocks, cells, buildings on their cells with frontage) and
+  `check_sim_invariants()` (households, citizens, occupancy, money, vehicles) are for tests and debugging.
+
+## Map, coordinates and time
+
+- The map is `MAP_CELLS` (256) cells square of `CELL_SIZE` (8 m), `MAP_SIZE_M` = 2,048 m. Cell `(x, y)` has its centre
+  at `((x + 0.5) * 8, (y + 0.5) * 8)` m. Sim `(x, y)` is Bevy `(x, 0, y)`.
+- Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
+  are `atan2(dy, dx)` in sim axes.
+- A new world has a highway stub entering at the middle of the west edge, cells `(0, 128)..=(11, 128)`
+  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
+- One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
+  are real m/s.
+- The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
+  `TICKS_PER_HOUR` 800 (40 real seconds). A drive of 40-90 s is 1-2¼ in-game hours; the interface shows every
+  duration in game time. New games start at 09:00 (`START_TICK_OF_DAY`).
+- `DAY_SCALE` (4) is the day's length over an earlier 4-minute day: every per-day amount of money and every rate that
+  sets the city's pace (growth, moving in, wages, rents, taxes, upkeep, services, exports) is scaled by it, so the
+  pace per real minute stays the same (a sensible player reaches about 5,000 residents in about 30 real minutes at
+  2.5x). Routines stay per day.
+- One in-game day is one year of age (`DAYS_PER_YEAR` 1); a week is 7 days. Daily things (taxes, upkeep, wages, rent,
+  abandonment, households giving up) happen at midnight; demand, growth and moving in run continuously.
+- `SimTime { tick, day, tick_of_day }`, `hour()` (0..24), `seconds()`.
+
+## Version counters: what renderers rebuild on
+
+`world.versions` (each starts at 1 and is bumped on change):
+
+- `roads`: the road graph, curves or kinds changed; also a roundabout set or removed (its junction is rebuilt).
+  Junction geometry, turn pockets, the walking network, zebras and ring geometry all follow it.
+- `grid`: any zone cell or block changed (zone, occupant, blocked state).
+- `buildings`: a building added, removed, or a drawn field changed (kind, footprint, level, facing, seed); occupancy
+  changes do not bump it.
+
+Other change markers: `traffic.control_version` (a junction's control changed; routing costs follow),
+`walk::network(world)` returns `None` until the network is built for the current roads. Signal aspects, vehicles and
+walkers are live state: read them every frame. Segment ids can vanish on road edits (a split keeps the id for the `a`
+half): always re-check ids held across frames.
+
+## Curves (`curve`, re-exported `Curve`, `Pose`)
+
+- `Curve { p: [[f32; 2]; 4] }`: a cubic Bézier in sim metres (start, two handles, end); a straight road is a straight
+  curve. `Curve::straight(a, b)`, `Curve::new(..)`; tool constructors `from_tangents(start, start_dir, end, end_dir)`
+  (arc fit, `None` for an S-bend), `through_corner(start, corner, end)`, `continuing(start, dir, end)`.
+- Lengths are arc lengths. `length()`, `pose_at(d, offset) -> Pose { pos, dir }` (`d` metres along, `offset` metres
+  to the right), `point_at`, `nearest(p) -> (d, distance, point)`, `split_at(d)`, `sub(d0, d1)`, `reversed()`,
+  `intersections(&other)`, `self_intersection()`, `min_radius() -> (radius, d)`, `start_dir()`, `end_dir()`,
+  `is_straight()`, `bounds()`.
+- For meshing: `flatten(tol)` (centre-line polyline within `tol` m) and `flatten_offset(offset, tol) -> Vec<(d,
+  point)>` (kerbs, lane lines, pavements).
+
+## Roads
+
+### Kinds (`RoadKind::{Street, Highway, Avenue}`)
+
+| | Street | Avenue | Highway (stub only) |
+|---|---|---|---|
+| Lanes each way (`lane_count`) | 1 | 2, plus a left-turn pocket lane 2 | 2 |
+| Lane centres, m right of the centre line (`lane_offset_m`) | 1.4 | 5.125 (kerb), 2.375; pocket 0.0 | 3.6, 1.3 |
+| Half carriageway width (`half_width_m`) | 2.75 | 6.5 (2 m median, ±1 m) | 5.0 |
+| Speed limit | 11.1 m/s (40 km/h) | 16.7 m/s (60 km/h) | 27.8 m/s (100 km/h) |
+| Build, $ per cell (8 m) | 65 (`ROAD_COST_PER_CELL`) | 75 (`AVENUE_COST_PER_CELL`) | - |
+| Upkeep, $ per cell per day | 4 | 6 | 4 |
+| Tightest centre-line radius (`min_radius_m`) | 12 m | 24 m | 24 m |
+| Pavement each side (`walk::pavement_m`) | 1.25 m | 1.5 m | none |
+
+- Lane 0 is the kerb lane; higher indices are further left. Lanes beyond `lane_count` clamp to the leftmost lane,
+  except an avenue's pocket lane (`pocket_lane()` = `Some(2)`), which lies in the median
+  (`median_half_width_m()`: avenue 1.0, else 0).
+- `reserve_half_width_m()` is 4 m for every kind: what zoning keeps clear and what a road needs free of buildings. A
+  road on the cell lattice takes exactly one row of cells. Avenues are drawn wider than their reserve; gfx fits lots
+  clear of the drawn road.
+- Roads are priced and kept up by the metre (`cost_per_m`, `upkeep_per_m` = per cell / 8). Upgrading a street to an
+  avenue costs the price difference; downgrading is free (no refund). `rank()`: street 0, avenue 1, highway 2 (higher
+  wins priority). Variants are only ever appended (saves store the index).
+
+### The graph (`roads`)
+
+- `RoadNetwork { nodes, segments, entry, next_serial }`. `RoadNode { pos, segments }` (degree = `segments.len()`).
+- `RoadSegment { a, b, kind, curve, serial, length, speed_limit, capacity: [f32; 2], load: [f32; 2] }`; per-direction
+  arrays are `[a -> b, b -> a]` (`RoadSegment::dir(forward)`), `congestion_in(forward)` = load / capacity,
+  capacity = length × lanes / `VEHICLE_SPACING_M` (6 m). `curve` runs from `a`'s position to `b`'s; `length` is its
+  arc length; `serial` is build order (lower is older; split halves keep it).
+- `speed_limit` is the kind's limit, lower on tight curves: `sqrt(CORNER_ACCEL × r)` (2.5 m/s²), never below
+  `JUNCTION_SPEED` (9 m/s) (`roads::curve_speed_limit`).
+- Helpers: `pose(from_a, offset)`, `pose_dir(forward, progress, offset)` (along travel), `nearest(p)`,
+  `dir_from(node)`; `RoadNetwork::curve(s)`, `segment_ends(s)` (node positions: draw `curve`, not the chord),
+  `nearest_segment(pos, max_dist) -> Option<(segment, from_a, distance)>`, `node_at(pos)`, `add_curve`, `split_at`.
+- Draw roads from `world.roads` only.
+
+### Road commands (`Command`, `Clone`, not `Copy`)
+
+- `BuildCurve { curve, kind }`: a road anywhere, at any angle or curve. An end within `SNAP_NODE_M` (1.5 m) of a node
+  joins it; an end within `SNAP_ROAD_M` (0.75 m) of a road splits it into a T; every crossing splits both roads into a
+  junction (diagonals may cross between cell centres). A straight curve laid exactly along a straight road changes
+  that stretch's kind (redrawing a built piece as the other kind upgrades or downgrades it).
+- `BuildRoad { from, to, kind }`: shorthand for a straight road between two cell centres (horizontal, vertical or
+  45°). It alone produces `NotStraight`, `ZeroLength`, `OutOfBounds`, `BlockedByBuilding(Cell)`.
+- `SetRoadKind { segment, from_m, to_m, kind }`: upgrade or downgrade part (`from_m..to_m` metres from `a`) or all
+  (`0..=length`) of a segment, split at interior ends.
+- `RemoveRoad { segment, from_m, to_m }`; `RemoveRoads { parts }` removes several parts (at most one per segment) as
+  one road change, so zoning, junctions and indices follow once (undo of a large road goes in batches). Removal is
+  never refused for money; the highway cannot be removed.
+- `Bulldoze { min, max }` (world-cell rectangle) and `BulldozeArea { quad }` (convex quad, sim metres, either
+  winding): road parts whose centre line runs inside and buildings overlapping it. Never refused for money;
+  `BULLDOZE_COST_PER_CELL` ($1) per road or lot cell cleared (removing a road you just built also pays it).
+- `Clearing(Box<Command>)` around `BuildRoad`, `BuildCurve` or `SetRoadKind`: see "Roads through buildings".
+- `Refund { tick, amount }`: gives back, once, a payment a road command (or a roundabout) made for its road at `tick`.
+  `economy.receipts` keeps the session's latest `RECEIPTS_KEPT` (512) payments, never saved, ignored by `==`; refused
+  with `NoSuchReceipt` otherwise.
+- Refusals carry the place (`CommandError::at() -> Option<[f32; 2]>`; `Display` gives the reason): `TooShort { at,
+  length, min }` (any piece or split leftover under `MIN_SEGMENT_M` 4 m), `TooTight { at, radius, min }`, `SharpAngle
+  { at, degrees, min }` (arms under `MIN_ARM_ANGLE_DEG` 25°), `TooManyArms { at, arms }` (over `MAX_NODE_ARMS` 6),
+  `TooClose { at }` (closer than `MIN_ROAD_SPACING_M` 8 m beside another road away from where they meet),
+  `SelfCrossing`, `BuildingInTheWay { at, building }`, `OffMap`, `InsufficientFunds { cost, money }`, `NoSuchRoad`,
+  `NotANode`, `InvalidRoadKind` (the highway). `DiagonalCrossing` is never produced (kept for old matches).
+- `Preview` for roads: `cost`, `road_cost` (the part paid for road, refundable), `demolition_cost`, `pieces:
+  Vec<PlannedPiece { curve, kind, change: PieceChange::{New, Upgrade, Downgrade} }>` (the road as it will be, split at
+  its nodes), `nodes: Vec<PlannedNode { pos, change: NodeChange::{End, Join, Split, Crossing} }>`, `length_m` (new
+  metres), `new_pieces` / `upgraded` / `downgraded` (lengths in cells, rounded), `removed: Vec<Curve>`, `buildings`
+  (demolished, id order), `cells` (world cells), `zone_cells` (zone cells on any lattice).
+- A road command needs the money; daily costs may push money negative, and while money is below a command's cost the
+  command fails (bulldozing and removal excepted).
+
+### Roads through buildings
+
+- `Building::gives_way_to_roads()`: the one rule for which buildings make way for road land. Every building grown on
+  zoned land does (every building today); buildings a player places by hand would not. Anything that takes buildings
+  down for road land asks it (roads, roundabouts).
+- `World::buildings_in_reserve(curve, kind)`: the buildings whose lot footprint comes closer than
+  `reserve_half_width_m() - 0.05` to the centre line, in id order, measured exactly as a road command measures what
+  is in its way.
+- `Command::Clearing(inner)`: the buildings in the new road's reserve that give way are taken down with it as the
+  bulldozer takes them (residents leave the city, staff lose their jobs, the lot's cells under the road lose their
+  zone, the rest of the lot keeps it), at the bulldozer's price (part of `cost`, `Preview::demolition_cost`;
+  `Preview::buildings` lists exactly what goes). It needs the money for road and demolitions together. A building that
+  does not give way still refuses it (`BuildingInTheWay`); any other inner command: `NotARoadCommand`. The plain
+  commands are unchanged: a building in the way refuses them. A change of kind clears only where the new kind needs a
+  wider reserve, which no kind does today.
+- Lots stay clear of every road's reserve (growth and restore move a rectangle over curved cells off the road,
+  `growth::placed`), so a road that stood can always be built again while nothing else changed.
+
+## Junctions (`junction`)
+
+### Geometry
+
+- Every node has one arm per attached segment, in `node.segments` order: `Arm { segment, dir, kind, setback, lanes_in,
+  lanes_out, major, opposite }`; `dir` is the curve's tangent at the node. Junction state is kept per node in
+  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms.
+- An arm's stop line sits `setback` metres from the node. At a junction (three or more arms) it lies
+  `JUNCTION_MARGIN_M` (2.5 m) beyond the crossing carriageways, room for the zebra; at a bend `BEND_MARGIN_M` (0.5 m).
+  Two pieces meeting at a kink of more than about 1.8° (`BEND_KINK_COS`) get a bend box sized to it. A degree-2 node
+  where the lane count or the kind changes (highway end, avenue to street) gets a short merge box
+  (`LANE_MERGE_TAPER_M` 14 m, split between both sides). A smooth join has no box: its path is a 0.5 m straight hop.
+- A movement (`Movement { from_arm, to_arm, from_lane, to_lane, turn: Turn::{Straight, Right, Left, UTurn},
+  preferred, curve, length }`) is a path from the stop line on an in-lane to the box edge on an out-lane, lane
+  offsets included. Paths exist from every in-lane; `preferred` marks the lanes drivers use (kerb lane for right
+  turns, inner lane for left turns, any lane straight on): draw only those for turn arrows. On multi-lane approaches
+  lane `l` turns into lane `l` (double turns). Use `Movement::pose_at(d)` / `points(step)` for drawing.
+- Conflicts: two movements conflict when their paths cross, merge into the same out-lane, or come within
+  `MOVEMENT_CLEARANCE_M` (2.6 m: a car's width plus room) of each other; U-turns conflict with everything. Movements
+  side by side from one arm to another in their own lanes, in the same order, never conflict. Preferred movements
+  from neighbouring lanes of one approach conflict only within `NEIGHBOUR_CLEARANCE_M` (2.2 m). A car on movement `o`
+  blocks `m` only until it is past where their paths meet (`JunctionState::blocks(o, dist, m)`, `clear_after` cache,
+  not saved), so two conflicting cars may share a box, never while both are still in each other's way.
+- `junction::junction_shape(world, node, extra) -> Option<JunctionShape { node, pos, arms: Vec<ArmCut>, outline }>`
+  for meshing: `ArmCut { segment, setback, center, dir, left, right, half_width }` is where that arm's road surface
+  ends (draw the segment between its two cuts); `outline` is the junction surface, counter-clockwise. `extra` widens
+  the kerbs beyond the carriageway (0 for asphalt, the pavement width for the pavement). `None` for dead ends and
+  nodes without a box. Kinked bends and merge boxes return a shape.
+- `junction::setback(world, n, s)`, `drive::drivable_range(world, s, forward)` (stop line to stop line along travel).
+- The incremental junction sync keys each junction on its inputs (`JunctionInputs`: node position and each arm's id,
+  ends, kind, curve, length): a junction whose own roads are unchanged only has its control re-resolved and queues
+  reset. Roundabout junctions are always rebuilt (their land depends on their neighbours).
+- Saves made before turn pockets get today's geometry on load (`traffic::upgrade_junction_geometry`).
+
+### Turn pockets
+
+- `junction::turn_pocket(world, segment, forward) -> Option<TurnPocket { node, segment, forward, lane, start_m,
+  stop_m, offset_m, half_width_m }>`: the left-turn pocket cut into an avenue's median before the junction at the end
+  of travel `a -> b` (`forward`) or `b -> a`. `start_m..stop_m` are metres along travel (`stop_m` is the stop line);
+  `TurnPocket::from_a(length)` gives the range from the `a` end. Draw the median only between pockets, the pocket's
+  edges, a left-only arrow and a stop bar. Pockets depend on the road graph and stop lines only.
+- Every avenue approach into a junction of three or more arms with a left exit gets one if the block leaves at least
+  `POCKET_MIN_M` (11 m); up to `POCKET_LONG_M` (40 m), and up to `POCKET_MAX_M` (60 m) only where it takes at most
+  half of the block's drivable length. A pocket alone leaves the `NO_LANE_CHANGE_AFTER_BOX_M` (10 m) behind the box
+  before it clear. Two pockets on one segment share it with `POCKET_GAP_M` (6 m) of median between them; when both do
+  not fit, the end with more arterial arms gets one (neither when they are alike).
+- Vehicles in a pocket have `lane` 2; `drive::vehicle_pose` already places them. Left turners and U-turners move in
+  from the inner lane once past `start_m`; a left turner finding the pocket full waits in the inner lane at its entry
+  (`POCKET_ENTRY_M` 4 m in), so queues spill back. The inner lane keeps a fallback left turn.
+
+### Control
+
+- `JunctionControl::{Signal, Priority, Roundabout}` is the control in force; `JunctionSetting::{Auto, Signal,
+  Priority}` is the player's choice (`Command::SetNodeControl { node, control }`, or `SetJunctionControl { cell,
+  control }` for a node at a cell centre). Nodes with fewer than three arms are always `Priority` (no lights).
+- Major road: the highest-class opposite pair (the straight-through road), else the two highest-class arms. When two
+  pairs are equally good (a crossing of equal streets) no arm is major: an all-way junction, first come, first served.
+- `Auto` gives signals where arterials meet (three or more avenue or highway arms, two that are not one through road,
+  or an avenue ending at a crossing of streets) and at busy junctions; elsewhere priority, so streets joining or
+  crossing an avenue give way to it until busy. Busy is judged at midnight from yesterday's busiest minute: vehicles
+  let in plus those still queued at its end. All-way junctions become signals from `AUTO_SIGNAL_PER_MINUTE` (30) and go
+  back below `AUTO_PRIORITY_PER_MINUTE` (18); junctions with a major road count their minor approaches only
+  (`AUTO_SIGNAL_MINOR_PER_MINUTE` 30 / `AUTO_PRIORITY_MINOR_PER_MINUTE` 18; `JunctionState::minor_*`).
+- Give-way: a car on a minor approach enters on a gap of `GIVE_WAY_GAP_S` (3.5 s) to the major road; permissive left
+  turns (and cars of the same class) leave `PERMISSIVE_GAP_S` (2.5 s). A lower-precedence car never slips in ahead of
+  a conflicting car with precedence waiting at its line only for the box to clear. Courtesy: a minor-road car that has
+  stood at its line `COURTESY_WAIT_S` (20 s) goes as if it had priority while every conflicting priority car creeps
+  slower than `COURTESY_SPEED` (4 m/s).
+- All-way: a car stops (slower than 1 m/s within 1.5 m of the line) for `STOP_DWELL_S` (1 s); the one that has stood
+  longest goes, nobody jumps a conflicting car's turn, the next sets off `ALL_WAY_REACTION_S` (1.2 s) after the box
+  empties. A car let go keeps its turn while it pulls up to its line and in.
+
+### Signals
+
+- Plan (`SignalPlan { phases, coordinated, cycle_s, offset_s, main }`): opposite approaches share a phase, the main
+  road first. Phases (`SignalPhase { arms, left_only, min_green_s, max_green_s }`): through phases carry permissive
+  left turns; approaches with turn pockets get a protected left phase (`left_only`) before their through phase
+  (`POCKET_LEFT_PHASES`). Plain protected left phases are off (`SIGNAL_LEFT_PHASES` false: in a grid of short blocks
+  they lengthen every cycle). The other road's right turns run beside a left-arrow phase (`RIGHT_TURN_OVERLAP`).
+- Timings (seconds of vehicle time): minimum green 4 (`SIGNAL_MIN_GREEN_S`), maximum 20 for the main road and 15 for
+  side roads; pocketed through phases up to 40 (`POCKET_MAIN_MAX_GREEN_S`), 30 while one of their pockets is full; left
+  phases up to 14 (`POCKET_LEFT_MAX_GREEN_S`), called only once `POCKET_CALL_CARS` (3) stand in a pocket (fewer clear
+  out permissively at the end of green). Yellow 2.5, all-red 1.0 (it does not wait for the box: cars let in yield to
+  those still in it). Two avenues crossing are both main roads, served alike.
+- Actuation: a green is held only for cars within `SIGNAL_PASSAGE_S` (2.5 s) of the line; cars within
+  `SIGNAL_DETECT_M` (40 m) call their phase; phases nobody waits for are skipped. Arrival times count acceleration, so
+  a discharging queue keeps its green. Pressure gap-out: once its own standing queues are down to
+  `SIGNAL_DISCHARGED_CARS` (1), a through green ends after its minimum when another approach has
+  `SIGNAL_SWITCH_QUEUE_CARS` (4) standing, unless a car near the line is still pulling away (slower than
+  `SIGNAL_DISCHARGE_SPEED` 7 m/s) or its own cars near the line, times `SIGNAL_SWITCH_RATIO` (2), are at least as many
+  as those standing elsewhere. A car whose exit lane is jammed does not call for green.
+- Queue order (`SIGNAL_BY_QUEUE`): signals that are not coordinated serve next the phase with the most cars standing
+  for it (pocket cars count `SIGNAL_POCKET_WEIGHT` 3 times); a phase whose front car has waited `SIGNAL_STARVED_S`
+  (60 s) goes first; roads take turns; a left phase whose pocket holds `SIGNAL_LEFT_FIRST_CARS` (4) runs before its
+  own through phase.
+- Coordination: where the main road is an avenue pair met by lesser roads, the avenue's green starts at a fixed point
+  of a common `SIGNAL_COORD_CYCLE_S` (60 s) cycle, offset by distance along it at `SIGNAL_PROGRESSION_SPEED` (14 m/s): a
+  green wave. Avenues crossing each other and street crossings are served on demand.
+- People waiting at a crossing call the phase that lets them cross (see "People on foot"). There is no separate
+  pedestrian phase.
+
+### Read functions
+
+- `junction::junction_view(world, n) -> Option<JunctionView { node, control, setting, approaches, phase, phase_count,
+  peak_per_minute }>`; `ApproachView { segment, aspect, left_aspect, left_protected, time_to_change_s, queue, major,
+  setback }`. `aspect` follows straight-on movements (it stays red while a right turn runs beside a left arrow);
+  `left_aspect` is green also for a permissive left; `left_protected` while a left arrow is green.
+- `junction::signal_aspect(world, n, approach)`, `movement_aspect(world, n, from, to)`, `junction_control(world, n)`,
+  `junction_nodes(world)` (nodes with three or more arms), `junction_at(world, cell)` (only at cell centres: prefer
+  node ids and `world.roads.node_at`).
+
+## Roundabouts (`roundabout`)
+
+- A roundabout is a setting of a junction node, not road pieces: `JunctionState::ring: Option<RoundaboutSize>`. The
+  road graph, the zoning lattices and the save body stay as they are. The arms end at give-way lines
+  `RING_GIVE_WAY_OUTSIDE_M` (1 m) outside the outer kerb (`Arm::setback`), and every movement is a ring path
+  (`roundabout::RingPath`: an entry curve onto a ring lane, an arc of that lane, an exit curve onto the out-lane;
+  `Movement::ring_path()`). `Movement::curve` then only joins the path's ends: draw ring movements with
+  `Movement::points`, never `curve`. (One-way ring road pieces would need one-way roads, grow zoning frontage on the
+  ring and cut blocks.)
+- Traffic drives on the right, so the island is on the driver's left: in sim axes the angle round the centre decreases
+  along the circulation (counter-clockwise on screen).
+- `JunctionControl::Roundabout` is the control in force (signals, plans and auto control do not apply);
+  `JunctionState::setting` is what the junction returns to without the ring.
+
+| Size | Outer kerb radius | Lanes (width) | Island | Price / upkeep a day |
+|---|---|---|---|---|
+| Mini | 8.5 m | 1 (5.0 m) | 3.5 m, mountable dome | $1,200 / $15 |
+| Small | 13 m | 1 (5.5 m) | 6 m + 1.5 m apron | $3,000 / $25 |
+| Medium | 19 m | 2 (4.5 m) | 8.5 m + 1.5 m apron | $6,500 / $40 |
+| Large | 27 m | 2 (4.75 m) | 16 m + 1.5 m apron | $11,000 / $60 |
+
+- `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m }`,
+  `cost()`, `upkeep_per_day()` (`balance::ROUNDABOUT_COST`, `ROUNDABOUT_UPKEEP_PER_DAY`; upkeep is part of road
+  upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
+  Ring lane speed `sqrt(RING_LATERAL_ACCEL × r)` (2.4 m/s²), at least `RING_MIN_SPEED` (3 m/s); trucks
+  `RING_TRUCK_SPEED` (0.85) of it.
+- Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
+  node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
+  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway`, `AvenueOnMini` (minis are for streets only),
+  `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
+  { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
+  `RoadInTheWay { at }`, `OffMap`, `AlreadyThatSize`, `NotARoundabout`. The other sizes are limited by geometry only:
+  in practice small rings suit streets and an avenue T, medium an avenue meeting streets, large avenues crossing.
+- `Command::SetRoundabout { node, size: Option<RoundaboutSize> }` (`None`: an ordinary junction again). Refused with
+  `CommandError::Roundabout(RingProblem)`, `InsufficientFunds`, or `BuildingInTheWay` for a building on its land that
+  does not give way. `Preview::roundabout: Option<RoundaboutChange { node, before, after }>`, `buildings` (taken down
+  the bulldozer's way), `zone_cells` (lose their land), `road_cost` (the size's price; a receipt is issued, so
+  `Refund` can give it back), `demolition_cost`, `cost`. A change of size pays the new size; removal refunds nothing
+  and is never refused for money.
+- On apply: the buildings on its land go, the junction is rebuilt (`versions.roads`), zone cells under the disc become
+  `Blocked::Road` (zone cleared), cars standing past the new give-way line go back to it one behind another (pocket
+  cars into the inner lane; cars that no longer fit on a short arm are taken off the road). A road edit that leaves a
+  ring no room (a new junction on an arm too near) makes it an ordinary junction again and gives its land back.
+- Rules of the ring: an entering front car gives way to every car whose path passes its merge points (on the ring,
+  entering upstream, or let in this tick): it goes only when that car reaches the point at least `RING_SAFETY_S`
+  (0.8 s) after its own rear has cleared it, from both cars' distance, speed and acceleration (about a 3.5 s critical
+  gap from a stand). It needs exit room as at any junction (cars in the ring heading there count), the ring just
+  beyond its merge not standing, and the start of its own path free. On the ring cars follow whatever their path runs
+  into, tested with car boxes along the path (`RING_FRONT_GAP_M` 1 m ahead, `RING_SIDE_GAP_M` 0.3 m aside), headway
+  `RING_HEADWAY_S` 1.0 s; they stop only behind a car.
+- Lane by exit on two-lane rings: the first exit, and any exit onto a road with one lane out, from the outer lane;
+  later exits from an avenue's inner lane use the inner ring lane (straight on from both lanes where the exit has
+  two); an avenue exit takes both ring lanes side by side. A car leaving from the inner lane across the outer one
+  waits for a gap there (`RING_CROSS_SAFETY_S`).
+- Routing charges `ROUTE_RING_S` (2.5 s) to enter plus the time round the ring.
+- Read: `roundabout::roundabout(world, n)` (size), `roundabout::ring(world, n) -> Option<&Ring { size, center, dims,
+  arms: Vec<RingArm { segment, kind, setback, angle, splitter }> }>`. `junction_shape` of a ring node joins the arm
+  cuts with kerb fillets onto the outer kerb circle; the island is not cut out (draw it over).
+- Money: `RunningCosts::{roundabouts, roundabout_count}`.
+
+## Traffic and driving (`traffic`, `drive`)
+
+### Vehicles and trips
+
+- `Vehicle { pos, heading, segment, progress, forward, speed, route, destination, household, seed, lane, lane_shift,
+  junction: Option<JunctionMove>, braking, go }`. `pos` is on the centre line (inside a box: the exact point on the
+  turn path); `progress` is metres from the node it entered by; `lane_shift` is the part of a lane change still to
+  cover, in lanes (eases to 0 over `LANE_CHANGE_S` 1.2 s; renderers add it to `lane`); `stopped()` = slower than
+  `WAIT_SPEED` (0.5 m/s). `drive::vehicle_pose(world, v)` gives the exact lane pose (`drive::lane_offset` the offset).
+- `JunctionMove { node, from, to, to_forward, movement, turn, from_lane, to_lane, distance, length }` while in a box;
+  `segment` / `progress` then stay at the end of the segment it left.
+- Trips: `world.traffic.trips.get(id) -> Trip { purpose, from, to, dest, requested_tick, started_tick, citizen,
+  owner, from_building, to_building, party, cargo, .. }`. `TripPurpose::{ToWork, ToHome, MoveIn, MoveOut, Shopping,
+  Goods, Leisure}`; `Goods` is a truck. `party` counts people aboard who are no longer citizens (a household leaving
+  drives out); citizens aboard: `inspect::occupants`. `Place::{Entry, At(pos)}`.
+- Body sizes the rules keep apart (length × width): car `CAR_BODY_M` 4.4 × 1.9 m, truck `TRUCK_BODY_M` 5.3 × 2.2 m;
+  draw vehicles within them (queues keep `MIN_GAP_M` 5.5 m between centres). `traffic::car_bodies(world)` and
+  `overlapping_bodies(..)` check them.
+
+### Routing
+
+- A trip starts at the road point nearest its origin building (or the highway entry) and ends at the one nearest its
+  destination. The route is an A* path over expected travel time: each segment at its speed limit slowed by a
+  volume-delay curve of its load (speed / (1 + x²), x = load / capacity), plus the expected wait at its far junction
+  by control (`ROUTE_MAJOR_S` 0.5, `ROUTE_GIVE_WAY_S` 4, `ROUTE_ALL_WAY_S` 5, `ROUTE_SIGNAL_MAIN_S` 3,
+  `ROUTE_SIGNAL_SIDE_S` 8, `ROUTE_RING_S` 2.5) and `ROUTE_QUEUE_COST_S` per queued car. Turns cost extra
+  (`drive::build_route_turns`): a left turn per oncoming lane it must find gaps in (`ROUTE_LEFT_PER_LANE_S` 8; half
+  from a pocket, `ROUTE_POCKET_LEFT_SHARE`), crossing or turning out of a minor road per major lane, a right turn
+  `ROUTE_RIGHT_S` 1, a U-turn 30 (only when nothing else works). The heuristic assumes the fastest non-highway road.
+- Searches are budgeted (`PATH_EXPANSIONS_PER_TICK` 2,500; re-plans first, departures at least half) and at most
+  `DEPARTURES_PER_TICK` (24) waiting departures are tried per tick.
+- Road edits re-anchor cars by position; broken routes are re-planned; cars whose road vanished are removed and their
+  trip ends off screen.
+
+### Driving rules
+
+- Car following: allowed speed `(gap - MIN_GAP_M) / headway`, headway `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the
+  highway, `STREET_FOLLOW_HEADWAY_S` (2.2 s) on streets (about 1,350 cars an hour per lane from a queue).
+  Acceleration 3.5 m/s², comfortable braking 4 m/s², turns at `JUNCTION_SPEED` 9 m/s, U-turns 3 m/s, each driver
+  ±8 % of the allowed speed (from its seed).
+- Lane choice is made every other tick: cars move into the lane their next turn needs within `LANE_PREPARE_M`
+  (150 m) of the line (twice that for a pocket, and nobody overtakes or keeps right out of the lanes the next turn
+  needs within it), otherwise keep right unless a slow queue can be overtaken; straight-on cars avoid a lane whose
+  next car turns left. No lane changes and no pulling out within `NO_LANE_CHANGE_AFTER_BOX_M` (10 m) after a box. Zip
+  merging: a car slower than `MERGE_ASK_SPEED` in the wrong lane asks the car behind in the lane it needs for a gap
+  (`MERGE_ROOM_M`), unless within `MERGE_MIN_LINE_M` of the line. Lane changes see a car that just entered a box as
+  still in the lane it left.
+- Entering a box: the front car decides from `DECIDE_DISTANCE_M` (45 m, or its braking distance). It may enter only
+  when no car in the box is on a conflicting movement still in its way, the control allows it (green; yellow only
+  when too close to stop), and its out-lane has room beyond the box (nobody enters a junction they cannot leave). It
+  may enter behind a moving out-lane if the room its last car frees within `EXIT_LOOKAHEAD_S` (2 s) suffices and the
+  out-lane still has storage for `EXIT_STORAGE_MARGIN_CARS` (1) more. Cars are processed in precedence order and each
+  entry counts at once, so two conflicting cars never enter together; a car let in keeps its turn over cars of the
+  same class until it is in.
+- Stop lines: a waiting car stands with its front bumper `STOP_LINE_M` (0.5 m) behind the line; its centre is
+  `drive::stop_back_m(truck)` = half its body + 0.5 m before it.
+- Departures: a car pulls out only with no car within `SPAWN_CLEARANCE_M` (6 m) of the spot in that lane and no
+  standing queue within `SPAWN_QUEUE_M` (25 m) ahead; never with its nose over a stop line, and its driveway is
+  checked where it really starts (outside the box). A trip whose car could not start within `MAX_DEPARTURE_WAIT_S`
+  (40 s) happens off screen and counts as a hopeless commute.
+- Giving up: a car waiting `REPLAN_AFTER_WAIT_S` (10 s) looks for a new route; after `STUCK_REMOVE_AFTER_S` (60 s) of
+  waiting it is removed and its trip ends as arrived, late (`traffic.stuck_removed`). At a red light the timer runs at
+  half speed (twice as long, longer than any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken
+  off the road (`deadlocks_resolved`; only road edits cause it).
+- Parking is modelled but off (`PARK_DWELL_S` 0): a car arriving is gone at once.
+
+### How much traffic is drawn
+
+- Vehicle budget: at most `traffic::vehicle_budget(world)` cars on the road and waiting to start, 125 per 1,000
+  residents (`VEHICLES_PER_1000`), at least 150, at most `MAX_VEHICLES` (2,500); `traffic::has_room(world)`. A car
+  trip over it happens off screen. It rarely binds.
+- Car share (`traffic::car_share`): below `CAR_SHARE_FROM_POP` (1,500 residents) every citizen's car trip is a car on
+  the road; above it the share falls linearly to `CAR_SHARE_LARGE` (0.4) at `CAR_SHARE_TO_POP` (5,000). Which
+  citizens drive on screen is fixed per citizen (the same person always does). The share is fixed whatever the
+  traffic: congestion is not hidden, the layout decides how well the network carries it. Moves in and out follow the
+  same share. Lunch trips are drawn at most at `LUNCH_CAR_SHARE` (0.4) whatever the town's size. Goods trucks are
+  drawn at `TRUCK_SHARE` (0.5) of the car share (`traffic::truck_share`); an undrawn delivery arrives at once.
+- Delay factor (`traffic::delay_factor(world)`, at least 1): a moving average of commuting car trips' door-to-door
+  time over their free-flow estimate (straight-line distance × 1.3 at 10 m/s + 6 s), each weighted by its length,
+  capped at `DELAY_FACTOR_MAX` (8). Off-screen commutes take the free-flow time times the delay factor, so a jammed
+  town makes every commuter late; other off-screen trips take the free-flow estimate. An off-screen trip takes at most
+  `OFFSCREEN_MAX_TRIP_H` (2.5 in-game hours), longer in proportion to `delay_factor / DELAY_OK_FACTOR` when traffic is
+  bad. Without a free car a trip takes `CARLESS_TIME_FACTOR` (1.8) times as long. An empty city forgets its delay
+  factor and average commute.
+- Statistics: `traffic.avg_commute_s` (moving average of commutes driven on the road, door to door; residential
+  demand follows it), `avg_speed` (mean speed of the cars moving this tick), `stopped_share` (share of cars on the
+  road standing: at a light, in a queue, giving way), `congestion_share` (share of segments with a direction above
+  `JAMMED_CONGESTION` 0.8), `peak_today` / `peak_yesterday`, `trips_today`.
+- Debugging (not saved): `traffic::debug_denials`, `debug_node_denials`, `debug_gave_up`, `debug_gave_up_reasons`,
+  `debug_turns`, `trip_of`, `destination_pos`.
+
+## People on foot (`walk`)
+
+- The walking network (`walk::WalkNet`, derived from the roads when `versions.roads` changes, not saved;
+  `walk::network(world)` once built for the current roads): a pavement along both sides of every street and avenue at
+  `half_width + pavement / 2` (none along the highway), kerb corners round every node, a zebra across each junction
+  arm where it fits, and mid-block zebras. `WalkNet { points, edges, crossings }`, `crossing(key)`, `on_segment(s)`,
+  `at_arm(node, arm)`, `route(from, to, limit) -> Route { pts, marks, len }` (A*, each crossing costs
+  `WALK_CROSSING_COST_M` 8 m extra; ends snap to the nearest pavement within 45 m).
+- Junction zebras: only on arms whose stop line stands at least `ZEBRA_WIDTH_M + 1` (2.75 m) from the node, not across
+  the highway, not overlapping another arm's; centre line at `walk::zebra_line(setback)` = setback −
+  `ZEBRA_INSET_M` (0.4) − half of `ZEBRA_WIDTH_M` (1.75). Mid-block zebras on stretches of at least `MIDBLOCK_MIN_M`
+  (150 m) between stop lines, one per `MIDBLOCK_SPACING_M` (130 m), evenly spaced: `walk::midblock_positions(world, s)`
+  (metres from `a`; renderers draw these). Roundabouts: a pavement round the outside of the ring at `outer_r +
+  pavement / 2` and a zebra across each arm with its middle `RING_ZEBRA_M` (6.2 m) out from the give-way line;
+  `walk::zebra_line_at(world, node, segment)` gives any arm's crossing line.
+- `Crossing { key: CrossingKey { segment, at }, node, arm, from_a, center, dir, kind, half_width, ends, points, ring
+  }`, `outline()` for drawing. Ring zebras have `node: None`, `ring: Some(node)` and count as mid-block zebras.
+- Doors: `walk::door(building)` = the middle of the lot's front edge, `DOOR_INSET_M` (1.5 m) inside it.
+- Walkers: `world.walking.walkers` (`Walkers`: keyed by the leading citizen; `get`, `iter`, `len`, ...). `Walker {
+  party, from, to, route, leg, along, speed, offset, seed, pos, heading, state: WalkState::{Walking, Waiting,
+  Crossing}, walked_m, .. }`, `done_m()`, `left_m()`, `ahead()` (the rest of the way from `pos`), `crossing()`.
+  `walk::walker_of(world, citizen) -> Option<(leader, &Walker)>` for a leader or a party member. A walking citizen's
+  `Journey` has `mode: Walking` and `arrive_tick: None` while walked on the map; party members (children with the
+  adult) carry `driver: Some(leader)`.
+- Pace (`walk::pace`): `WALK_SPEED` 1.75 m/s, ±`WALK_SPEED_SPREAD` (10 %) by person, by stage `WALK_STAGE_FACTOR`
+  (children 0.82, teens 1.04, adults 1, seniors 0.78); a party walks at its slowest member's pace.
+- Who walks: a trip from a building is walked when a pavement route exists no longer than `WALK_MAX_M` (650 m) and than
+  the person's pace covers in `WALK_MAX_H` (4 in-game hours; to work `WALK_COMMUTE_MAX_H` 3, to lunch
+  `LUNCH_WALK_MAX_TRIP_H` 1.5), and the person's draw is below `walk::walk_share(len, senior)`: `WALK_SHARE_NEAR`
+  (0.95) up to `WALK_NEAR_M` (120 m), falling by 1/e every `WALK_DECAY_M` (200 m); seniors use `WALK_SENIOR_RANGE`
+  (0.7) of the distances; commutes are multiplied by `WALK_COMMUTE_FACTOR` (1). The draw is a habit for commutes and
+  daily otherwise. Children walk only with an adult; a worker may walk to lunch though the car is at work.
+- At most `walk::walker_budget(world)` people walk on the map at once (`WALKERS_PER_1000` 300 per 1,000 residents,
+  200-8,000); beyond it walks are timed off screen. A walked commute plans by the walking time, counts as a fine
+  commute for happiness and loses no business tax to traffic.
+- A road edit makes every walker find their way again from where they stand (`Walking::routes_for`); without a way
+  they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
+  `share()`).
+- Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm or of
+  the arm it turns onto, on its half of the road; a car in a box stops short of the zebra it turns onto; a car stops
+  short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
+  between ring and zebra (blocking the ring by at most a car length).
+- People never step in front of a car that cannot stop: braking distance plus two ticks plus `PED_SAFETY_M` (1.5 m),
+  or a car over the zebra. A standing car can stop. At a ring zebra they watch the cars in the ring that will leave by
+  their arm.
+- Signals: people cross an arm during a through phase that sends no traffic from that arm (not in left-only phases),
+  stepping on only in the first `WALK_INTERVAL_S` (6 s) of that green and only with time to cross before its maximum
+  (`walk::signal_walk`; `walk::walk_signal(world, node, arm)` for the walk light). People waiting call the phase;
+  turning cars give way to them.
+- Without signals (give-way and all-way junctions, mid-block): people wait for a gap long enough to cross before the
+  next moving car, a crawling queue within 8 m or a car just let into the junction arrives, for up to
+  `PED_PATIENCE_S` (40 s; on a main road `PED_MAIN_PATIENCE_S` 40 s), then step out and the cars stop. Later arrivals
+  join a group within `PED_GROUP_S` (2 s); once a car has waited `CAR_PATIENCE_S` (3 s), people let the cars go for
+  `CAR_TURN_S` (6 s) (`CrossTimers`, saved by `CrossingKey`).
+- Per tick: `walk::prepare` before the cars (who holds which half of which zebra, signal calls), `walk::tick` after
+  them (which zebras a car is over or cannot stop for, then the walkers move).
+- Junction-bench walkers: `capacity::Bench::walkers(per_min)` / `walk::bench_walk` (no citizen behind them, never
+  saved, gone on arrival). Tests: `walk::people_on_crossings(world)`, `walk::debug_holds(world)`.
+
+## Zoning (`zoning`)
+
+### Lattices, blocks and cells
+
+- `world.zoning: Zoning { lattices: Vec<Option<Lattice>>, blocks: Vec<Block> }`. A `Lattice` is a grid of 8 m cells
+  with an origin and a unit direction `u` of its `+i` axis (`+j` along `v = (-u.y, u.x)`). `LatticeId::WORLD` (0) is
+  the map grid: its cell `(i, j)` is `Cell (i, j)`, so a right-angle grid city on the cell lattice is exactly
+  lattice 0. `CellRef { lattice, i, j }` names a cell (`CellRef::world(Cell)`).
+- Each side of each segment owns blocks: `Block { segment, side: Side::{Left, Right}, lattice, min, max, front:
+  Facing, priority }` (`cells()`, `in_front_row(c)`, `depth_of(c)`, `Zoning::blocks_of(segment)`). Blocks are
+  `BLOCK_DEPTH` (6) rows deep (48 m), so streets up to about 100 m apart can be zoned all the way in. Side is seen
+  travelling `a -> b`.
+- Straight roads have straight lattices, shared with a lattice they line up with at both ends (parallel or
+  perpendicular within `LATTICE_ANGLE_TOL_DEG` 0.2°, offset a whole number of cells within `LATTICE_OFFSET_TOL`).
+- Curved roads get a strip per side (`Lattice::strip: Option<Strip>`, `Lattice::is_strip()`): column boundary `i0 +
+  k` is the half-line from `frames[k].0` (on the kerb, 4 m from the centre line) along the unit normal `frames[k].1`;
+  cell `(i, j)` is the quadrilateral between boundaries `i` and `i + 1`, `j..j+1` cell sizes out. Neighbouring cells
+  share edges exactly: rows follow the kerb, narrower inside a bend, wider outside. Columns are about 8 m along the
+  first row; a curve continuing a straight road starts where the straight road's block ends. Rows stop where a cell
+  would be narrower than 4.5 m or wider than 12.5 m (a 24 m radius street keeps one row inside, a 70 m ring three or
+  four). A split curve keeps its strips.
+- Use each lattice's own geometry, never `u` / `origin`, on a strip: `world_at`, `local`, `cell_of`, `cell_center`,
+  `cell_corners`, `axes_at(x) -> (u, v)`, `dir_at(x, facing)` work for both kinds (`dir(f)` on a strip answers for
+  its first column).
+- `ZoneCell { zone, building, covered, blocked: Option<Blocked::{Road, Contested, Building}>, fronts }`: `usable()`
+  (covered and not blocked: draw these as zoneable land), `free()`, `fronts_on(facing)` (a road right in front on that
+  lattice side; corner cells of a shared lattice front two roads).
+- Overlaps: cells under a road's reserve are `Blocked::Road` and lose their zone; cells beyond a road's end are not
+  zoneable. Where cells of two lattices overlap, the cell fewer rows from its own road keeps the land, then the older
+  road (lower `serial`); the other is `Contested`. Cells overlapping another lattice's building are
+  `Blocked::Building`. Land changing hands keeps its zone (a newly usable cell takes the zone of the other lattice's
+  cell under its middle). A cell whose blocks go keeps its zone and building, uncovered, so zoning survives road
+  edits.
+
+### Block grids, greens and cut land
+
+- A face of the road graph whose sides are all straight roads in two directions within 30° (square, rectangle,
+  trapezoid, a block a few degrees off true, an L) gets one grid fitted between its kerbs: columns run kerb to kerb,
+  each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
+  cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
+  Faces already on whole cells at right angles keep the shared straight lattices; triangles, faces with curved sides
+  and faces wider than 720 m keep per-road lattices. Nothing is stored: grids are derived from the roads and found
+  again on load.
+- The grid is stored as strips, one per band of rows between two kerbs along the face's first direction (one band for
+  four sides, two for an L): `Zoning::is_block_grid(lattice)`, `Zoning::cell_across(cell, facing)` (the neighbour,
+  across two bands the next band's cell; `BandLink { prev, next, rows }`), `Strip::spanning`. A road edit that
+  closes, opens or reshapes a face redoes the blocks of every road around it; zones move onto the new cells.
+- Leftover land (`faces`): `leftover_faces(world) -> Vec<(face key, signature)>` (bounded faces up to 40,000 m²; the
+  signature changes with the face's roads, blocks and lattices), `leftover(world, key, signature) ->
+  Option<Leftover>`, `leftovers(world)`. `Leftover { face, signature, origin, step, size, inside, area_m2 }`,
+  `contains(p)`: land inside a face no block reaches, sampled every `LEFTOVER_STEP_M` (2 m), at least 96 m². Nothing
+  can be built there; gfx draws it as a green.
+- Cut land: `zoning::cell_shape(world, cell) -> Option<Vec<[f32; 2]>>` / `cell_shapes(world)` /
+  `LandShapes::new(world).shape(..)`: the land a usable cell holds where it differs from its quadrilateral. Where rows
+  of two roads meet at an angle, cells are cut along the line where the rows are equally deep, and a cell takes the
+  land of cells behind it that the other road took, up to that line. A convex polygon (empty: nothing left). Draw
+  zones, lot markers, the hovered cell and the zone tool's preview with it. Land of different lattices overlaps only
+  by rounding (`tests/blockgrid.rs`: at most 1 in 50 cut cells over 4 m², none 32 m²). Growth uses whole cells.
+
+### Commands and queries
+
+- `Command::ZoneArea { quad, zone }` (eligible cells whose centre is in a convex quad), `ZoneCells { cells, zone }`
+  (frontage and paint tools), `SetZone { min, max, zone }` (world-cell rectangle shorthand); `zone: None` unzones.
+  Eligible: zoning needs a usable cell without a building; unzoning any zoned cell without a building.
+  `Preview::zone_cells` lists them.
+- Queries, cheap for one target a frame: `zoning::cell_at(world, pos)` (or `world.zoning.cell_at(pos)`),
+  `world.zoning.cell(c)`, `cell_center(c)`, `cell_corners(c)`, `cells()` (draw zones from the usable zoned cells, keyed
+  on `versions.grid`), `zoning::building_at(world, pos)`, `zoning::in_quad(quad, p)`, `zoning::cells_in_quad(world,
+  quad)` (strip cells too, however large the quad).
+- `zoning::fill_area(world, pos, limit)`: the connected area for a fill tool; links cells of different lattices whose
+  outlines come within a metre; from bare land (the middle of a ring) it starts at the nearest land within 48 m that
+  no road separates from the click.
+- `zoning::road_walk(world, (segment, m), (segment, m), max_m) -> Option<Vec<RoadPiece { segment, forward, from_m,
+  to_m }>>` (shortest walk along the roads), `frontage_walk(world, &walk, side, depth)` (cells along it on one side,
+  side seen along travel), `stretch_walk(world, segment)` (between junctions, dead ends or corners sharper than 45°),
+  `frontage(world, segment, side, depth)`.
+- Outlines: `Zoning::block_outline(&block)`, `rect_outline(lattice, min, max)` (a strip's outline has every column
+  boundary), `lot_quad(&footprint)` (front-left, front-right, back-right, back-left; on a strip it narrows or
+  widens), `block_corners` (four corners only).
+- World cells: `World::grid_view() -> GridView` (build once a frame): `get(Cell) -> Option<CellData { zone, occupant:
+  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial}` (`citysim_sim::Zone`).
+
+## Buildings and growth (`growth`)
+
+- `Building { kind, footprint, level, capacity, occupied, facing, seed, created_tick }`. `facing` is relative to the
+  building's lattice; draw with `rotation()` (radians, the direction the front faces) / `front_dir()`. `center()`,
+  `size()` = (width along the front, depth), `corners()` (front-left, front-right, back-right, back-left), `cells()`.
+- `Footprint { lattice, min, max, center, rotation, size: [width, depth] }`: `cells()`, `contains(CellRef)`, `area()`,
+  `built_area()`, `yard_depth()`, `corners()`, `rect()` (lattice rectangle), `Footprint::new(..)`,
+  `Footprint::world(CellRect, Facing)` (a lattice-0 footprint). Draw the building on the front `BUILT_DEPTH` (2) rows of
+  the lot (inside `lot_quad` on a strip); the rows behind are its yard. Capacity counts the built area only.
+- Lots: a building always fronts a road connected to the highway (its front cells are front-row cells of that road's
+  block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
+  never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
+  Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
+  hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
+  no land is left) upgrades a full building (at least 90 % full and an eighth of a day old) one level; levels up to
+  `MAX_LEVEL` [3, 3, 2]. Capacity per cell `CAPACITY_PER_CELL`: residents [4, 9, 18], shop jobs [4, 8, 13], industry
+  jobs [5, 10, 10] by level. Candidate lists change only with zoning or roads.
+- Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
+  checked every in-game hour, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS` (2)
+  consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
+- Helpers: `growth::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
+  id)` (marks a hand-inserted building's cells). `derived::rect_center(footprint)` is the footprint's centre.
+
+## People
+
+### Citizens and households
+
+- Every resident is a `Citizen` in a `Household` (`world.citizens`, `world.households`): age on the compressed
+  calendar, `stage: LifeStage::{Child, Teen, Adult, Senior}` (from 13, 18, 65), education, maybe a `Job { workplace,
+  tier: JobTier::{Basic, Skilled, Professional}, wage, part_time, shift, since_day }`, `activity`, `location:
+  Location::{In(building), Travelling(Journey)}`, leisure need, `happiness`, a journal of `LifeEvent`s
+  (`JOURNAL_CAP` 12), last commute. Names and looks derive from `Citizen::seed`.
+- `Journey { purpose, from, to, mode: TravelMode::{Driving, Passenger, NoCar, Walking}, driver, vehicle,
+  departed_tick, arrive_tick, due_tick }`. People in a car stay in it from departure to arrival however long the
+  drive takes (`arrive_tick: None`); off-screen trips have `arrive_tick: Some`. `due_tick` is the expected arrival for
+  display.
+- Households: members, money, rent, goods, one or two cars (`TWO_CAR_SHARE` 0.3), a ledger. Arrival mix by type
+  `ARRIVAL_WEIGHTS` [single 30, couple 24, family 38, seniors 8] before the city's pull; newcomers arrive between
+  06:00 and 21:00 (`MOVE_IN_DAY_H`), at `MOVE_IN_NIGHT_SHARE` (0.2) of the mean rate at night, while attractiveness is
+  above `MOVE_IN_MIN_DEMAND`. They drive in from the highway (a car at the car share, else off screen).
+
+### The day (`day`)
+
+- Citizens think in `THINK_BUCKETS` (10) rotating buckets, when their activity is over or a trip ends. They wake at
+  about 06:30 and go to bed at about 22:30 (±1 h personal).
+- Work: shift starts per workplace `INDUSTRY_START_H` 6.5-8.5, `OFFICE_START_H` 8.5-9.5 (commercial level 3),
+  `SHOP_START_H` 8-9.5; shifts of `SHIFT_H` 8.5 h (part-time 4), personal spread ±1.8 h, daily wobble ±0.4 h, two days
+  off a week. The late shop shift (`LATE_SHIFT_SHARE` 0.35) starts `LATE_SHIFT_OFFSET_H` (4 h) later with a narrow
+  spread; `NIGHT_SHIFT_SHARE` (0.08) of industry works nights. Workers leave home their last commute's door-to-door
+  time (`Citizen::commute_ticks`, × 1.1) plus a little before the shift.
+- Shopping between 08:00 and 19:30 (`SHOP_OPEN_H`, `SHOP_CLOSE_H`) when the household has under a day of goods; no
+  setting off to arrive in the last quarter hour, a shop found shut sends the shopper home.
+- Leisure: nights out when the need is high, between 10:00 and 19:00 setting off (`LEISURE_CLOSE_H`), venues close at
+  21:00 (`LEISURE_LAST_H`); planned to be home by 22:00 (`LEISURE_HOME_BY_H`) in today's traffic; 1.25 h plus up to
+  1 h. After a day's work people go out only when the need is urgent.
+- Lunch: on `LUNCH_BREAK_SHARE` (0.3) of days a worker on shift over midday leaves work at a personal time in
+  11:00-12:30 for the nearest of a few venues within `LUNCH_MAX_TRIP_H`, stays 0.5 h and goes back (the shift's end is
+  unchanged). Someone at home with the day free goes out for lunch on `MIDDAY_OUT_SHARE` (0.25) of days, setting off
+  in 10:00-13:00, to a venue nearby, for 0.75 h plus up to 0.5 h; children at home come along. Both are `Leisure`
+  trips. Lunch gives way to slow roads: in full while the delay factor is at most `LUNCH_DELAY[0]` (2.0), not at all
+  from `LUNCH_DELAY[1]` (3.0), linearly between.
+- Without a free car an adult rides with a member going to a workplace nearby (`CARSHARE_WINDOW_H`,
+  `CARSHARE_RADIUS_M`) or travels off screen (`NoCar`); children travel only as passengers or walk with an adult.
+- Goods: shops order a truck (`TRUCK_LOAD` 50) when stock falls below half; deliveries come from a nearby factory with
+  workers or (`GOODS_IMPORT_SHARE` 0.1, and always without industry) through the highway; industry exports
+  (`EXPORT_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY`). Goods traffic peaks between the rush hours.
+
+### Life, happiness and leaving (`life`, `households`)
+
+- Midnight: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
+  taken from wages, rent is paid (`RENT_PER_PLACE` [12, 14.4, 16.8] by level, rising with residential demand), goods
+  are used up, everyone ages, stages change, people over 70 may die, couples may have a child if there is room, money
+  and city services allow, grown-up children move out when a home is free, singles may pair up. The nightly review is
+  spread over `NIGHT_CHUNKS` ticks after midnight.
+- Happiness parts `[employment, commute, affordability, access, taxes, finances, housing]`, weights
+  `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04]. Commute happiness is the worse of its length
+  (`COMMUTE_OK_S` 130 s .. `HOPELESS_COMMUTE_S` 300 s) and the worker's own last commute over its free-flow estimate
+  plus `COMMUTE_RATIO_SLACK_S` (15 s): full up to `COMMUTE_RATIO_OK` (1.3), none at `COMMUTE_RATIO_BAD` (3.0)
+  (`life::commute_ratio`). Below `UNHAPPY_BELOW` (0.65) a citizen counts as unhappy.
+- Leaving: a household below `UNHAPPY_LEAVE_BELOW` (0.45) for 2 midnights, after `HOPELESS_COMMUTES_TO_LEAVE` (3)
+  hopeless commutes in a row, or broke at `BROKE_LEAVE_DAYS` (2) midnights (first it looks for a home below 85 % of
+  its rent) leaves, driving out. A household whose workers all have commute happiness below `COMMUTE_FED_UP_BELOW`
+  (0.25) at midnight is fed up: with `COMMUTE_FED_UP_CHANCE` (0.2) a night it moves to a free home at most
+  `COMMUTE_MOVE_NEARER` (0.7) times as far from the first worker's job, or else leaves (`People::commute_moves_*`:
+  `CommuteMoves { moved_nearer, left }`).
+- Job search every `JOB_MATCH_INTERVAL_TICKS`: seekers compare a few random reachable vacancies by wage and distance.
+
+### Read API (`inspect`)
+
+- Cheap enough for one target a frame: `inspect::citizen(world, id) -> CitizenView { id, citizen, household,
+  members, home, workplace, inside, trip, .. }` (`age_years`, `stage`, `activity`, `wage`, `money`, `happiness`),
+  `plan(world, id) -> DayPlan { activity, inside, trip, until_tick, next: Option<NextStep> }`,
+  `happiness_reasons(world, id)` (one per part; "Stuck in traffic every day" when a long commute is slow for its
+  distance, "Long commute" when long because of the distance; jobless reasons from `demand::jobs_view`),
+  `citizen_pos`, `building(world, id)`, `inside`, `residents`, `building_at`, `occupants(world, vehicle)`,
+  `vehicle(world, id) -> VehicleView { purpose, reason, household, driver, owner, occupants, origin, destination,
+  origin_building, destination_building, party, cargo, requested_tick, started_tick, on_road_s }`.
+- `TripView { purpose, from, to, mode, vehicle, driver, departed_tick, eta_tick, expected_tick, reason }`.
+  `TripReason` (`text()`): `ToWork`, `HomeFromWork`, `MovingIn`, `MovingOut`, `Groceries`, `ShoppingAfterWork`,
+  `HomeFromShopping`, `LunchBreak`, `BackToWork`, `OutForLunch`, `HomeFromLunch`, `NightOut`, `HomeFromNightOut`,
+  `Delivery`. A trip home counts as home first. The same reason is on `VehicleView::reason` and on a planned trip's
+  `NextStep::reason` (the way home from lunch is `HomeFromLunch` though its `purpose` is `ToHome`). `plan` while
+  working shows the shift's end (a lunch break is not planned ahead); at lunch the next step is work.
+- Routes along the lanes: `inspect::vehicle_path(world, id)` (the way ahead of a car from its exact pose, through each
+  junction's turn path, round rings, easing across lanes before turns, to where it stops), `planned_route(world, from,
+  to) -> Option<PlannedRoute { start, forward, segments, end }>` (the route a car would take now; allocates: call on
+  change), `planned_path(world, &route)`, `path_length(pts)`. Sim metres.
+- City figures: `world.people.stats` (`CityPeople`, refreshed every `PEOPLE_STATS_INTERVAL_TICKS` and at midnight),
+  `activity_shares`, `trips_today`, `household_mix`, `employment_by_tier`; `People::history` (`PeopleDay` per day),
+  `events_today` / `_yesterday` (`LifeCounts`), `trips_by_hour`, `trip_times_today` / `_yesterday` (`TripTimes`:
+  journeys door to door by `BINS_H` [1, 2, 3, 4, 6, 8] h bins, commutes apart, the longest with its purpose, journeys
+  over 4 h by purpose on / off screen, `share_over(h)`).
+
+## Demand and jobs (`demand`)
+
+- `world.demand: Demand { residential, commercial, industrial }`, each -1..=1, recomputed every
+  `DEMAND_INTERVAL_TICKS` and eased (`DEMAND_SMOOTHING`). `demand::target(world)` gives the raw value and the
+  attractiveness (residential demand ignoring empty housing, which gates moving in).
+- Residential: a base `RES_BASE_DEMAND` (0.35), plus free jobs beyond the unemployed, plus happiness above neutral,
+  minus housing vacancy above `RES_VACANCY_OK`, average commutes over `COMMUTE_OK_S`, the delay factor over
+  `DELAY_OK_FACTOR` (2.5, by `DELAY_DEMAND_PER_UNIT` 0.5 a unit), taxes above the default, cut services and debt.
+- Commercial: shop jobs wanted (`SHOP_JOBS_PER_WORKER` 0.44 per member of the workforce) against those that exist;
+  industrial: `INDUSTRY_PER_SHOP` (1.5) times that. Unemployment pushes both (`UNEMPLOYMENT_JOB_BOOST` 4.5: a quarter to
+  each kind, the other half by their shortfall, so a town short of industrial land shows industry near 1); unfilled
+  jobs above `JOB_VACANCY_OK` pull down.
+- Tax: above the default rate all demand falls steeply (`TAX_DEMAND_SLOPE` 4: about −0.8 at 30 %); below it rises only
+  gently, at most `LOW_TAX_DEMAND_MAX` (0.06).
+- `demand::jobs_view(world) -> JobsView { workforce, unemployed, vacancies, vacancies_reachable, free_cells,
+  short_of, reason: JoblessReason }`, `rate()`; `JoblessReason::{None, Searching, NoJobsWithinReach, NoLandZoned,
+  BuildingsComing}` with `text()`. O(buildings + zone cells): every few frames at most.
+- `world.stats` (HUD): `population`, `households`, `workforce` (adults 18-64 but stay-at-home parents, plus teens
+  with a part-time job), `employed`, `unemployed`, `unemployment` (unemployed / workforce), `vacant_jobs`, `jobs`,
+  `avg_commute_s`, `avg_speed`, `congestion_share`, `buildings_by_kind`, `road_cells` / `avenue_cells` (length /
+  8 m). `employed + unemployed == workforce`.
+
+## Money (`economy`)
+
+- Start: `STARTING_MONEY` $30,000, `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
+  big expense (roads by the metre, roundabouts by size); signals cost nothing to build.
+- `Budget { residential_tax, commercial_tax, industrial_tax, road_upkeep, services }` with `income()`, `expenses()`
+  (upkeep + services), `net()`. `economy.last_day` is yesterday's, `economy::budget_now(world)` today so far,
+  `economy.history[i].budget` per finished day (`DaySummary`, also population, money, demand, peaks and `traffic`).
+- Taxes: residential from wages; commercial and industrial per filled job ($68 / $56 a day of taxable value) times the
+  rate, paid on the share of scheduled shift time workers actually worked (`economy.attendance`: `Attendance {
+  scheduled_ticks, worked_ticks, last_day_share }`, `share()`; late arrivals work less).
+- Running costs (`economy::running_costs(world)`, yesterday's `economy.last_day_costs`; `RunningCosts { streets,
+  avenues, highway, signals, signal_count, roundabouts, roundabout_count, services_base, services_city_size,
+  services_density }`, `road_upkeep()`, `services()`): road upkeep per metre, `SIGNAL_UPKEEP_PER_DAY` $80 per
+  signalled junction, roundabout upkeep; services $3.6 per resident (`SERVICES_COST_PER_RESIDENT_PER_DAY`), plus up to
+  $1.5 more per resident as the city grows (half of it at 12,000 residents), plus density by home level [0, 0.4, 1.0];
+  all scaled by the service level.
+- Traffic losses: every commute's time beyond `TRAFFIC_FREE_FACTOR` (2.0) times its free-flow estimate is business
+  output lost at `TRAFFIC_OUTPUT_PER_S` ($0.9 a vehicle second); the tax on it is not paid, up to
+  `TRAFFIC_LOSS_MAX_SHARE` (70 %) of the day's business tax. The commercial and industrial tax lines are already net
+  of it. `TrafficLoss { commutes, lost_s, business_tax }`, `per_commute_s()`; `economy.traffic_today`,
+  `last_day_traffic`, `economy::traffic_loss_now(world)`, per booked day `DaySummary::traffic` (`None` for days booked
+  before it was kept).
+- Money flows through the day: every in-game hour but midnight the city receives a 24th of yesterday's net
+  (`Economy::advanced_today`; nothing on the first day); midnight books the day's real budget less what was advanced.
+- Debt (`economy.fiscal: FiscalStatus { state: FiscalState::{Healthy, Deficit, InDebt, Crisis}, reason:
+  FiscalReason, days_in_debt, days_in_deficit, service_level, left_last_night }`, `reason.text()`): every midnight
+  below zero cuts services by 0.25 (down to 0.3), every midnight in the black restores 0.5. Cut services lower demand;
+  money below zero lowers it further. After 2 midnights in debt the city is in crisis: each night `(1 - service level)
+  × 0.25` of households leave. Money may go negative; bulldozing is never refused for lack of money.
+- Targets (`balance/money.rs`, checked by `tests/balance.rs`, `tests/money.rs` and the `headless` example, at 2.5x): a
+  sensible layout stays solvent however it is built (a small deficit only on the first, empty day); money stays a
+  constraint all game ($20-40k for the block-by-block player before 5,000 residents, tens of thousands at 10,000, the
+  longest wait for money a few real minutes); traffic decides who comes out ahead (a road hierarchy earns back its cost;
+  the same blocks on streets only run into a deficit past 12,000 residents); a network far bigger than its town (the
+  `overbuilt` mesh) loses money every day; zero tax is no growth button. A new town's first building appears within
+  30 real seconds of its first street and zoning, residents within 45 s.
+
+## Undo of demolitions (`restore`)
+
+- Before sending a command that demolishes buildings, the interface takes `World::building_record(id) ->
+  Option<BuildingRecord { building, cells, households, workers }>` of each (the building, its lot cells with their
+  centres, its households with members, its staff). Session only: nothing of it is saved.
+- `Command::RestoreBuilding(Box<BuildingRecord>)` puts back the same building (kind, level, footprint, facing, seed,
+  age) under a new id, with its households (they had left the city) and its former staff who are still jobless;
+  members get their old jobs back where there is room; the demolition cost is refunded. Refused with
+  `CommandError::CannotRestore(RestoreProblem::{LandChanged, BuiltOn, Rezoned, NoRoad})`; a lattice made anew is
+  matched by cell centres (within 0.3 m). `preview` agrees with `apply`.
+- The interface's undo of a road or a roundabout: take the road back (or `SetRoundabout(before)` and
+  `SetNodeControl(before)`), put the zoning its land took back by cell centre, `RestoreBuilding` for each building,
+  then `Refund` the road cost. Undo records are dropped when the world is replaced (new game, load).
+- Every road of a grown town can be removed and built again (`tests/restore.rs`, `--example rebuildprobe`).
+
+## Saves (`save`)
+
+- File: `b"CSIM"`, format version (u32 LE), the postcard body of the `World`, then an extension block (postcard,
+  starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
+  types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
+  older builds read newer saves of the same format (trailing bytes are ignored).
+- Format 7 is written (`FORMAT_VERSION`), with extension block 7 (`EXTENSION_VERSION`). Blocks:
+  1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
+  2. the junctions' minor-road counters;
+  3. today's and yesterday's traffic losses, journey times, commute moves;
+  4. the strips of curved roads and block grids (`Lattice::strip`);
+  5. per-day traffic losses, `Economy::advanced_today`;
+  6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
+  7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
+     made for them. In the body a roundabout's control is written as `Priority`.
+- What loads: format 7 with any block 1-7 (a block older than 6 leaves walks timed off screen); block grids are found
+  again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
+  move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
+  (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
+  `growth::reseat`, the rest stay). Formats 4 and 3 decode through frozen types (`save::v4`, `save::v3`, grid-era types
+  in `save::frozen`) and get plausible citizens, money, goods and cars on load (`households::adopt`); their clocks
+  keep the time of day on the longer day; format-3 second-row buildings merge into the lot in front where possible,
+  the rest stay until rebuilt. Format 5 is refused (`LoadError::UnsupportedVersion(5)`), as is anything below 3.
+- `World::load` rejects structurally damaged saves (`LoadError::Corrupt`). Fixtures in `crates/sim/tests/data/`:
+  `v3_town.citysave`, `curves_v6.citysave`, `hand_blocks_v7.citysave`.
+- Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices).
+
+## Scenarios, tests and tools
+
+- Scripted cities, built only through commands (`scenarios`): `GridPlayer` (`new(zones)`, `hierarchy()`,
+  `single_artery()`, `act`, `build_ahead`; keeps $5,000 beyond the price of its next block; every block hangs off the
+  `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
+  `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
+  `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `rings` (roundabouts of every size), helpers `road`,
+  `avenue`, `zone`, `curve_road`, `zone_quad`, `first_hit`. Static layouts cost more than a new game's money: build them
+  inside `scenarios::prebuilt(w, f)`.
+- Junction bench (`capacity`): `Bench::crossing(main, cross, setting)`, `.turning(left, right)`, `.tee()`,
+  `.loads(..)`, `.walkers(per_min)`, `.roundabout(size)`; `capacity::build`, `run(&bench, seed, warmup_s, measure_s)
+  -> BenchResult` (cars per minute by arm, lane and turn, `mean_wait_s`), `run_traced`. Real trips on an empty map.
+- Tests: `cargo nextest run -p citysim_sim` (tiers in `.config/nextest.toml`); the pinned checksum in
+  `tests/determinism.rs`.
+- Examples (`cargo run -p citysim_sim --release --example NAME`): `headless` (balance runs of the scripted cities,
+  `--seeds n`, hourly and daily CSVs; plot with `plot_headless.py`, `plot_sweep.py`), `bench` (step time over a day
+  in a big city), `planbench` (cost of checking a large road plan), `simint` (`build` a city to a population and save
+  it; `day` replays a day: where trip time goes, worst junctions; `node`, `cross`, `flow` junction benches,
+  `controls`, `bypass`), `topdown` (renders without Bevy: `signal`, `lots`,
+  `zonebed out.png [days]`, `video`, `day`, `watch`, `organic`, `rings`, `save`, `rush`, ...), `clearprobe SAVE`
+  (roads through grown buildings), `rebuildprobe`, `jbench` (junction capacity, `rings`), `people` (population data,
+  `plot_people.py`), `ringjam` (the jam town's junction as each ring size).
+
+## Where the game meets it
+
+Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
+
+- The game owns one `World` in `shared::SimWorld` and keys meshes on `SimWorld::key(world.versions.{roads, grid,
+  buildings})`. Durations shown in game time: `ui/people/words.rs` `span`, `ui/bar.rs` `commute_text` (40 s of driving
+  reads "1 h"); trips named by reason: `ui/people/words.rs` `reason_word`; the delay factor is shown as "trip delay".
+- Roads through buildings: ui sends every road as `Command::Clearing`, marks what goes in
+  `WorldHighlight::doomed_buildings`, the cursor card lists it (`ui/readout.rs` `loss_lines`; over 10 buildings or 100
+  people a red warning line) and a toast names it; gfx tints doomed buildings with a blended red copy and outlines their
+  lots in red (`gfx/guides.rs`). Undo restores zoning with `plan::Op::ZoneAt`. `clearprobe SAVE`
+  (`CLEARPROBE_LINE=x1,y1,x2,y2` lists what one line takes); `scripts/cplay.py` draws, builds and undoes such roads with
+  real input (`view`, `draw`, `curve`, `upgrade`, `build`, `undo`, `shot`; `CPLAY_FRAME=0.9` on a software renderer).
+- Zoning: gfx draws cut land in `gfx/zones.rs` and `gfx/lots.rs`, greens in `gfx/greens.rs`, yards in `gfx/yards.rs`
+  (a home's fenced garden 1.5 times the house's depth, at most 16 m; car parks and storage at most three rows; the
+  rest of a deep lot is open common green, so a block reads as gardens round a shared middle). ui's paint brush takes
+  every cell the pointer's path crosses and every cell within half a cell's diagonal of it (`ui/tools/pending.rs`), so
+  a stroke is unbroken at any frame rate. `scripts/zplay.py` plays the `topdown zonebed` layout in the game (`launch
+  EXE load`, `zone`, `modes`, `hood`, `shots`); `scripts/bplay.py` is a test bed of hand-drawn blocks (`launch EXE
+  [load]`, `roads`, `zone`, `grow`, `shots`, `owner`, `paint`, `guide`, `video`).
+- Roundabouts: gfx draws rings in `gfx/ring_geom.rs` (island planting by seed, lamps) and the tool's ghost in
+  `gfx/cursor.rs` (`ToolPreview::roundabout`); ui's junction drawer has a "Ring" row (`ToolOptions::ring_brush`,
+  `UiAction::RingBrush`), undo `plan::UndoRecord::Junction`, and a click made while a plan is still going out in parts
+  waits for its last part (`ToolState::junction_wait`, the simulation held). Demo `CITYSIM_DEMO=rings`; UI shots
+  `ring-fits|ring-refused|ring-buildings|ring-existing`; `CITYSIM_FRAME_STEP=fps` (every frame advances 1/fps of game
+  time) and `scripts/rplay.py` record real play smoothly on a slow renderer; control command `find-ring-car X Y`.
+- People on foot: gfx draws them in `gfx/people.rs` (figures from `gfx/person_gen.rs`: 8 builds x 8 walk poses plus
+  standing, colours per person by `MeshTag` and the palette lists in the day buffer, `city.wesl` kinds 10-13), sampled
+  every fixed update and drawn at the cars' drawn moment; ui hovers and follows them (`FollowOn::Walker`,
+  `DrawnPoses::walkers`). gfx publishes front doors from its models (`buildings::BuildingDoors`) for walkers to use one
+  day; the sim still uses `walk::door`.

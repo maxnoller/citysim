@@ -1,0 +1,60 @@
+# Performance: rules and targets
+
+The game must hold its frame rate in a city of 20,000 residents on the owner's machine (GTX 1080). It should also
+stay ready for a much larger map. These are the rules that keep it there. The measurements and their tools are in
+[`dev-tools.md`](dev-tools.md): the windowless benchmark `CITYSIM_BENCH`, `scripts/perf-check.sh`, and the sim's
+`bench` and `planbench` examples.
+
+## Targets (checked by `scripts/perf-check.sh`, release build, 1920x1080, High)
+
+| figure | target |
+|---|---|
+| a graphics quality switch | <= 50 ms frame |
+| any scripted player action (build, zone, bulldoze, signals, overlays, city window, a car selected, 12x, zoom, save / load) | <= 33 ms frame |
+| tool work per frame while a plan is pending (`tools_ms` + `sim_cmds_ms` + `tool_draw_ms`) | <= 4 ms at 10,000 and 13,800 residents; <= 8 ms at 20,000 with a 20 x 20 grid |
+| the average frame at 20,000 residents | 60 fps |
+| the simulation at 12x against 1x | < 2 ms more a frame |
+
+Frame times only mean something on a quiet machine with a real GPU. A software renderer, as on the cloud sandboxes,
+can measure CPU times of the game's own systems and the simulation, and the deterministic counts:
+`camera_triangles_k`, entities, meshes, draw calls.
+
+## Rules
+
+**Simulation**
+- A step's cost must not grow with things that did not change. Known exceptions are listed in
+  [`architecture.md`](architecture.md), section 2, item 6, for whoever takes them on:
+  - every road edit re-plans every car and rebuilds the walking network;
+  - `stats::update` walks every building each tick.
+- Lazily rebuilt indices (`world.cache`, `walking.net`, the driving tables) are keyed on version counters. Bump the
+  counter when you change what they derive from, never rebuild them by hand.
+- Previews run on the frame for the junction tool (cached). Other plans are checked on ui's planner thread.
+
+**Interface (ui)**
+- Nothing waits on the planner for more than `planner::WAIT` (1 ms) a frame. The last checked plan is shown until
+  the next one is ready, dimmed after `STALE_DIM_S` (0.15 s).
+- A checked plan's commands go out about `SEND_BUDGET_MS` (3 ms) of estimated applying time a frame, at least one,
+  with `SimClock::hold` set so nothing steps between the parts.
+- Shared feedback resources are written with `set_if_neq`, so gfx re-draws only what changed.
+
+**Graphics (gfx)** (details in [`graphics.md`](graphics.md))
+- Never change a material asset that many meshes use. Bevy re-extracts and re-specialises every mesh using it,
+  giving 30-60 ms frames. Per-mesh variation goes through vertex tags, `MeshTag` and the shared `DayParams` buffer.
+- No frame rebuilds the whole city:
+  - **A quality switch** applies at once; the other levels' pipelines were compiled during loading on hidden
+    warm-up cameras. What depends on quality follows `scene::QualityApplied` a few chunks a frame.
+  - **Chunk re-meshing after an edit** (roads, trees) runs within one `FrameBudget` (`gfx/budget.rs`) of
+    `scene::QUALITY_REMESH_MS` (2 ms) a frame. A newly loaded world is meshed all at once, behind the loading card.
+  - **A road edit** refits only the buildings near the 64 m buckets of `RoadEdges` that changed.
+  - **A loaded world's buildings** spawn `FILL_PER_FRAME` a frame, nearest the camera first.
+  - **The zone land cache** (`land::FitCache`) fills `land::WARM_MS` (1.5 ms) a frame in the background.
+- Meshes of buildings, sites and vehicles are GPU-only. Read their triangle counts with `mesh_util::mesh_triangles`.
+
+## Open performance issues
+
+See the issue tracker (label `performance`). At the time of writing:
+- one road edit takes a 31-48 ms frame (#32);
+- a large grid or district bulldozed is still one long frame (#60);
+- the midnight step takes about 2 ms at 20,000 residents (#29);
+- pedestrians cost about 18 % of the step (#54);
+- the scale to a million residents is #40.

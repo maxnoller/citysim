@@ -1,0 +1,308 @@
+# Interface (`crates/game/src/ui/`)
+
+ui is the 2D interface: the HUD, the tools and every input that produces a sim `Command`, pause and speed, overlay
+and quality switches, settings, save and load. It talks to the rest of the game only through `crate::shared` and
+never imports from `crate::gfx`. Assets live in `crates/game/assets/ui/` (fonts with their licence files, shaders).
+The shared resources ui writes and reads are described in [`game-contract.md`](game-contract.md); dev flags (UI
+captures, the tour, the follow demo, `CITYSIM_PERF`, `CITYSIM_UI_SCALE`) are in [`dev-tools.md`](dev-tools.md). Dev
+tooling lives in `ui/dev/` (`shots`, `follow_demo`).
+
+## Organisation
+
+`UiPlugin` (`ui/mod.rs`) adds a plugin per part, `UiState` and the fonts (`theme::UiFonts`). Without gfx it spawns a
+plain 2D camera so the interface still shows. `scale_ui` (in `PreUpdate`) sets `UiScale` and `UiState::compact`.
+
+Plain modules (no layout, no Bevy state; all but `planner` have unit tests):
+- `fsnap` (snapping), `shapes` (the road being drawn), `plan` (operations, checking, undo records), `planner` (the
+  worker thread that checks plans), `readout` (the cursor card's words, as data), `format` (numbers and money).
+- `fiscal` (a small plugin: the city's fiscal health in words for the top bar and the budget page; state changes
+  become toasts).
+- `people/` (people as data: `names.rs` names and portraits from seeds, `words.rs` life stages, activities, trip
+  reasons, moods, clock times and durations, `build.rs` the sheets of a person, a place, a vehicle and the city).
+
+Systems and layout:
+- `tools/`: the tool state machine (below).
+- `controls`: global keys and the handler of every `UiAction`; `CameraInputBlocked` (menu open or keyboard focus in
+  a plate). `pointer`: `PointerOverUi` from Bevy's UI picking.
+- `bar`, `top`, `tray/`, `city/`, `panel/`, `context/`, `route`, `menu`, `settings`, `toasts`, `tooltip`, `loading`,
+  `perf/`, `budget`, `chart`: the parts of the HUD (below).
+- `theme`, `plate`, `widgets`: the look.
+- `save_load`: the save slot.
+
+## UiState
+
+`UiState` holds what only ui cares about:
+- `tray: Option<InfoTray>`: the open info drawer (only `Maps`; a tool's drawer replaces it). `maps_by_key`: the maps
+  drawer came up for an overlay key (T / O), so turning the map off puts it away again.
+- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Budget`).
+- `menu_open`, `paused_before_menu`, `settings_open`, `keys_open`, `hint_visible` (the first-run plate).
+- `last_zone`: the zone the Zones slot selects. `before_demolish`: the tool to go back to when the bulldozer goes off.
+- `ui_scale`: index into `settings::UI_SCALES` (85 / 100 / 115 / 130 %). `compact`: the bar's compact form.
+- `following`: the camera follows whoever the side panel shows.
+- `tray_focus` and `focus: Option<tray::FocusArea>`: the keyboard works the city window, the drawer or the side
+  panel (F6).
+- `perf`: the performance panel's form on screen. `perf_choice`: the player's choice, kept in the settings. The full
+  panel shows as its small strip while the city window is open and fewer than 880 px remain beside it
+  (`city::perf_room`).
+
+## Tools
+
+`tools/mod.rs` is the state machine. In `GameSet::Tools` it runs, chained, `tool_keys`, `track_pointer`, `use_tool`,
+`publish` and `hold_sim`. It reads the mouse, keys and the ground point under the cursor, and writes `ActiveTool`,
+`ToolModes`, `RoadChoice`, the previews gfx draws and `SimCommand`s. The parts:
+- `options.rs`: `ToolOptions`, set in the drawer and kept between uses. They hold the snapping rules, the grid block
+  (`BLOCK_CELLS` 4-10 cells between centre lines), the parallel distance (`PARALLEL_M` 24-72 m), the frontage depth
+  (1, 2, 4 rows or full), `junction_brush` and `ring_brush`.
+- `input.rs`: tool and mode keys, the pointer on the ground, what it snaps to.
+- `pending.rs`: `Pending`, what the tool would do now (road, upgrade, zone area or bulldozer target), from the draft
+  and the snapped point.
+- `pick.rs`: picking junctions, cars, people on foot, buildings and road stretches under the pointer.
+- `send.rs`: checking the pending plan, sending a checked plan's commands, undo.
+- `junction.rs`: control settings and roundabouts.
+- `publish.rs`: publishing `CurveToolView`, `ToolPreview`, `SnapFeedback` and `WorldHighlight`, written with
+  `set_if_neq`.
+
+What the tools do:
+- **Road** (straight, curve, continuous, grid). Click points, or press and drag (the release is the next point).
+  - Pieces chain into one road. Enter or a double-click (0.4 s) builds it all as one action.
+  - A grid builds on its third point. A first straight piece dragged out builds at once.
+  - Backspace drops the last point. Esc or right-click steps back: the piece in progress, then the whole road.
+  - Alt holds snapping off. `[` / `]` change the grid's block size.
+  - R switches street / avenue while drawing.
+- **Upgrade**: click a road for the stretch between junctions, or drag along it for a part. It becomes the chosen
+  kind.
+- **Junctions** (J): a click switches a junction's control, or builds a roundabout with the drawer's "Ring" size
+  (`ToolOptions::ring_brush`, `UiAction::RingBrush`).
+  - Ring previews are checked on the frame (`World::preview`), cached until the node, size or world changes.
+  - A click made while a plan is still going out in parts waits for its last part (`ToolState::junction_wait`, the
+    simulation held).
+- **Zone**:
+  - paint: drag over cells of any lattice;
+  - frontage: click a road side for the stretch between junctions, or drag along roads through bends and junctions,
+    keeping to that side;
+  - fill: click land enclosed by roads (at most 6,000 cells);
+  - marquee: a rectangle turned to the cell it starts on, taking the cells of every lattice inside.
+  - De-zoning is the same with no zone. Z cycles residential, commercial, industrial, de-zone.
+- **Bulldoze**: road mode (a stretch or a building; drag along a road for a part) or area (marquee).
+  - B switches it on from any tool and off back to the tool before (`UiState::before_demolish`).
+- Tab cycles the tool's modes. Any tool or mode change drops the action in progress.
+
+### Snapping and shapes
+
+- `fsnap::snap` gathers candidates near the cursor. The strongest within reach wins (ties: the nearest). Strongest
+  first:
+  1. ends and junctions of roads (`Node`);
+  2. a guide line meeting a road, or two guide lines meeting;
+  3. onto a road to form a T (`Road`);
+  4. parallel to a nearby road at the set distance (`Parallel`);
+  5. the extension of a dead end (`Extension`);
+  6. from the previous point: straight on and square to the start road (`Perpendicular`), along a nearby zoning
+     lattice's axes (`Grid`), and every 15° (`Angle`);
+  7. a cell centre of a nearby lattice, so lots line up across the street (`Grid`).
+- Lengths along a line are rounded to whole 8 m cells (`Length`). Each rule can be switched off in `SnapOptions`.
+- `shapes`:
+  - `Shape`: straight, curve, continuous or grid;
+  - `Draft`: the chain of straight, curve and continuous pieces drawn so far;
+  - `GridFrame`: a street grid. Its streets across are built in pieces of `GRID_PIECE_BLOCKS` (4) blocks, one command
+    each;
+  - `Stretch`: the road between two junctions, which the upgrade, bulldozer and frontage tools work along;
+  - `tightest`: the tightest bend.
+
+### Plans, the planner thread and sending in parts
+
+- A plan (`plan.rs`) is a list of `Op`s checked in order on a scratch copy of the world (`plan::scratch` =
+  `World::command_scratch`, on which previews equal previews on the world).
+  - `Cmd(Command)`.
+  - `Remove(curve)` and `Kind(curve, kind)` name a part of a road by its centre line. They are resolved to the segment
+    there when their turn comes, because an earlier operation may have split or merged segments. Resolving on the
+    copy and on the real world gives the same commands.
+  - `RemoveSerials(lo, hi)` is undo of new road, removed 32 segments a command (`Command::RemoveRoads`).
+  - `ZoneAt(centres, zone)`.
+- New roads are `Command::Clearing(BuildCurve)` (`plan::road_op`): they take down the grown buildings in their way.
+- **A plan is sent only when every operation passes**, so a road is never built in part. `plan::evaluate` is the
+  reference. `plan::Prefixes` gives the same result, carrying on from the worlds after the operations a plan shares
+  with the one before (the live end of a chain changes, the rest does not).
+- `planner.rs` checks plans on a worker thread:
+  - A frame waits at most `planner::WAIT` (1 ms), then shows the last plan checked (`ToolPlan::stale`).
+  - The road tool dims a plan stale for 0.15 s (`CurveToolView::stale`).
+  - Requests that arrive while one is being checked replace each other: only the newest is checked next.
+  - Old worlds are freed off the main thread (`planner::drop_later`).
+- A click, Enter, release or Ctrl+Z becomes a `Job`, sent once its plan is checked. Input waits meanwhile.
+- `send.rs` queues a checked plan's commands in an outbox. About `SEND_BUDGET_MS` (3 ms) of real applying time goes
+  out a frame, at least one command:
+  - each command is estimated by its check time, scaled by the ratio of real applying time (`CommandTime`) to the
+    estimates, learnt as it sends (twice to start with).
+  - `hold_sim` sets `SimClock::hold` from the click until the plan is checked and every part applied. The plan is
+    checked on exactly the world its commands meet, and nothing changes between its parts.
+- A plan sent in parts is still one undo step.
+
+### Undo
+
+- `ToolState::undo` keeps 16 `plan::UndoRecord`s.
+  - They are session-only: none are saved, and they are dropped when the world is replaced (a new
+    `SimWorld::generation`).
+- Kinds of record:
+  - `Roads` holds the serials of the segments built, the parts whose kind changed, the road removed, the buildings
+    taken down (`World::building_record` → `BuildingRecord`, taken before the plan is sent), the zoning the road's
+    land took, and what was paid for road and when.
+  - `Zones` holds each cell's zone before.
+  - `Junction` holds the ring and setting before, with the ring's buildings, zones and cost.
+- `plan::undo_ops` turns a record back into a plan, in this order:
+  1. remove the new road;
+  2. restore the kinds;
+  3. rebuild what was removed;
+  4. put the zoning back (`Op::ZoneAt`; the buildings need their lots zoned);
+  5. `Command::RestoreBuilding` for each building;
+  6. `Command::Refund { tick, amount }` last.
+- What a restore may refuse is in the simulation contract.
+- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`. The cursor card says what
+  goes (`readout::loss_lines`). A large loss gets a red warning line: over 10 buildings or 100 people
+  (`readout::large_loss`). A toast names what went, with "Ctrl+Z puts it back".
+
+## Selection, route and following
+
+- Inspect clicks pin what they hit (`WorldHighlight::selected`). The **side panel** (`panel/`, `PanelArea`) shows a
+  person, a home, a workplace, a car, a road stretch or a junction, with back and links between views (`PeopleView`).
+  - Its content is a `people::Sheet` with a headline, a portrait or symbol, the trip bar (with lateness), mood
+    reason, rows, meters and action links. `panel/` only draws it:
+    - `sheet.rs` gives its shape;
+    - `spawn.rs` builds the nodes;
+    - `draw.rs` redraws when the sheet changes;
+    - `input.rs` handles links, actions and following.
+  - Sections made with `Section::folding` can be folded; the choice is remembered in `panel::Folds`.
+  - One-line texts are cut with "…" by measured width (`panel::Ellipsis`).
+- **Following**: F (or the panel's action) toggles following; a pan key stops it. While following, ui writes
+  `CameraFollow` each frame.
+- **Leader line** (`panel/leader.rs`): from the panel to the selected thing, on its drawn pose (`DrawnPoses`; without
+  gfx it falls back to `drive::vehicle_pose`).
+  - It is placed in `PostUpdate` before the UI layout, with the camera's `Transform` of the same frame.
+  - It sits on whole pixels and holds still while the point moves less than 0.75 px, so it does not flicker.
+- **Route** (`route.rs`) writes `RouteView` while a car or person is selected, only when it changes meaningfully: a
+  new route, or the car 2.5 m further on (a moving trip is re-traced every 0.15 s).
+  - The tracers along the lanes live in the simulation: `citysim_sim::inspect::{vehicle_path, planned_path,
+    path_length}`, re-exported by `ui/route.rs`. `person_trip` and `walker_trip` are ui's.
+  - A person's planned or off-map trip is traced once per change of roads, trip, place or next step
+    (`route::TripCache`, shared by the panel and `RouteView`). An off-map trip is placed by the share of its time
+    gone.
+  - "Going to" jumps the camera there (`UiAction::JumpToDestination`). `CITYSIM_ROUTE_STATS=1` logs searches per
+    second.
+- **Words**: names, portraits and building names are made up from seeds (`people/names.rs`; the sim knows only
+  numbers).
+  - Every trip is named by its reason (`people::reason_word`). Vehicles are named by their trip, as gfx draws them.
+  - Every duration shows in game time (`people::span`, `bar::commute_text`: 40 s of driving reads "1 h").
+
+## The look
+
+- **`ui/theme.rs` is the only place for colours, sizes, fonts and icons.**
+  - Gunmetal plates, one purple accent, green for gains, amber only for warnings, red for losses and danger.
+  - The accent is `ACCENT_SET` (base, fill gradient top and bottom, ink on accent, text): swap those five values to
+    change the purple. gfx keeps a copy of the base in `gfx/guides.rs` and `gfx/route.rs`.
+  - `tone_color` (a `readout::Tone`) and `mood_color` live here too.
+- **Fonts**: Barlow Semi Condensed (text, four weights) and Barlow Condensed (figures, three weights), static faces
+  chosen by weight in `UiFonts`; Lucide for icons.
+  - Neither Barlow face has arrow glyphs: no `→ ↑ ↓` in texts, use `›`.
+- **Plates** (`plate.rs`, `assets/ui/shaders/plate.wesl`): `PlateMaterial`, a `UiMaterial` that draws convex plates
+  with chamfered corners and slanted sides, a fill gradient, an edge line and optional hatching, crisp at any scale.
+  - The node's border widths are the edge line and its border radii the corner cuts. Slants are insets as fractions
+    of the height.
+  - Bevy 0.20 passes border widths in physical pixels ordered left, top, right, bottom, despite its doc comment.
+  - Static plates share materials through `PlateCache`. Animated ones (`PlateAnim`) own theirs, rewritten only when
+    their colours change.
+- **Widgets** (`widgets.rs`): docked plates, `caps` labels, `figure`s, icons, key caps, slanted rules, and buttons
+  that emit `UiAction`s.
+  - `ButtonKind::{Slot, Segment, Toggle, Item, Action, Primary, Ghost, Row, Danger, Speed, Stepper, Demolish, Sys}`,
+    with animated hover, press and active looks and `Disabled` / `Focused` markers.
+  - `Justified` sets text alignment (text bundles already carry a `TextLayout`).
+  - `chart.rs` draws column charts from plain nodes. A chart is spawned once with a fixed number of slots and filled
+    when its data changes, so nothing jitters.
+
+### Layout
+
+- `bar.rs`, the bottom bar, flush with the edge:
+  - left: money with its daily change, residents, jobless, the demand meters;
+  - centre: the tool slots, then the bulldozer as a small switch (`ButtonKind::Demolish`, red when on, never the
+    accent) with its two modes and undo on a small plate above it;
+  - right: day strip, clock, speed switch.
+  - Figure columns only ever widen (proportional digits).
+- `top.rs`:
+  - the city plate (name, size, the next milestone);
+  - the `Alert` ribbon from the top centre (refused commands, debt, rush hour, pause);
+  - system buttons top right.
+- `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
+  name and key, a description, a price.
+- `tray/`, the drawer standing on the bar: pages for roads, zones, junctions and maps only (`pages.rs`; the bulldozer
+  has none).
+  - `parts.rs` holds its building blocks; `update.rs` keeps it current.
+  - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
+- `city/`, the city window: statistics, people and budget pages in one plate between the top edge and the bar,
+  centred, left of the side panel when that is open.
+  - `layout.rs` builds it, `place.rs` positions it (`WindowArea`), `tiles.rs` holds the live figures and why people
+    are jobless, `charts.rs` the history charts from `economy.history` and `people.history`. `budget.rs` fills the
+    budget page.
+  - The game runs on behind it; picking a build tool closes it.
+  - Tab / Shift+Tab change the page. P, U and the statistics button open it on their page; again closes it.
+  - A new page is a `CityPage` and a `page(...)` body.
+- `panel/`: the right-edge selection panel (above).
+- `context/`, the cursor readout: a tag beside the cursor with what the next click does, its cost and the snap (red
+  with the sim's reason when refused); with Inspect, the hovered thing with live numbers.
+  - `cards.rs` holds the card builders the panel and the junction drawer use too (`inspect_card`, `junction_card`);
+    `words.rs` the words; `tag.rs` places it.
+  - It never overlaps the city window or a drawer: it flips to the other side of the cursor, else hides.
+- `menu.rs`: the pause menu (resume, save, load, settings, keys, quit; `MenuFocus`, arrows and Enter) and the
+  first-run plate at the left edge that ticks off the first three steps. `settings.rs`: the settings and key
+  reference plates.
+- `loading.rs`: a card over the first seconds until `SceneReady`, then a fade.
+- `perf/`, the performance panel (F3: off, small, full):
+  - `measure.rs` times frames, the game update and sim steps, and samples the process with `sysinfo` on a worker
+    thread once a second;
+  - `graph.rs` is a `UiMaterial` (`assets/ui/shaders/perf_graph.wesl`).
+  - Texts change four times a second, graphs ten. Closed, none of its systems runs.
+
+## Keys
+
+| key | does |
+|---|---|
+| I, R, Z, J | Inspect; road (again: street / avenue); zone (cycles R / C / I / de-zone); junctions |
+| B | bulldozer on, and off back to the tool before |
+| Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
+| right-click | step back the action; else Inspect |
+| Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
+| O, T | cycle maps (zones, traffic, off); traffic map on / off in every state |
+| G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
+| F5, F9 | save, load |
+| F6, Shift+F6 | keyboard into the city window, drawer and side panel (arrows, Enter, Esc; pages scroll to it) |
+| Tab | the tool's next mode; with the city window open, its next page (Shift: back) |
+| Alt, Enter, Backspace, [ ] | snapping off while held; build the road; drop the last point; grid block size |
+| Ctrl+Z | undo |
+| P, U, F | people page; budget page; follow on / off |
+| arrows, Enter | move and press in menus |
+
+The camera keys (WASD / arrows, Q / E, wheel, middle drag) are gfx's ([`graphics.md`](graphics.md)). They are
+ignored while the menu is open or the keyboard is in a plate.
+
+## Size and compact layout
+
+- The interface is designed at 1920x1080 (`UiScale` 1.0, `theme::DESIGN_SIZE`). `ui_scale_for` grows the scale a
+  little slower than the window on bigger screens and shrinks it slower on smaller ones.
+- The player's size (`UI_SCALES`) multiplies the scale, but it is held back so `theme::MIN_LAYOUT` (1380x700 logical)
+  always fits.
+- Below a logical width of 1660 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+  Where even that is too narrow, the tool slots move into the room between the vitals and the clock.
+
+## Settings and saves
+
+- `settings.cfg` is in the platform config directory: `$XDG_CONFIG_HOME/citysim` (default `~/.config/citysim`) on
+  Linux, `~/Library/Application Support/CitySim` on macOS, `%APPDATA%\CitySim` on Windows.
+  - It holds `quality`, `interface_size`, `edge_scroll`, `lot_markers_always` and `performance_panel`.
+  - Unknown or bad values keep the default.
+  - Display choices gfx honours go to `shared::DisplaySettings`:
+    - edge panning, off by default;
+    - lot markers, which gfx draws on empty zoned lots only when the player picks "Always". Otherwise empty lots show
+      only in the zone overlay, which is on while zoning.
+- **One save slot**: `city.citysave` in `$XDG_DATA_HOME/citysim` (default `~/.local/share/citysim`) on Linux,
+  `~/Library/Application Support/CitySim` on macOS, `%APPDATA%\CitySim` on Windows.
+  - F5 / the menu saves, F9 / the menu loads, and a toast reports the result.
+  - Writing, reading and decoding run on a background task (a big city took a 15-25 ms frame otherwise). The file is
+    written to a `.tmp` first.
+  - A load asked for while a save is still being written waits for it. A load replaces the world
+    (`SimWorld::replace`).
