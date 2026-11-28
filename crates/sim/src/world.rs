@@ -141,6 +141,29 @@ impl World {
         }
     }
 
+    /// A copy of the parts of the world that commands read and change
+    /// (roads, zoning, buildings, growth bookkeeping, money, the clock),
+    /// without people or traffic, so applying commands to it is cheap. For
+    /// checking plans of several commands ahead: a command's preview and
+    /// result on the copy are what they would be on this world. A field that
+    /// commands start to read must be copied here too.
+    pub fn command_scratch(&self) -> World {
+        let mut w = World::new(self.seed);
+        w.roads = self.roads.clone();
+        w.zoning = self.zoning.clone();
+        w.buildings = self.buildings.clone();
+        w.growth = self.growth.clone();
+        w.economy = self.economy.clone();
+        w.time = self.time.clone();
+        w.versions = self.versions.clone();
+        // Distinct from the fresh world's versions so its lazily built indices
+        // are rebuilt for the copied roads and zoning.
+        w.versions.roads += 1;
+        w.versions.grid += 1;
+        w.versions.buildings += 1;
+        w
+    }
+
     /// Map-edge cell where the highway stub starts.
     pub fn highway_entry_cell() -> Cell {
         Cell::new(0, MAP_CELLS / 2)
