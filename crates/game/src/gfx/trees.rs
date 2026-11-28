@@ -288,7 +288,7 @@ impl Ghost {
 /// Whether a tree may stand at `p`: away from the drawn roads and the road
 /// being drawn, and not on zoned or built land.
 fn open(taken: &Taken, edges: &RoadEdges, ghost: &Ghost, p: Vec2) -> bool {
-    !taken.contains(p) && edges.clearance(p) > 2.5 && !ghost.covers(p) && !super::model_sheet::covers(p)
+    !taken.contains(p) && edges.clearance(p) > 2.5 && !ghost.covers(p) && !super::dev::model_sheet::covers(p)
 }
 
 /// Every kind of tree, bush and rock for the model sheet: (detailed,
@@ -383,7 +383,7 @@ fn rebuild_trees(
     mut count: ResMut<TreeCount>,
     edges: Res<RoadEdges>,
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
-    tool_time: Option<Res<super::bench::ToolDrawTime>>,
+    tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
     state.since_ghost += time.delta_secs();
     let quality = drawn_quality(applied.as_deref(), *requested);

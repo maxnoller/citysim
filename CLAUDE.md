@@ -286,7 +286,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   to `<out>.frames.csv`. `CITYSIM_BENCH_SCRIPT=quality` switches the quality ten times (`CITYSIM_BENCH_SWITCHES=n`),
   `=actions` plays a fixed round of player actions through real commands, resources and keys during the camera path
   (build / zone / bulldoze a street, signals, overlays, day and night, city window, select a car, 12x, a fast zoom,
-  save / load only with `CITYSIM_SAVE_DIR` set; `gfx/bench_script.rs`; `CITYSIM_BENCH_SCRIPT_SCALE=0.1` shortens it
+  save / load only with `CITYSIM_SAVE_DIR` set; `gfx/dev/bench_script.rs`; `CITYSIM_BENCH_SCRIPT_SCALE=0.1` shortens it
   for a software renderer), then the tool acts (`=tools` runs only those): a street grid (`CITYSIM_BENCH_GRID=8x13`
   blocks) drawn beside the city through the real tools (`ScriptPointer`, mouse buttons, keys), pending while the camera
   pans and zooms and while the pointer moves, built and undone; a chain of a dozen curves; zone fill and marquee; the
@@ -306,7 +306,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   `CITYSIM_RECORD_HOURS=a,b` moves the drawn hour from a to b over the flight (about 0.3 s a 1080p frame in release
   on a software renderer: record long flights in pieces of ~400 frames); a keyframe's seventh value sets the sim speed
   (index into `SPEEDS`); `CITYSIM_RECORD_FOLLOW=t0,t1` puts the path's focus on a person walking. With
-  `CITYSIM_FOLLOW=car|arrive|walker|foot` (ui's `follow_demo.rs`: looks `CITYSIM_FOLLOW_SECONDS` ahead on a copy of
+  `CITYSIM_FOLLOW=car|arrive|walker|foot` (ui's `dev/follow_demo.rs`: looks `CITYSIM_FOLLOW_SECONDS` ahead on a copy of
   the world and picks, near the view, a car that turns at a junction and stops and starts, one that arrives (hand-over
   to its owner), a person under way off the map, or a person walking on the map, then follows it as a player would) the first keyframe is the view
   until the follow starts, then the player's camera at `CITYSIM_RECORD_FOLLOW_DIST` (70 m) for `CITYSIM_RECORD_SECONDS`
@@ -317,7 +317,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   [bin] [dir] [run...]`** runs twelve follow runs (1x / 12x at 1/60 s, 1/144 s and 8 / 25 ms frames, a pause, a walker
   off the map, a hand-over, a person on foot at 1x / 12x; ≈14 min here) and prints marker-to-body px and the body's frame-to-frame movement on screen
   (`scripts/follow_stats.py`); the game-crate test `gfx::follow_tests` checks the same on a scripted clock.
-- **Model sheet: `CITYSIM_DEMO=models`** (`dev/sheet.rs` lays it out, `gfx/model_sheet.rs` draws it): every building
+- **Model sheet: `CITYSIM_DEMO=models`** (`dev/sheet.rs` lays it out, `gfx/dev/model_sheet.rs` draws it): every building
   kind / level / lot in 8 seeds per level of detail, every vehicle (near / mid / far, half of them braking), trees,
   props, sites, a signalled junction. Named still views (`CITYSIM_STILLS_LIST`): `sheet`, `res`, `com`, `ind`,
   `r1 r1w r2 r2w r3 r3w c1 ... i2w` (one row), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`,
@@ -354,7 +354,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   rotate mid-draw, curve and undo, step back) and prints PASS / FAIL.
 - UI capture: `CITYSIM_UI_SHOTS=dir` (interface states, best on `CITYSIM_DEMO=organic`; `CITYSIM_SAVE_DIR` for the
   save/load step; `CITYSIM_SHOT_SIZE=WxH` sets the window), `CITYSIM_UI_TOUR=1`.
-  `CITYSIM_UI_SHOTS_ONLY=road-curve,people-person,...` picks states (names in `ui/shots.rs`; `zone-cut` hovers a cut
+  `CITYSIM_UI_SHOTS_ONLY=road-curve,people-person,...` picks states (names in `ui/dev/shots.rs`; `zone-cut` hovers a cut
   cell with the fill tool, `people-lunch` (with `CITYSIM_DEMO_HOUR=12`) a driver on a lunch trip).
 - ui tools: plain modules know nothing of layout: `ui/fsnap.rs` (snapping: nodes, T onto roads, angles from the start
   road and 15° steps, whole-cell lengths, zoning lattices, parallel at a set distance, extensions, line meetings),

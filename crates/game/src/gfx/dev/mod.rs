@@ -1,0 +1,12 @@
+//! Development tooling that drives gfx internals: the windowless benchmark
+//! and its scripts (`CITYSIM_BENCH`), the video recorder (`CITYSIM_RECORD`),
+//! the model sheet (`CITYSIM_DEMO=models`) and the graphics dev aids
+//! (`CITYSIM_GFX_STATS`, `CITYSIM_GFX_QUALITY`, tool demos, building-site
+//! showcase). Nothing here runs unless its environment variable is set.
+//! (`crate::dev` holds the tooling that needs no gfx internals.)
+
+pub(super) mod bench;
+pub(super) mod bench_script;
+pub(super) mod model_sheet;
+pub(super) mod record;
+pub(super) mod stats;

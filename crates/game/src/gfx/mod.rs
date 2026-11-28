@@ -1,8 +1,6 @@
 //! GFX: everything drawn in 3D, and the camera. Talks to the rest of the
 //! game only through `crate::shared` (never import from `crate::ui`).
 
-mod bench;
-mod bench_script;
 mod building_com;
 mod building_gen;
 mod building_ind;
@@ -12,6 +10,7 @@ mod camera;
 mod city_material;
 mod cursor;
 mod daynight;
+mod dev;
 mod greens;
 mod guides;
 mod land;
@@ -19,7 +18,6 @@ mod loading;
 mod lot_props;
 mod lots;
 mod mesh_util;
-mod model_sheet;
 mod noise;
 mod overlay;
 mod palette;
@@ -27,7 +25,6 @@ mod people;
 mod perf;
 mod person_gen;
 mod props;
-mod record;
 mod ring_geom;
 mod road_geom;
 mod road_tool;
@@ -36,7 +33,6 @@ mod route;
 mod scene;
 mod signals;
 mod smoke;
-mod stats;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
@@ -68,7 +64,7 @@ impl Plugin for GfxPlugin {
             cursor::CursorPlugin,
             overlay::OverlayPlugin,
             trees::TreesPlugin,
-            stats::StatsPlugin,
+            dev::stats::StatsPlugin,
         ));
         app.add_plugins((
             signals::SignalsPlugin,
@@ -78,13 +74,13 @@ impl Plugin for GfxPlugin {
             loading::LoadingPlugin,
             land::LandPlugin,
             road_tool::RoadToolPlugin,
-            bench::BenchPlugin,
+            dev::bench::BenchPlugin,
             perf::PerfPlugin,
-            record::RecordPlugin,
+            dev::record::RecordPlugin,
             route::RoutePlugin,
             yards::YardsPlugin,
             greens::GreensPlugin,
-            model_sheet::ModelSheetPlugin,
+            dev::model_sheet::ModelSheetPlugin,
             people::PeoplePlugin,
         ));
     }

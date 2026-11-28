@@ -21,8 +21,8 @@ mod chart;
 mod city;
 mod context;
 mod controls;
+mod dev;
 mod fiscal;
-mod follow_demo;
 mod format;
 mod fsnap;
 mod loading;
@@ -39,7 +39,6 @@ mod route;
 mod save_load;
 mod settings;
 mod shapes;
-mod shots;
 mod theme;
 mod toasts;
 mod tools;
@@ -196,13 +195,13 @@ impl Plugin for UiPlugin {
             ))
             .add_systems(PostStartup, fallback_ui_camera)
             .add_systems(PreUpdate, scale_ui);
-        if follow_demo::FollowDemoPlugin::wanted() {
-            app.add_plugins(follow_demo::FollowDemoPlugin);
+        if dev::follow_demo::FollowDemoPlugin::wanted() {
+            app.add_plugins(dev::follow_demo::FollowDemoPlugin);
         }
         if let Some(dir) = std::env::var_os("CITYSIM_UI_SHOTS").filter(|d| !d.is_empty()) {
-            app.add_plugins(shots::ShotsPlugin { dir: dir.into() });
+            app.add_plugins(dev::shots::ShotsPlugin { dir: dir.into() });
         } else if std::env::var("CITYSIM_UI_TOUR").is_ok_and(|v| !v.is_empty() && v != "0") {
-            app.add_plugins(shots::TourPlugin);
+            app.add_plugins(dev::shots::TourPlugin);
         }
     }
 }

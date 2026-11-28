@@ -17,16 +17,16 @@ use bevy::window::PrimaryWindow;
 use citysim_sim::curve::right_of;
 use citysim_sim::{Building, BuildingId, Command, Curve, LatticeId, RoadKind, Zone};
 
-use super::fsnap::{dist, rotate};
-use super::shapes::{Draft, Shape};
-use super::toasts::{Toast, ToastKind};
-use super::tools::{Press, ToolState};
-use super::widgets::{UiAction, UiButton};
-use super::{CityPage, InfoTray, UiState};
 use crate::shared::{
     ActiveTool, BulldozeMode, CameraOverride, CameraPose, GameSet, OverlayMode, PerfDetail, RoadChoice, RoadMode,
     SimClock, SimCommand, SimWorld, ToolModes, WorldCamera, WorldHighlight, ZoneMode, sim_to_world,
 };
+use crate::ui::fsnap::{dist, rotate};
+use crate::ui::shapes::{Draft, Shape};
+use crate::ui::toasts::{Toast, ToastKind};
+use crate::ui::tools::{Press, ToolState};
+use crate::ui::widgets::{UiAction, UiButton};
+use crate::ui::{CityPage, InfoTray, UiState};
 
 /// The scenario's world while a step shows a modified copy (broke, day 1);
 /// `reset` puts it back.
@@ -74,14 +74,16 @@ impl Plugin for ShotsPlugin {
         .init_resource::<SavedQuality>()
         .add_systems(
             Update,
-            run_shots.in_set(GameSet::Input).before(super::widgets::button_clicks),
+            run_shots
+                .in_set(GameSet::Input)
+                .before(crate::ui::widgets::button_clicks),
         )
         .add_systems(
             Update,
             drive_pointer
                 .in_set(GameSet::Input)
                 .after(run_shots)
-                .before(super::widgets::button_clicks),
+                .before(crate::ui::widgets::button_clicks),
         );
     }
 }
@@ -179,7 +181,7 @@ fn reset(world: &mut World) {
     world.resource_mut::<ToolState>().reset();
     *world.resource_mut::<ToolModes>() = ToolModes::default();
     *world.resource_mut::<RoadChoice>() = RoadChoice::Street;
-    world.resource_mut::<super::tools::ToolOptions>().ring_brush = None;
+    world.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = None;
     world.resource_mut::<WorldHighlight>().selected = None;
     let mut ui = world.resource_mut::<UiState>();
     ui.tray = None;
@@ -198,10 +200,10 @@ fn reset(world: &mut World) {
     }
     // Directly (a ClosePeople message would also drop a selection the
     // step makes this frame).
-    world.resource_mut::<super::panel::PeopleView>().stack.clear();
+    world.resource_mut::<crate::ui::panel::PeopleView>().stack.clear();
     world.resource_mut::<SimClock>().paused = false;
-    world.resource_mut::<super::top::PinnedAlert>().0 = None;
-    world.resource_mut::<super::loading::HoldLoading>().0 = false;
+    world.resource_mut::<crate::ui::top::PinnedAlert>().0 = None;
+    world.resource_mut::<crate::ui::loading::HoldLoading>().0 = false;
     *world.resource_mut::<Pointer>() = Pointer::default();
 }
 
@@ -317,7 +319,7 @@ fn build_now(w: &mut World, cmds: &[Command]) {
 fn drawing(w: &mut World, mode: RoadMode, shape: Shape, points: &[[f32; 2]], pieces: &[Curve]) {
     *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
     w.resource_mut::<ToolModes>().road = mode;
-    let block_m = w.resource::<super::tools::ToolOptions>().block_m();
+    let block_m = w.resource::<crate::ui::tools::ToolOptions>().block_m();
     let mut d = Draft::new(shape, block_m);
     d.pieces = pieces.to_vec();
     d.points = points.to_vec();
@@ -354,7 +356,7 @@ fn mockup(w: &mut World) {
             citysim_sim::citizens::Location::Travelling(j)
                 if c.job.is_some() && j.vehicle.is_some_and(|v| s.vehicles.contains_key(v)) =>
             {
-                let at = super::people::person_position(s, id)?;
+                let at = crate::ui::people::person_position(s, id)?;
                 Some((dist(at, spot), id, at))
             }
             _ => None,
@@ -388,11 +390,11 @@ fn mockup(w: &mut World) {
     // says what the hour is like (the clock is paused for the picture).
     look(w, at(sx - 22.0, sy - 16.0), 190.0);
     w.resource_mut::<SimClock>().paused = true;
-    let rush = super::top::Alert {
-        kind: super::top::AlertKind::Warning,
+    let rush = crate::ui::top::Alert {
+        kind: crate::ui::top::AlertKind::Warning,
         text: "Evening rush is building on the avenue".into(),
     };
-    w.resource_mut::<super::top::PinnedAlert>().0 = Some(rush);
+    w.resource_mut::<crate::ui::top::PinnedAlert>().0 = Some(rush);
 }
 
 fn steps() -> Vec<Step> {
@@ -607,7 +609,7 @@ fn steps() -> Vec<Step> {
                 // the corner, so its guide shows.
                 let a = add(o, [-1.0, 0.0], 130.0);
                 let corner = add(o, [0.0, -1.0], 40.0);
-                let d = super::fsnap::rotate(citysim_sim::curve::unit([corner[0] - a[0], corner[1] - a[1]]), 90.0);
+                let d = crate::ui::fsnap::rotate(citysim_sim::curve::unit([corner[0] - a[0], corner[1] - a[1]]), 90.0);
                 drawing(w, RoadMode::Curve, Shape::Curve, &[a, corner], &[]);
                 *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
                 point(w, Some(add(add(corner, d, 110.0), [d[1], -d[0]], 3.0)));
@@ -710,7 +712,7 @@ fn steps() -> Vec<Step> {
                 *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
                 w.resource_mut::<ToolModes>().road = RoadMode::Junction;
                 let f = town_focus(w);
-                let j = super::tools::junction_near(sim(w), f, 2000.0).map(|j| j.1);
+                let j = crate::ui::tools::junction_near(sim(w), f, 2000.0).map(|j| j.1);
                 if let Some(j) = j {
                     look(w, j, 160.0);
                 }
@@ -982,8 +984,8 @@ fn steps() -> Vec<Step> {
                     .vehicles
                     .keys()
                     .filter_map(|id| {
-                        let pts = super::route::vehicle_path(s, id)?;
-                        let len = super::route::path_length(&pts);
+                        let pts = crate::ui::route::vehicle_path(s, id)?;
+                        let len = crate::ui::route::path_length(&pts);
                         (len > 250.0).then_some((id, pts))
                     })
                     .min_by(|a, b| dist(a.1[0], f).total_cmp(&dist(b.1[0], f)));
@@ -1007,7 +1009,7 @@ fn steps() -> Vec<Step> {
                     .iter()
                     .filter(|(_, c)| c.job.is_some())
                     .filter_map(|(id, _)| {
-                        let t = super::route::person_trip(s, id)?;
+                        let t = crate::ui::route::person_trip(s, id)?;
                         (t.state == crate::shared::RouteState::Planned && t.points.len() > 4).then_some((id, t.points))
                     })
                     .nth(2);
@@ -1025,7 +1027,7 @@ fn steps() -> Vec<Step> {
             setup: |w| {
                 reset(w);
                 let Some((p, _)) = street_spot(w, false) else { return };
-                let t = super::tools::target_at(sim(w), p, 6.0);
+                let t = crate::ui::tools::target_at(sim(w), p, 6.0);
                 w.resource_mut::<WorldHighlight>().selected = t;
                 look(w, p, 220.0);
             },
@@ -1097,7 +1099,7 @@ fn steps() -> Vec<Step> {
                 if let Some(id) = who {
                     w.write_message(UiAction::Person(id));
                     w.write_message(UiAction::Follow);
-                    let at = super::people::person_position(sim(w), id).unwrap_or_default();
+                    let at = crate::ui::people::person_position(sim(w), id).unwrap_or_default();
                     w.write_message(crate::shared::CameraGoTo {
                         focus: at,
                         distance: Some(110.0),
@@ -1177,7 +1179,7 @@ fn steps() -> Vec<Step> {
                 }
                 w.resource_mut::<SimClock>().paused = true;
                 let mut ui = w.resource_mut::<UiState>();
-                ui.focus = Some(super::tray::FocusArea::Panel);
+                ui.focus = Some(crate::ui::tray::FocusArea::Panel);
             },
         },
         Step {
@@ -1363,7 +1365,7 @@ fn steps() -> Vec<Step> {
                 reset(w);
                 w.write_message(UiAction::OpenMenu);
                 // Keyboard focus on "Load game", the pointer over "Save game".
-                w.resource_mut::<super::menu::MenuFocus>().0 = Some(2);
+                w.resource_mut::<crate::ui::menu::MenuFocus>().0 = Some(2);
                 w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::Save);
             },
         },
@@ -1372,7 +1374,7 @@ fn steps() -> Vec<Step> {
             wait: 1.0,
             setup: |w| {
                 reset(w);
-                w.resource_mut::<super::loading::HoldLoading>().0 = true;
+                w.resource_mut::<crate::ui::loading::HoldLoading>().0 = true;
             },
         },
         Step {
@@ -1520,7 +1522,7 @@ fn drive_pointer(
     };
     let pos = match (pointer.smooth, pointer.current, target) {
         (true, Some(cur), Some(t)) if t.x >= 0.0 => {
-            let k = super::widgets::approach(time.delta_secs().min(0.1), 0.16);
+            let k = crate::ui::widgets::approach(time.delta_secs().min(0.1), 0.16);
             let next = cur + (t - cur) * k;
             Some(if next.distance(t) < 0.5 { t } else { next })
         }
@@ -1593,14 +1595,16 @@ impl Plugin for TourPlugin {
         })
         .add_systems(
             Update,
-            run_tour.in_set(GameSet::Input).before(super::widgets::button_clicks),
+            run_tour
+                .in_set(GameSet::Input)
+                .before(crate::ui::widgets::button_clicks),
         )
         .add_systems(
             Update,
             drive_pointer
                 .in_set(GameSet::Input)
                 .after(run_tour)
-                .before(super::widgets::button_clicks),
+                .before(crate::ui::widgets::button_clicks),
         );
     }
 }
@@ -1763,7 +1767,7 @@ fn ring_shot(w: &mut World, want: fn(&Result<citysim_sim::Preview, citysim_sim::
     });
     let Some((n, size)) = found else { return };
     let at = sim(w).roads.nodes[n].pos;
-    w.resource_mut::<super::tools::ToolOptions>().ring_brush = Some(size);
+    w.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = Some(size);
     look(w, at, dist_m);
     point(w, Some(at));
 }

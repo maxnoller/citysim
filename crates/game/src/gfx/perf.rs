@@ -102,7 +102,7 @@ impl Plugin for PerfPlugin {
             .insert_resource(gate.clone())
             .insert_resource(shared.clone())
             .insert_resource(AlwaysOn(
-                super::bench::enabled() && std::env::var("CITYSIM_BENCH_GPU").as_deref() != Ok("0"),
+                super::dev::bench::enabled() && std::env::var("CITYSIM_BENCH_GPU").as_deref() != Ok("0"),
             ))
             .init_resource::<Refresh>()
             .add_systems(First, open_gate)
