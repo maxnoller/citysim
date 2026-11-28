@@ -27,7 +27,7 @@ pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10
 /// terrace, row, corner]` and level 1, 2, 3. Terraces and rows put more
 /// homes on a metre of street; detached houses at the edge of town fewer
 /// (at level 3 a block of flats in green space).
-pub const HOMES_PER_CELL: [[u32; 3]; 5] = [[3, 6, 14], [4, 7, 14], [6, 10, 18], [6, 10, 18], [6, 10, 18]];
+pub const HOMES_PER_CELL: [[u32; 3]; 5] = [[3, 6, 14], [4, 7, 14], [5, 9, 18], [5, 9, 18], [5, 9, 18]];
 /// A new house is in town (a terrace) when at least `TOWN_NEIGHBOURS`
 /// buildings stand within `TOWN_RADIUS_M` of it; else it is at the edge of
 /// town (detached or semi-detached).
