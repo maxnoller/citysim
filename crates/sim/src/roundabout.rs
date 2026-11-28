@@ -1186,8 +1186,7 @@ const CAR_HALF_W: f32 = 1.05;
 /// width)` overlap? (Separating axes: only products and sums.)
 fn boxes_overlap(a: ([f32; 2], [f32; 2], f32, f32), b: ([f32; 2], [f32; 2], f32, f32)) -> bool {
     let t = geom::sub(b.0, a.0);
-    for &(axis, owner) in &[(a.1, 0), ([-a.1[1], a.1[0]], 0), (b.1, 1), ([-b.1[1], b.1[0]], 1)] {
-        let _ = owner;
+    for &axis in &[a.1, [-a.1[1], a.1[0]], b.1, [-b.1[1], b.1[0]]] {
         let proj = |bx: &([f32; 2], [f32; 2], f32, f32)| {
             let r = [-bx.1[1], bx.1[0]];
             bx.2 * geom::dot(bx.1, axis).abs() + bx.3 * geom::dot(r, axis).abs()

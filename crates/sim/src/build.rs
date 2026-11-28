@@ -68,7 +68,7 @@ impl RoadPlan {
         out
     }
 
-    pub(crate) fn preview_pieces(&self, world: &World) -> Vec<PlannedPiece> {
+    pub(crate) fn preview_pieces(&self) -> Vec<PlannedPiece> {
         let mut out = Vec::new();
         for (k, p) in self.pieces.iter().enumerate() {
             let (a, b) = (self.stops[k].pos, self.stops[k + 1].pos);
@@ -78,18 +78,15 @@ impl RoadPlan {
                     kind: self.kind,
                     change: PieceChange::New,
                 }),
-                Piece::Existing { old } if old != self.kind && old != RoadKind::Highway => {
-                    let _ = world;
-                    out.push(PlannedPiece {
-                        curve: Curve::straight(a, b),
-                        kind: self.kind,
-                        change: if self.kind.cost_per_cell() >= old.cost_per_cell() {
-                            PieceChange::Upgrade
-                        } else {
-                            PieceChange::Downgrade
-                        },
-                    })
-                }
+                Piece::Existing { old } if old != self.kind && old != RoadKind::Highway => out.push(PlannedPiece {
+                    curve: Curve::straight(a, b),
+                    kind: self.kind,
+                    change: if self.kind.cost_per_cell() >= old.cost_per_cell() {
+                        PieceChange::Upgrade
+                    } else {
+                        PieceChange::Downgrade
+                    },
+                }),
                 Piece::Existing { .. } => {}
             }
         }
@@ -364,8 +361,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         if let Some((n, node)) = node {
             ends[k] = StopNode::Existing(n);
             snapped[k] = node.pos;
-        } else if let Some((s, d, dist)) = roads.nearest_segment(p, balance::SNAP_ROAD_M) {
-            let _ = dist;
+        } else if let Some((s, d, _)) = roads.nearest_segment(p, balance::SNAP_ROAD_M) {
             ends[k] = StopNode::Split(s, d);
             snapped[k] = roads.segments[s].pose(d, 0.0).pos;
         }

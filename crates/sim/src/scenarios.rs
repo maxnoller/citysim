@@ -438,12 +438,6 @@ impl GridPlayer {
         }
         built
     }
-
-    /// Ticks the player has been waiting for money for its next block, 0
-    /// when it is not waiting.
-    pub fn waiting_for_money_ticks(&self, w: &World) -> u64 {
-        self.waiting_since.map_or(0, |t0| w.time.tick - t0)
-    }
 }
 
 /// An over-eager builder: lays a dense mesh of roads far beyond what the

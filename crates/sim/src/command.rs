@@ -427,7 +427,7 @@ impl Plan {
                 new_pieces: cells_m(plan.new_m),
                 upgraded: cells_m(plan.upgraded_m),
                 downgraded: cells_m(plan.downgraded_m),
-                pieces: plan.preview_pieces(world),
+                pieces: plan.preview_pieces(),
                 nodes: plan.preview_nodes(),
                 length_m: plan.new_m,
                 buildings: plan.clears.clone(),
@@ -1018,14 +1018,9 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
             world.economy.receipts.issue(tick, preview.road_cost);
         }
         Plan::Remove {
-            parts,
-            removed,
-            buildings,
-            cost,
-            ..
+            parts, buildings, cost, ..
         } => {
             build::execute_remove(world, &parts);
-            let _ = removed;
             if !buildings.is_empty() {
                 // Residents of removed buildings leave, their workers lose
                 // the job; the zoning stays.

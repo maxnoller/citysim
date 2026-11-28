@@ -37,11 +37,6 @@ impl Cell {
         Cell::new(self.x + dx, self.y + dy)
     }
 
-    /// Chebyshev (king-move) distance.
-    pub fn chebyshev(self, other: Cell) -> i32 {
-        (self.x - other.x).abs().max((self.y - other.y).abs())
-    }
-
     /// Cells on the straight line from `self` to `to`, inclusive, if the line
     /// is horizontal, vertical or exactly 45 degrees. `None` otherwise.
     /// A zero-length line yields just `[self]`.
@@ -144,11 +139,6 @@ pub fn on_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> bool {
     }
     let t = dot(ap, ab) / len;
     t >= -POS_EPS && t <= len + POS_EPS
-}
-
-/// Is `p` strictly inside segment `a`-`b` (on it, but not at an end)?
-pub fn on_segment_interior(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> bool {
-    on_segment(p, a, b) && !same_pos(p, a) && !same_pos(p, b)
 }
 
 pub fn add2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {

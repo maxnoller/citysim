@@ -146,19 +146,12 @@ pub const CRISIS_LEAVE_SHARE_PER_DAY: f32 = 0.25;
 pub const DEFAULT_TAX_RATE: f32 = 0.09;
 /// Highest tax rate `SetTaxRate` accepts (lowest is 0.0).
 pub const MAX_TAX_RATE: f32 = 0.30;
-/// Round 3: no longer used by the sim (the residential tax is taken from wages, [`WAGE_BY_TIER`]); kept for compatibility.
-/// Daily taxable value of one resident; income = value * tax rate.
-/// At the default 9 % a resident pays about $5 per day.
-pub const RESIDENT_TAX_BASE_PER_DAY: f32 = 56.0;
 /// Daily taxable value of one filled commercial job.
 pub const COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY: f32 = 68.0;
 /// Daily taxable value of one filled industrial job.
 pub const INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY: f32 = 56.0;
 
 // --------------------------------------------------------------- zoning ----
-
-/// Zoning is allowed on cells within this Chebyshev distance of a road cell.
-pub const ZONE_ROAD_REACH: i32 = 2;
 
 // ----------------------------------------------------------------- time ----
 
@@ -175,26 +168,6 @@ pub const TICKS_PER_HOUR: u32 = TICKS_PER_DAY / 24;
 /// Time of day a new game starts at, in ticks after midnight (09:00: a
 /// new city opens on a bright morning).
 pub const START_TICK_OF_DAY: u32 = TICKS_PER_DAY * 3 / 8;
-
-/// Round 3: no longer used by the sim (departures follow each worker's shift, [`INDUSTRY_START_H`] and below); kept for compatibility.
-/// Morning departures to work are spread from this hour ...
-pub const MORNING_DEPART_START_H: f32 = 3.5;
-/// Round 3: no longer used by the sim (departures follow each worker's shift); kept for compatibility.
-/// ... over this many hours (trapezoid distribution: the middle third of
-/// the window, about 06:30-09:30, gets 1.5x the average rate).
-pub const MORNING_DEPART_SPREAD_H: f32 = 9.0;
-/// Round 3: no longer used by the sim (a shift is skipped when less than [`MIN_WORK_H`] would be left); kept for compatibility.
-/// Households that have not left for work by this hour skip the day.
-pub const MORNING_DEPART_LATEST_H: f32 = 13.0;
-/// Round 3: no longer used by the sim (workers go home when their shift ends); kept for compatibility.
-/// Evening departures home, same idea (rush centred on 18:00).
-pub const EVENING_DEPART_START_H: f32 = 14.0;
-/// Round 3: no longer used by the sim (workers go home when their shift ends); kept for compatibility.
-pub const EVENING_DEPART_SPREAD_H: f32 = 9.0;
-/// No longer used by the sim: every car trip is drawn on the road while the
-/// vehicle budget allows ([`MAX_VEHICLES`]); kept for compatibility (round 3
-/// drew 17 % of commutes).
-pub const COMMUTE_DRIVE_SHARE: f32 = 1.0;
 
 // ------------------------------------------------------------- vehicles ----
 
@@ -251,21 +224,11 @@ pub const VDF_BETA: f32 = 2.0;
 /// phase and flow together, limited only by car following, for up to this
 /// many cars; then the next waiting approach (round-robin) gets a phase.
 pub const PHASE_MAX_CARS: u16 = 6;
-/// After the last car of a phase, other phases wait this long (clearing the
-/// junction). This is what makes a busy junction a bottleneck.
-pub const JUNCTION_CLEARANCE_S: f32 = 0.35;
-/// A car facing yellow keeps going (clears the junction) when faster than
-/// this, m/s: it could not stop comfortably at the line.
-pub const YELLOW_GO_SPEED: f32 = 4.0;
 /// Speed of a U-turn through a junction box, m/s.
 pub const UTURN_SPEED: f32 = 3.0;
 /// The front car of a lane decides whether it may enter the junction
 /// ahead from this far (or its braking distance, if longer), metres.
 pub const DECIDE_DISTANCE_M: f32 = 45.0;
-/// A car may enter a junction behind a queue on its out-lane that is
-/// moving off faster than this (m/s) without a full car spacing yet, when
-/// that lane is long (the queue cannot stop right behind the box).
-pub const EXIT_MOVING_SPEED: f32 = 3.0;
 /// How far ahead (seconds) a car about to enter a junction counts the room
 /// a moving out-lane frees for it.
 pub const EXIT_LOOKAHEAD_S: f32 = 2.0;
@@ -533,25 +496,9 @@ pub const ACCESS_SEARCH_CELLS: i32 = 4;
 
 /// Errand traffic is generated every this many ticks.
 pub const ERRAND_INTERVAL_TICKS: u64 = 10;
-/// Round 3: no longer used by the sim (shopping trips come from households' goods, [`SHOP_BELOW_DAYS`]); kept for compatibility.
-/// One-way shopping runs per household per day (half home -> shop, half
-/// back), mostly 10:00-20:00.
-pub const SHOP_TRIPS_PER_HOUSEHOLD_PER_DAY: f32 = 0.15;
-/// Round 3: no longer used by the sim (deliveries follow shop sales, [`TRUCK_LOAD`]; exports: [`EXPORT_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY`]); kept for compatibility.
-/// Goods trips per filled industrial job per day, mostly 05:00-19:00.
-pub const GOODS_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY: f32 = 0.15;
-/// Round 3: no longer used by the sim (see [`GOODS_IMPORT_SHARE`]); kept for compatibility.
-/// Share of goods trips that leave for / come from the highway.
-pub const GOODS_VIA_HIGHWAY_SHARE: f32 = 0.2;
-/// Round 3: no longer used by the sim (see [`SHOP_SAMPLES`], [`DELIVERY_SAMPLES`]); kept for compatibility.
-/// Errand destinations: nearest of this many random candidates.
-pub const ERRAND_SAMPLES: usize = 3;
 
 // ----------------------------------------------------------- households ----
 
-/// Round 3: no longer used by the sim (households arrive by type, [`ARRIVAL_WEIGHTS`]); kept for compatibility.
-/// Household sizes 1..=4 are drawn with these weights (mean ~2.6).
-pub const HOUSEHOLD_SIZE_WEIGHTS: [u32; 4] = [20, 30, 25, 25];
 /// Every this many ticks unemployed households look for jobs ...
 pub const JOB_MATCH_INTERVAL_TICKS: u64 = 10;
 /// ... at most this many per round ...
@@ -570,9 +517,6 @@ pub const MOVE_IN_NIGHT_SHARE: f32 = 0.2;
 /// ... and only while the city's attractiveness (residential demand
 /// ignoring empty housing) is above this.
 pub const MOVE_IN_MIN_DEMAND: f32 = -0.25;
-/// Round 3: no longer used by the sim (jobless households leave when their money runs out, [`BROKE_LEAVE_DAYS`]); kept for compatibility.
-/// A household unemployed at this many consecutive midnights leaves town.
-pub const UNEMPLOYED_LEAVE_DAYS: u8 = 2;
 /// A car commute longer than this (vehicle seconds, door to door: waiting
 /// to pull out included) is hopeless (round 3: 150 s, when only a sample of
 /// the commuters drove; with every car trip on the road the peaks are
@@ -600,10 +544,6 @@ pub const RES_JOBS_WEIGHT: f32 = 2.0;
 /// `DEMAND_SMALL_CITY`)).
 pub const RES_VACANCY_WEIGHT: f32 = 2.5;
 pub const RES_VACANCY_OK: f32 = 0.14;
-/// Commercial jobs (shops) wanted per resident. No longer used by the sim
-/// (round 3 wants jobs per member of the workforce,
-/// [`SHOP_JOBS_PER_WORKER`]).
-pub const SHOP_JOBS_PER_RESIDENT: f32 = 0.2;
 /// Commercial jobs (shops) wanted per member of the workforce (industry
 /// wants [`INDUSTRY_PER_SHOP`] times as many): ~1.1 jobs per worker.
 pub const SHOP_JOBS_PER_WORKER: f32 = 0.44;
@@ -675,13 +615,6 @@ pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10
 pub const BIG_FOOTPRINT_PERCENT: [u32; 3] = [0, 35, 60];
 /// A building empty at this many consecutive midnights is abandoned.
 pub const ABANDON_EMPTY_DAYS: u8 = 2;
-/// No longer used by the sim (kept so existing code still compiles): it was
-/// "abandoned at this many consecutive midnights without road access",
-/// which killed a building whose road was cut at 23:59 for a rebuild.
-/// Abandonment for lost road access now uses
-/// [`ABANDON_UNREACHABLE_GRACE_TICKS`]. `BuildingMeta::unreachable_days`
-/// still counts those midnights for display.
-pub const ABANDON_UNREACHABLE_DAYS: u8 = 1;
 /// A building that has been continuously without road access to the
 /// highway for this long (sim ticks, one in-game day: 16 real minutes at
 /// 1x, 5⅓ at 3x) is abandoned. Reconnecting it at any point before that
@@ -957,10 +890,6 @@ pub const LUNCH_SAMPLES: usize = 6;
 /// A visit to a venue that starts before this hour is a midday visit (its
 /// length above; later ones are nights out).
 pub const MIDDAY_VISIT_BEFORE_H: f32 = 15.5;
-/// No longer used by the sim (every car trip is drawn while the vehicle
-/// budget allows, [`MAX_VEHICLES`]); kept for compatibility.
-pub const SHOP_DRIVE_SHARE: f32 = 1.0;
-pub const LEISURE_DRIVE_SHARE: f32 = 1.0;
 /// Off-screen trips: straight-line distance times this, at this speed
 /// (m/s), plus a fixed time (s).
 pub const OFFSCREEN_ROUTE_FACTOR: f32 = 1.3;
@@ -971,11 +900,6 @@ pub const OFFSCREEN_BASE_S: f32 = 6.0;
 /// would (round 3 compressed them five-fold into calendar time, so a trip
 /// on screen and one off screen took wildly different times).
 pub const OFFSCREEN_CALENDAR_FACTOR: f32 = 1.0;
-/// No longer used by the sim: a trip by car ends when the car arrives
-/// (round 3 let people out on the calendar). Kept for compatibility.
-pub const TRIP_DUE_FACTOR: f32 = 3.0;
-pub const MIN_TRIP_H: f32 = 0.5;
-pub const MAX_TRIP_H: f32 = 2.0;
 /// Who walks: a route along the pavements of up to `WALK_NEAR_M` is walked
 /// by `WALK_SHARE_NEAR` of the people making it, the share falling by `1/e`
 /// every `WALK_DECAY_M` beyond, nobody beyond `WALK_MAX_M`

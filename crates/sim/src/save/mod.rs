@@ -36,7 +36,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Budget, BuildingId, MAP_CELLS, World, balance};
+use crate::{Budget, BuildingId, World, balance};
 
 pub mod v3;
 pub mod v4;
@@ -579,8 +579,6 @@ fn check_people(w: &World) -> Result<(), String> {
 /// Deliberately not the full invariants: worlds put together by writing
 /// public fields (tests, dev tooling) must still load.
 fn check_loaded(w: &World) -> Result<(), String> {
-    let cells = (MAP_CELLS * MAP_CELLS) as usize;
-    let _ = cells;
     if w.zoning.lattice(crate::LatticeId::WORLD).is_none() {
         return Err("zoning has no world lattice".into());
     }

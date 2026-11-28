@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use crate::geom::{Cell, CellRect};
+use crate::geom::Cell;
 use crate::idmap::key_index;
 use crate::path::PathScratch;
 use crate::roads::{NodeId, RoadNetwork, SegmentId};
@@ -223,11 +223,6 @@ impl Derived {
 
     pub fn node_connected(&self, n: NodeId) -> bool {
         self.node_connected.get(key_index(n)).copied().unwrap_or(false)
-    }
-
-    #[allow(dead_code)]
-    pub fn segment_connected(&self, roads: &RoadNetwork, s: SegmentId) -> bool {
-        roads.segments.get(s).is_some_and(|seg| self.node_connected(seg.a))
     }
 
     /// Nearest point on the road network to `pos` within
@@ -523,13 +518,6 @@ fn chamfer(f: &mut [f32], n: usize, tile_m: f32) {
 /// Centre of a footprint in sim metres.
 pub fn rect_center(f: crate::Footprint) -> [f32; 2] {
     f.center
-}
-
-/// Centre of a world-grid cell rectangle in sim metres.
-pub fn cell_rect_center(r: CellRect) -> [f32; 2] {
-    let a = r.min.center();
-    let b = r.max.center();
-    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
 }
 
 /// Point of an access on the road, metres.

@@ -972,12 +972,6 @@ fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<Ended>) {
                 }
             }
         };
-        let progress = if forward {
-            from.from_a
-        } else {
-            from_seg.length - from.from_a
-        };
-        let _ = progress;
         let progress = if forward { start_fwd } else { start_back };
         if from.segment == to.segment && (to.from_a - from.from_a).abs() < 2.0 {
             ended.push(gone(TripEnd::Arrived(0.0)));
