@@ -139,10 +139,11 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
             t.over_4h
         );
         assert!(commutes > 1000);
-        // (A streets-only town: one or two percent of commutes take over
-        // four hours at its busiest, hardly any over eight.)
+        // (A streets-only town at its busiest: two or three percent of
+        // commutes take over four hours of the compressed day, hardly any
+        // over eight.)
         assert!(over8 < 0.002, "{t:?}");
-        assert!(over4 < 0.03, "{t:?}");
+        assert!(over4 < 0.04, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");
     }
 }

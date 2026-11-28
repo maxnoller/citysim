@@ -462,75 +462,82 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let b = world.buildings.get(id)?;
     let v = inspect::building(world, id)?;
     let mut s = Sheet {
-        kind: if b.kind == Zone::Residential {
+        kind: if b.has_homes() {
             SheetKind::Home
         } else {
             SheetKind::Workplace
         },
         title: building_name(world, id),
-        headline: match b.kind {
-            Zone::Residential => format!("{} households · {} residents", v.households.len(), v.occupied),
-            _ => format!("{} of {} jobs filled", v.occupied, v.capacity),
+        headline: {
+            let mut parts = Vec::new();
+            if b.has_homes() {
+                parts.push(format!(
+                    "{} households · {} residents",
+                    v.households.len(),
+                    v.uses.residents()
+                ));
+            }
+            if b.has_jobs() {
+                parts.push(format!("{} of {} jobs filled", v.uses.workers(), v.uses.jobs()));
+            }
+            parts.join(" · ")
         },
-        subtitle: match b.kind {
-            Zone::Residential => format!("Homes · level {}", b.level),
-            Zone::Commercial => format!("Shops & offices · level {}", b.level),
-            Zone::Industrial => format!("Industry · level {}", b.level),
-        },
+        subtitle: format!("{} · level {}", uses_title(&v.uses), b.level),
         at: Some(b.center()),
         inside: Some(id),
         ..Default::default()
     };
     let mut sec = Section::new("Overview");
-    match b.kind {
-        Zone::Residential => {
+    // One bar per use, from the street up.
+    for u in v.uses.iter() {
+        let what = if u.kind == Use::Homes {
+            "residents"
+        } else {
+            "jobs filled"
+        };
+        sec.bar(
+            use_word(u.kind),
+            format!("{} of {} {what}", u.occupied, u.capacity),
+            u.occupied as f32 / u.capacity.max(1) as f32,
+        );
+    }
+    if b.has_homes() {
+        let home = inspect::residents(world, id)
+            .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))
+            .count();
+        let guests = inspect::inside(world, id).count().saturating_sub(home);
+        sec.line(
+            "In right now",
+            if guests > 0 {
+                format!("{home} at home · {guests} visiting")
+            } else {
+                format!("{home} at home")
+            },
+            Tone::Normal,
+        );
+        sec.line(
+            "Rent",
+            format!("{}/day from all households", format::money(v.rent_per_day)),
+            Tone::Normal,
+        );
+    }
+    if b.has_jobs() {
+        sec.line(
+            "Inside now",
+            format!("{} at work · {} visitors", v.staff_present, v.visitors),
+            Tone::Normal,
+        );
+        sec.line("Wages", format!("{}/day", format::money(v.wages_per_day)), Tone::Normal);
+        if v.stock_cap > 0.0 {
             sec.bar(
-                "Residents",
-                format!("{} of {}", v.occupied, v.capacity),
-                v.occupied as f32 / v.capacity.max(1) as f32,
+                "Shelves",
+                format!("{:.0} of {:.0} · sold {:.0} today", v.stock, v.stock_cap, v.sold_today),
+                v.stock / v.stock_cap,
             );
-            let home = inspect::residents(world, id)
-                .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))
-                .count();
-            let guests = inspect::inside(world, id).count().saturating_sub(home);
-            sec.line(
-                "In right now",
-                if guests > 0 {
-                    format!("{home} at home · {guests} visiting")
-                } else {
-                    format!("{home} at home")
-                },
-                Tone::Normal,
-            );
-            sec.line(
-                "Rent",
-                format!("{}/day from all households", format::money(v.rent_per_day)),
-                Tone::Normal,
-            );
-        }
-        _ => {
-            sec.bar(
-                "Jobs filled",
-                format!("{} of {}", v.occupied, v.capacity),
-                v.occupied as f32 / v.capacity.max(1) as f32,
-            );
-            sec.line(
-                "Inside now",
-                format!("{} at work · {} visitors", v.staff_present, v.visitors),
-                Tone::Normal,
-            );
-            sec.line("Wages", format!("{}/day", format::money(v.wages_per_day)), Tone::Normal);
-            if b.kind == Zone::Commercial && v.stock_cap > 0.0 {
-                sec.bar(
-                    "Shelves",
-                    format!("{:.0} of {:.0} · sold {:.0} today", v.stock, v.stock_cap, v.sold_today),
-                    v.stock / v.stock_cap,
-                );
-            }
         }
     }
     s.sections.push(sec);
-    if b.kind == Zone::Residential {
+    if b.has_homes() {
         // One foldable list: each household's name line, then its people.
         let mut sec = Section::folding(
             format!(

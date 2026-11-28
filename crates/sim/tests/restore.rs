@@ -19,7 +19,7 @@ fn inside(w: &World, b: BuildingId) -> [[f32; 2]; 4] {
 fn fullest(w: &World, kind: Zone) -> BuildingId {
     w.buildings
         .iter()
-        .filter(|(_, b)| b.kind == kind)
+        .filter(|(_, b)| b.zone == kind)
         .max_by_key(|(id, b)| {
             let p = w.people.places.get(*id);
             let n = p.map_or(0, |p| p.households.len() + p.workers.len());
@@ -54,9 +54,14 @@ fn restore(w: &mut World, rec: &BuildingRecord) -> Result<BuildingId, CommandErr
 }
 
 fn same_building(a: &Building, b: &Building) {
-    assert_eq!(a.kind, b.kind);
+    assert_eq!(a.zone, b.zone);
     assert_eq!(a.level, b.level);
-    assert_eq!(a.capacity, b.capacity);
+    assert!(
+        a.uses
+            .iter()
+            .zip(b.uses.iter())
+            .all(|(x, y)| x.kind == y.kind && x.capacity == y.capacity)
+    );
     assert_eq!(a.facing, b.facing);
     assert_eq!(a.seed, b.seed);
     assert_eq!(a.created_tick, b.created_tick);
@@ -89,7 +94,7 @@ fn a_demolished_home_comes_back_with_its_households() {
 
     let id = restore(&mut w, &rec).expect("restored");
     same_building(&w.buildings[id], &rec.building);
-    assert_eq!(w.buildings[id].occupied as usize, rec.residents());
+    assert_eq!(w.buildings[id].residents() as usize, rec.residents());
     assert_eq!(w.citizens.len(), pop + rec.residents(), "everyone is back");
     let back: Vec<&Citizen> = w.citizens.values().filter(|c| seeds.contains(&c.seed)).collect();
     assert_eq!(back.len(), seeds.len());
@@ -147,7 +152,7 @@ fn staff_who_found_other_work_stay_there() {
     let mut shops: Vec<(usize, BuildingId)> = town0
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Commercial)
+        .filter(|(_, b)| b.zone == Zone::Commercial)
         .map(|(id, _)| (town0.people.places.get(id).map_or(0, |p| p.workers.len()), id))
         .collect();
     shops.sort_by(|a, b| b.cmp(a));
@@ -315,7 +320,7 @@ fn a_home_on_a_bend_comes_back_after_its_road_is_rebuilt() {
         .buildings
         .iter()
         .filter(|(id, b)| {
-            b.kind == Zone::Residential
+            b.has_homes()
                 && w.zoning.lattice(b.footprint.lattice).is_some_and(|l| l.is_strip())
                 && w.people.places.get(*id).is_some_and(|p| !p.households.is_empty())
         })
@@ -335,7 +340,7 @@ fn roads_and_buildings_of_an_area_come_back_together() {
     let mut homes: Vec<(usize, BuildingId)> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Residential)
+        .filter(|(_, b)| b.has_homes())
         .map(|(id, _)| (w.people.places.get(id).map_or(0, |p| p.households.len()), id))
         .collect();
     homes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));

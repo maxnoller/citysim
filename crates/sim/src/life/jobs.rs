@@ -2,10 +2,11 @@
 
 use super::*;
 
-/// A shift for a new worker of building `b`: a start time per workplace
-/// (industry early, offices later, shops in an early and a late shift,
-/// some night shifts in industry), a personal offset, two days off a week.
-pub(crate) fn shift_for(world: &mut World, b: BuildingId, part_time: bool) -> Shift {
+/// A shift for a new worker of use `work` of building `b`: a start time
+/// per workplace (industry early, offices later, shops in an early and a
+/// late shift, some night shifts in industry), a personal offset, two days
+/// off a week.
+pub(crate) fn shift_for(world: &mut World, b: BuildingId, work: Use, part_time: bool) -> Shift {
     let bld = &world.buildings[b];
     let bs = bld.seed;
     let base = |lo: f32, hi: f32| lo + habit(bs, 0x5A1F7) * (hi - lo);
@@ -14,13 +15,13 @@ pub(crate) fn shift_for(world: &mut World, b: BuildingId, part_time: bool) -> Sh
     let (start_h, len_h) = if part_time {
         (base(15.0, 17.0), balance::PART_TIME_SHIFT_H)
     } else {
-        match (bld.kind, bld.level) {
-            (Zone::Industrial, _) if r < balance::NIGHT_SHIFT_SHARE => (base(21.0, 22.5), balance::SHIFT_H),
-            (Zone::Industrial, _) => (
+        match (work, bld.level) {
+            (Use::Industry, _) if r < balance::NIGHT_SHIFT_SHARE => (base(21.0, 22.5), balance::SHIFT_H),
+            (Use::Industry, _) => (
                 base(balance::INDUSTRY_START_H[0], balance::INDUSTRY_START_H[1]),
                 balance::SHIFT_H,
             ),
-            (Zone::Commercial, l) if l >= 3 => (
+            (Use::Offices, _) | (Use::Shops, 3..) => (
                 base(balance::OFFICE_START_H[0], balance::OFFICE_START_H[1]),
                 balance::SHIFT_H,
             ),
@@ -64,21 +65,18 @@ pub(crate) fn match_jobs(world: &mut World) {
         return;
     }
     world.cache.ensure_roads(&world.roads, world.versions.roads);
-    // Vacancies: (building, centre, free places, wage, commercial).
-    let mut vac: Vec<(BuildingId, [f32; 2], u32, f32, bool)> = world
+    // Vacancies: (building, use, centre, free places, wage, open to teens),
+    // one entry per workplace use with room.
+    let mut vac: Vec<(BuildingId, Use, [f32; 2], u32, f32, bool)> = world
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind != Zone::Residential && b.occupied < b.capacity)
+        .filter(|(_, b)| b.uses.vacancy().is_some())
         .filter(|(_, b)| households::connected(world, b.footprint))
-        .map(|(id, b)| {
-            let w = people::wage_of(people::job_tier(b), false) as f32;
-            (
-                id,
-                rect_center(b.footprint),
-                b.capacity - b.occupied,
-                w,
-                b.kind == Zone::Commercial,
-            )
+        .flat_map(|(id, b)| {
+            b.uses.work().filter(|s| s.free() > 0).map(move |s| {
+                let w = people::wage_of(people::job_tier(b, s.kind), false) as f32;
+                (id, s.kind, rect_center(b.footprint), s.free(), w, teen_work(s.kind))
+            })
         })
         .collect();
     if vac.is_empty() {
@@ -111,11 +109,11 @@ pub(crate) fn match_jobs(world: &mut World) {
         let mut best: Option<(f32, usize)> = None;
         for _ in 0..balance::JOB_MATCH_SAMPLES.min(vac.len() * 2) {
             let i = world.rng.below(vac.len() as u32) as usize;
-            if teen && !vac[i].4 {
+            if teen && !vac[i].5 {
                 continue;
             }
-            let d = geom::dist(home, vac[i].1);
-            let score = vac[i].3 * (1.0 - (d / balance::JOB_DIST_SCALE_M).min(0.9));
+            let d = geom::dist(home, vac[i].2);
+            let score = vac[i].4 * (1.0 - (d / balance::JOB_DIST_SCALE_M).min(0.9));
             if best.is_none_or(|b| score > b.0) {
                 best = Some((score, i));
             }
@@ -124,13 +122,18 @@ pub(crate) fn match_jobs(world: &mut World) {
             retry.push(id);
             continue;
         };
-        let bid = vac[i].0;
-        vac[i].2 -= 1;
-        if vac[i].2 == 0 {
+        let (bid, work) = (vac[i].0, vac[i].1);
+        vac[i].3 -= 1;
+        if vac[i].3 == 0 {
             vac.swap_remove(i);
         }
-        let shift = shift_for(world, bid, teen);
-        people::hire(world, id, bid, shift);
+        let shift = shift_for(world, bid, work, teen);
+        people::hire(world, id, bid, work, shift);
     }
     world.people.seekers.extend(retry);
+}
+
+/// Teens take part-time jobs in shops only.
+fn teen_work(u: Use) -> bool {
+    u == Use::Shops
 }

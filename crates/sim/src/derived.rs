@@ -76,8 +76,9 @@ pub(crate) struct Derived {
     /// `route_delay`.
     pub(crate) route_bound: crate::path::Bound,
     places_key: Option<(u64, usize)>,
-    /// Buildings by kind, in slot order (for random picks of shops, venues,
-    /// factories and free homes), for `versions.buildings`.
+    /// Buildings with homes, with a shop floor and that make goods, in slot
+    /// order (the pools destinations are drawn from), for
+    /// `versions.buildings`.
     pub homes: Vec<crate::BuildingId>,
     pub shops: Vec<crate::BuildingId>,
     pub factories: Vec<crate::BuildingId>,
@@ -389,10 +390,14 @@ impl Derived {
         self.shops.clear();
         self.factories.clear();
         for (id, b) in buildings.iter() {
-            match b.kind {
-                Zone::Residential => self.homes.push(id),
-                Zone::Commercial => self.shops.push(id),
-                Zone::Industrial => self.factories.push(id),
+            if b.has_homes() {
+                self.homes.push(id);
+            }
+            if b.has_customers() {
+                self.shops.push(id);
+            }
+            if b.makes_goods() {
+                self.factories.push(id);
             }
         }
     }
@@ -415,7 +420,7 @@ impl Derived {
         self.access_venue.clear();
         self.access_venue.resize(n, FAR);
         for b in buildings.values() {
-            if b.kind != Zone::Commercial {
+            if !b.has_customers() {
                 continue;
             }
             let c = Cell::from_pos(rect_center(b.footprint));

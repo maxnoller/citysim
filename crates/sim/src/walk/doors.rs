@@ -56,7 +56,7 @@ pub fn doors(b: &crate::Building) -> Vec<[f32; 2]> {
     let (w, _) = b.size();
     let cells = (w.clamp(1, 2) as u8, built_rows(b) as u8);
     let v = (b.seed % DOOR_VARIANTS) as u8;
-    let out: Vec<[f32; 2]> = model_doors(b.kind, cells, b.level.max(1), v)
+    let out: Vec<[f32; 2]> = model_doors(b.zone, cells, b.level.max(1), v)
         .into_iter()
         .map(|m| model_to_sim(b, m))
         .collect();

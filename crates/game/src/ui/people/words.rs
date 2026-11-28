@@ -177,3 +177,35 @@ pub fn travel(ticks: u64) -> String {
         (h, m) => format!("{h} h {m} min"),
     }
 }
+
+/// What one use of a building is called in a panel row.
+pub fn use_word(u: Use) -> &'static str {
+    match u {
+        Use::Homes => "Homes",
+        Use::Shops => "Shop floor",
+        Use::Offices => "Offices",
+        Use::Industry => "Workshop",
+    }
+}
+
+/// A building's uses as a title, from the street up: "Homes", "Shops",
+/// "Shops & flats", "Shops, offices & flats".
+pub fn uses_title(u: &Uses) -> String {
+    let mixed = u.len() > 1;
+    let parts: Vec<&str> = u
+        .iter()
+        .map(|s| match s.kind {
+            Use::Homes if mixed => "flats",
+            Use::Homes => "homes",
+            Use::Shops => "shops",
+            Use::Offices => "offices",
+            Use::Industry => "industry",
+        })
+        .collect();
+    let text = match parts.as_slice() {
+        [] => "empty".to_string(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} & {last}", rest.join(", ")),
+    };
+    capitalise(&text)
+}

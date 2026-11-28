@@ -118,7 +118,7 @@ fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
     let rows = fp.size[1].max(1) as f32;
     let built = balance::BUILT_DEPTH as f32;
     let row_m = (q[3].distance(q[0]) + q[2].distance(q[1])) * 0.5 / rows;
-    let cap = match b.kind {
+    let cap = match b.zone {
         Zone::Residential => {
             let house = HOUSE_DEPTH_M[(b.level.clamp(1, 3) - 1) as usize];
             (1.5 * house).min(GARDEN_MAX_M) / row_m.max(1.0)
@@ -132,7 +132,7 @@ fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
     let (bl, br) = along(tb);
     Some(Yard {
         id,
-        kind: b.kind,
+        kind: b.zone,
         level: b.level,
         seed: b.seed,
         quad: [fl, fr, br, bl],

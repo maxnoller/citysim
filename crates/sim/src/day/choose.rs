@@ -1,376 +1,104 @@
-//! What a citizen does next: at home, at work or out; shopping, leisure and lunch, and where to go for them.
+//! The three choices behind every trip, each made in one place:
+//!
+//! * **Where to go** ([`destination`]): one sampler for homes, shops,
+//!   venues and the workshops goods come from. It draws buildings at random
+//!   from the pool of the use asked for, keeps those that exist, are
+//!   reached from the highway and are not excluded, and takes the one the
+//!   caller's cost likes best among the first few acceptable ones.
+//! * **How to travel** ([`mode`]): on foot when the way is short enough
+//!   for this person, else by car when they have one with them or a free
+//!   one at home, else off the map without a car (slower). Public
+//!   transport and parking plug in here: a mode between walking and the
+//!   car, and the car's door-to-door time.
+//! * **When a trip off the map arrives** ([`offmap_s`], [`offmap_arrival`]):
+//!   the free-flow time of the mode, in today's traffic for anything on
+//!   the roads, capped; for a trip that left the map part-way, the rest of
+//!   the way from where it is, or else the whole way less the time already
+//!   under way.
 
 use super::*;
+use crate::Building;
 
-/// Decisions away from home: the activity there is over.
-pub(super) fn away(world: &mut World, id: CitizenId, b: BuildingId) {
-    let c = &world.citizens[id];
-    if c.stage == LifeStage::Child {
-        // Children never travel alone: wait for the household (or go home
-        // off screen if nobody who brought them is here any more).
-        let hid = c.household;
-        let carer = world.households[hid].citizens.iter().any(|&m| {
-            m != id
-                && world
-                    .citizens
-                    .get(m)
-                    .is_some_and(|m| m.drives() && m.location == Location::In(b))
-        });
-        if carer {
-            people::set_until(world, id, world.time.tick + HOUR / 2);
-            return;
-        }
-    }
-    let (activity, hid) = (c.activity, c.household);
-    let now = world.time.tick as i64;
-    let left = |end: i64| end - now > hours(balance::LUNCH_MIN_LEFT_H) as i64;
-    match (activity, on_shift(world, id)) {
-        // Lunch time at work (the shift goes on): out for lunch, or back
-        // to work if there is nowhere to go.
-        (Activity::Working, Some(end)) if left(end) => {
-            if !go_lunch(world, id) {
-                people::set_until(world, id, at(end));
-            }
-            return;
-        }
-        // Lunch is over: back to work.
-        (Activity::Leisure, Some(end)) if end > now + HOUR as i64 / 4 => {
-            if let Some(wp) = world.citizens[id].workplace() {
-                go(world, id, wp, TripPurpose::Leisure, &[]);
-                return;
-            }
-        }
-        _ => {}
-    }
-    // Leaving work: maybe shopping on the way.
-    if activity == Activity::Working && wants_to_shop(world, id, true) && go_shopping(world, id) {
-        return;
-    }
-    let purpose = match activity {
-        Activity::Shopping => TripPurpose::Shopping,
-        Activity::Leisure => TripPurpose::Leisure,
-        _ => TripPurpose::ToHome,
-    };
-    let home = world.households[hid].home;
-    // Children here come home with this driver.
-    let kids = companions_at(world, id, b, false);
-    go(world, id, home, purpose, &kids);
+// ---------------------------------------------------------- where to go ----
+
+/// The buildings a destination is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pool {
+    /// Buildings with homes.
+    Homes,
+    /// Buildings with a shop floor (shops, cafés: also the venues).
+    Shops,
+    /// Buildings that make goods.
+    Workshops,
 }
 
-/// Household members (children, and teens when `with_teens`) in building
-/// `b` right now who can ride with `id`.
-pub(super) fn companions_at(world: &World, id: CitizenId, b: BuildingId, with_teens: bool) -> Vec<CitizenId> {
-    let c = &world.citizens[id];
-    if !c.drives() {
-        return Vec::new();
+fn pool(world: &World, p: Pool) -> &[BuildingId] {
+    match p {
+        Pool::Homes => &world.cache.homes,
+        Pool::Shops => &world.cache.shops,
+        Pool::Workshops => &world.cache.factories,
     }
-    world.households[c.household]
-        .citizens
-        .iter()
-        .copied()
-        .filter(|&m| {
-            m != id
-                && world.citizens.get(m).is_some_and(|m| {
-                    m.location == Location::In(b)
-                        && m.activity != Activity::Sleeping
-                        && (m.stage == LifeStage::Child || (with_teens && m.stage == LifeStage::Teen))
-                })
-        })
-        .take(4)
-        .collect()
 }
 
-/// Goes shopping now? Goods are low, nobody else is out shopping, the
-/// shops are open, and it is past this citizen's usual shopping time (or
-/// they are out anyway, `on_the_way`).
-pub(super) fn wants_to_shop(world: &World, id: CitizenId, on_the_way: bool) -> bool {
-    let c = &world.citizens[id];
-    let h = &world.households[c.household];
-    let n = h.citizens.len() as f32;
-    let tod = world.time.hour();
-    let usual = balance::SHOP_OPEN_H + habit(c.seed, 0x5409) * (balance::SHOP_CLOSE_H - 1.0 - balance::SHOP_OPEN_H);
-    c.drives()
-        && h.shopper.is_none()
-        && h.goods < n * balance::SHOP_BELOW_DAYS
-        && (balance::SHOP_OPEN_H..balance::SHOP_CLOSE_H).contains(&tod)
-        && (on_the_way || tod >= usual)
-}
-
-/// Out for lunch today, and is it the time? A share of days
-/// (`MIDDAY_OUT_SHARE`, per person and day), at a personal hour in
-/// `MIDDAY_OUT_H` (a window of `HOME_RECHECK_H`: one look at home falls in
-/// it). Not in austerity.
-pub(super) fn goes_out_for_lunch(world: &World, id: CitizenId, tod: f32) -> bool {
-    let c = &world.citizens[id];
-    let [lo, hi] = balance::MIDDAY_OUT_H;
-    let start = lo + habit(c.seed, 0x1C4) * (hi - lo - balance::HOME_RECHECK_H);
-    (start..start + balance::HOME_RECHECK_H).contains(&tod)
-        && daily(c.seed, world.time.day, 0x1C4B) < balance::MIDDAY_OUT_SHARE * lunch_room(world)
-        && !world.households[c.household].austerity
-}
-
-/// Out of work for lunch: to the nearest of a few open venues, by the car
-/// they came in or on foot. False if there is none near enough.
-pub(super) fn go_lunch(world: &mut World, id: CitizenId) -> bool {
-    let c = &world.citizens[id];
-    let Some(from) = c.location.building() else {
-        return false;
-    };
-    let car = c.has_car && c.drives();
-    let fp = pos_of(world, Some(from));
+/// One rule for every search for a place. Buildings are drawn at random
+/// from `from`'s pool until `samples` acceptable ones were seen (at most
+/// `balance::DESTINATION_DRAWS_PER_SAMPLE` draws each): acceptable means it
+/// exists, is not `exclude`, is reached from the highway and `cost` gives it
+/// a cost. The lowest cost wins (the first drawn on a tie); a cost at or
+/// below `enough` ends the search at once.
+pub(crate) fn destination(
+    world: &mut World,
+    from: Pool,
+    samples: usize,
+    exclude: Option<BuildingId>,
+    enough: f32,
+    mut cost: impl FnMut(&World, BuildingId, &Building) -> Option<f32>,
+) -> Option<BuildingId> {
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_places(&world.buildings, world.versions.buildings);
-    let n = world.cache.shops.len();
-    if n == 0 {
-        return false;
-    }
-    let mut best: Option<(f32, BuildingId)> = None;
-    for _ in 0..balance::LUNCH_SAMPLES {
-        let b = world.cache.shops[world.rng.below(n as u32) as usize];
-        if b == from {
-            continue;
-        }
-        let Some(p) = world.people.places.get(b) else { continue };
-        if p.staff_present == 0 {
-            continue;
-        }
-        let Some(bb) = world.buildings.get(b) else { continue };
-        let d = geom::dist(fp, rect_center(bb.footprint));
-        if (!car && d > balance::WALK_LUNCH_MAX_M) || !crate::households::connected(world, bb.footprint) {
-            continue;
-        }
-        if best.is_none_or(|x| d < x.0) {
-            best = Some((d, b));
-        }
-    }
-    let Some((_, venue)) = best else { return false };
-    let vp = pos_of(world, Some(venue));
-    let trip_h = secs_to_ticks(estimate_s(fp, vp)) as f32 / HOUR as f32;
-    let walk_h = secs_to_ticks(walk_s(world, id, fp, vp)) as f32 / HOUR as f32;
-    if trip_h > balance::LUNCH_MAX_TRIP_H && walk_h > balance::LUNCH_WALK_MAX_TRIP_H {
-        return false;
-    }
-    go(world, id, venue, TripPurpose::Leisure, &[]);
-    true
-}
-
-/// A visit to a venue starting at `tod` (hours) is a midday visit (lunch
-/// out), not a night out.
-pub(crate) fn midday_visit(tod: f32) -> bool {
-    tod < balance::MIDDAY_VISIT_BEFORE_H
-}
-
-/// Decisions at home.
-pub(super) fn at_home(world: &mut World, id: CitizenId) {
-    let now = world.time.tick;
-    let tod = world.time.hour();
-    let c = &world.citizens[id];
-    let home = world.households[c.household].home;
-    if c.has_car {
-        world.citizens[id].has_car = false;
-    }
-    let next = next_shift(world, id);
-    if let Some((d, leave, _)) = next
-        && leave <= now as i64
-    {
-        commute(world, id, d);
-        return;
-    }
-    let free_until = next.map_or(i64::MAX, |n| n.1);
-    let free_h = (free_until - now as i64) as f32 / balance::TICKS_PER_HOUR as f32;
-    let c = &world.citizens[id];
-    let (wake, bed) = wake_bed(world, id);
-    let night = tod >= bed || tod < wake;
-    if !night && c.stage != LifeStage::Child {
-        if free_h >= balance::SHOP_FREE_H && wants_to_shop(world, id, false) && go_shopping(world, id) {
-            return;
-        }
-        if free_h >= balance::MIDDAY_FREE_H && goes_out_for_lunch(world, id, tod) && go_leisure(world, id) {
-            return;
-        }
-        let c = &world.citizens[id];
-        let h = &world.households[c.household];
-        let usual = balance::LEISURE_OPEN_H
-            + habit(c.seed, 0x1E15E) * (balance::LEISURE_CLOSE_H - 2.0 - balance::LEISURE_OPEN_H);
-        // After a day's work only when the need is urgent: most go out on
-        // their days off (in the daytime).
-        let worked_today = c.worked_day == world.time.day;
-        let urgent = c.leisure_need >= balance::LEISURE_URGENT_NEED;
-        if c.leisure_need >= balance::LEISURE_GO_NEED
-            && (tod >= usual || urgent)
-            && (!worked_today || urgent)
-            && free_h >= balance::LEISURE_FREE_H
-            && !h.austerity
-            && (balance::LEISURE_OPEN_H..balance::LEISURE_CLOSE_H).contains(&tod)
-            && go_leisure(world, id)
-        {
-            return;
-        }
-    }
-    // Stay in: sleep at night, else look again in a while.
-    let today = world.time.day;
-    let wake_tick = |d: u32| midnight(world, d) + hours(wake) as i64;
-    let (activity, until) = if night {
-        let w = if tod < wake {
-            wake_tick(today)
-        } else {
-            wake_tick(today + 1)
-        };
-        (Activity::Sleeping, w.min(free_until))
-    } else {
-        let bed_t = midnight(world, today) + hours(bed) as i64;
-        let recheck = now as i64 + (balance::HOME_RECHECK_H * balance::TICKS_PER_HOUR as f32) as i64;
-        let mut u = recheck.min(free_until);
-        if bed_t > now as i64 {
-            u = u.min(bed_t);
-        }
-        (Activity::Home, u)
-    };
-    let until = at(until.max(now as i64 + 1));
-    if world.citizens[id].activity == activity {
-        people::set_until(world, id, until);
-    } else {
-        people::set_place(world, id, activity, Location::In(home), until);
-    }
-}
-
-/// Set off to the shift of day `d`.
-pub(super) fn commute(world: &mut World, id: CitizenId, d: u32) {
-    let Some(job) = world.citizens[id].job else { return };
-    if !world.buildings.contains_key(job.workplace) {
-        return;
-    }
-    world.citizens[id].worked_day = d;
-    world.economy.attendance.scheduled_ticks += job.shift.length as u64;
-    let hid = world.citizens[id].household;
-    world.households[hid].last_work_day = world.time.day;
-    let driver_takes_last_car =
-        world.citizens[id].drives() && world.households[hid].free_cars(world) == 1 && !world.citizens[id].has_car;
-    // Car-sharing: a member leaving soon for a workplace near this one
-    // rides along when this takes the last car.
-    let mut riders = Vec::new();
-    if driver_takes_last_car {
-        let now = world.time.tick as i64;
-        let wp = pos_of(world, Some(job.workplace));
-        let window = (balance::CARSHARE_WINDOW_H * balance::TICKS_PER_HOUR as f32) as i64;
-        for m in world.households[hid].citizens.clone() {
-            if m == id {
-                continue;
-            }
-            let Some(mc) = world.citizens.get(m) else { continue };
-            let Some(mj) = mc.job else { continue };
-            if mc.location != Location::In(world.households[hid].home) || mc.has_car {
-                continue;
-            }
-            if let Some((md, leave, _)) = next_shift(world, m)
-                && leave - now <= window
-                && geom::dist(wp, pos_of(world, Some(mj.workplace))) <= balance::CARSHARE_RADIUS_M
-            {
-                world.citizens[m].worked_day = md;
-                riders.push(m);
-            }
-        }
-    }
-    go(world, id, job.workplace, TripPurpose::ToWork, &riders);
-}
-
-pub(super) fn go_shopping(world: &mut World, id: CitizenId) -> bool {
-    let c = &world.citizens[id];
-    let Some(from) = c.location.building() else {
-        return false;
-    };
-    let h = &world.households[c.household];
-    let want = (h.citizens.len() as f32 * balance::BUY_UP_TO_DAYS - h.goods).max(1.0);
-    let hid = c.household;
-    let fp = pos_of(world, Some(from));
-    let Some(shop) = pick_shop(world, fp, want) else {
-        return false;
-    };
-    // Only if they get there (in today's traffic) before the shop shuts.
-    let arrive_h = world.time.hour() + secs_to_ticks(road_s(world, fp, pos_of(world, Some(shop)))) as f32 / HOUR as f32;
-    if arrive_h > balance::SHOP_CLOSE_H - balance::SHOP_LAST_ENTRY_BEFORE_CLOSE_H {
-        return false;
-    }
-    world.households[hid].shopper = Some(id);
-    go(world, id, shop, TripPurpose::Shopping, &[]);
-    true
-}
-
-pub(crate) fn go_leisure(world: &mut World, id: CitizenId) -> bool {
-    let c = &world.citizens[id];
-    let Some(from) = c.location.building() else {
-        return false;
-    };
-    let car = c.drives() && (c.has_car || world.households[c.household].free_cars(world) > 0);
-    let fp = pos_of(world, Some(from));
-    let Some(venue) = pick_venue(world, fp) else {
-        return false;
-    };
-    // Only if getting there takes less than the night out itself (a long
-    // trip without a car is not worth it) and there is time for it before
-    // the venue closes.
-    let vp = pos_of(world, Some(venue));
-    let walkable = geom::dist(fp, vp) * balance::OFFSCREEN_ROUTE_FACTOR <= balance::WALK_MAX_M;
-    let trip_h = if !car && walkable {
-        secs_to_ticks(walk_s(world, id, fp, vp)) as f32 / HOUR as f32
-    } else {
-        let factor = if car { 1.0 } else { balance::CARLESS_TIME_FACTOR };
-        secs_to_ticks(estimate_s(fp, vp) * factor) as f32 / HOUR as f32
-    };
-    let longest = if !car && walkable && midday_visit(world.time.hour()) {
-        balance::LUNCH_WALK_MAX_TRIP_H
-    } else if !car && walkable {
-        balance::WALK_TRIP_MAX_H
-    } else {
-        balance::LEISURE_DURATION_H
-    };
-    // In today's traffic (by car), there and back.
-    let road_h = if car {
-        trip_h * traffic::delay_factor(world)
-    } else {
-        trip_h
-    };
-    let hour = world.time.hour();
-    if trip_h > longest
-        || hour + road_h + balance::LEISURE_DURATION_H > balance::LEISURE_LAST_H
-        || hour + 2.0 * road_h + balance::LEISURE_DURATION_H > balance::LEISURE_HOME_BY_H
-    {
-        return false;
-    }
-    let kids = companions_at(world, id, from, true);
-    go(world, id, venue, TripPurpose::Leisure, &kids);
-    true
-}
-
-/// Nearest of a few random open shops with goods, preferring one that has
-/// all that is wanted.
-pub(super) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<BuildingId> {
-    world.cache.ensure_places(&world.buildings, world.versions.buildings);
-    let n = world.cache.shops.len();
-    if n == 0 {
+    let n = pool(world, from).len();
+    if n == 0 || samples == 0 {
         return None;
     }
     let mut best: Option<(f32, BuildingId)> = None;
-    for _ in 0..balance::SHOP_SAMPLES {
-        let b = world.cache.shops[world.rng.below(n as u32) as usize];
-        let Some(p) = world.people.places.get(b) else { continue };
-        if p.staff_present == 0 || p.stock < 1.0 {
+    let mut seen = 0;
+    for _ in 0..samples * balance::DESTINATION_DRAWS_PER_SAMPLE {
+        let i = world.rng.below(n as u32) as usize;
+        let b = pool(world, from)[i];
+        if Some(b) == exclude {
             continue;
         }
         let Some(bb) = world.buildings.get(b) else { continue };
         if !crate::households::connected(world, bb.footprint) {
             continue;
         }
+        let Some(c) = cost(world, b, bb) else { continue };
+        if best.is_none_or(|x| c < x.0) {
+            best = Some((c, b));
+        }
+        seen += 1;
+        if c <= enough || seen >= samples {
+            break;
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Nearest of a few open shops with goods, preferring one that has all
+/// that is wanted.
+pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<BuildingId> {
+    destination(world, Pool::Shops, balance::SHOP_SAMPLES, None, f32::MIN, |w, b, bb| {
+        let p = w.people.places.get(b)?;
+        if p.staff_present == 0 || p.stock < 1.0 {
+            return None;
+        }
         let short = if p.stock < want {
             balance::SHOP_SHORT_STOCK_M
         } else {
             0.0
         };
-        let score = geom::dist(from, rect_center(bb.footprint)) + short;
-        if best.is_none_or(|x| score < x.0) {
-            best = Some((score, b));
-        }
-    }
-    best.map(|b| b.1)
+        Some(geom::dist(from, rect_center(bb.footprint)) + short)
+    })
 }
 
 /// How well a venue restores the leisure need, per hour.
@@ -378,52 +106,266 @@ pub(crate) fn restore_rate(level: u8) -> f32 {
     balance::LEISURE_RESTORE_PER_HOUR[(level.clamp(1, 3) - 1) as usize]
 }
 
-/// Best of a few random open venues by restoration over travel (a midday
-/// visit stays nearer, `MIDDAY_DIST_SCALE_M`).
-pub(super) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId> {
+/// Best of a few open venues by restoration over travel (a midday visit
+/// stays nearer, `MIDDAY_DIST_SCALE_M`).
+pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId> {
     let scale = if midday_visit(world.time.hour()) {
         balance::MIDDAY_DIST_SCALE_M
     } else {
         balance::LEISURE_DIST_SCALE_M
     };
-    world.cache.ensure_places(&world.buildings, world.versions.buildings);
-    let n = world.cache.shops.len();
-    if n == 0 {
-        return None;
-    }
-    let mut best: Option<(f32, BuildingId)> = None;
-    for _ in 0..balance::LEISURE_SAMPLES {
-        let b = world.cache.shops[world.rng.below(n as u32) as usize];
-        let Some(p) = world.people.places.get(b) else { continue };
-        if p.staff_present == 0 {
-            continue;
-        }
-        let Some(bb) = world.buildings.get(b) else { continue };
-        if !crate::households::connected(world, bb.footprint) {
-            continue;
-        }
-        let d = geom::dist(from, rect_center(bb.footprint));
-        let score = restore_rate(bb.level) / (1.0 + d / scale);
-        if best.is_none_or(|x| score > x.0) {
-            best = Some((score, b));
-        }
-    }
-    best.map(|b| b.1)
+    destination(
+        world,
+        Pool::Shops,
+        balance::LEISURE_SAMPLES,
+        None,
+        f32::MIN,
+        |w, b, bb| {
+            if w.people.places.get(b)?.staff_present == 0 {
+                return None;
+            }
+            let d = geom::dist(from, rect_center(bb.footprint));
+            Some(-restore_rate(bb.level) / (1.0 + d / scale))
+        },
+    )
 }
 
-/// Leisure need change per hour while doing `activity` at `location`.
-pub(crate) fn need_rate(world: &World, activity: Activity, location: &Location) -> f32 {
-    match activity {
-        Activity::Sleeping => 0.0,
-        Activity::Working => balance::LEISURE_NEED_PER_HOUR * balance::LEISURE_NEED_WORK_FACTOR,
-        Activity::Leisure => {
-            let level = location
-                .building()
-                .and_then(|b| world.buildings.get(b))
-                .map_or(1, |b| b.level);
-            -restore_rate(level)
+/// Lunch out of work: the nearest of a few open venues other than the
+/// workplace (on foot, only those within `WALK_LUNCH_MAX_M`).
+pub(crate) fn pick_lunch(world: &mut World, work: BuildingId, on_foot: bool) -> Option<BuildingId> {
+    let from = pos_of(world, Some(work));
+    destination(
+        world,
+        Pool::Shops,
+        balance::LUNCH_SAMPLES,
+        Some(work),
+        f32::MIN,
+        |w, b, bb| {
+            if w.people.places.get(b)?.staff_present == 0 {
+                return None;
+            }
+            let d = geom::dist(from, rect_center(bb.footprint));
+            (!on_foot || d <= balance::WALK_LUNCH_MAX_M).then_some(d)
+        },
+    )
+}
+
+/// A workshop with workers near `to` that a delivery comes from.
+pub(crate) fn pick_supplier(world: &mut World, to: [f32; 2]) -> Option<BuildingId> {
+    destination(
+        world,
+        Pool::Workshops,
+        balance::DELIVERY_SAMPLES,
+        None,
+        f32::MIN,
+        |_, _, bb| (bb.uses.occupied(crate::Use::Industry) > 0).then(|| geom::dist(rect_center(bb.footprint), to)),
+    )
+}
+
+/// A home with room for `n` more, by `cost` (lower is better; `None`
+/// refuses it), excluding `exclude`.
+pub(crate) fn pick_home(
+    world: &mut World,
+    n: u32,
+    exclude: Option<BuildingId>,
+    enough: f32,
+    mut cost: impl FnMut(&World, BuildingId, &Building) -> Option<f32>,
+) -> Option<BuildingId> {
+    destination(
+        world,
+        Pool::Homes,
+        balance::HOME_SEARCH_SAMPLES,
+        exclude,
+        enough,
+        |w, b, bb| {
+            if !bb.room_for(n) {
+                return None;
+            }
+            cost(w, b, bb)
+        },
+    )
+}
+
+// ------------------------------------------------------- how to travel ----
+
+/// A trip to be made: who, from where, to where, why, and who comes along.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ask<'a> {
+    pub id: CitizenId,
+    pub from: Option<BuildingId>,
+    pub to: BuildingId,
+    pub purpose: TripPurpose,
+    pub passengers: &'a [CitizenId],
+}
+
+/// How a trip is made, and how long it takes door to door at free flow
+/// (vehicle seconds; on foot at the party's pace).
+#[derive(Debug, Clone)]
+pub(crate) struct Choice {
+    pub mode: TravelMode,
+    /// The way along the pavements, when walked.
+    pub walk: Option<crate::walk::Route>,
+    pub free_s: f32,
+}
+
+/// One rule for how a citizen travels.
+pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
+    let c = &world.citizens[a.id];
+    let hid = c.household;
+    let at_home = a.from == Some(world.households[hid].home);
+    let car_with_them = c.has_car && c.drives();
+    // On foot when the way is short enough; a worker's lunch may be walked
+    // though the car is at work.
+    let lunch_break = a.purpose == TripPurpose::Leisure && on_shift(world, a.id).is_some();
+    if (!car_with_them || lunch_break)
+        && let Some(r) = walk_choice(world, a.id, a.from, a.to, a.purpose)
+    {
+        let mut pace = crate::walk::pace(world, a.id);
+        for &p in a.passengers {
+            pace = pace.min(crate::walk::pace(world, p));
         }
-        Activity::Home => balance::LEISURE_NEED_PER_HOUR - balance::LEISURE_HOME_RESTORE_PER_HOUR,
-        _ => balance::LEISURE_NEED_PER_HOUR,
+        return Choice {
+            mode: TravelMode::Walking,
+            free_s: r.len / pace,
+            walk: Some(r),
+        };
     }
+    // Public transport would be chosen here, between walking and the car.
+    let (fp, tp) = (pos_of(world, a.from), pos_of(world, Some(a.to)));
+    let c = &world.citizens[a.id];
+    let drives = car_with_them || (c.drives() && at_home && world.households[hid].free_cars(world) > 0);
+    let mode = if drives { TravelMode::Driving } else { TravelMode::NoCar };
+    Choice {
+        mode,
+        walk: None,
+        free_s: free_s(mode, fp, tp, crate::walk::pace(world, a.id)),
+    }
+}
+
+/// Free-flow door-to-door time of `mode` between two points, vehicle
+/// seconds (on foot at `pace`, by the straight-line estimate).
+pub(crate) fn free_s(mode: TravelMode, from: [f32; 2], to: [f32; 2], pace: f32) -> f32 {
+    match mode {
+        TravelMode::Walking => geom::dist(from, to) * balance::OFFSCREEN_ROUTE_FACTOR / pace,
+        TravelMode::NoCar => estimate_s(from, to) * balance::CARLESS_TIME_FACTOR,
+        TravelMode::Driving | TravelMode::Passenger => estimate_s(from, to),
+    }
+}
+
+/// Walk this trip? A route along the pavements no longer than this
+/// citizen walks, and the person's draw for it below the share that walks
+/// that far (a habit for commutes, a daily choice otherwise).
+pub(super) fn walk_choice(
+    world: &mut World,
+    id: CitizenId,
+    from: Option<BuildingId>,
+    to: BuildingId,
+    purpose: TripPurpose,
+) -> Option<crate::walk::Route> {
+    let from = from?;
+    let (a, b) = (world.buildings.get(from)?, world.buildings.get(to)?);
+    let who = crate::idmap::key_index(world.citizens[id].household) as u64;
+    let d = geom::dist(crate::walk::door_for(a, who), crate::walk::door_for(b, who));
+    let rule = walk_rule(world, id, purpose)?;
+    if d > rule.max_m || !rule.accepts(0.0) {
+        return None;
+    }
+    let route = crate::walk::route_between(world, from, to, who, rule.max_m)?;
+    rule.accepts(route.len).then_some(route)
+}
+
+/// Would this citizen walk a way of about `len` metres for `purpose`? The
+/// same rule as [`walk_choice`] on an estimated length (for planning
+/// ahead, without a route).
+pub(crate) fn would_walk(world: &World, id: CitizenId, purpose: TripPurpose, len: f32) -> bool {
+    walk_rule(world, id, purpose).is_some_and(|r| len <= r.max_m && r.accepts(len))
+}
+
+/// How far a citizen walks for a purpose today, and their draw for it.
+struct WalkRule {
+    draw: f32,
+    factor: f32,
+    senior: bool,
+    max_m: f32,
+}
+
+impl WalkRule {
+    fn accepts(&self, len: f32) -> bool {
+        self.draw < self.factor * crate::walk::walk_share(len, self.senior)
+    }
+}
+
+fn walk_rule(world: &World, id: CitizenId, purpose: TripPurpose) -> Option<WalkRule> {
+    let c = &world.citizens[id];
+    if c.stage == LifeStage::Child {
+        return None;
+    }
+    let senior = c.stage == LifeStage::Senior;
+    let commute = matches!(purpose, TripPurpose::ToWork | TripPurpose::ToHome);
+    let draw = if commute {
+        habit(c.seed, 0x3A1F)
+    } else {
+        daily(c.seed, world.time.day, 0x3A20 + purpose.index() as u64)
+    };
+    // Not further than they walk in `WALK_MAX_H` (lunch is not worth a long
+    // walk).
+    let hours = if commute {
+        balance::WALK_COMMUTE_MAX_H
+    } else if purpose == TripPurpose::Leisure && midday_visit(world.time.hour()) {
+        balance::LUNCH_WALK_MAX_TRIP_H
+    } else {
+        balance::WALK_MAX_H
+    };
+    let range = balance::WALK_MAX_M * if senior { balance::WALK_SENIOR_RANGE } else { 1.0 };
+    let pace_m = hours * HOUR as f32 / TICKS_PER_SECOND as f32 * crate::walk::pace(world, id);
+    Some(WalkRule {
+        draw,
+        factor: if commute { balance::WALK_COMMUTE_FACTOR } else { 1.0 },
+        senior,
+        max_m: range.min(pace_m),
+    })
+}
+
+// ---------------------------------------------- when an off-map trip arrives ----
+
+/// One rule for how long a trip off the map takes, vehicle seconds, from
+/// its free-flow time `free_s` by `mode`: on foot as walked; anything on the
+/// roads (by car, or without one) in today's traffic
+/// (`traffic::delay_factor`), at most `OFFSCREEN_MAX_TRIP_H`, longer in
+/// proportion when traffic is bad.
+pub(crate) fn offmap_s(world: &World, mode: TravelMode, free_s: f32) -> f32 {
+    if mode == TravelMode::Walking {
+        return free_s;
+    }
+    let tps = TICKS_PER_SECOND as f32;
+    let delay = traffic::delay_factor(world);
+    let cap_s = balance::OFFSCREEN_MAX_TRIP_H * balance::TICKS_PER_HOUR as f32 / tps
+        * (delay / balance::DELAY_OK_FACTOR).max(1.0);
+    (free_s * delay).min(cap_s)
+}
+
+/// When a trip of citizen `id` by `mode` towards `to`, under way since
+/// `departed`, arrives off the map: the rest of the way from `at` when it is
+/// known (where the car was taken off, where the walker stands), else the
+/// whole way from `from` less the time already under way. Never before the
+/// next tick.
+pub(crate) fn offmap_arrival(
+    world: &World,
+    id: CitizenId,
+    mode: TravelMode,
+    at: Option<[f32; 2]>,
+    from: [f32; 2],
+    to: [f32; 2],
+    departed: u64,
+) -> u64 {
+    let now = world.time.tick;
+    let pace = crate::walk::pace(world, id);
+    let left = match at {
+        Some(p) => secs_to_ticks(offmap_s(world, mode, free_s(mode, p, to, pace))),
+        None => {
+            let whole = secs_to_ticks(offmap_s(world, mode, free_s(mode, from, to, pace)));
+            whole.saturating_sub(now.saturating_sub(departed))
+        }
+    };
+    now + left.max(1)
 }
