@@ -440,19 +440,9 @@ impl ToolSite {
 }
 
 /// A copy of the parts of `w` road commands use (as the road tool's
-/// scratch copy), to try commands on.
+/// scratch copy), to try commands on, with money that does not run out.
 fn scratch(w: &World) -> World {
-    let mut s = World::new(w.seed);
-    s.roads = w.roads.clone();
-    s.zoning = w.zoning.clone();
-    s.buildings = w.buildings.clone();
-    s.growth = w.growth.clone();
-    s.economy = w.economy.clone();
-    s.time = w.time.clone();
-    s.versions = w.versions.clone();
-    s.versions.roads += 1;
-    s.versions.grid += 1;
-    s.versions.buildings += 1;
+    let mut s = w.command_scratch();
     s.economy.money = s.economy.money.max(100_000_000);
     s
 }

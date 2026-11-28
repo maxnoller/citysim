@@ -51,9 +51,9 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 use super::bench_script::{self as script, Act, ScriptKind, Street, Switch, ToolAct, ToolSite};
-use super::city_material::CityMaterial;
-use super::daynight::PinnedHour;
-use super::scene::QualityApplied;
+use crate::gfx::city_material::CityMaterial;
+use crate::gfx::daynight::PinnedHour;
+use crate::gfx::scene::QualityApplied;
 use crate::shared::{
     ActiveTool, BulldozeMode, CameraOverride, CameraPose, GameSet, GraphicsQuality, OverlayMode, RoadChoice, RoadMode,
     SceneReady, ScriptPointer, SimClock, SimCommand, SimStep, SimWorld, ToolModes, WorldCamera, WorldHighlight,
@@ -566,7 +566,7 @@ fn drive(
     cams: Query<(Entity, Option<&RenderTarget>), With<WorldCamera>>,
     cam_vis: Query<&bevy::camera::visibility::VisibleEntities, With<WorldCamera>>,
     store: Res<DiagnosticsStore>,
-    counts: Res<super::perf::RenderShared>,
+    counts: Res<crate::gfx::perf::RenderShared>,
     mut sim_timing: ResMut<SimTiming>,
     queries: (
         Query<Entity>,
@@ -716,7 +716,7 @@ fn drive(
                     assets
                         .0
                         .get(&m.0)
-                        .map(|mesh| super::mesh_util::mesh_triangles(m.0.id(), mesh))
+                        .map(|mesh| crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh))
                 })
                 .sum();
             let camera_tris: usize = cam_vis
@@ -727,7 +727,7 @@ fn drive(
                     assets
                         .0
                         .get(&m.0)
-                        .map(|mesh| super::mesh_util::mesh_triangles(m.0.id(), mesh))
+                        .map(|mesh| crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh))
                 })
                 .sum();
             let frame = Sums {
@@ -816,7 +816,7 @@ fn report(
             mesh_tris += i.map_or(0, |i| i.len() / 3);
         }
     }
-    let (gpu_tris, gpu_bytes) = super::mesh_util::gpu_mesh_stats();
+    let (gpu_tris, gpu_bytes) = crate::gfx::mesh_util::gpu_mesh_stats();
     mesh_bytes += gpu_bytes;
     mesh_tris += gpu_tris;
     format!(
@@ -1281,7 +1281,7 @@ fn record(
     sim: Res<SimWorld>,
     main: Res<MainTiming>,
     main_marks: Res<MainMarks>,
-    counts: Res<super::perf::RenderShared>,
+    counts: Res<crate::gfx::perf::RenderShared>,
     pipelines: Res<Pipelines>,
     mut meshes: MessageReader<AssetEvent<Mesh>>,
     tool_draw: Res<ToolDrawTime>,

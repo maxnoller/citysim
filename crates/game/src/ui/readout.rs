@@ -219,7 +219,7 @@ pub fn snap_words(s: &Snapped, suspended: bool) -> Option<String> {
         }),
         SnapTarget::Angle => parts.push("15° step".into()),
         SnapTarget::Grid => parts.push("lined up with the lots".into()),
-        SnapTarget::Length | SnapTarget::Spacing | SnapTarget::None => {}
+        SnapTarget::Length | SnapTarget::None => {}
     }
     if s.target != SnapTarget::Road && has(SnapTarget::Road) {
         parts.push("on the road".into());

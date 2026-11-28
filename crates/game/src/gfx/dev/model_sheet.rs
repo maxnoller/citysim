@@ -11,21 +11,23 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use citysim_sim::Zone;
 
-use super::building_gen::{self, ModelKey};
-use super::city_material::TAG_BRAKE;
-use super::lot_props;
-use super::mesh_util::MeshBuilder;
-use super::noise::Stream;
-use super::palette;
-use super::props;
-use super::scene::WorldMaterials;
-use super::trees;
-use super::vehicle_gen;
 use crate::dev::sheet;
+use crate::gfx::building_gen::{self, ModelKey};
+use crate::gfx::city_material::TAG_BRAKE;
+use crate::gfx::lot_props;
+use crate::gfx::mesh_util::MeshBuilder;
+use crate::gfx::noise::Stream;
+use crate::gfx::palette;
+use crate::gfx::props;
+use crate::gfx::scene::WorldMaterials;
+use crate::gfx::trees;
+use crate::gfx::vehicle_gen;
 
-/// The model sheet is on (`CITYSIM_DEMO=models`).
+/// The model sheet is on (`CITYSIM_DEMO=models`). Read once: tree placement
+/// asks for every candidate tree.
 pub fn enabled() -> bool {
-    std::env::var("CITYSIM_DEMO").is_ok_and(|v| v == "models")
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CITYSIM_DEMO").is_ok_and(|v| v == "models"))
 }
 
 /// `p` (sim metres) lies on the sheet (scattered trees keep out).

@@ -425,7 +425,7 @@ fn draw(
     tool_mats: Option<Res<ToolMats>>,
     rigs: Query<&super::camera::CameraRig>,
     mut plan: Local<PlanChunks>,
-    tool_time: Option<Res<super::bench::ToolDrawTime>>,
+    tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
     let _timed = tool_time.as_deref().map(|t| t.time());
     let Some(tm) = tool_mats else { return };

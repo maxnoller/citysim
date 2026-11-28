@@ -6,9 +6,9 @@
 
 use bevy::prelude::*;
 
-use super::buildings::BuildingModels;
-use super::trees::TreeCount;
-use super::vehicles::VehicleModels;
+use crate::gfx::buildings::BuildingModels;
+use crate::gfx::trees::TreeCount;
+use crate::gfx::vehicles::VehicleModels;
 use crate::shared::GraphicsQuality;
 
 pub struct StatsPlugin;
@@ -36,7 +36,9 @@ impl Plugin for StatsPlugin {
                     move |c: Commands,
                           m: ResMut<BuildingModels>,
                           a: ResMut<Assets<Mesh>>,
-                          w: Res<super::scene::WorldMaterials>| { showcase_sites(c, m, a, w, at) },
+                          w: Res<crate::gfx::scene::WorldMaterials>| {
+                        showcase_sites(c, m, a, w, at)
+                    },
                 );
             }
         }
@@ -72,7 +74,7 @@ fn log_stats(
         }
         visible += 1;
         if let Some(mesh) = meshes.get(&m.0) {
-            tris += super::mesh_util::mesh_triangles(m.0.id(), mesh);
+            tris += crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh);
         }
     }
     info!(
@@ -205,12 +207,12 @@ fn showcase_sites(
     mut commands: Commands,
     mut models: ResMut<BuildingModels>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mats: Res<super::scene::WorldMaterials>,
+    mats: Res<crate::gfx::scene::WorldMaterials>,
     at: Vec2,
 ) {
     use citysim_sim::Zone;
 
-    use super::building_gen::ModelKey;
+    use crate::gfx::building_gen::ModelKey;
     let keys = [
         (Zone::Residential, (2, 2), 3),
         (Zone::Commercial, (2, 2), 3),

@@ -288,11 +288,6 @@ fn snap_glyph(m: &mut MeshBuilder, t: SnapTarget, suspended: bool) {
                 col,
             );
         }
-        SnapTarget::Spacing => {
-            band(m, Vec2::new(-2.4, -1.4), Vec2::new(-2.4, 1.4), 0.35, y, col);
-            band(m, Vec2::new(2.4, -1.4), Vec2::new(2.4, 1.4), 0.35, y, col);
-            band(m, Vec2::new(-2.2, 0.0), Vec2::new(2.2, 0.0), 0.3, y, col);
-        }
         SnapTarget::Angle => {
             ring(m, o, 2.0, 0.35, y, col, 4);
             disc(m, o, 0.6, y, col);
@@ -343,7 +338,7 @@ fn draw_snap(
     mut markers: Query<(Entity, &mut Visibility, &mut Transform), (With<SnapMarker>, Without<GuideLines>)>,
     mut lines: Query<(Entity, &mut Visibility), (With<GuideLines>, Without<SnapMarker>)>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
-    tool_time: Option<Res<super::bench::ToolDrawTime>>,
+    tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
     let _timed = tool_time.as_deref().map(|t| t.time());
     if !snap.is_changed() {
@@ -544,7 +539,7 @@ fn draw_highlight(
     mut meshes: ResMut<Assets<Mesh>>,
     mut ground: Query<(Entity, &mut Visibility), With<HighlightGround>>,
     mut state: Local<HighlightState>,
-    tool_time: Option<Res<super::bench::ToolDrawTime>>,
+    tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
     let _timed = tool_time.as_deref().map(|t| t.time());
     let world = &sim.world;

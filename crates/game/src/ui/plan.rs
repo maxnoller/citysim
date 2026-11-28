@@ -15,24 +15,10 @@ use citysim_sim::{BuildingId, BuildingRecord, CellRef, Command, CommandError, Cu
 
 use super::fsnap::dist;
 
-/// A copy of the parts of `world` that commands read and change (roads,
-/// zoning, buildings, money), without people or traffic, so applying
-/// commands to it is cheap. Previews on it equal previews on `world`.
+/// The parts of `world` that commands read and change
+/// ([`World::command_scratch`]): previews on it equal previews on `world`.
 pub fn scratch(world: &World) -> World {
-    let mut w = World::new(world.seed);
-    w.roads = world.roads.clone();
-    w.zoning = world.zoning.clone();
-    w.buildings = world.buildings.clone();
-    w.growth = world.growth.clone();
-    w.economy = world.economy.clone();
-    w.time = world.time.clone();
-    w.versions = world.versions.clone();
-    // Distinct from the fresh world's versions so its lazily built indices
-    // are rebuilt for the copied roads and zoning.
-    w.versions.roads += 1;
-    w.versions.grid += 1;
-    w.versions.buildings += 1;
-    w
+    world.command_scratch()
 }
 
 /// One step of a plan.

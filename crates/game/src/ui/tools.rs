@@ -2008,7 +2008,6 @@ pub fn stretch_target(world: &World, st: &Stretch) -> RoadStretch {
     RoadStretch {
         segments: st.segments(),
         points: st.polyline(world),
-        cells: Vec::new(),
     }
 }
 
@@ -2177,11 +2176,9 @@ fn publish(
     let fb = match &state.live {
         Some(s) if state.on_map || state.busy() => SnapFeedback {
             point: Some(s.point),
-            cell: None,
             target: s.target,
             matched: s.matched.clone(),
             guides: s.guides.clone(),
-            spacing_cells: s.spacing_m.map(|m| (m / citysim_sim::CELL_SIZE).round() as i32),
             suspended: state.snap_off,
         },
         _ => SnapFeedback::default(),
@@ -2255,7 +2252,6 @@ fn publish(
         hl.hovered = Some(WorldTarget::Road(RoadStretch {
             segments: Vec::new(),
             points,
-            cells: Vec::new(),
         }));
     }
     if let Pending::Bulldoze { building: Some(b), .. } = &plan.pending {

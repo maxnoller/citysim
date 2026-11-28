@@ -47,8 +47,8 @@ use std::io::Write as _;
 
 use bevy::diagnostic::FrameCount;
 
-use super::camera::CameraRig;
-use super::vehicles::VehicleEntities;
+use crate::gfx::camera::CameraRig;
+use crate::gfx::vehicles::VehicleEntities;
 use crate::shared::{
     CameraFollow, CameraGoTo, CameraOverride, CameraPose, GameSet, SceneReady, SimClock, SimWorld, WorldCamera,
     WorldHighlight, WorldTarget,
@@ -254,8 +254,8 @@ fn record(
     mut exit: MessageWriter<AppExit>,
     (sim, people, mut hour): (
         Res<SimWorld>,
-        Query<&super::people::PersonVisual>,
-        ResMut<super::daynight::PinnedHour>,
+        Query<&crate::gfx::people::PersonVisual>,
+        ResMut<crate::gfx::daynight::PinnedHour>,
     ),
 ) {
     clock.speed = rec.speed;
@@ -339,7 +339,7 @@ fn keyed_pose(
     rec: &mut Recorder,
     clock: &mut SimClock,
     sim: &SimWorld,
-    people: &Query<&super::people::PersonVisual>,
+    people: &Query<&crate::gfx::people::PersonVisual>,
     t: f32,
     frame: u32,
 ) -> CameraPose {
@@ -432,7 +432,7 @@ fn log_frame(
     cams: Query<(&GlobalTransform, &Projection, &CameraRig), With<WorldCamera>>,
     named: Query<(&Name, &GlobalTransform, &InheritedVisibility)>,
     tfs: Query<&GlobalTransform>,
-    people: Query<&super::people::PersonVisual>,
+    people: Query<&crate::gfx::people::PersonVisual>,
 ) {
     let started = rec.follow.as_ref().and_then(|f| f.started);
     let fps = rec.fps;

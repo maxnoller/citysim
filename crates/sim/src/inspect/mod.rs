@@ -20,20 +20,14 @@ use crate::{BuildingId, HouseholdId, VehicleId, World, Zone, balance};
 
 mod citizen;
 mod city;
+mod lane_path;
 mod place;
 mod vehicle;
 pub use citizen::*;
 pub use city::*;
+pub use lane_path::{path_length, planned_path, vehicle_path};
 pub use place::*;
 pub use vehicle::*;
-
-// ---------------------------------------------------------- citizens ----
-
-// ------------------------------------------------------------- plans ----
-
-// --------------------------------------------------------- buildings ----
-
-// ---------------------------------------------------------- vehicles ----
 
 #[cfg(test)]
 mod route_tests {

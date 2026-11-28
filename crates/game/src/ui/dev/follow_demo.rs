@@ -23,9 +23,9 @@ use bevy::diagnostic::FrameCount;
 use bevy::prelude::*;
 use citysim_sim::{CitizenId, TICKS_PER_SECOND, VehicleId, World};
 
-use super::UiState;
-use super::widgets::UiAction;
 use crate::shared::{SceneReady, SimClock, SimWorld, WorldCamera};
+use crate::ui::UiState;
+use crate::ui::widgets::UiAction;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -271,7 +271,7 @@ fn pick(
                         return None;
                     }
                     (t.eta_tick? > now + ticks as u64).then_some(())?;
-                    let at = super::people::person_position(w, id)?;
+                    let at = crate::ui::people::person_position(w, id)?;
                     Some((id, at))
                 })
                 .min_by(|a, b| near(a.1).total_cmp(&near(b.1)));
