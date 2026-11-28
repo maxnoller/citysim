@@ -98,13 +98,26 @@ pub(crate) fn buildings_removed(world: &mut World, ids: &[BuildingId]) {
     if ids.is_empty() {
         return;
     }
-    let mut leaving = Vec::new();
     let mut fired = Vec::new();
-    for (hid, h) in world.households.iter() {
-        if ids.contains(&h.home) {
-            leaving.push(hid);
-        }
-    }
+    // Households living there, by id (every household is listed by its
+    // home: `people::check`).
+    let mut leaving: Vec<HouseholdId> = ids
+        .iter()
+        .filter_map(|&b| world.people.places.get(b))
+        .flat_map(|p| p.households.iter().copied())
+        .filter(|&h| world.households.get(h).is_some_and(|h| ids.contains(&h.home)))
+        .collect();
+    leaving.sort_unstable();
+    leaving.dedup();
+    debug_assert_eq!(
+        leaving,
+        world
+            .households
+            .iter()
+            .filter(|(_, h)| ids.contains(&h.home))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    );
     for &b in ids {
         if let Some(p) = world.people.places.get(b) {
             fired.extend(p.workers.iter().copied());
@@ -116,20 +129,53 @@ pub(crate) fn buildings_removed(world: &mut World, ids: &[BuildingId]) {
     for c in fired {
         people::fire(world, c, true);
     }
-    // Legacy households (no citizens) that worked there.
-    for h in world.households.values_mut() {
-        if h.citizens.is_empty() && h.job.is_some_and(|j| ids.contains(&j)) {
-            h.job = None;
+    // Legacy households (no citizens) that worked there: only while some
+    // are not adopted yet (as `stats::labour` counts them).
+    if world.people.known_households != world.households.len() || world.citizens.is_empty() {
+        for h in world.households.values_mut() {
+            if h.citizens.is_empty() && h.job.is_some_and(|j| ids.contains(&j)) {
+                h.job = None;
+            }
+        }
+    } else {
+        debug_assert!(
+            world
+                .households
+                .values()
+                .all(|h| !(h.citizens.is_empty() && h.job.is_some_and(|j| ids.contains(&j))))
+        );
+    }
+    // Anyone still inside (shoppers, visitors, fired staff) goes home: the
+    // guests and residents of those buildings, by id.
+    let now = world.time.tick;
+    let mut inside: Vec<CitizenId> = Vec::new();
+    for &b in ids {
+        if let Some(p) = world.people.places.get(b) {
+            inside.extend(p.guests.iter().copied());
+            for &h in &p.households {
+                if let Some(h) = world.households.get(h) {
+                    inside.extend(h.citizens.iter().copied());
+                }
+            }
         }
     }
-    // Anyone still inside (shoppers, visitors, fired staff) goes home.
-    let now = world.time.tick;
-    let inside: Vec<CitizenId> = world
-        .citizens
-        .iter()
-        .filter(|(_, c)| matches!(c.location, Location::In(b) if ids.contains(&b)))
-        .map(|(id, _)| id)
-        .collect();
+    inside.retain(|&id| {
+        world
+            .citizens
+            .get(id)
+            .is_some_and(|c| matches!(c.location, Location::In(b) if ids.contains(&b)))
+    });
+    inside.sort_unstable();
+    inside.dedup();
+    debug_assert_eq!(
+        inside,
+        world
+            .citizens
+            .iter()
+            .filter(|(_, c)| matches!(c.location, Location::In(b) if ids.contains(&b)))
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    );
     for id in inside {
         let hid = world.citizens[id].household;
         let home = world.households[hid].home;
