@@ -32,7 +32,9 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 `gfx::heights` holds the heights of flat overlays (zones 0.045 m, ghost 0.24 m, highlight 0.27 m) so they do not
 z-fight. Tests live in files of their own: `reload_tests.rs` (a replaced world) and `follow_tests.rs` (following a
 car on a scripted clock with uneven frame times, 1x, 12x and a pause: the ring and diamond stay on the drawn body,
-and the followed body holds still on screen).
+and the followed body holds still on screen) and `highlight_tests.rs` (a highlighted building that is rebuilt keeps
+its glow and its route glow on the new entity in the same frame: `draw_highlight` and `draw_route` run after
+`buildings::BuildingsSync`).
 
 ## Following the simulation
 
