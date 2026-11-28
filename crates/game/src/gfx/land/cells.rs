@@ -2,6 +2,7 @@
 //! little each frame) and grouped by chunk for the zone overlay and lot markers.
 
 use super::*;
+use crate::gfx::budget::FrameBudget;
 
 /// One zoning cell as the renderers draw it.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,7 +103,7 @@ pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: Re
     if cache.key == edges.key && cache.pending.as_ref().is_some_and(Vec::is_empty) {
         return;
     }
-    let start = std::time::Instant::now();
+    let budget = FrameBudget::start(WARM_MS);
     let c = cache.bypass_change_detection();
     c.follow(world, &edges);
     let mut pending = c.pending.take().unwrap_or_else(|| {
@@ -119,7 +120,7 @@ pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: Re
         v.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
         v
     });
-    while start.elapsed().as_secs_f64() * 1000.0 < WARM_MS {
+    while !budget.spent() {
         let Some(cell) = pending.pop() else { break };
         let Some(l) = world.zoning.lattice(cell.lattice) else {
             continue;

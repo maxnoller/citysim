@@ -1,6 +1,7 @@
 //! GFX: everything drawn in 3D, and the camera. Talks to the rest of the
 //! game only through `crate::shared` (never import from `crate::ui`).
 
+mod budget;
 mod building_com;
 mod building_gen;
 mod building_ind;

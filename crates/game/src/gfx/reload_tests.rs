@@ -1,4 +1,3 @@
-
 use bevy::prelude::*;
 use citysim_sim::{Cell, Command, World, Zone};
 
