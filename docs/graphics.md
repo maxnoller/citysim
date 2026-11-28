@@ -81,10 +81,12 @@ its glow and its route glow on the new entity in the same frame: `draw_highlight
   through `MeshBuilder::fine_only(f)` (near only) or `detail_only(f)` (not far): `f` always runs and its geometry is
   rolled back where it does not belong. Never skip a draw for one level. The draw order is the look: changing it
   changes every building.
-- A building is two child entities. The detail part (`BuildingDetail`) shows the mid model, and
-  `buildings::swap_near` puts the near one in within `near_distance(quality)` = 150 / 110 / 0 m on High / Medium /
-  Low (10 m hysteresis), generating it the first time a building of that key comes close (at most 12 a frame). The
-  far model cross-fades with it at `LOD_DISTANCE` (430-470 m).
+- A building is two child entities, three near the camera. The detail part (`BuildingDetail`) shows the mid model;
+  `buildings::swap_near` puts the near model in as a sibling (`BuildingNear`) once the building comes within
+  `NEAR_AHEAD` (40 m) of the fade and takes it out `NEAR_DROP` (80 m) beyond it, generating it the first time a
+  building of that key comes close (at most 12 a frame). The two cross-fade through their `VisibilityRange`s across
+  `near_fade(quality)` = 138-162 / 98-122 m on High / Medium (none on Low), as the far model does with the mid one
+  at `LOD_DISTANCE` (430-470 m). `lod_tests.rs` checks the pairs and their bands.
 - LOD uses `VisibilityRange`, whose cross-fade dither is measured from the entity origin: a mesh's origin must be
   near its geometry.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).

@@ -174,13 +174,28 @@ impl BuildingModels {
     }
 }
 
-/// The detailed part of a building (middle model, the near one when the
-/// camera is close): which key it shows and whether the near model is on.
+/// The detailed part of a building: the middle model, cross-faded with the
+/// near one (a sibling entity, `near`) when the camera comes close.
 #[derive(Component)]
 pub(super) struct BuildingDetail {
     key: ModelKey,
-    near: bool,
+    model_tf: Transform,
+    near: Option<Entity>,
 }
+
+impl BuildingDetail {
+    /// The near model beside this one, if it is in.
+    #[cfg(test)]
+    pub fn near_entity(&self) -> Option<Entity> {
+        self.near
+    }
+}
+
+/// A building's near model: a sibling of its `BuildingDetail`, seen up to
+/// the near distance and dithered into the middle model across
+/// `near_fade`.
+#[derive(Component)]
+pub(super) struct BuildingNear;
 
 /// Camera distance (m) up to which buildings show their near model, per
 /// quality (Low: never).
@@ -192,8 +207,22 @@ pub fn near_distance(q: GraphicsQuality) -> f32 {
     }
 }
 
-/// Hysteresis at the near / middle switch, metres.
-const NEAR_HYST: f32 = 10.0;
+/// Where the near and middle models cross-fade (camera distance, m): the
+/// near model's `VisibilityRange` ends and the middle one's starts here, so
+/// window frames, sills and roof clutter dissolve in rather than pop.
+pub fn near_fade(q: GraphicsQuality) -> Option<std::ops::Range<f32>> {
+    let d = near_distance(q);
+    (d > 0.0).then(|| d - NEAR_FADE..d + NEAR_FADE)
+}
+
+/// Half the width of the near / middle cross-fade, metres.
+const NEAR_FADE: f32 = 12.0;
+/// The near model is put in this far beyond the fade (made the first time
+/// a building of its key comes this close) and taken out again this much
+/// further out, so it is in place before the fade starts.
+const NEAR_AHEAD: f32 = 40.0;
+const NEAR_DROP: f32 = 80.0;
+
 /// Near models generated per frame at most.
 const NEAR_PER_FRAME: usize = 12;
 
@@ -216,7 +245,11 @@ fn spawn_models(
             end_margin: LOD_DISTANCE,
             use_aabb: false,
         },
-        BuildingDetail { key, near: false },
+        BuildingDetail {
+            key,
+            model_tf,
+            near: None,
+        },
     ));
     p.spawn((
         model_tf,
@@ -230,41 +263,79 @@ fn spawn_models(
     ));
 }
 
-/// Swap the near model in for buildings close to the camera and back out
-/// beyond the near distance (the quality's; with hysteresis). Near models
-/// are made the first time a building of their key comes close.
+/// Put the near model in beside the middle one for buildings coming close
+/// to the camera and take it out again far beyond the fade; the two
+/// cross-fade through their `VisibilityRange`s (`near_fade`). Near models
+/// are made the first time a building of their key comes close, at most
+/// `NEAR_PER_FRAME` a frame. A quality change moves the fade.
+#[allow(clippy::type_complexity)]
 fn swap_near(
+    mut commands: Commands,
     applied: Option<Res<QualityApplied>>,
     requested: Res<GraphicsQuality>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
     mut models: ResMut<BuildingModels>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut parts: Query<(&GlobalTransform, &mut BuildingDetail, &mut Mesh3d)>,
+    mats: Res<WorldMaterials>,
+    mut parts: Query<(&ChildOf, &GlobalTransform, &mut BuildingDetail, &mut VisibilityRange), Without<BuildingNear>>,
+    mut nears: Query<&mut VisibilityRange, With<BuildingNear>>,
+    mut last_fade: Local<Option<std::ops::Range<f32>>>,
 ) {
     let Ok(cam) = cams.single() else { return };
     let cam = cam.translation();
-    let near_m = near_distance(super::scene::drawn_quality(applied.as_deref(), *requested));
-    let want = |d: f32, on: bool| near_m > 0.0 && d < near_m + if on { NEAR_HYST } else { -NEAR_HYST };
-    // Near models still to make for buildings now in range.
+    let fade = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested));
+    let moved = *last_fade != fade;
+    *last_fade = fade.clone();
+    let reach = |on: bool| {
+        fade.as_ref()
+            .map_or(f32::NEG_INFINITY, |f| f.end + if on { NEAR_DROP } else { NEAR_AHEAD })
+    };
+    // Near models still to make for buildings now in reach.
     let missing: Vec<ModelKey> = parts
         .iter()
-        .filter(|(t, p, _)| !p.near && want(t.translation().distance(cam), false))
-        .map(|(_, p, _)| p.key)
+        .filter(|(_, t, p, _)| p.near.is_none() && t.translation().distance(cam) < reach(false))
+        .map(|(_, _, p, _)| p.key)
         .filter(|k| models.meshes.get(k).is_some_and(|m| m.near.is_none()))
         .collect();
     if !missing.is_empty() {
         models.prepare_near(missing, NEAR_PER_FRAME, &mut meshes);
     }
-    for (t, mut p, mut mesh) in &mut parts {
-        let on = want(t.translation().distance(cam), p.near);
-        if on == p.near {
-            continue;
-        }
-        let Some(m) = models.meshes.get(&p.key) else { continue };
-        let handle = if on { m.near.clone() } else { Some(m.mid.clone()) };
-        if let Some(h) = handle {
-            mesh.0 = h;
-            p.near = on;
+    for (parent, t, mut p, mut range) in &mut parts {
+        let want = t.translation().distance(cam) < reach(p.near.is_some());
+        match (want, p.near, fade.as_ref()) {
+            (true, None, Some(f)) => {
+                let Some(mesh) = models.meshes.get(&p.key).and_then(|m| m.near.clone()) else {
+                    continue;
+                };
+                let e = commands
+                    .spawn((
+                        BuildingNear,
+                        p.model_tf,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mats.lit.clone()),
+                        VisibilityRange {
+                            start_margin: 0.0..0.0,
+                            end_margin: f.clone(),
+                            use_aabb: false,
+                        },
+                        ChildOf(parent.parent()),
+                    ))
+                    .id();
+                p.near = Some(e);
+                range.start_margin = f.clone();
+            }
+            (false, Some(e), _) | (_, Some(e), None) => {
+                commands.entity(e).try_despawn();
+                p.near = None;
+                range.start_margin = 0.0..0.0;
+            }
+            (true, Some(e), Some(f)) if moved => {
+                range.start_margin = f.clone();
+                if let Ok(mut r) = nears.get_mut(e) {
+                    r.end_margin = f.clone();
+                }
+            }
+            _ => {}
         }
     }
 }

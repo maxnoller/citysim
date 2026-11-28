@@ -98,3 +98,6 @@ mod follow_tests;
 
 #[cfg(test)]
 mod highlight_tests;
+
+#[cfg(test)]
+mod lod_tests;
