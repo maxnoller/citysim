@@ -20,6 +20,10 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Leftovers of unfinished work never reach main.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 # `dev` is the profile for working on the game: `cargo test`, `cargo run`, demo
 # cities and screenshots. The game crate compiles quickly (opt-level 0, no

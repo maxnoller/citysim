@@ -7,6 +7,9 @@
 //! * `ui` — 2D interface, tools, input, save/load (`UiPlugin`, feature `ui`).
 //! * `dev` — development-only scenarios, scripted runs and screenshots.
 
+// No `unwrap` in the game's own code (tests may unwrap).
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 mod dev;
 #[cfg(feature = "gfx")]
 mod gfx;

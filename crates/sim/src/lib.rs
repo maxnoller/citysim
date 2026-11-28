@@ -25,6 +25,10 @@
 //! [`CELL_SIZE`] metres. Sim space is 2D in metres; the centre of cell
 //! `(x, y)` is `((x + 0.5) * CELL_SIZE, (y + 0.5) * CELL_SIZE)`.
 
+// No `unwrap` in the simulation's own code: a failure that can happen is an
+// error or an `expect` naming the invariant it relies on (tests may unwrap).
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 pub mod balance;
 pub(crate) mod blocks;
 pub(crate) mod build;

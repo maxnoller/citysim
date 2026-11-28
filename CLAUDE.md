@@ -43,6 +43,8 @@ seed per core, ≈85 s for ten 10,000-resident cities).
 - `scripts/ci-local.sh` runs what CI runs (≈3 min). `--full` adds clippy on the game in all three feature sets.
 - `cargo fmt --all --check` (width 120).
 - Clippy warning-free; CI's clippy is the latest stable.
+- Lints beyond clippy's defaults (`Cargo.toml`, the crate roots): no `dbg!`, `todo!` or `unimplemented!`; no `unwrap`
+  in either crate's own code (tests may unwrap): use an error, or `expect` naming the invariant.
 - The ownership check: `cargo clippy -p citysim --no-default-features --features gfx` and `... --features ui` must
   both build without warnings.
 

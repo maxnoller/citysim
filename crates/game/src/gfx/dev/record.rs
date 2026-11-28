@@ -372,7 +372,9 @@ fn keyed_pose(
                 .filter(|(_, x)| x.left_m() > 60.0 && x.done_m() > 2.0)
                 .min_by(|a, b| {
                     let d = |x: &citysim_sim::walk::Walker| Vec2::from(x.pos).distance(Vec2::new(f.x, f.z));
-                    (!to_work(a.0), d(a.1)).partial_cmp(&(!to_work(b.0), d(b.1))).unwrap()
+                    (!to_work(a.0), d(a.1))
+                        .partial_cmp(&(!to_work(b.0), d(b.1)))
+                        .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(id, _)| *id);
             if let Some(c) = rec.followed {
