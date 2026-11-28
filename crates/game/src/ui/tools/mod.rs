@@ -299,14 +299,8 @@ enum Job {
         idx: usize,
         then: Then,
     },
-    /// Take `rec` back with `ops` (buildings that cannot come back are
-    /// left out once: `kept_out`).
-    Undo {
-        rec: UndoRecord,
-        ops: Vec<Op>,
-        kept_out: Vec<String>,
-        filtered: bool,
-    },
+    /// Take `rec` back with `ops` (one `Command::Undo`).
+    Undo { rec: UndoRecord, ops: Vec<Op> },
 }
 
 /// What happens to the tool once a plan has been sent (or refused).
@@ -510,9 +504,7 @@ fn use_tool(
     if all_applied && let Some(node) = state.junction_wait.take() {
         // Checked on the world the plan before it left, sent in one frame.
         let (toast, rec) = junction_click(&sim.world, node, &opts, &mut out);
-        if let Some(rec) = rec {
-            push_undo(state, rec);
-        }
+        push_undo(state, rec);
         toasts.write(toast);
     }
     let undo_asked = actions.read().any(|a| *a == UiAction::Undo);
@@ -527,7 +519,7 @@ fn use_tool(
     }
     if undo_asked || ctrl(&keys) && keys.just_pressed(KeyCode::KeyZ) {
         state.reset();
-        if let Some(t) = undo(state, &sim) {
+        if let Some(t) = undo(state) {
             toasts.write(t);
         }
         // Checked and sent from the next frame.
@@ -616,9 +608,7 @@ fn use_tool(
                     return;
                 }
                 let (toast, rec) = junction_click(&sim.world, node, &opts, &mut out);
-                if let Some(rec) = rec {
-                    push_undo(state, rec);
-                }
+                push_undo(state, rec);
                 toasts.write(toast);
             }
         }
@@ -977,12 +967,9 @@ mod tests {
         );
         let state = app.resource::<ToolState>();
         assert!(state.junction_wait.is_none());
-        match state.undo.last() {
-            Some(UndoRecord::Junction { setting, ring, .. }) => {
-                assert_eq!((*setting, *ring), (JunctionSetting::Signal, None));
-            }
-            other => panic!("undo record {other:?}"),
-        }
+        let rec = state.undo.last().expect("an undo record");
+        assert_eq!(rec.label(), "roundabout");
+        assert!(rec.edit.changes_roads());
         assert!(citysim_sim::roundabout::roundabout(&app.resource::<SimWorld>().world, node).is_some());
         // Nothing more goes out.
         assert!(frame(&mut app).is_empty());

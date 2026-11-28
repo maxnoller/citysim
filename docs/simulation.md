@@ -858,7 +858,7 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 - Roads through buildings: ui sends every road as `Command::Clearing`, marks what goes in
   `WorldHighlight::doomed_buildings`, the cursor card lists it (`ui/readout.rs` `loss_lines`; over 10 buildings or 100
   people a red warning line) and a toast names it; gfx tints doomed buildings with a blended red copy and outlines their
-  lots in red (`gfx/guides.rs`). Undo restores zoning with `plan::Op::ZoneAt`. `clearprobe SAVE`
+  lots in red (`gfx/guides.rs`). Undo is one `Command::Undo` per action (`plan::UndoRecord`). `clearprobe SAVE`
   (`CLEARPROBE_LINE=x1,y1,x2,y2` lists what one line takes); `scripts/cplay.py` draws, builds and undoes such roads with
   real input (`view`, `draw`, `curve`, `upgrade`, `build`, `undo`, `shot`; `CPLAY_FRAME=0.9` on a software renderer).
 - Zoning: gfx draws cut land in `gfx/zones.rs` and `gfx/lots.rs`, greens in `gfx/greens.rs`, yards in `gfx/yards.rs`
@@ -870,7 +870,7 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
   [load]`, `roads`, `zone`, `grow`, `shots`, `owner`, `paint`, `guide`, `video`).
 - Roundabouts: gfx draws rings in `gfx/ring_geom.rs` (island planting by seed, lamps) and the tool's ghost in
   `gfx/cursor.rs` (`ToolPreview::roundabout`); ui's junction drawer has a "Ring" row (`ToolOptions::ring_brush`,
-  `UiAction::RingBrush`), undo `plan::UndoRecord::Junction`, and a click made while a plan is still going out in parts
+  `UiAction::RingBrush`), undo through the same `plan::UndoRecord`, and a click made while a plan is still going out in parts
   waits for its last part (`ToolState::junction_wait`, the simulation held). Demo `CITYSIM_DEMO=rings`; UI shots
   `ring-fits|ring-refused|ring-buildings|ring-existing`; `CITYSIM_FRAME_STEP=fps` (every frame advances 1/fps of game
   time) and `scripts/rplay.py` record real play smoothly on a slow renderer; control command `find-ring-car X Y`.
