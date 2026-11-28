@@ -95,11 +95,13 @@ Nothing here is game state: it is what the interface is showing right now.
 
 ## Selection (`selection`)
 
-**`WorldHighlight { hovered, selected, doomed_buildings, doomed_roads }`** is written by ui's tools and panel.
+**`WorldHighlight { hovered, selected, doomed_buildings, doomed_roads, shortened_lots }`** is written by ui's tools and panel.
 - `WorldTarget` is one of `Building`, `Road(RoadStretch)` (a stretch between junctions), `Junction { node, pos }`,
   `Vehicle`, `Walker(CitizenId)` (a person on foot).
 - `doomed_buildings` are what the bulldozer or a road being drawn would take down. gfx tints them red and outlines
   their lots.
+- `shortened_lots` are buildings a road being drawn leaves standing, only the back of their lot taken (`(id, corners
+  of the lot kept)`, from `Preview::shortened`). gfx washes the part that goes in amber and outlines the lot kept.
 
 **`RouteView`:** the selected car's or person's trip. ui writes it only when it changes meaningfully (a new route,
 or the car 2.5 m further on), and gfx draws it.

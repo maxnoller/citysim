@@ -330,8 +330,18 @@ pub fn road(
         let upkeep = plan.eval.length_m as f64 * kind.upkeep_per_m();
         lines.push(price_line(plan.eval.cost, upkeep));
     }
-    // The grown buildings in the road's way go with it.
+    // The grown buildings in the road's way go with it; those with only
+    // their yard in the way stay on a shorter lot.
     lines.extend(loss_lines(world, &plan.eval.buildings(), Some(demolition_cost(plan))));
+    let n = plan.eval.shortened().len();
+    if n > 0 {
+        let what = if n == 1 {
+            "1 garden, the house stays".to_string()
+        } else {
+            format!("{n} gardens, the houses stay")
+        };
+        lines.push(Line::new("Shortens", what, Tone::Accent));
+    }
     if let Some(s) = live.and_then(|s| snap_words(s, suspended)) {
         lines.push(Line::text(s, Tone::Accent));
     }

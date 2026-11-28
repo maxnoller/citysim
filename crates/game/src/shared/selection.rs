@@ -43,6 +43,10 @@ pub struct WorldHighlight {
     /// Bulldozer preview: the parts of roads that would be removed (centre
     /// lines and kinds; tint red over the road's width).
     pub doomed_roads: Vec<(Curve, RoadKind)>,
+    /// Buildings that stay while the road being drawn takes the back of
+    /// their lot, with the corners of the lot each keeps (gfx marks the
+    /// part that goes in amber, the house is not tinted).
+    pub shortened_lots: Vec<(BuildingId, [[f32; 2]; 4])>,
 }
 
 /// How a [`RouteView`] is under way.

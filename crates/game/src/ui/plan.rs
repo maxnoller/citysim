@@ -185,6 +185,16 @@ impl Evaluated {
             .collect()
     }
 
+    /// Buildings that stay on a shorter lot (only their yard is in a new
+    /// road's way), with the lot each keeps.
+    pub fn shortened(&self) -> Vec<(BuildingId, citysim_sim::Footprint)> {
+        let mut out: Vec<(BuildingId, citysim_sim::Footprint)> =
+            self.previews().flat_map(|p| p.shortened.iter().copied()).collect();
+        out.sort_by_key(|x| x.0);
+        out.dedup_by_key(|x| x.0);
+        out
+    }
+
     /// Buildings demolished (bulldozed, or in the way of a road).
     pub fn buildings(&self) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = self.previews().flat_map(|p| p.buildings.iter().copied()).collect();

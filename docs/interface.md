@@ -146,7 +146,8 @@ What the tools do:
   (roads with their ids, junction settings and rings, land, buildings and their people, the money to the dollar; see
   `docs/simulation.md`, "Undo"). The toast says what was refunded and which buildings came back, and warns when
   buildings grown since on the action's land went with it.
-- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`. The cursor card says what
+- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`, and lots it only shortens in
+  `WorldHighlight::shortened_lots` (the card's "Shortens" line). The cursor card says what
   goes (`readout::loss_lines`). A large loss gets a red warning line: over 10 buildings or 100 people
   (`readout::large_loss`). A toast names what went, with "Ctrl+Z puts it back".
 

@@ -650,6 +650,33 @@ fn draw_highlight(
             disc(&mut m, Vec2::from(*p), w * 0.5, y, red);
         }
     }
+    // Lots only shortened: the land that goes washed and edged in amber,
+    // the lot that stays outlined; the house keeps its colour.
+    let amber = lin(palette::TOOL_BULLDOZE.with_alpha(0.32));
+    let amber_edge = lin(palette::TOOL_BULLDOZE.with_alpha(0.95));
+    for (id, kept) in &hl.shortened_lots {
+        if let Some(b) = world.buildings.get(*id) {
+            let [_, _, br, bl] = b.corners();
+            let [_, _, kbr, kbl] = *kept;
+            let lost = [kbl, kbr, br, bl].map(Vec2::from);
+            band(
+                &mut m,
+                (lost[0] + lost[3]) * 0.5,
+                (lost[1] + lost[2]) * 0.5,
+                lost[0].distance(lost[3]),
+                y,
+                amber,
+            );
+            outline(&mut m, &lost, 0.3, y, amber_edge);
+            outline(
+                &mut m,
+                &kept.map(Vec2::from),
+                0.3,
+                y,
+                lin(palette::TOOL_OK.with_alpha(0.9)),
+            );
+        }
+    }
     for id in &hl.doomed_buildings {
         // The lot outlined in red on the ground: a small house deep in its
         // lot, or one under the road being drawn, still shows.
