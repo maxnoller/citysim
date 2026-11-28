@@ -1,7 +1,7 @@
 //! The spatial indices answer exactly as the scans they replaced.
 
 use crate::scenarios::{self, GridPlayer};
-use crate::{BuildingId, CellRef, Curve, LatticeId, Rng, RoadKind, World, Zone};
+use crate::{BuildingId, CellRef, Curve, Rng, RoadKind, World, Zone};
 
 /// `Zoning::cell_at` as a scan of every lattice.
 fn cell_at_scan(w: &World, pos: [f32; 2]) -> Option<CellRef> {
