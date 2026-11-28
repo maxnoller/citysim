@@ -31,6 +31,7 @@ mod furniture;
 mod junction_mesh;
 mod layout;
 mod segment_mesh;
+pub mod surface;
 pub use furniture::*;
 pub use junction_mesh::*;
 pub use layout::*;
@@ -339,13 +340,16 @@ mod tests {
                         0.025,
                         ROAD_Y + 0.004,
                         ROAD_Y + 0.006,
+                        ROAD_Y + 0.007,
                         ROAD_Y + 0.008,
                         ROAD_Y + 0.009,
                         WALK_Y + 0.005,
                         WALK_Y + 0.02,
                     ]
                     .iter()
-                    .any(|l| (y - l).abs() < 1e-4),
+                    .any(|l| (y - l).abs() < 1e-4)
+                        // Dropped kerbs ramp between the two.
+                        || (surface::DROP_Y - 1e-4..=WALK_Y + 1e-4).contains(&y),
                     "unexpected level {y}"
                 );
             }

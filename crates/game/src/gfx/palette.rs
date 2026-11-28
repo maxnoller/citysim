@@ -42,11 +42,12 @@ pub const GRASS_OUTSIDE: Color = c(0x86A260);
 pub const ASPHALT: Color = c(0x3F4247);
 pub const ASPHALT_HIGHWAY: Color = c(0x36393E);
 pub const MARKING: Color = c(0xE8E4D8);
-pub const MARKING_YELLOW: Color = c(0xE8C25A);
 pub const SIDEWALK: Color = c(0xB9B4A8);
 pub const KERB: Color = c(0x9A958A);
 pub const GUARDRAIL: Color = c(0xC9CCCF);
 pub const GRAVEL: Color = c(0x9C9584);
+/// Concrete of motorway barriers.
+pub const BARRIER: Color = c(0xBDB8AD);
 pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
 pub const SIGN_GREEN: Color = c(0x2E7D4F);

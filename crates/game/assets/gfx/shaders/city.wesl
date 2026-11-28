@@ -190,6 +190,138 @@ fn surface_pattern(kind: u32, wp: vec3<f32>, n: vec3<f32>, fw: vec3<f32>) -> f32
     return 1.0;
 }
 
+fn gauss(x: f32, w: f32) -> f32 {
+    let k = x / w;
+    return exp(-k * k);
+}
+
+// Road surfaces (`road_geom::surface`): `t` metres along the road, `a` the
+// second coordinate (lane, metres from the kerb...), `ft`, `fa` their
+// screen-space rates, `near` 1 where half-metre detail is drawn large.
+
+// Asphalt: `a` is the lane coordinate counted from the kerb (lane k spans
+// k..k+1; below 0 a hard shoulder; below -50 a junction box). `open`: no
+// kerb, so no gutter.
+fn asphalt_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a: f32, open: bool, ft: f32, fa: f32, near: f32) -> vec3<f32> {
+    let p = wp.xz;
+    // Aggregate and laying: broad tone changes, a fine grain close by.
+    let n1 = vnoise(p / 17.0);
+    let n2 = vnoise(p / 3.3 + vec2<f32>(4.0, 9.0));
+    let grain = hash21(floor(p / 0.12)) - 0.5;
+    var c = base * (0.88 + 0.2 * n1 + 0.08 * (n2 - 0.5) + 0.08 * grain * pattern_fade(max(ft, fa * 2.7) / 0.12));
+    // Older stretches a little warmer and paler, newer ones cooler.
+    let age = vnoise(p / 61.0 + vec2<f32>(3.0, 3.0));
+    c = c * mix(vec3<f32>(0.97, 0.98, 1.02), vec3<f32>(1.06, 1.03, 0.98), age);
+    if a < -50.0 {
+        // Junction box: darker and stained where cars stand and turn.
+        c = c * 0.9;
+        let stain = smoothstep(0.58, 0.82, vnoise(p / 2.1 + vec2<f32>(13.0, 2.0)));
+        c = c * (1.0 - 0.22 * stain * near);
+    } else if a < 0.0 {
+        // Hard shoulder: lighter, coarser, a rumble strip by the edge line.
+        c = c * (1.06 + 0.05 * grain);
+        let rumble = step(-0.2, a) * step(0.5, fract(t / 0.35));
+        c = c * (1.0 - 0.12 * rumble * pattern_fade(ft / 0.35));
+    } else {
+        let lane = floor(a);
+        let fl = a - lane;
+        let lanes = select(0.0, 1.0, a < 2.4);
+        // Wheel tracks polished lighter; an oil line down the middle.
+        let fade = pattern_fade(fa / 0.08);
+        let track = gauss(fl - 0.22, 0.09) + gauss(fl - 0.78, 0.09);
+        let oil = gauss(fl - 0.5, 0.08);
+        c = c * (1.0 + (0.15 * track - 0.16 * oil) * lanes * fade);
+        // Patches: rectangles of newer or older asphalt in some lane
+        // stretches, with a dark sealed seam.
+        let cell = floor(t / 11.0);
+        let h = hash21(vec2<f32>(cell, lane + 31.0));
+        if h > 0.72 && lanes > 0.0 {
+            let s0 = cell * 11.0 + 1.0 + 5.0 * fract(h * 7.3);
+            let len = 2.0 + 4.5 * fract(h * 13.1);
+            let a0 = lane + 0.08 + 0.3 * fract(h * 3.7);
+            let a1 = min(a0 + 0.35 + 0.4 * fract(h * 5.9), lane + 0.97);
+            let inside = step(s0, t) * step(t, s0 + len) * step(a0, a) * step(a, a1);
+            if inside > 0.0 {
+                c = c * select(0.82, 1.14, fract(h * 17.0) > 0.5);
+                let edge = min(min(t - s0, s0 + len - t), min(a - a0, a1 - a) * 2.75);
+                c = c * (1.0 - 0.35 * (1.0 - smoothstep(0.03, 0.08, edge)) * near);
+            }
+        }
+        // Cracks: thin dark lines where a slow noise crosses its middle.
+        let q = vnoise(p / 1.9 + vec2<f32>(7.0, 1.0)) - 0.5;
+        let crack = (1.0 - smoothstep(0.0, 0.014, abs(q))) * smoothstep(0.66, 0.86, vnoise(p / 6.5));
+        c = c * (1.0 - 0.45 * crack * near);
+        // The concrete gutter along the kerb, jointed every metre.
+        if !open && a < 0.12 {
+            var g = vec3<f32>(0.3, 0.29, 0.27) * (0.94 + 0.1 * n2);
+            let joint = 1.0 - smoothstep(0.0, 0.025, line_dist(t));
+            g = g * (1.0 - 0.3 * joint * pattern_fade(ft));
+            c = mix(c, g, smoothstep(0.12, 0.105, a));
+        }
+    }
+    return c;
+}
+
+// Pavement slabs: `t` along, `a` metres from the kerb edge (negative
+// `-(d + 1)`: a dropped kerb's stretch, tactile paving in its first 0.6 m).
+fn paving_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a_in: f32, ft: f32, fa: f32) -> vec3<f32> {
+    var a = a_in;
+    var tactile = false;
+    if a < 0.0 {
+        a = -a - 1.0;
+        tactile = a < 0.82;
+    }
+    if tactile {
+        // Studded tiles in a pale buff, the studs catching the light.
+        let col = vec3<f32>(0.62, 0.55, 0.42);
+        let g = vec2<f32>(t, a) / 0.075;
+        let d = length(fract(g) - 0.5);
+        let stud = 1.0 - smoothstep(0.22, 0.32, d);
+        let f = pattern_fade(max(ft, fa) / 0.075);
+        return col * (0.92 + 0.14 * stud * f);
+    }
+    if a < 0.48 {
+        // A band of small granite setts behind the kerb.
+        let g = vec2<f32>(t / 0.14 + 0.5 * floor(a / 0.13), a / 0.13);
+        let h = hash21(floor(g) + vec2<f32>(3.0, 1.0));
+        let joint = max(1.0 - smoothstep(0.0, 0.08, line_dist(g.x)), 1.0 - smoothstep(0.0, 0.08, line_dist(g.y)));
+        let f = pattern_fade(max(ft / 0.14, fa / 0.13));
+        let sett = base * vec3<f32>(0.78, 0.77, 0.76) * (0.88 + 0.2 * h);
+        return mix(base * 0.8, sett * (1.0 - 0.3 * joint), f);
+    }
+    // Square slabs of 0.5 m with dark joints, each its own shade; now and
+    // then a stained or newer one.
+    let g = vec2<f32>(t, a - 0.48) / 0.5;
+    let id = floor(g);
+    let h = hash21(id + vec2<f32>(11.0, 5.0));
+    let joint = max(1.0 - smoothstep(0.0, 0.035, line_dist(g.x)), 1.0 - smoothstep(0.0, 0.035, line_dist(g.y)));
+    let f = pattern_fade(max(ft, fa) / 0.5);
+    var k = 0.95 + 0.09 * h;
+    if h > 0.93 {
+        k = k * 0.86;
+    }
+    let dirt = 0.95 + 0.08 * vnoise(wp.xz / 4.0);
+    return base * mix(dirt, k * dirt * (1.0 - 0.22 * joint), f);
+}
+
+// Kerb stones: granite, a metre long, each a little different.
+fn kerb_color(base: vec3<f32>, wp: vec3<f32>, t: f32, ft: f32) -> vec3<f32> {
+    let id = floor(t);
+    let h = hash21(vec2<f32>(id, 3.0));
+    let joint = 1.0 - smoothstep(0.0, 0.02, line_dist(t));
+    let speck = hash21(floor(wp.xz / 0.05) + floor(wp.y / 0.05)) - 0.5;
+    let f = pattern_fade(ft);
+    return base * mix(1.0, (0.94 + 0.1 * h + 0.06 * speck * pattern_fade(ft / 0.05)) * (1.0 - 0.35 * joint), f);
+}
+
+// Road paint, worn by tyres in places.
+fn paint_color(base: vec3<f32>, wp: vec3<f32>, near: f32) -> vec3<f32> {
+    let wear = smoothstep(0.5, 0.85, vnoise(wp.xz / 1.4 + vec2<f32>(2.0, 8.0)));
+    let chip = step(0.8, hash21(floor(wp.xz / 0.09)));
+    let k = clamp(wear * 0.55 + chip * wear * 0.4, 0.0, 0.8) * near;
+    return mix(base, vec3<f32>(0.05, 0.052, 0.056), k);
+}
+
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -201,6 +333,21 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let wp = in.world_position.xyz;
     let fw = fwidth(wp);
+    // A surface's second coordinate lives in the vertex alpha
+    // (`MeshBuilder::tri_surf`); every city surface is opaque.
+    var ca = 1.0;
+@if(VERTEX_COLORS) {
+    ca = in.color.a;
+}
+    pbr_input.material.base_color.a = 1.0;
+    var cu = 0.0;
+@if(VERTEX_UVS_A) {
+    cu = in.uv.y;
+}
+    let fcu = fwidth(cu);
+    let fca = fwidth(ca);
+    // 1 where half-metre detail is drawn large, 0 far away.
+    let near = pattern_fade(max(fw.x, fw.z) / 0.5);
     pbr_input.directional_shadow_factor = cloud_shadow(wp.xz);
 
     var glow = vec3<f32>(0.0);
@@ -248,6 +395,15 @@ fn fragment(
         glow = base * (2.2 * city.night);
     } else if kind == 6u {
         glow = base * 5.0;
+    } else if kind == 25u || kind == 26u {
+        let col = asphalt_color(base, wp, cu, ca, kind == 26u, fcu, fca, near);
+        pbr_input.material.base_color = vec4<f32>(col, 1.0);
+    } else if kind == 27u {
+        pbr_input.material.base_color = vec4<f32>(paving_color(base, wp, cu, ca, fcu, fca), 1.0);
+    } else if kind == 28u {
+        pbr_input.material.base_color = vec4<f32>(kerb_color(base, wp, cu, fcu), 1.0);
+    } else if kind == 30u {
+        pbr_input.material.base_color = vec4<f32>(paint_color(base, wp, near), 1.0);
     } else if kind == 8u {
         pbr_input.material.base_color = vec4<f32>(ground_color(base, wp), 1.0);
     } else if kind == 9u {

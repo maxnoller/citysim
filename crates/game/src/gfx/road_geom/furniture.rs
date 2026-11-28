@@ -17,20 +17,17 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     let st = s.style;
     let h = st.h;
     let mut rng = crate::gfx::noise::Stream::new(seg_seed(s));
-    let base = if st.highway {
-        palette::ASPHALT_HIGHWAY
-    } else {
-        palette::ASPHALT
-    };
-    // Patches of newer / older asphalt.
+    // Patches of newer and older asphalt are the shader's (`Glow::Asphalt`);
+    // the draws stay so the furniture keeps its places.
     let mut t = t0;
     while t < t1 - 3.0 {
         if rng.chance(0.3) {
-            let l = rng.range(2.0, 6.0).min(t1 - t);
-            let w = rng.range(1.0, 2.6).min(h * 0.9);
-            let o = rng.range(-h + 0.3, h - 0.3 - w);
-            let c = lin(shade(base, if rng.chance(0.5) { 0.86 } else { 1.12 }));
-            strip(m, f, t, t + l, o, o + w, ROAD_Y + 0.004, c);
+            let _ = (
+                rng.range(2.0, 6.0),
+                rng.range(1.0, 2.6),
+                rng.range(-h + 0.3, h - 0.3 - 1.0),
+            );
+            let _ = rng.chance(0.5);
         }
         t += rng.range(8.0, 16.0);
     }
@@ -51,11 +48,20 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
         t += rng.range(22.0, 38.0);
     }
     if st.walk > 0.0 {
-        let grate = lin(Color::srgb_u32(0x232528));
+        // Gully gratings in the gutter: an iron frame, dark slots.
+        let frame = lin(Color::srgb_u32(0x4A4D51));
+        let grate = lin(Color::srgb_u32(0x1E2023));
         let mut t = t0 + 6.0;
         while t < t1 - 1.0 {
-            strip(m, f, t, t + 0.7, h - 0.5, h - 0.08, ROAD_Y + 0.006, grate);
-            strip(m, f, t, t + 0.7, -h + 0.08, -h + 0.5, ROAD_Y + 0.006, grate);
+            for side in [1.0f32, -1.0] {
+                let (a, b) = (side * (h - 0.36), side * (h - 0.04));
+                strip(m, f, t, t + 0.55, a.min(b), a.max(b), ROAD_Y + 0.006, frame);
+                let (a, b) = (side * (h - 0.31), side * (h - 0.09));
+                for k in 0..3 {
+                    let s = t + 0.06 + k as f32 * 0.15;
+                    strip(m, f, s, s + 0.1, a.min(b), a.max(b), ROAD_Y + 0.007, grate);
+                }
+            }
             t += 24.0;
         }
     }
