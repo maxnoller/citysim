@@ -121,7 +121,7 @@ ExtensionV7 { v6: ExtensionV6 { v5: ExtensionV5 { v4: ... { v1: ExtensionV1 { ..
   block 4 strips of curved roads
 ```
 
-- **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::v5`) and are upgraded. Households get generated citizens.
+- **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
 - **Version 5** is refused.
 - **Version 6** decodes as the current body; its zoning is made again.
 - **Version 7** is current.
