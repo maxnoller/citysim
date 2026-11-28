@@ -423,7 +423,7 @@ pub(super) fn update_texts(
     quality: Res<GraphicsQuality>,
     window: Query<&Window, With<PrimaryWindow>>,
     entities: Query<Entity>,
-    mut texts: Query<(&Txt, &mut Text, &mut TextColor)>,
+    mut texts: Query<(&Txt, &mut Text, &mut TextColor, Option<&mut Ellipsis>)>,
     mut meters: Query<(&Meter, &mut Node, &mut BackgroundColor), Without<PassRow>>,
     mut rows: Query<(&PassRow, &mut Node), Without<Meter>>,
     mut heading: Query<
@@ -453,14 +453,19 @@ pub(super) fn update_texts(
         window.single().ok(),
         *quality,
     );
-    for (tag, mut text, mut color) in &mut texts {
+    for (tag, mut text, mut color, ellipsis) in &mut texts {
         let small = matches!(tag, Txt::SmallFps | Txt::SmallMs);
         if small == full {
             continue;
         }
         if let Some((_, s, c)) = f.texts.iter().find(|(t, ..)| t == tag) {
-            if text.0 != *s {
-                text.0 = s.clone();
+            match ellipsis {
+                Some(mut e) => e.set(&mut text, s),
+                None => {
+                    if text.0 != *s {
+                        text.0 = s.clone();
+                    }
+                }
             }
             if color.0 != *c {
                 color.0 = *c;

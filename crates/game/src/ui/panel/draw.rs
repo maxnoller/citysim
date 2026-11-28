@@ -107,12 +107,7 @@ pub(super) fn draw_sheets(
                 match ellipsis {
                     // Measured texts: start again from the whole text when
                     // it changes (`fit_ellipsis` cuts it to fit).
-                    Some(mut e) => {
-                        if e.full != v {
-                            text.0 = v.clone();
-                            e.full = v;
-                        }
-                    }
+                    Some(mut e) => e.set(&mut text, &v),
                     None => {
                         if text.0 != v {
                             text.0 = v;

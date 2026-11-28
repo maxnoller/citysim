@@ -25,8 +25,8 @@ use super::readout::Tone;
 use super::theme::{self as t, UiFonts, icon};
 use super::toasts::{Toast, ToastKind};
 use super::widgets::{
-    ButtonFg, ButtonKind, Tooltip, UiAction, UiButton, approach, caps, figure, hrule, label, layout, paragraph,
-    plate_node, plate_shadow, spawn_button, spawn_key,
+    ButtonFg, ButtonKind, Ellipsis, Tooltip, UiAction, UiButton, approach, caps, figure, hrule, label, layout,
+    paragraph, plate_node, plate_shadow, spawn_button, spawn_key,
 };
 use super::{CityPage, UiState};
 use crate::shared::{
@@ -41,7 +41,7 @@ mod leader;
 mod sheet;
 mod spawn;
 use draw::*;
-pub use ellipsis::*;
+use ellipsis::*;
 use input::*;
 use leader::*;
 use sheet::*;
@@ -120,7 +120,6 @@ impl Plugin for PanelPlugin {
                     follow,
                     draw_sheets,
                     add_ellipsis,
-                    fit_ellipsis,
                     slide_panel,
                     scroll_bodies,
                 )

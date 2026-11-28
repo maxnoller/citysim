@@ -9,7 +9,7 @@ use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
-use bevy::ui::{ColorStop, Gradient, LinearGradient};
+use bevy::ui::{ColorStop, ComputedNode, Gradient, LinearGradient};
 use citysim_sim::Zone;
 
 use super::UiState;
@@ -253,8 +253,62 @@ impl Plugin for WidgetsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PressedButton>()
             .add_message::<UiAction>()
-            .add_systems(Update, (button_visuals, apply_justified).in_set(GameSet::Render));
+            .add_systems(
+                Update,
+                (button_visuals, apply_justified, fit_ellipsis).in_set(GameSet::Render),
+            );
     }
+}
+
+// ---------------------------------------------------------------- one-line texts
+
+/// A one-line text cut with "…" to the width its node gets (measured from
+/// the laid-out text, so it does not depend on the font or the letters).
+/// `full` is the whole text; the shown `Text` may be shorter. The node must
+/// be allowed to shrink below its text (`min_width: 0`), and the text must
+/// not wrap.
+#[derive(Component, Debug, Default)]
+pub struct Ellipsis {
+    pub full: String,
+}
+
+impl Ellipsis {
+    /// Show `v`: start again from the whole text when it changes (`fit_ellipsis` cuts it to fit).
+    pub fn set(&mut self, text: &mut Text, v: &str) {
+        if self.full != v {
+            self.full = v.to_string();
+            text.0 = v.to_string();
+        }
+    }
+}
+
+/// Cut texts wider than their node: estimate from the measured widths,
+/// then a letter at a time until it fits (each step is measured on the
+/// next layout).
+pub fn fit_ellipsis(mut texts: Query<(&mut Text, &Ellipsis, &ComputedNode, &bevy::text::TextLayoutInfo)>) {
+    for (mut text, e, node, info) in &mut texts {
+        let avail = node.size.x - node.padding.min_inset.x - node.padding.max_inset.x;
+        if let Some(cut) = ellipsis_cut(&text.0, info.size.x, avail)
+            && !e.full.is_empty()
+        {
+            text.0 = cut;
+        }
+    }
+}
+
+/// The next cut of `shown` (laid out `measured` wide) to fit `avail`, or `None` when it fits or cannot be cut.
+pub fn ellipsis_cut(shown: &str, measured: f32, avail: f32) -> Option<String> {
+    if avail <= 1.0 || measured <= avail + 0.5 {
+        return None;
+    }
+    let shown: Vec<char> = shown.trim_end_matches('\u{2026}').chars().collect();
+    if shown.len() <= 1 {
+        return None;
+    }
+    let guess = (shown.len() as f32 * avail / measured).floor() as usize;
+    let keep = guess.min(shown.len() - 1).max(1);
+    let cut: String = shown[..keep].iter().collect();
+    Some(format!("{}\u{2026}", cut.trim_end()))
 }
 
 // ---------------------------------------------------------------- surfaces
@@ -1039,5 +1093,44 @@ pub fn zone_name(zone: Option<Zone>) -> &'static str {
         Some(Zone::Commercial) => "Commercial",
         Some(Zone::Industrial) => "Industrial",
         None => "De-zone",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run `fit_ellipsis` on one text as the layout would measure it: `per_char` px a letter, `avail` px of node.
+    fn fit(full: &str, per_char: f32, avail: f32) -> String {
+        let mut world = World::new();
+        let mut e = Ellipsis::default();
+        let mut text = Text::new("");
+        e.set(&mut text, full);
+        let node = ComputedNode {
+            size: Vec2::new(avail, 20.0),
+            ..default()
+        };
+        let id = world.spawn((text, e, node, bevy::text::TextLayoutInfo::default())).id();
+        let mut system = IntoSystem::into_system(fit_ellipsis);
+        system.initialize(&mut world);
+        // A few layouts: each measures the text shown after the last cut.
+        for _ in 0..6 {
+            let shown = world.get::<Text>(id).expect("text").0.clone();
+            world.get_mut::<bevy::text::TextLayoutInfo>(id).expect("info").size =
+                Vec2::new(shown.chars().count() as f32 * per_char, 20.0);
+            system.run((), &mut world).expect("runs");
+        }
+        world.get::<Text>(id).expect("text").0.clone()
+    }
+
+    #[test]
+    fn a_long_driver_line_is_cut_to_its_column() {
+        let api = "Vulkan · llvmpipe Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)";
+        let shown = fit(api, 7.0, 180.0);
+        assert!(shown.ends_with('\u{2026}'), "{shown}");
+        assert!(shown.chars().count() as f32 * 7.0 <= 180.5, "{shown} still too wide");
+        assert!(api.starts_with(shown.trim_end_matches('\u{2026}')));
+        // A short one is left whole.
+        assert_eq!(fit("Vulkan · 560.94", 7.0, 180.0), "Vulkan · 560.94");
     }
 }

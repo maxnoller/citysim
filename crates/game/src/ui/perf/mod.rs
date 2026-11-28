@@ -40,7 +40,7 @@ use super::UiState;
 use super::plate::{PlateCache, PlateMaterial, PlateStyle};
 use super::theme::{self as t, UiFonts, icon};
 use super::widgets::{
-    ButtonFg, ButtonKind, Tooltip, UiAction, UiButton, approach, caps, info_tip, label, layout, plate_node,
+    ButtonFg, ButtonKind, Ellipsis, Tooltip, UiAction, UiButton, approach, caps, info_tip, label, layout, plate_node,
     plate_shadow, slant_rule, spawn_button,
 };
 use crate::shared::{GameSet, GraphicsQuality, PerfDetail, PerfProbe, SimClock, SimStep, SimWorld};
