@@ -692,9 +692,12 @@ fn tune_fog_and_shadows(
     }
     *last = Some((d, quality));
     for mut fog in &mut fogs {
+        // Haze from a few hundred metres on: the far side of a town reads
+        // as further away (aerial perspective), the countryside melts into
+        // the horizon.
         fog.falloff = FogFalloff::Linear {
-            start: d * 1.6 + 1200.0,
-            end: d * 2.2 + 6500.0,
+            start: d * 0.55 + 280.0,
+            end: d * 2.4 + 6500.0,
         };
     }
     let s = quality_settings(quality);

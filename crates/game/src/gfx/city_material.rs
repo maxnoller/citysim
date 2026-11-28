@@ -110,6 +110,9 @@ pub struct SkyParams {
     pub moon: Vec4,
     /// Stars brightness (x).
     pub stars: Vec4,
+    /// Clouds: drift (m/s, x and z), size (m), cover (0 = clear). The same
+    /// field the city shader's cloud shadows use (`DayParams::wind`).
+    pub clouds: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
