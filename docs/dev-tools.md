@@ -68,6 +68,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
+| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle | 5,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -131,7 +132,8 @@ and forced tool state, saves `dir/NN-name.png` for each and exits. Best on `CITY
 wants `rings`); with the demo cached a run of a few states takes about 10 s.
 
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
-  `road-curve`, `people-person`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
+  `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
+  `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`.
 - `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
@@ -371,7 +373,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 
 - `headless [SCENARIO...]`: balance runs of scripted cities through commands. One line per in-game day, hourly CSVs
   in `target/headless/<scenario>.csv` (`CITYSIM_HEADLESS_OUT`). Scenarios: `hierarchy rings street_rings minis
-  street_minis streets rescue bypass single_artery grid upfront res_only two_grid artery artery_fixed short_industry
+  street_minis streets rescue bypass single_artery grid upfront res_only two_grid artery artery_fixed european mixed_town
+  apart_town short_industry
   short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
   sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s

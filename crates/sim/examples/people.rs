@@ -45,7 +45,7 @@ fn main() {
     // `hierarchy` as the third argument: the avenue city.
     let mut p = match args.get(2).map(String::as_str) {
         Some("hierarchy") => GridPlayer::hierarchy(),
-        _ => GridPlayer::new(&Zone::ALL),
+        _ => GridPlayer::new(&Zone::APART),
     };
     let mut daily = String::from(
         "day,population,children,teens,adults,seniors,a0,a10,a20,a30,a40,a50,a60,a70,a80,a90,\

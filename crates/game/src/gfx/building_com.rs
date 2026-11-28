@@ -1,11 +1,13 @@
-//! Commercial buildings: shops (levels 1-2), offices (level 3+) and the
-//! big-box store with its car park (big level-1 lots). See `building_gen`
+//! Commercial buildings: shops (levels 1-2), offices (level 3+), the
+//! big-box store with its car park (big level-1 lots), and the town
+//! centre's houses (a shop, café or office below, flats above, a tiled
+//! roof). See `building_gen`
 //! for the frame and the levels of detail.
 
 use bevy::prelude::*;
 
 use super::building_gen::{
-    Face, Rect, Win, body, cornice, downpipe, flat_roof, lot_ground, roof_details, spread, wrand,
+    Face, Rect, Roof, Win, body, cornice, downpipe, flat_roof, lot_ground, pitched, roof_details, spread, wrand,
 };
 use super::lot_props;
 use super::mesh_util::{Glow, MeshBuilder};
@@ -103,10 +105,34 @@ enum Trade {
 }
 
 pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32) {
+    shopfront(m, rng, lot, storeys, Front::default());
+}
+
+/// How a building with a shop front is finished: the town centre's have a
+/// pitched tiled roof over flats; some have an office on the ground floor
+/// (no awning, no goods out front). The look's parameters live here so a
+/// later restyle changes them without touching the rules.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Front {
+    pub pitched: bool,
+    pub office: bool,
+}
+
+/// A town-centre building: a shop, café or office on the ground floor and
+/// `storeys - 1` floors of flats above, under a pitched tiled roof.
+pub(super) fn town_house(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, office: bool) {
+    shopfront(m, rng, lot, storeys.max(2), Front { pitched: true, office });
+}
+
+fn shopfront(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, opts: Front) {
     lot_ground(m, lot, palette::PAVING);
-    let brick = rng.chance(0.3);
+    // The town centre is rendered in pastels with brick as an accent; plain
+    // shops keep their own walls.
+    let brick = rng.chance(if opts.pitched { 0.12 } else { 0.3 });
     let wall = if brick {
         rng.pick(&palette::BRICKS)
+    } else if opts.pitched {
+        rng.pick(&palette::TOWN_RENDERS)
     } else {
         let w = rng.pick(&palette::SHOP_WALLS);
         mix(w, rng.pick(&palette::HOUSE_WALLS), rng.range(0.0, 0.5))
@@ -122,7 +148,7 @@ pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u3
         Trade::Hardware,
     ][rng.below(6) as usize];
     let margin = 0.5;
-    let cafe = lot.d() >= 8.0 && (trade == Trade::Cafe || rng.chance(0.25));
+    let cafe = !opts.office && lot.d() >= 8.0 && (trade == Trade::Cafe || rng.chance(0.25));
     let front = if cafe { 2.6 } else { 0.9 };
     let body_r = Rect {
         x0: lot.x0 + margin,
@@ -188,7 +214,7 @@ pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u3
     });
     // Awning: striped on some.
     let stripes = rng.chance(0.55);
-    if !(cafe && rng.chance(0.4)) {
+    if !opts.office && !(cafe && rng.chance(0.4)) {
         awning(m, &f, 0.3, f.width - 0.3, 3.0, 1.3, accent, stripes);
     }
     // Fascia sign with lettering (glows at night).
@@ -253,7 +279,11 @@ pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u3
     let win = Win {
         frame: palette::WINDOW_FRAME,
         glass: palette::GLASS,
-        sill: Some(if brick { palette::STONE } else { shade(wall, 0.88) }),
+        sill: Some(if brick || opts.pitched {
+            palette::STONE
+        } else {
+            shade(wall, 0.88)
+        }),
         bars: [0, 2, 3][rng.below(3) as usize],
         shutters: None,
     };
@@ -282,18 +312,40 @@ pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u3
             f.rect(m, 0.8, 1.8, 0.0, 2.2, 0.03, shade(palette::INDUSTRY_ROOF, 1.1));
         }
     }
-    if storeys > 1 {
-        cornice(
+    if opts.pitched {
+        // Flats under a steep tiled roof: the ridge along the street,
+        // mostly gabled, a stone band under the eaves.
+        cornice(m, body_r, top - 0.3, 0.2, 0.12, palette::STONE);
+        let rise = body_r.d().min(10.0) * 0.5 * rng.range(1.0, 1.3);
+        let hip = rng.chance(0.2);
+        pitched(
             m,
             body_r,
-            top - 0.3,
-            0.25,
-            0.15,
-            if brick { palette::STONE } else { shade(wall, 0.92) },
+            top,
+            rise,
+            &Roof {
+                along_x: true,
+                hip,
+                over: 0.3,
+                color: rng.pick(&palette::TOWN_ROOFS),
+                wall,
+                finish: Glow::Roof,
+            },
         );
+    } else {
+        if storeys > 1 {
+            cornice(
+                m,
+                body_r,
+                top - 0.3,
+                0.25,
+                0.15,
+                if brick { palette::STONE } else { shade(wall, 0.92) },
+            );
+        }
+        flat_roof(m, body_r, top, wall, palette::ROOF_FLAT, 0.45);
+        roof_details(m, rng, body_r.inset(0.3), top);
     }
-    flat_roof(m, body_r, top, wall, palette::ROOF_FLAT, 0.45);
-    roof_details(m, rng, body_r.inset(0.3), top);
     downpipe(m, body_r.x0 + 0.12, body_r.z1 + 0.06, top);
     // Bollards / planters on the pavement.
     if rng.chance(0.5) {
@@ -306,7 +358,7 @@ pub(super) fn shop(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u3
                 shade(palette::PAVING, 0.8),
             );
         }
-    } else if !cafe {
+    } else if !cafe && !opts.office {
         // The trade's display out front (near).
         let seed = rng.f();
         m.fine_only(|m| display(m, &f, trade, door, seed));

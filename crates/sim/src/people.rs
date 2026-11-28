@@ -131,6 +131,14 @@ pub struct People {
     pub commute_moves_today: CommuteMoves,
     #[serde(skip)]
     pub commute_moves_yesterday: CommuteMoves,
+    /// Citizens' trips started today / yesterday by how they are made
+    /// (`TravelMode` order: driving, as a passenger, without a car, on
+    /// foot; a household moving in counts once). Saved in the extension
+    /// block.
+    #[serde(skip)]
+    pub modes_today: [u32; 4],
+    #[serde(skip)]
+    pub modes_yesterday: [u32; 4],
 }
 
 /// Households that gave up on their commute (`People::commute_moves_*`).
@@ -498,6 +506,12 @@ pub(crate) fn seek(world: &mut World, id: CitizenId) {
 }
 
 /// Count a trip started now.
+/// Count a citizen's trip started now by how it is made (passengers are
+/// not counted: they ride in a trip counted for its driver).
+pub(crate) fn count_mode(world: &mut World, mode: TravelMode) {
+    world.people.modes_today[mode as usize] += 1;
+}
+
 pub(crate) fn count_trip(world: &mut World, purpose: TripPurpose) {
     let h = (world.time.hour() as usize).min(23);
     let p = &mut world.people;

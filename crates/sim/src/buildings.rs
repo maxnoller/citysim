@@ -279,7 +279,7 @@ pub(crate) struct BuildingBody {
 /// The use a building of zone `z` has when the body alone describes it.
 pub(crate) fn body_use(z: Zone) -> Use {
     match z {
-        Zone::Residential => Use::Homes,
+        Zone::Residential | Zone::Mixed => Use::Homes,
         Zone::Commercial => Use::Shops,
         Zone::Industrial => Use::Industry,
     }

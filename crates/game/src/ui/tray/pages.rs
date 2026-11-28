@@ -274,13 +274,19 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
             for (zone, name, desc) in [
                 (
                     Some(Zone::Residential),
-                    "Homes",
-                    "Residential: homes. Residents need jobs and a road to drive on.",
+                    "Housing",
+                    "Housing: houses, terraces and small blocks of flats. Residents need jobs nearby.",
+                ),
+                (
+                    Some(Zone::Mixed),
+                    "Centre",
+                    "Town centre: shops, cafés and offices on the ground floor, flats above. \
+                     People live above the shop and walk to it.",
                 ),
                 (
                     Some(Zone::Commercial),
                     "Shops",
-                    "Commercial: shops and offices. Jobs; they need customers.",
+                    "Shops and offices: jobs, and customers from all around.",
                 ),
                 (
                     Some(Zone::Industrial),
@@ -650,10 +656,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 caps(fonts, "Built on zoned land", t::FONT_CAP, t::TEXT_MUTED),
                 ShowWhen::ZonesMap,
             ));
-            for (i, zone) in [Zone::Residential, Zone::Commercial, Zone::Industrial]
-                .into_iter()
-                .enumerate()
-            {
+            for zone in [Zone::Residential, Zone::Mixed, Zone::Commercial, Zone::Industrial] {
                 l.spawn((
                     layout(Node {
                         align_items: AlignItems::Center,
@@ -686,7 +689,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     ));
                     r.spawn((
                         label(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
-                        TrayLabel::ZoneCount(i),
+                        TrayLabel::ZoneCount(zone),
                     ));
                 });
             }
