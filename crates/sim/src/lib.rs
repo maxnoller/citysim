@@ -54,6 +54,7 @@ pub mod junction;
 pub mod life;
 mod path;
 pub mod people;
+pub mod prof;
 mod restore;
 mod rng;
 mod roads;

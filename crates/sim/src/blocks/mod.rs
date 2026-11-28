@@ -50,6 +50,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         return Vec::new();
     }
     world.zoning.roads_version = world.versions.roads;
+    let _p = crate::prof::span("blocks.sync");
     let roads: &RoadNetwork = &world.roads;
     // Segments whose blocks must change.
     let mut changed: BTreeSet<SegmentId> = BTreeSet::new();
@@ -73,7 +74,11 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     let mut boxes: Vec<([f32; 2], [f32; 2])> = Vec::new();
     // Blocks of land enclosed by straight roads share one grid: their
     // roads are redone together.
-    let fp = close_over_faces(&world.zoning, roads, &mut changed, depth);
+    let fp = {
+        let _p = crate::prof::span("blocks.faces");
+        close_over_faces(&world.zoning, roads, &mut changed, depth)
+    };
+    let _place = crate::prof::span("blocks.place");
     // Old blocks and old road reserves go.
     let z = &mut world.zoning;
     let mut keep = Vec::with_capacity(z.blocks.len());
@@ -179,6 +184,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         .into_iter()
         .map(|(lo, hi)| ([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]))
         .collect();
+    drop(_place);
+    let _p = crate::prof::span("blocks.resolve");
     let doomed = resolve(world, &boxes);
     gc_lattices(&mut world.zoning);
     world.versions.grid += 1;

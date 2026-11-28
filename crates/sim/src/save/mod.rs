@@ -382,7 +382,9 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !(OLDEST_LOADABLE_VERSION..=FORMAT_VERSION).contains(&version) || UNLOADABLE_VERSIONS.contains(&version) {
         return Err(LoadError::UnsupportedVersion(version));
     }
+    let _p = crate::prof::span("load");
     let corrupt = |e: postcard::Error| LoadError::Corrupt(e.to_string());
+    let decode = crate::prof::span("load.decode");
     let (mut world, rest): (World, &[u8]) = match version {
         3 => {
             let (old, rest): (v3::WorldV3, &[u8]) = postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?;
@@ -394,10 +396,15 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         }
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
-    check_loaded(&world).map_err(LoadError::Corrupt)?;
-    if version >= 5 {
-        check_people(&world).map_err(LoadError::Corrupt)?;
+    drop(decode);
+    {
+        let _p = crate::prof::span("load.check");
+        check_loaded(&world).map_err(LoadError::Corrupt)?;
+        if version >= 5 {
+            check_people(&world).map_err(LoadError::Corrupt)?;
+        }
     }
+    let ext = crate::prof::span("load.extension");
     let mut walking: Option<ExtensionV6> = None;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) =
@@ -438,17 +445,29 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             _ => {}
         }
     }
-    restore_derived(&mut world);
-    world.roads.refresh_tables();
-    // Junctions saved before turn pockets: today's geometry.
-    crate::traffic::upgrade_junction_geometry(&mut world);
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    world.cache.ensure_zoning(&world.zoning);
+    drop(ext);
+    {
+        let _p = crate::prof::span("load.derived");
+        restore_derived(&mut world);
+        world.roads.refresh_tables();
+    }
+    {
+        // Junctions saved before turn pockets: today's geometry.
+        let _p = crate::prof::span("load.junctions");
+        crate::traffic::upgrade_junction_geometry(&mut world);
+    }
+    {
+        let _p = crate::prof::span("load.cache");
+        world.cache.ensure_roads(&world.roads, world.versions.roads);
+        world.cache.ensure_zoning(&world.zoning);
+    }
     // Block grids are not stored: found again, and made where a save from
     // before them has per-road lattices.
+    let faces = crate::prof::span("load.faces");
     if version >= 7 && crate::blocks::derive_faces(&mut world) > 0 {
         world.cache.ensure_zoning(&world.zoning);
     }
+    drop(faces);
     if version == 6 {
         // Zoning blocks of the version-6 kind (two rows, straight blocks
         // along curves): made again the current way; zones move onto the
@@ -466,6 +485,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     // People on foot: the network for these roads, then the walkers under
     // way (older saves: their walks stay timed off screen).
     if let Some(e) = walking {
+        let _p = crate::prof::span("load.walking");
         crate::walk::restore(&mut world, e.walkers, e.timers, e.stats, e.routes_for);
     }
     Ok(world)

@@ -114,11 +114,13 @@ pub(crate) fn ensure_net(world: &mut World) {
     if world.walking.net.roads_version == world.versions.roads && !world.walking.net.points.is_empty() {
         if world.walking.routes_for != world.versions.roads {
             world.walking.routes_for = world.versions.roads;
+            let _p = crate::prof::span("roads.walk_reroute");
             reroute_all(world);
         }
         return;
     }
     crate::traffic::sync_junctions(world);
+    let _p = crate::prof::span("roads.walk_net");
     let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
     let old_timers = std::mem::take(&mut world.walking.timers);
     let net = build(world);
@@ -132,8 +134,10 @@ pub(crate) fn ensure_net(world: &mut World) {
     world.walking.timers = timers;
     world.walking.now = vec![CrossNow::default(); world.walking.net.crossings.len()];
     world.walking.touched.clear();
+    drop(_p);
     if world.walking.routes_for != world.versions.roads {
         world.walking.routes_for = world.versions.roads;
+        let _p = crate::prof::span("roads.walk_reroute");
         reroute_all(world);
     }
 }

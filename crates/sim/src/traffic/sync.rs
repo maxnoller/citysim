@@ -100,13 +100,17 @@ pub(crate) fn remove_vehicle(world: &mut World, id: VehicleId, end: TripEnd, end
 /// `World::apply` and at the start of every traffic tick (no-op when
 /// nothing changed).
 pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    world.cache.ensure_zoning(&world.zoning);
+    {
+        let _p = crate::prof::span("roads.cache");
+        world.cache.ensure_roads(&world.roads, world.versions.roads);
+        world.cache.ensure_zoning(&world.zoning);
+    }
     sync_junctions(world);
     if world.traffic.roads_version == world.versions.roads {
         return;
     }
     world.traffic.roads_version = world.versions.roads;
+    let _p = crate::prof::span("roads.reanchor_cars");
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     for id in ids {
         // Inside a junction box: keep the movement if the junction still
@@ -209,6 +213,7 @@ pub(crate) fn sync_junctions(world: &mut World) {
     if world.traffic.junctions_version == world.versions.roads {
         return;
     }
+    let _p = crate::prof::span("roads.junctions");
     world.traffic.junctions_version = world.versions.roads;
     let roads = &world.roads;
     let states = &mut world.traffic.junction_states;
