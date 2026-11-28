@@ -167,3 +167,98 @@ pub(super) fn window_area(
     };
     area.set_if_neq(new);
 }
+
+/// Pages laid out once while hidden, a page two frames (`warm_pages`).
+#[derive(Default)]
+pub(super) struct Warm {
+    frame: usize,
+    done: bool,
+    /// Texts given the sample this frame, with what they said.
+    sampled: Vec<(Entity, String)>,
+}
+
+/// Every character the window's figures and live words use: drawn once into the glyph atlas at each text's size.
+const GLYPH_SAMPLE: &str = "0123456789 $,.:%+-\u{2212}\u{2013}\u{2014}\u{00b7}\u{2026}/()x \
+    ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz";
+
+/// A page's first layout took a 10-20 ms frame the first time it opened (#33), almost all of it its figures' glyphs
+/// drawn into the atlas at sizes nothing else uses; opening it again costs nothing. So each page is laid out once
+/// at start-up, behind the loading card, in the hidden window: for one frame its empty figures carry a sample of
+/// every character, for the next they are empty again, then the next page.
+#[allow(clippy::type_complexity)]
+pub(super) fn warm_pages(
+    ui: Res<UiState>,
+    fonts: Res<UiFonts>,
+    assets: Res<AssetServer>,
+    mut warm: Local<Warm>,
+    mut pages: Query<(Entity, &PageBody, &mut Node)>,
+    children: Query<&Children>,
+    mut texts: Query<&mut Text>,
+) {
+    if warm.done {
+        return;
+    }
+    // Put back what the sample replaced.
+    for (e, was) in std::mem::take(&mut warm.sampled) {
+        if let Ok(mut t) = texts.get_mut(e) {
+            t.0 = was;
+        }
+    }
+    // Once the window is asked for, `place_window` owns the pages.
+    if ui.window.is_some() {
+        warm.done = true;
+        return;
+    }
+    if !fonts.loaded(&assets) {
+        return;
+    }
+    let showing = CityPage::ALL.get(warm.frame / 2).copied();
+    for (page, p, mut n) in &mut pages {
+        let d = if Some(p.0) == showing {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if n.display != d {
+            n.display = d;
+        }
+        if Some(p.0) == showing && warm.frame.is_multiple_of(2) {
+            for e in children.iter_descendants(page) {
+                if let Ok(mut t) = texts.get_mut(e)
+                    && (t.0.is_empty() || t.0 == "\u{2014}")
+                {
+                    let was = std::mem::replace(&mut t.0, GLYPH_SAMPLE.to_string());
+                    warm.sampled.push((e, was));
+                }
+            }
+        }
+    }
+    warm.frame += 1;
+    warm.done = showing.is_none();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_glyph_sample_holds_every_character_of_the_figures() {
+        let mut figures = vec![
+            format::group(1_234_567),
+            format::money(-98_765),
+            format::money(1_234),
+            format::signed_money(-4_321),
+            format::signed_money(56),
+            format::percent(0.125),
+            crate::ui::readout::metres(1_234.0),
+            crate::ui::readout::metres(56.0),
+            "08:30 · Thu · day 4 · 3 h · 12 min (2/3) x".to_string(),
+        ];
+        figures.extend(CityPage::ALL.iter().map(|p| p.title().to_string()));
+        for f in figures {
+            for c in f.chars() {
+                assert!(GLYPH_SAMPLE.contains(c), "{c:?} of {f:?} is not in the warm-up sample");
+            }
+        }
+    }
+}

@@ -55,6 +55,7 @@ impl Plugin for CityPlugin {
                 Update,
                 (
                     perf_room,
+                    warm_pages.before(place_window),
                     place_window.after(perf_room),
                     update_header,
                     update_tiles,

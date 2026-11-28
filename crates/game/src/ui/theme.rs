@@ -310,6 +310,15 @@ impl FromWorld for UiFonts {
 }
 
 impl UiFonts {
+    /// Every face has loaded (texts can be shaped).
+    pub fn loaded(&self, assets: &AssetServer) -> bool {
+        self.text
+            .iter()
+            .chain(&self.figures)
+            .chain(std::iter::once(&self.icons))
+            .all(|h| assets.is_loaded(h))
+    }
+
     fn face(&self, weight: u16) -> Handle<Font> {
         let i = match weight {
             0..=449 => 0,
