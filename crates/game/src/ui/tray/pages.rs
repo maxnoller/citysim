@@ -1,0 +1,735 @@
+//! The four pages of the drawer: roads, zones, junctions, maps.
+
+use super::*;
+
+pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
+    page(p, Page::Road, |pg| {
+        title_block(pg, fonts, "Roads", "3 types", true);
+        pg.spawn(layout(Node {
+            column_gap: px(8),
+            ..default()
+        }))
+        .with_children(|items| {
+            for (kind, lanes, desc) in [
+                (
+                    RoadChoice::Street,
+                    2,
+                    "One lane each way. Cheap; fine for quiet neighbourhoods.",
+                ),
+                (
+                    RoadChoice::Avenue,
+                    4,
+                    "Two lanes each way with a median, faster. Needs gentler bends (radius 24 m).",
+                ),
+            ] {
+                let name = crate::ui::context::road_kind_name(kind);
+                item(
+                    items,
+                    fonts,
+                    UiAction::RoadKind(kind),
+                    name,
+                    Tooltip::new(if kind == RoadChoice::Street { "Street" } else { "Avenue" }, desc)
+                        .key("R")
+                        .price(format!("{} per 8 m", format::money(road_price(kind)))),
+                    None,
+                    (figure(fonts, "", 15.0, t::POSITIVE), TrayLabel::RoadPrice(kind)),
+                    |pc| road_pic(pc, lanes),
+                );
+            }
+            item(
+                items,
+                fonts,
+                UiAction::None,
+                "Highway",
+                Tooltip::new(
+                    "Highway",
+                    "Three lanes each way. Only the highway into town exists; you can't build more yet.",
+                ),
+                Some(hatch),
+                Text::new(""),
+                |pc| road_pic(pc, 6),
+            );
+        });
+        tray_rule(pg);
+        options(pg, |o| {
+            opt_row(o, fonts, "Shape", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::RoadMode(RoadMode::Straight),
+                            Some(icon::SLASH),
+                            "Straight",
+                            Some(
+                                Tooltip::new(
+                                    "Straight",
+                                    "Click (or drag) from point to point; pieces chain into one road. Enter or \
+                                     double-click builds.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::RoadMode(RoadMode::Curve),
+                            Some(icon::SPLINE),
+                            "Curve",
+                            Some(
+                                Tooltip::new(
+                                    "Curve",
+                                    "Three clicks: the start, the corner where the two directions meet, the end.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::RoadMode(RoadMode::Continuous),
+                            Some(icon::ROUTE),
+                            "Chain",
+                            Some(
+                                Tooltip::new(
+                                    "Continuous",
+                                    "Click along the way: every piece leaves the last one smoothly.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::RoadMode(RoadMode::Grid),
+                            Some(icon::GRID),
+                            "Grid",
+                            Some(
+                                Tooltip::new(
+                                    "Street grid",
+                                    "Three clicks: a corner, the width, the length. Any angle, blocks of the \
+                                     chosen size.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::RoadMode(RoadMode::Upgrade),
+                            Some(icon::UPGRADE),
+                            "Upgrade",
+                            Some(
+                                Tooltip::new(
+                                    "Change road type",
+                                    "Click a road for the stretch between junctions, or drag along it, to make it \
+                                     the chosen type.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Snap", |r| {
+                r.spawn(layout(Node::default())).with_children(|g| {
+                    for (i, (rule, text, title, desc)) in [
+                        (
+                            SnapRule::Nodes,
+                            "Ends",
+                            "Road ends",
+                            "Ends and junctions of existing roads.",
+                        ),
+                        (
+                            SnapRule::Roads,
+                            "Roads",
+                            "Onto roads",
+                            "A point on a road makes a T junction.",
+                        ),
+                        (
+                            SnapRule::Angles,
+                            "15°",
+                            "Angles",
+                            "Straight on and at right angles to the road you start from, and every 15°.",
+                        ),
+                        (
+                            SnapRule::Lengths,
+                            "8 m",
+                            "Whole cells",
+                            "Lengths in whole cells of 8 m.",
+                        ),
+                        (
+                            SnapRule::Lattice,
+                            "Lots",
+                            "Line up with lots",
+                            "The lattice of nearby zoning blocks, so lots line up across the street.",
+                        ),
+                        (
+                            SnapRule::Parallel,
+                            "Parallel",
+                            "Parallel roads",
+                            "Parallel to a nearby road at the set distance.",
+                        ),
+                        (
+                            SnapRule::Extensions,
+                            "Lines",
+                            "Road extensions",
+                            "The lines of dead ends, continued.",
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        spawn_toggle(
+                            g,
+                            fonts,
+                            UiAction::Snap(rule),
+                            text,
+                            Tooltip::new(title, desc).key("Alt: all off"),
+                            i == 0,
+                        );
+                    }
+                });
+            });
+            opt_row(o, fonts, "Spacing", |r| {
+                r.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(4),
+                        margin: UiRect::right(px(14)),
+                        ..default()
+                    }),
+                    ShowWhen::GridMode,
+                ))
+                .with_children(|s| {
+                    spawn_stepper(
+                        s,
+                        fonts,
+                        UiAction::BlockSize(-1),
+                        icon::MINUS,
+                        Tooltip::new("Smaller blocks", "").key("["),
+                    );
+                    s.spawn((
+                        figure(fonts, "", 17.0, t::TEXT),
+                        TrayLabel::Block,
+                        Node {
+                            min_width: px(44),
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        crate::ui::widgets::Justified(Justify::Center),
+                    ));
+                    spawn_stepper(
+                        s,
+                        fonts,
+                        UiAction::BlockSize(1),
+                        icon::PLUS,
+                        Tooltip::new("Bigger blocks", "").key("]"),
+                    );
+                });
+                r.spawn((caps(fonts, "Blocks", 10.5, t::TEXT_FAINT), ShowWhen::GridMode));
+                r.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(4),
+                        margin: UiRect::left(px(6)),
+                        ..default()
+                    }),
+                    ShowWhen::ParallelOn,
+                ))
+                .with_children(|s| {
+                    spawn_stepper(
+                        s,
+                        fonts,
+                        UiAction::ParallelStep(-1),
+                        icon::MINUS,
+                        Tooltip::new("Closer parallel roads", ""),
+                    );
+                    s.spawn((
+                        figure(fonts, "", 17.0, t::TEXT),
+                        TrayLabel::Parallel,
+                        Node {
+                            min_width: px(40),
+                            ..default()
+                        },
+                        crate::ui::widgets::Justified(Justify::Center),
+                    ));
+                    spawn_stepper(
+                        s,
+                        fonts,
+                        UiAction::ParallelStep(1),
+                        icon::PLUS,
+                        Tooltip::new("Wider parallel roads", ""),
+                    );
+                });
+                r.spawn((caps(fonts, "Parallel", 10.5, t::TEXT_FAINT), ShowWhen::ParallelOn));
+            });
+        });
+        tray_rule(pg);
+        figures(pg, fonts, Page::Road);
+    });
+}
+
+pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
+    let _ = hatch;
+    page(p, Page::Zone, |pg| {
+        title_block(pg, fonts, "Zones", "Free", true);
+        pg.spawn(layout(Node {
+            column_gap: px(8),
+            ..default()
+        }))
+        .with_children(|items| {
+            for (zone, name, desc) in [
+                (
+                    Some(Zone::Residential),
+                    "Homes",
+                    "Residential: homes. Residents need jobs and a road to drive on.",
+                ),
+                (
+                    Some(Zone::Commercial),
+                    "Shops",
+                    "Commercial: shops and offices. Jobs; they need customers.",
+                ),
+                (
+                    Some(Zone::Industrial),
+                    "Industry",
+                    "Industrial: factories and depots. Many jobs; keep them away from homes.",
+                ),
+                (None, "De-zone", "Remove zoning from empty lots."),
+            ] {
+                let price = (
+                    caps(fonts, "", 10.5, t::TEXT_MUTED),
+                    zone.map_or(TrayLabel::ZoneHint, TrayLabel::ZoneDemand),
+                );
+                item(
+                    items,
+                    fonts,
+                    UiAction::Tool(ActiveTool::Zone(zone)),
+                    name,
+                    Tooltip::new(crate::ui::widgets::zone_name(zone), desc)
+                        .key("Z")
+                        .price("Free"),
+                    None,
+                    price,
+                    |pc| zone_pic(pc, zone),
+                );
+            }
+        });
+        tray_rule(pg);
+        options(pg, |o| {
+            opt_row(o, fonts, "Mode", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::ZoneMode(ZoneMode::Paint),
+                            Some(icon::BRUSH),
+                            "Paint",
+                            Some(Tooltip::new("Paint", "Drag over the lots to zone them cell by cell.").key("Tab")),
+                        ),
+                        (
+                            UiAction::ZoneMode(ZoneMode::Frontage),
+                            Some(icon::ROUTE),
+                            "Along road",
+                            Some(
+                                Tooltip::new(
+                                    "Along a road",
+                                    "Click one side of a road to zone it between two junctions, or drag along a \
+                                     road.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::ZoneMode(ZoneMode::Fill),
+                            Some(icon::PAINT_BUCKET),
+                            "Fill",
+                            Some(
+                                Tooltip::new("Fill", "Click to zone all the connected land around the cursor.")
+                                    .key("Tab"),
+                            ),
+                        ),
+                        (
+                            UiAction::ZoneMode(ZoneMode::Marquee),
+                            Some(icon::SCAN),
+                            "Rectangle",
+                            Some(
+                                Tooltip::new(
+                                    "Rectangle",
+                                    "Drag a rectangle; it follows the lots of the block you start on.",
+                                )
+                                .key("Tab"),
+                            ),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Depth", |r| {
+                r.spawn(layout(Node::default())).with_children(|g| {
+                    for (d, text, desc) in [
+                        (1, "1 row", "Only the row of lots along the road (along-road mode)."),
+                        (
+                            2,
+                            "2 rows",
+                            "Two rows: lots as deep as their buildings (along-road mode).",
+                        ),
+                        (4, "4 rows", "Four rows: lots with gardens and yards (along-road mode)."),
+                        (
+                            citysim_sim::balance::BLOCK_DEPTH,
+                            "Full",
+                            "As deep as the land goes, up to where the lots of the next road begin (along-road mode).",
+                        ),
+                    ] {
+                        let id = spawn_button(
+                            g,
+                            UiButton::new(UiAction::ZoneDepth(d), ButtonKind::Segment),
+                            Node {
+                                height: px(32),
+                                padding: UiRect::horizontal(px(12)),
+                                margin: UiRect::left(px(if d == 1 { 0.0 } else { -1.0 })),
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            Some(Tooltip::new("Depth", desc)),
+                            |b, id| crate::ui::widgets::button_face(b, fonts, id, None, text),
+                        );
+                        g.commands().entity(id).insert(EnableWhen::Frontage);
+                    }
+                });
+            });
+        });
+        tray_rule(pg);
+        figures(pg, fonts, Page::Zone);
+    });
+}
+
+pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    page(p, Page::Junction, |pg| {
+        title_block(pg, fonts, "Junctions", "Lights, signs & roundabouts", false);
+        tray_rule(pg);
+        options(pg, |o| {
+            opt_row(o, fonts, "Click", |r| {
+                use citysim_sim::JunctionSetting as S;
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::JunctionBrush(None),
+                            Some(icon::ROTATE),
+                            "Next",
+                            Some(Tooltip::new(
+                                "Switch in turn",
+                                "Each click moves a junction on: automatic, traffic lights, priority.",
+                            )),
+                        ),
+                        (
+                            UiAction::JunctionBrush(Some(S::Auto)),
+                            None,
+                            "Auto",
+                            Some(Tooltip::new(
+                                "Automatic",
+                                "The city decides: lights where busy roads meet, priority signs elsewhere.",
+                            )),
+                        ),
+                        (
+                            UiAction::JunctionBrush(Some(S::Signal)),
+                            None,
+                            "Lights",
+                            Some(Tooltip::new("Traffic lights", "Signal phases in turn.")),
+                        ),
+                        (
+                            UiAction::JunctionBrush(Some(S::Priority)),
+                            None,
+                            "Priority",
+                            Some(Tooltip::new(
+                                "Priority",
+                                "The main road goes first; side roads give way.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Ring", |r| {
+                use citysim_sim::RoundaboutSize as R;
+                let tip = |s: R, title: &'static str, desc: &'static str| {
+                    let mut t = Tooltip::new(title, desc);
+                    t.price = Some(format!(
+                        "{} · {} a day",
+                        crate::ui::format::money(s.cost()),
+                        crate::ui::format::money(s.upkeep_per_day())
+                    ));
+                    Some(t)
+                };
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::RingBrush(R::Mini),
+                            None,
+                            "Mini",
+                            tip(
+                                R::Mini,
+                                "Mini roundabout",
+                                "17 m across, about a street crossing's land; a low island trucks drive over. Streets only.",
+                            ),
+                        ),
+                        (
+                            UiAction::RingBrush(R::Small),
+                            None,
+                            "Small",
+                            tip(
+                                R::Small,
+                                "Small roundabout",
+                                "26 m across, one lane round a planted island.",
+                            ),
+                        ),
+                        (
+                            UiAction::RingBrush(R::Medium),
+                            None,
+                            "Medium",
+                            tip(
+                                R::Medium,
+                                "Medium roundabout",
+                                "38 m across, two lanes: an avenue meeting streets. Lane by exit.",
+                            ),
+                        ),
+                        (
+                            UiAction::RingBrush(R::Large),
+                            None,
+                            "Large",
+                            tip(
+                                R::Large,
+                                "Large roundabout",
+                                "54 m across, two wide lanes round a big island: avenues crossing.",
+                            ),
+                        ),
+                    ],
+                );
+            });
+            o.spawn((
+                paragraph(
+                    fonts,
+                    "Point at a junction of three or more roads to see its phases and queues; click to apply. \
+                     A ring takes the land it needs; Ctrl+Z puts everything back.",
+                    t::FONT_BODY,
+                    t::W_MEDIUM,
+                    t::TEXT_MUTED,
+                ),
+                Node {
+                    width: px(360),
+                    ..default()
+                },
+            ));
+        });
+        tray_rule(pg);
+        // The hovered junction.
+        pg.spawn(layout(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6),
+            width: px(470),
+            ..default()
+        }))
+        .with_children(|c| {
+            c.spawn((
+                label(fonts, "", t::FONT_LEAD, t::W_SEMIBOLD, t::TEXT),
+                TrayLabel::JunctionTitle,
+            ));
+            c.spawn((
+                caps(fonts, "No junction under the cursor", t::FONT_CAP, t::TEXT_FAINT),
+                ShowWhen::NoJunctionHovered,
+            ));
+            c.spawn((
+                layout(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(18),
+                    row_gap: px(2),
+                    ..default()
+                }),
+                ShowWhen::JunctionHovered,
+            ))
+            .with_children(|g| {
+                for i in 0..JUNCTION_ROWS {
+                    g.spawn((
+                        JunctionRow(i),
+                        layout(Node {
+                            width: px(226),
+                            justify_content: JustifyContent::SpaceBetween,
+                            column_gap: px(8),
+                            height: px(20),
+                            align_items: AlignItems::Center,
+                            display: Display::None,
+                            ..default()
+                        }),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::JunctionLabel(i)));
+                        r.spawn((
+                            label(fonts, "", t::FONT_SMALL, t::W_SEMIBOLD, t::TEXT),
+                            TrayLabel::JunctionValue(i),
+                            Node {
+                                max_width: px(150),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                        ));
+                    });
+                }
+            });
+            c.spawn((
+                caps(fonts, "", 10.5, t::TEXT_FAINT),
+                TrayLabel::JunctionHint,
+                ShowWhen::JunctionHovered,
+            ));
+        });
+    });
+}
+
+pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    page(p, Page::Maps, |pg| {
+        title_block(pg, fonts, "Maps", "Over the city", false);
+        pg.spawn(layout(Node {
+            column_gap: px(8),
+            ..default()
+        }))
+        .with_children(|items| {
+            for (mode, name, desc) in [
+                (OverlayMode::None, "Off", "The city as it is."),
+                (
+                    OverlayMode::Traffic,
+                    "Traffic",
+                    "Roads coloured by how full they are: green flows, red is jammed.",
+                ),
+                (OverlayMode::Zones, "Zones", "Zoning in strong colours over every lot."),
+            ] {
+                item(
+                    items,
+                    fonts,
+                    UiAction::Overlay(mode),
+                    name,
+                    Tooltip::new(name, desc).key(if mode == OverlayMode::Traffic { "T" } else { "O" }),
+                    None,
+                    Text::new(""),
+                    |pc| map_pic(pc, mode),
+                );
+            }
+        });
+        tray_rule(pg);
+        // Legend.
+        pg.spawn(layout(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(7),
+            min_width: px(260),
+            ..default()
+        }))
+        .with_children(|l| {
+            l.spawn((caps(fonts, "Legend", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::TrafficMap));
+            for (band, name, what) in traffic_bands() {
+                l.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(9),
+                        ..default()
+                    }),
+                    ShowWhen::TrafficMap,
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        layout(Node {
+                            width: px(26),
+                            height: px(7),
+                            ..default()
+                        }),
+                        BackgroundColor(band.color()),
+                    ));
+                    r.spawn((
+                        label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                        Node {
+                            width: px(62),
+                            ..default()
+                        },
+                    ));
+                    r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+                });
+            }
+            l.spawn((
+                caps(fonts, "Built on zoned land", t::FONT_CAP, t::TEXT_MUTED),
+                ShowWhen::ZonesMap,
+            ));
+            for (i, zone) in [Zone::Residential, Zone::Commercial, Zone::Industrial]
+                .into_iter()
+                .enumerate()
+            {
+                l.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(9),
+                        ..default()
+                    }),
+                    ShowWhen::ZonesMap,
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        layout(Node {
+                            width: px(14),
+                            height: px(14),
+                            ..default()
+                        }),
+                        BackgroundColor(t::zone_color(Some(zone))),
+                    ));
+                    r.spawn((
+                        label(
+                            fonts,
+                            crate::ui::widgets::zone_name(Some(zone)),
+                            t::FONT_BODY,
+                            t::W_SEMIBOLD,
+                            t::TEXT,
+                        ),
+                        Node {
+                            width: px(92),
+                            ..default()
+                        },
+                    ));
+                    r.spawn((
+                        label(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
+                        TrayLabel::ZoneCount(i),
+                    ));
+                });
+            }
+            l.spawn((
+                paragraph(
+                    fonts,
+                    "Pick a map to see traffic or zoning over the city. O cycles them, T toggles traffic.",
+                    t::FONT_BODY,
+                    t::W_MEDIUM,
+                    t::TEXT_MUTED,
+                ),
+                Node {
+                    width: px(260),
+                    ..default()
+                },
+                ShowWhen::NoMap,
+            ));
+        });
+        tray_rule(pg);
+        pg.spawn(layout(Node {
+            column_gap: px(18),
+            ..default()
+        }))
+        .with_children(|r| {
+            for i in 0..MAP_FIGS {
+                r.spawn(layout(Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::End,
+                    row_gap: px(5),
+                    min_width: px(76),
+                    ..default()
+                }))
+                .with_children(|c| {
+                    c.spawn((
+                        figure(fonts, "", t::FONT_TITLE, t::TEXT),
+                        TrayLabel::MapFigure(i, false),
+                    ));
+                    c.spawn((
+                        caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED),
+                        TrayLabel::MapFigure(i, true),
+                    ));
+                });
+            }
+        });
+    });
+}

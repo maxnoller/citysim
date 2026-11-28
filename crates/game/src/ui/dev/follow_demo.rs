@@ -25,6 +25,7 @@ use citysim_sim::{CitizenId, TICKS_PER_SECOND, VehicleId, World};
 
 use crate::shared::{SceneReady, SimClock, SimWorld, WorldCamera};
 use crate::ui::UiState;
+use crate::ui::fsnap::dist;
 use crate::ui::widgets::UiAction;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +94,6 @@ fn view_centre(cams: &Query<&GlobalTransform, With<WorldCamera>>) -> [f32; 2] {
     let k = if d.y < -1e-3 { -o.y / d.y } else { 0.0 };
     let p = o + d * k;
     [p.x, p.z]
-}
-
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
 /// What a car did on the copy of the world.

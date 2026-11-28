@@ -21,6 +21,7 @@ pub use citysim_sim::inspect::{path_length, planned_path, vehicle_path};
 use citysim_sim::{BuildingId, CitizenId, Place, VehicleId, World};
 
 use super::UiState;
+use super::fsnap::dist;
 use super::panel::PeopleView;
 use super::people::Target;
 use super::widgets::UiAction;
@@ -40,10 +41,6 @@ impl Plugin for RoutePlugin {
 
 /// The car's line is published again once its head moved this far.
 const REPUBLISH_M: f32 = 2.5;
-
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-}
 
 /// What a selected person or car is up to, as a route.
 #[derive(Debug, Clone, PartialEq)]

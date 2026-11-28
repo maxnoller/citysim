@@ -1,488 +1,6 @@
-//! People as the interface shows them, as plain data that any layout can
-//! display: names and portraits from a person's seed (deterministic, made
-//! up here, the simulation knows only numbers), and sheets for a person, a
-//! building's people, a car and the whole city. Built from
-//! `citysim_sim::inspect`; nothing here knows about panels or colours.
+//! Building the sheets the side panel and the city window show: a person, a place, a vehicle, the city.
 
-use citysim_sim::citizens::{Activity, CitizenId, HappinessPart, JobTier, LifeEvent, LifeStage, TravelMode};
-use citysim_sim::households::HouseholdKind;
-use citysim_sim::inspect::{self, AGE_BANDS, TripReason};
-use citysim_sim::{BuildingId, Place, TripPurpose, VehicleId, World, Zone, balance};
-
-use super::format;
-use super::readout::{Line, Tone};
-
-// ---------------------------------------------------------------- names
-
-const FIRST: [&str; 64] = [
-    "Ada", "Bram", "Cleo", "Dario", "Elin", "Femi", "Greta", "Hugo", "Ines", "Jonas", "Kaia", "Lior", "Mara", "Nils",
-    "Odile", "Pavel", "Quinn", "Rosa", "Sami", "Tilde", "Umar", "Vera", "Wim", "Xenia", "Yara", "Zeno", "Alba",
-    "Benno", "Carys", "Dmitri", "Edda", "Felix", "Gaia", "Henrik", "Ida", "Jasper", "Klara", "Luca", "Mina", "Noor",
-    "Otto", "Priya", "Rafael", "Selma", "Teo", "Uma", "Viggo", "Wanda", "Yusuf", "Zora", "Aron", "Bea", "Cyril",
-    "Dana", "Emil", "Fleur", "Gideon", "Hana", "Ivo", "Juno", "Kofi", "Lena", "Milo", "Nadia",
-];
-
-const LAST: [&str; 48] = [
-    "Abbing",
-    "Brandt",
-    "Castell",
-    "Dorsey",
-    "Ekdahl",
-    "Ferrin",
-    "Gallo",
-    "Holm",
-    "Ibarra",
-    "Jansen",
-    "Kovac",
-    "Lindqvist",
-    "Moreau",
-    "Novak",
-    "Okafor",
-    "Pereira",
-    "Quist",
-    "Rahman",
-    "Sato",
-    "Tamm",
-    "Urquhart",
-    "Varga",
-    "Weller",
-    "Yilmaz",
-    "Zeller",
-    "Arnaud",
-    "Bianchi",
-    "Calder",
-    "Duarte",
-    "Engel",
-    "Fournier",
-    "Grieg",
-    "Haddad",
-    "Iversen",
-    "Jurado",
-    "Keller",
-    "Lund",
-    "Marsh",
-    "Nakamura",
-    "Olsen",
-    "Petrov",
-    "Reyes",
-    "Strand",
-    "Thorne",
-    "Uddin",
-    "Vos",
-    "Wilde",
-    "Ziegler",
-];
-
-fn mix(seed: u32, salt: u32) -> u32 {
-    let mut x = seed ^ salt.wrapping_mul(0x9E37_79B9);
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7FEB_352D);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846C_A68B);
-    x ^ (x >> 16)
-}
-
-/// First name from a citizen's seed.
-pub fn first_name(seed: u32) -> &'static str {
-    FIRST[mix(seed, 1) as usize % FIRST.len()]
-}
-
-/// Family name from a household's seed (shared by its members).
-pub fn family_name(seed: u32) -> &'static str {
-    LAST[mix(seed, 2) as usize % LAST.len()]
-}
-
-/// A citizen's first name, never the same as an older member's of their
-/// household.
-pub fn given_name(world: &World, id: CitizenId) -> &'static str {
-    let Some(c) = world.citizens.get(id) else {
-        return "Someone";
-    };
-    let taken: Vec<&str> = world
-        .households
-        .get(c.household)
-        .map(|h| {
-            h.citizens
-                .iter()
-                .take_while(|&&m| m != id)
-                .filter_map(|&m| world.citizens.get(m).map(|mc| first_name(mc.seed)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let k = mix(c.seed, 1) as usize;
-    (0..FIRST.len())
-        .map(|i| FIRST[(k + i * 7) % FIRST.len()])
-        .find(|n| !taken.contains(n))
-        .unwrap_or(FIRST[k % FIRST.len()])
-}
-
-/// "Mara Holm".
-pub fn name(world: &World, id: CitizenId) -> String {
-    let Some(c) = world.citizens.get(id) else {
-        return "Someone who left".into();
-    };
-    let family = world.households.get(c.household).map_or(0, |h| h.seed);
-    format!("{} {}", given_name(world, id), family_name(family))
-}
-
-// ---------------------------------------------------------------- portraits
-
-/// A small face drawn from a seed: colours are sRGB `0..=1`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Portrait {
-    pub skin: [f32; 3],
-    pub hair: [f32; 3],
-    pub shirt: [f32; 3],
-    /// 0 short, 1 long, 2 bun, 3 none (bald).
-    pub hair_style: u8,
-    /// Grey hair, small head: from the life stage.
-    pub stage: LifeStage,
-}
-
-const SKINS: [[f32; 3]; 6] = [
-    [0.96, 0.82, 0.70],
-    [0.91, 0.74, 0.60],
-    [0.80, 0.60, 0.45],
-    [0.66, 0.47, 0.34],
-    [0.50, 0.35, 0.25],
-    [0.36, 0.25, 0.18],
-];
-const HAIRS: [[f32; 3]; 6] = [
-    [0.15, 0.11, 0.08],
-    [0.35, 0.22, 0.12],
-    [0.62, 0.42, 0.22],
-    [0.85, 0.70, 0.42],
-    [0.55, 0.20, 0.10],
-    [0.08, 0.08, 0.09],
-];
-const SHIRTS: [[f32; 3]; 8] = [
-    [0.30, 0.55, 0.85],
-    [0.85, 0.40, 0.35],
-    [0.35, 0.70, 0.50],
-    [0.90, 0.72, 0.30],
-    [0.55, 0.45, 0.80],
-    [0.25, 0.30, 0.38],
-    [0.90, 0.55, 0.65],
-    [0.45, 0.65, 0.70],
-];
-
-pub fn portrait(seed: u32, stage: LifeStage) -> Portrait {
-    let h = mix(seed, 3);
-    let mut hair = HAIRS[(h >> 8) as usize % HAIRS.len()];
-    if stage == LifeStage::Senior {
-        hair = [0.78, 0.78, 0.80];
-    }
-    Portrait {
-        skin: SKINS[h as usize % SKINS.len()],
-        hair,
-        shirt: SHIRTS[(h >> 16) as usize % SHIRTS.len()],
-        hair_style: ((h >> 24) % 4) as u8,
-        stage,
-    }
-}
-
-// ---------------------------------------------------------------- words
-
-pub fn stage_word(s: LifeStage) -> &'static str {
-    match s {
-        LifeStage::Child => "child",
-        LifeStage::Teen => "teenager",
-        LifeStage::Adult => "adult",
-        LifeStage::Senior => "senior",
-    }
-}
-
-pub fn activity_word(a: Activity) -> &'static str {
-    match a {
-        Activity::Sleeping => "Sleeping",
-        Activity::Home => "At home",
-        Activity::Working => "Working",
-        Activity::Shopping => "Shopping",
-        Activity::Leisure => "Out for leisure",
-        Activity::Travelling => "On the way",
-    }
-}
-
-/// Why a trip is made, after a word of going ("Driving out for lunch",
-/// "on the way home from work"); `TripReason::text()` is the sentence.
-pub fn reason_word(r: TripReason) -> &'static str {
-    match r {
-        TripReason::ToWork => "to work",
-        TripReason::HomeFromWork => "home from work",
-        TripReason::MovingIn => "to move in",
-        TripReason::MovingOut => "out of town",
-        TripReason::Groceries => "to the shops",
-        TripReason::ShoppingAfterWork => "to the shops after work",
-        TripReason::HomeFromShopping => "home from the shops",
-        TripReason::LunchBreak => "to lunch on a break",
-        TripReason::BackToWork => "back to work after lunch",
-        TripReason::OutForLunch => "out for lunch",
-        TripReason::HomeFromLunch => "home from lunch",
-        TripReason::NightOut => "for a night out",
-        TripReason::HomeFromNightOut => "home from a night out",
-        TripReason::Delivery => "with goods",
-    }
-}
-
-/// The reason of the trip a citizen is on, if any.
-fn trip_reason(world: &World, id: CitizenId) -> Option<TripReason> {
-    inspect::citizen(world, id).and_then(|v| v.trip).map(|t| t.reason)
-}
-
-pub fn purpose_title(p: TripPurpose) -> &'static str {
-    match p {
-        TripPurpose::ToWork => "To work",
-        TripPurpose::ToHome => "Home",
-        TripPurpose::MoveIn => "Moving in",
-        TripPurpose::MoveOut => "Moving out",
-        TripPurpose::Shopping => "Shopping",
-        TripPurpose::Goods => "Goods",
-        TripPurpose::Leisure => "Leisure",
-    }
-}
-
-pub fn kind_word(k: HouseholdKind) -> &'static str {
-    match k {
-        HouseholdKind::Single => "Single",
-        HouseholdKind::Couple => "Couple",
-        HouseholdKind::Family => "Family",
-        HouseholdKind::Seniors => "Seniors",
-    }
-}
-
-pub fn tier_word(t: JobTier) -> &'static str {
-    match t {
-        JobTier::Basic => "basic",
-        JobTier::Skilled => "skilled",
-        JobTier::Professional => "professional",
-    }
-}
-
-pub fn part_title(p: HappinessPart) -> &'static str {
-    match p {
-        HappinessPart::Employment => "Work",
-        HappinessPart::Commute => "Commute",
-        HappinessPart::Affordability => "Money",
-        HappinessPart::Access => "Shops & leisure",
-        HappinessPart::Taxes => "Taxes",
-        HappinessPart::Finances => "City services",
-        HappinessPart::Housing => "Home",
-    }
-}
-
-pub fn mood_word(h: f32) -> &'static str {
-    if h >= 0.85 {
-        "Very happy"
-    } else if h >= 0.7 {
-        "Happy"
-    } else if h >= balance::UNHAPPY_BELOW {
-        "Content"
-    } else if h >= 0.45 {
-        "Unhappy"
-    } else {
-        "Miserable"
-    }
-}
-
-/// "07:30" for a tick of the day.
-pub fn clock(tick_of_day: u64) -> String {
-    let minutes = tick_of_day * 24 * 60 / balance::TICKS_PER_DAY as u64;
-    format!("{:02}:{:02}", (minutes / 60) % 24, minutes % 60)
-}
-
-/// "2 h 10 min" for a span of ticks (calendar time).
-pub fn span(ticks: u64) -> String {
-    let day = balance::TICKS_PER_DAY as u64;
-    let minutes = (ticks * 24 * 60 + day / 2) / day;
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
-    }
-}
-
-/// "Shop on Lindqvist Street"-like name of a building: its kind and a
-/// family name from its seed.
-pub fn building_name(world: &World, b: BuildingId) -> String {
-    let Some(bd) = world.buildings.get(b) else {
-        return "A building that is gone".into();
-    };
-    let who = family_name(bd.seed);
-    match bd.kind {
-        Zone::Residential if bd.capacity > 6 => format!("{who} House flats"),
-        Zone::Residential => format!("The {who} home"),
-        Zone::Commercial if bd.level >= 3 => format!("{who} Offices"),
-        Zone::Commercial => format!("{who}'s shop"),
-        Zone::Industrial => format!("{who} Works"),
-    }
-}
-
-// ---------------------------------------------------------------- sheets
-
-/// Where a link leads.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Target {
-    Person(CitizenId),
-    Place(BuildingId),
-    Vehicle(VehicleId),
-}
-
-/// A clickable line: a label, a value and where it leads.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Link {
-    pub label: String,
-    pub value: String,
-    pub target: Target,
-}
-
-impl Link {
-    pub fn new(label: impl Into<String>, value: impl Into<String>, target: Target) -> Link {
-        Link {
-            label: label.into(),
-            value: value.into(),
-            target,
-        }
-    }
-}
-
-/// One line of a sheet: plain or a link.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Item {
-    Line(Line),
-    Link(Link),
-    /// A labelled share `0..=1` (bars).
-    Bar {
-        label: String,
-        value: String,
-        share: f32,
-    },
-    /// A line that moves the camera to where the selected trip goes.
-    Jump {
-        label: String,
-        value: String,
-    },
-}
-
-/// A section the player can fold away (its title stays as a one-line
-/// summary). The panel remembers each one's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FoldKey {
-    Life,
-    Household,
-    Happiness,
-    Journal,
-    Residents,
-    Workers,
-    Aboard,
-}
-
-impl FoldKey {
-    /// Open until the player folds it.
-    pub fn open_by_default(self) -> bool {
-        matches!(
-            self,
-            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard
-        )
-    }
-}
-
-/// A titled group of items.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Section {
-    pub title: String,
-    pub items: Vec<Item>,
-    /// Foldable (and remembered under this key).
-    pub fold: Option<FoldKey>,
-}
-
-impl Section {
-    pub fn new(title: impl Into<String>) -> Section {
-        Section {
-            title: title.into(),
-            items: Vec::new(),
-            fold: None,
-        }
-    }
-    pub fn folding(title: impl Into<String>, key: FoldKey) -> Section {
-        Section {
-            fold: Some(key),
-            ..Section::new(title)
-        }
-    }
-    pub fn line(&mut self, label: impl Into<String>, value: impl Into<String>, tone: Tone) {
-        self.items.push(Item::Line(Line::new(label, value, tone)));
-    }
-    pub fn link(&mut self, label: impl Into<String>, value: impl Into<String>, target: Target) {
-        self.items.push(Item::Link(Link::new(label, value, target)));
-    }
-    pub fn jump(&mut self, label: impl Into<String>, value: impl Into<String>) {
-        self.items.push(Item::Jump {
-            label: label.into(),
-            value: value.into(),
-        });
-    }
-    pub fn bar(&mut self, label: impl Into<String>, value: impl Into<String>, share: f32) {
-        self.items.push(Item::Bar {
-            label: label.into(),
-            value: value.into(),
-            share: share.clamp(0.0, 1.0),
-        });
-    }
-}
-
-/// What a sheet is about (the panel picks its icon and actions by it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SheetKind {
-    #[default]
-    Person,
-    Home,
-    Workplace,
-    Vehicle,
-    Road,
-    Junction,
-    City,
-}
-
-/// A trip in progress: what, how long to go, how far along, from and to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TripBar {
-    pub title: String,
-    /// Expected time still to go ("0:40", hours:minutes of game time), or
-    /// how late they are ("12 min late").
-    pub left: String,
-    /// Past the expected arrival and still on the way.
-    pub late: bool,
-    pub progress: f32,
-    pub from: String,
-    pub to: String,
-}
-
-/// What a people view shows: a heading and sections.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Sheet {
-    pub kind: SheetKind,
-    pub title: String,
-    /// The bold line beside the portrait ("Skilled job · Holm Offices").
-    pub headline: String,
-    pub subtitle: String,
-    /// A trip in progress (person, car).
-    pub trip: Option<TripBar>,
-    /// The part of their happiness that is worst, when it hurts.
-    pub mood_reason: Option<String>,
-    /// Where the action buttons lead (home, work, the driver).
-    pub actions: Vec<Link>,
-    /// The face of the person (person sheets).
-    pub portrait: Option<Portrait>,
-    /// Mood `0..=1` (person sheets).
-    pub mood: Option<f32>,
-    pub sections: Vec<Section>,
-    /// Ground point the camera follows (sim metres).
-    pub at: Option<[f32; 2]>,
-    /// The car the person is in (to highlight it).
-    pub vehicle: Option<VehicleId>,
-    /// The building they are in.
-    pub inside: Option<BuildingId>,
-}
+use super::*;
 
 /// Where to look for a person on the map now: their car (at its drawn
 /// lane pose), the building they are in, or, on a trip the map does not
@@ -510,7 +28,7 @@ pub fn trip_unseen(world: &World, t: &inspect::TripView) -> bool {
 }
 
 /// Why a trip is not on the map, in words.
-fn unseen_words(t: &inspect::TripView) -> &'static str {
+pub(super) fn unseen_words(t: &inspect::TripView) -> &'static str {
     match t.mode {
         TravelMode::Walking => {
             "On foot where the map shows nobody (too many walking at once): the marker shows where they should be \
@@ -524,16 +42,8 @@ fn unseen_words(t: &inspect::TripView) -> &'static str {
     }
 }
 
-/// Clock time of an absolute tick (the game's tick 0 is not midnight: a
-/// new game starts in the morning).
-pub fn tick_clock(world: &World, t: u64) -> String {
-    let day = balance::TICKS_PER_DAY as i64;
-    let tod = (world.time.tick_of_day as i64 + t as i64 - world.time.tick as i64).rem_euclid(day);
-    clock(tod as u64)
-}
-
 /// What a person is doing, in words, and what comes next.
-fn doing(world: &World, id: CitizenId) -> (String, String) {
+pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
     let Some(p) = inspect::plan(world, id) else {
         return (String::new(), String::new());
     };
@@ -617,40 +127,8 @@ fn doing(world: &World, id: CitizenId) -> (String, String) {
     (doing, next)
 }
 
-fn journal_words(world: &World, e: LifeEvent) -> String {
-    match e {
-        LifeEvent::Born => "Was born in the city".into(),
-        LifeEvent::MovedIn => "Moved to the city".into(),
-        LifeEvent::GotJob(b) => format!("Started work at {}", building_name(world, b)),
-        LifeEvent::LostJob => "Lost their job".into(),
-        LifeEvent::ChildBorn(c) => format!("{} was born", name(world, c)),
-        LifeEvent::BecameTeen => "Became a teenager".into(),
-        LifeEvent::BecameAdult => "Grew up".into(),
-        LifeEvent::MovedOut => "Moved into a home of their own".into(),
-        LifeEvent::Partner(c) => format!("Moved in with {}", name(world, c)),
-        LifeEvent::MovedHome => "Moved to a cheaper home".into(),
-        LifeEvent::Retired => "Retired".into(),
-        LifeEvent::Bereaved(c) => format!("Lost {}", name(world, c)),
-    }
-}
-
-fn capitalise(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
-/// "0:40": hours and minutes of game time.
-pub fn hours_minutes(ticks: u64) -> String {
-    let day = balance::TICKS_PER_DAY as u64;
-    let minutes = (ticks * 24 * 60 + day / 2) / day;
-    format!("{}:{:02}", minutes / 60, minutes % 60)
-}
-
 /// The trip bar of a journey.
-fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
+pub(super) fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
     let now = world.time.tick;
     let how = match t.mode {
         TravelMode::Driving => "Driving",
@@ -690,7 +168,7 @@ fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
 
 /// Ticks a car still needs for the rest of its route, at the speed cars
 /// manage in town right now (never below a crawl).
-fn road_ahead_ticks(world: &World, car: &citysim_sim::Vehicle) -> u64 {
+pub(super) fn road_ahead_ticks(world: &World, car: &citysim_sim::Vehicle) -> u64 {
     let len = |s| world.roads.segments.get(s).map_or(0.0, |seg| seg.length);
     let here = car.segment.map_or(0.0, |s| (len(s) - car.progress).max(0.0));
     // The last segment is driven part of the way: count half of it.
@@ -708,19 +186,19 @@ fn road_ahead_ticks(world: &World, car: &citysim_sim::Vehicle) -> u64 {
 /// The selected person's trip, as the map draws it: where they are going
 /// and why, how far and how long it still is, and a jump to the place.
 /// Before a trip: the next one they will make, as planned.
-fn route_section(
+pub(super) fn route_section(
     world: &World,
     id: CitizenId,
     trip: Option<&inspect::TripView>,
     bar: Option<&TripBar>,
-    routes: &mut super::route::TripCache,
+    routes: &mut crate::ui::route::TripCache,
 ) -> Option<Section> {
     let r = routes.person(world, id)?;
     let dest = r.destination?;
     let to = dest
         .building
         .map_or("The highway".to_string(), |b| building_name(world, b));
-    let km = (!r.points.is_empty()).then(|| super::readout::metres(super::route::path_length(&r.points)));
+    let km = (!r.points.is_empty()).then(|| crate::ui::readout::metres(crate::ui::route::path_length(&r.points)));
     let mut sec;
     match (trip, r.state) {
         (Some(t), _) => {
@@ -777,7 +255,7 @@ fn route_section(
 }
 
 /// Everything about one person (`routes`: their trip, traced once).
-pub fn person_sheet(world: &World, id: CitizenId, routes: &mut super::route::TripCache) -> Option<Sheet> {
+pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route::TripCache) -> Option<Sheet> {
     let v = inspect::citizen(world, id)?;
     let c = v.citizen;
     let h = v.household;
@@ -900,7 +378,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut super::route::Tri
     if c.last_commute_s > 0.0 && c.job.is_some() {
         sec.line(
             "Last commute",
-            format!("{} by car", super::bar::commute_text(c.last_commute_s)),
+            format!("{} by car", crate::ui::bar::commute_text(c.last_commute_s)),
             Tone::Muted,
         );
     }
@@ -1192,7 +670,7 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
         subtitle: if veh.stopped() {
             "Standing in traffic".into()
         } else {
-            format!("Moving at {}", super::context::kmh(veh.speed))
+            format!("Moving at {}", crate::ui::context::kmh(veh.speed))
         },
         at: Some(citysim_sim::drive::vehicle_pose(world, veh).0),
         vehicle: Some(id),
@@ -1214,7 +692,7 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
         }
     }
     sec.line("Why", v.reason.text(), Tone::Normal);
-    if let Some(pts) = super::route::vehicle_path(world, id) {
+    if let Some(pts) = crate::ui::route::vehicle_path(world, id) {
         let left = s.trip.as_ref().map(|t| t.left.clone());
         sec.line(
             "Still to go",
@@ -1222,10 +700,10 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
                 Some(l) if !s.trip.as_ref().is_some_and(|t| t.late) => {
                     format!(
                         "{} · about {l}",
-                        super::readout::metres(super::route::path_length(&pts))
+                        crate::ui::readout::metres(crate::ui::route::path_length(&pts))
                     )
                 }
-                _ => super::readout::metres(super::route::path_length(&pts)),
+                _ => crate::ui::readout::metres(crate::ui::route::path_length(&pts)),
             },
             Tone::Normal,
         );
@@ -1393,68 +871,4 @@ pub fn vehicle_lines(world: &World, id: VehicleId) -> Option<(String, Vec<Line>)
         }
     }
     Some((s.title, lines))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_and_faces_are_stable_and_varied() {
-        assert_eq!(first_name(42), first_name(42));
-        let names: std::collections::BTreeSet<&str> = (0..200).map(first_name).collect();
-        assert!(names.len() > 40, "{}", names.len());
-        let fams: std::collections::BTreeSet<&str> = (0..200).map(family_name).collect();
-        assert!(fams.len() > 30);
-        let a = portrait(7, LifeStage::Adult);
-        assert_eq!(a, portrait(7, LifeStage::Adult));
-        assert_eq!(portrait(7, LifeStage::Senior).hair, [0.78, 0.78, 0.80]);
-    }
-
-    #[test]
-    fn absolute_ticks_read_as_the_time_of_day() {
-        let mut w = World::new(1);
-        for _ in 0..10 {
-            w.step();
-        }
-        // Whatever tick 0 was, "now" reads as the clock the HUD shows.
-        assert_eq!(tick_clock(&w, w.time.tick), clock(w.time.tick_of_day as u64));
-        let hour = balance::TICKS_PER_HOUR as u64;
-        let later = tick_clock(&w, w.time.tick + 2 * hour);
-        assert_eq!(
-            later,
-            clock((w.time.tick_of_day as u64 + 2 * hour) % balance::TICKS_PER_DAY as u64)
-        );
-    }
-
-    #[test]
-    fn clock_and_spans_read_naturally() {
-        let hour = balance::TICKS_PER_HOUR as u64;
-        assert_eq!(clock(7 * hour + hour / 2), "07:30");
-        assert_eq!(span(hour * 2 + hour / 6), "2 h 10 min");
-        assert_eq!(span(hour / 4), "15 min");
-    }
-
-    #[test]
-    fn sheets_of_a_grown_town() {
-        let mut w = World::new(3);
-        citysim_sim::scenarios::prebuilt(&mut w, |w| citysim_sim::scenarios::two_districts(w, true));
-        for _ in 0..(balance::TICKS_PER_DAY * 2) {
-            w.step();
-        }
-        let (id, _) = w.citizens.iter().find(|(_, c)| c.job.is_some()).expect("a worker");
-        let s = person_sheet(&w, id, &mut Default::default()).expect("person");
-        assert!(!s.title.is_empty() && s.portrait.is_some());
-        assert!(s.sections.iter().any(|s| s.title == "Life"));
-        assert!(s.at.is_some());
-        let home = w.citizens[id].household;
-        let home = w.households[home].home;
-        let p = place_sheet(&w, home).expect("home");
-        assert!(p.sections.len() >= 2);
-        let city = city_sheet(&w);
-        assert!(city.sections.iter().any(|s| s.title == "Ages"));
-        if let Some((v, _)) = w.vehicles.iter().next() {
-            assert!(vehicle_sheet(&w, v).is_some());
-        }
-    }
 }
