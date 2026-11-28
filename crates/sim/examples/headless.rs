@@ -131,6 +131,11 @@ const SCENARIOS: &[Scenario] = &[
         days: 7,
     },
     Scenario {
+        name: "european",
+        about: "a European town: a town centre of shops below flats, housing round it, workshops (pre-built)",
+        days: 8,
+    },
+    Scenario {
         name: "mixed_town",
         about: "a compact grid town, its blocks town centre (shops below, flats above; pre-built)",
         days: 8,
@@ -317,6 +322,10 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
         }
         "overbuilt" => {
             scenarios::prebuilt(w, scenarios::overbuilt);
+            None
+        }
+        "european" => {
+            scenarios::prebuilt(w, scenarios::european);
             None
         }
         "mixed_town" | "apart_town" => {

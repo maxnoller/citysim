@@ -150,6 +150,7 @@ pub(super) fn zone_slot(z: Zone) -> usize {
         Zone::Residential => 0,
         Zone::Commercial => 1,
         Zone::Industrial => 2,
+        Zone::Mixed => 3,
     }
 }
 

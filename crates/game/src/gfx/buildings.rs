@@ -8,12 +8,12 @@ use std::collections::HashMap;
 
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
-use citysim_sim::{Building, BuildingId, CELL_SIZE};
+use citysim_sim::{Building, BuildingId, CELL_SIZE, Use};
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 
-use super::building_gen::{self, Lod, ModelKey, VARIANTS};
+use super::building_gen::{self, Lod, ModelKey, OFFICE_GROUND, VARIANTS};
 use super::land::{self, Inset, Lot, RoadEdges};
 use super::mesh_util::add_gpu;
 use super::scene::{QualityApplied, WorldMaterials};
@@ -446,11 +446,12 @@ impl Plugin for BuildingsPlugin {
 pub fn model_key(b: &Building) -> ModelKey {
     let (w, _) = b.size();
     let d = built_rows(b);
+    let office_ground = b.zone == citysim_sim::Zone::Mixed && b.uses.first().is_some_and(|u| u.kind == Use::Offices);
     ModelKey {
         kind: b.zone,
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
-        variant: (b.seed % VARIANTS) as u8,
+        variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
     }
 }
 

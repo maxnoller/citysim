@@ -470,6 +470,37 @@ pub fn overbuilt(w: &mut World) {
 /// zoned apart, two rows of housing to one of shops. The pair measures what
 /// living above the shop does to how people travel.
 pub fn town_centre(w: &mut World, mixed: bool) {
+    grid_town(w, |col, row| {
+        if col == 5 {
+            Zone::Industrial
+        } else if mixed {
+            Zone::Mixed
+        } else if row % 3 == 1 {
+            Zone::Commercial
+        } else {
+            Zone::Residential
+        }
+    });
+}
+
+/// A European town (pre-built) on the grid of [`town_centre`]: a town
+/// centre (shops below, flats above) in the middle, along the main road,
+/// housing round it, one block of shops and offices, workshops at the east
+/// end. The demo `CITYSIM_DEMO=european` and the headless scenario
+/// `european`.
+pub fn european(w: &mut World) {
+    grid_town(w, |col, row| match (col, row) {
+        (5, _) => Zone::Industrial,
+        (1..=3, 1..=4) => Zone::Mixed,
+        (4, 1) => Zone::Commercial,
+        _ => Zone::Residential,
+    });
+}
+
+/// The grid of 6 x 6 blocks (10 x 5 cells) from `x = 20`, `y = 113`, the
+/// avenue along `y = 128` to the highway; block `(col, row)` zoned
+/// `zone(col, row)`.
+fn grid_town(w: &mut World, zone_of: impl Fn(usize, usize) -> Zone) {
     let xs: Vec<i32> = (0..=6).map(|k| 20 + 10 * k).collect();
     let ys: Vec<i32> = (0..=6).map(|k| 113 + 5 * k).collect();
     road_of(w, (11, 128), (20, 128), RoadKind::Avenue);
@@ -482,16 +513,7 @@ pub fn town_centre(w: &mut World, mixed: bool) {
     }
     for (col, &x0) in xs[..6].iter().enumerate() {
         for (row, &y0) in ys[..6].iter().enumerate() {
-            let z = if col == 5 {
-                Zone::Industrial
-            } else if mixed {
-                Zone::Mixed
-            } else if row % 3 == 1 {
-                Zone::Commercial
-            } else {
-                Zone::Residential
-            };
-            zone(w, (x0 + 1, y0 + 1), (x0 + 9, y0 + 4), z);
+            zone(w, (x0 + 1, y0 + 1), (x0 + 9, y0 + 4), zone_of(col, row));
         }
     }
 }

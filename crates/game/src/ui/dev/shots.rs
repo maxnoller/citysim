@@ -419,6 +419,15 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "maps-zones",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Zones;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
             // T with the maps drawer open turns the traffic map off; the
             // drawer shows "Off".
             name: "maps-traffic-off-by-key",
@@ -775,6 +784,24 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "zone-mixed",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = street_spot(w, false) else { return };
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Mixed));
+                w.resource_mut::<ToolModes>().zone = ZoneMode::Paint;
+                let r = right_of(d);
+                let cells: Vec<_> = (0..12)
+                    .filter_map(|k| sim(w).zoning.cell_at(add(add(p, d, -30.0 + k as f32 * 5.0), r, 10.0)))
+                    .collect();
+                press(w, add(p, r, 10.0));
+                w.resource_mut::<ToolState>().stroke = cells;
+                point(w, Some(add(add(p, d, 30.0), r, 10.0)));
+                look(w, p, 160.0);
+            },
+        },
+        Step {
             name: "zone-frontage-curve",
             wait: 1.2,
             setup: |w| {
@@ -1055,6 +1082,30 @@ fn steps() -> Vec<Step> {
                 w.write_message(UiAction::Place(id));
                 let p = building_pos(w, Some(id)).unwrap_or_default();
                 look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "people-mixed",
+            wait: 1.5,
+            setup: |w| {
+                reset(w);
+                let Some(id) = building_where(w, |b| b.uses.len() >= 2 && b.residents() >= 3 && b.uses.workers() >= 1)
+                else {
+                    return;
+                };
+                w.write_message(UiAction::Place(id));
+                let p = building_pos(w, Some(id)).unwrap_or_default();
+                look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "inspect-mixed",
+            wait: 1.0,
+            setup: |w| {
+                reset(w);
+                let b = building_where(w, |b| b.uses.len() >= 2 && b.residents() > 0);
+                let p = building_pos(w, b);
+                point(w, p);
             },
         },
         Step {

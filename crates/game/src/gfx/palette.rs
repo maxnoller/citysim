@@ -69,6 +69,27 @@ pub const HOUSE_ROOFS: [Color; 6] = [
     c(0x474C54), // charcoal
     c(0x9C6A48), // clay
 ];
+/// Rendered fronts of the town's houses and blocks (the look: German in
+/// its bones): pastel ochre, cream, pink, white, a pale green and a pale
+/// grey-blue for variety. Trim and window surrounds are `STONE`.
+pub const TOWN_RENDERS: [Color; 8] = [
+    c(0xE8C98A), // ochre
+    c(0xF0DDB0), // pale ochre
+    c(0xF3EAD6), // cream
+    c(0xF6F2EA), // white
+    c(0xEBC3B4), // old pink
+    c(0xE2B49C), // salmon
+    c(0xD5DCC2), // pale green
+    c(0xD3DADF), // pale grey-blue
+];
+/// Tiled roofs of the town: red and brown clay.
+pub const TOWN_ROOFS: [Color; 5] = [
+    c(0xA8452F), // red tile
+    c(0x8E3B2C), // dark red
+    c(0xB5553C), // terracotta
+    c(0x7A4A36), // brown
+    c(0x6B3F30), // dark brown
+];
 /// Facing bricks: red, orange, brown, buff, grey-brown.
 pub const BRICKS: [Color; 5] = [c(0x9E5A48), c(0xAD7259), c(0x8A5E4E), c(0xC9A886), c(0x957D6F)];
 /// Front doors.
@@ -185,6 +206,8 @@ pub const TYRE: Color = c(0x26282B);
 pub const ZONE_RES: Color = c(0x5CCB6B);
 pub const ZONE_COM: Color = c(0x4DA3F0);
 pub const ZONE_IND: Color = c(0xF0C24D);
+/// The town centre (shops below, flats above).
+pub const ZONE_MIX: Color = c(0xD86FB4);
 pub const TOOL_OK: Color = c(0xBFE3FF);
 pub const TOOL_BAD: Color = c(0xF04A3C);
 pub const TOOL_BULLDOZE: Color = c(0xF08A3C);

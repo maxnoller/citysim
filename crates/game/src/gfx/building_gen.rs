@@ -1136,6 +1136,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Residential => 1,
         Zone::Commercial => 2,
         Zone::Industrial => 3,
+        Zone::Mixed => 4,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1187,9 +1188,23 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             }
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
+        // The town centre: two storeys at level 1 (the shop and a floor of
+        // flats), three at 2, four or five at 3; an office below on some.
+        Zone::Mixed => {
+            let storeys = match key.level {
+                0 | 1 => 2 + rng.below(2) * u32::from(big),
+                2 => 3,
+                _ => tall(4, &mut rng),
+            };
+            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0)
+        }
     }
     m
 }
+
+/// Set in a town-centre building's `ModelKey::variant` when its ground
+/// floor is an office (no awning, no goods out front).
+pub const OFFICE_GROUND: u8 = 0x80;
 
 // ------------------------------------------------------------------ building sites
 
@@ -1198,6 +1213,7 @@ fn site_storeys(key: ModelKey) -> u32 {
     let big = key.cells.0 >= 2 && key.cells.1 >= 2;
     match (key.kind, key.level) {
         (Zone::Industrial, _) => 1,
+        (Zone::Mixed, 0 | 1) => 2,
         (_, 0 | 1) => 1,
         (_, 2) => 2,
         _ => 4 + u32::from(big),
