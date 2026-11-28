@@ -73,7 +73,12 @@ pub(super) fn update_loads(world: &mut World) {
     }
     let n = world.vehicles.len();
     let nseg = world.roads.segments.len();
-    let jammed = world.roads.segments.values().filter(|s| s.congestion() > 0.8).count();
+    let jammed = world
+        .roads
+        .segments
+        .values()
+        .filter(|s| s.congestion() > balance::JAMMED_CONGESTION)
+        .count();
     let t = &mut world.traffic;
     t.avg_speed = if moving > 0 { speed_sum / moving as f32 } else { 0.0 };
     t.stopped_share = if n > 0 { 1.0 - moving as f32 / n as f32 } else { 0.0 };

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, Zone};
+use crate::{World, Zone, balance};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stats {
@@ -134,7 +134,7 @@ pub(crate) fn update(world: &mut World) {
         .roads
         .segments
         .values()
-        .filter(|seg| seg.congestion() > 0.8)
+        .filter(|seg| seg.congestion() > balance::JAMMED_CONGESTION)
         .count() as u32;
     s.congestion_share = world.traffic.congestion_share;
     world.stats = s;

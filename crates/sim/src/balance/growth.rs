@@ -1,0 +1,36 @@
+//! Growth: buildings spawning, levelling up and being abandoned.
+
+use super::*;
+
+/// Growth runs every this many ticks.
+pub const GROWTH_INTERVAL_TICKS: u64 = 10;
+/// New buildings (or upgrades) per in-game hour at demand 1.0, per zone
+/// `[residential, commercial, industrial]`. Scales linearly with demand.
+/// (Round 2's `[5.0, 2.7, 2.8]` per 10-second hour, per real minute.)
+pub const GROWTH_PER_HOUR: [f32; 3] = [20.0, 10.8, 11.2];
+/// Fraction of growth events that upgrade an existing full building
+/// instead of building a new one (when both are possible).
+pub const UPGRADE_SHARE: f32 = 0.2;
+/// A building can upgrade once it is at least this full ...
+pub const UPGRADE_MIN_FULL: f32 = 0.9;
+/// ... and at least this old (ticks; 2 real minutes at 1x).
+pub const UPGRADE_MIN_AGE_TICKS: u64 = TICKS_PER_DAY as u64 / 8;
+/// Highest level per zone `[R, C, I]`.
+pub const MAX_LEVEL: [u8; 3] = [3, 3, 2];
+/// Residents (R) or jobs (C, I) per footprint cell at levels 1, 2, 3.
+/// (Round 3: every adult has a job of their own, ~0.6 workers per resident
+/// instead of round 2's ~0.45, so job buildings hold about a quarter more
+/// jobs and the city needs the same land for its jobs as before.)
+pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10]];
+/// Chance (percent) that a new C / I building tries a 2x2 footprint.
+pub const BIG_FOOTPRINT_PERCENT: [u32; 3] = [0, 35, 60];
+/// A building empty at this many consecutive midnights is abandoned.
+pub const ABANDON_EMPTY_DAYS: u8 = 2;
+/// A building that has been continuously without road access to the
+/// highway for this long (sim ticks, one in-game day: 16 real minutes at
+/// 1x, 5⅓ at 3x) is abandoned. Reconnecting it at any point before that
+/// resets the clock, so a player can cut a road and rebuild it.
+pub const ABANDON_UNREACHABLE_GRACE_TICKS: u64 = TICKS_PER_DAY as u64;
+/// Road access of every building is checked this often (ticks; one in-game
+/// hour), so the grace period above ends within an hour of running out.
+pub const REACHABILITY_CHECK_INTERVAL_TICKS: u64 = TICKS_PER_HOUR as u64;

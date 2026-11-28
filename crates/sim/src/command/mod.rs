@@ -90,7 +90,7 @@ pub enum Command {
     /// demolition (`World::building_record`; the interface's undo): the
     /// same building with its households and staff, as far as they have
     /// not settled elsewhere, and the demolition cost refunded. Refused
-    /// (`CannotRestore`) when the lot has changed. See [`crate::restore`].
+    /// (`CannotRestore`) when the lot has changed. See [`crate::BuildingRecord`].
     RestoreBuilding(Box<crate::restore::BuildingRecord>),
     /// Make the junction at `node` a roundabout of `size`, or (`None`) an
     /// ordinary junction again (its control setting as before). The roads
