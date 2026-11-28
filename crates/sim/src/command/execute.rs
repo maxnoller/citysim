@@ -1,0 +1,104 @@
+//! Executing a validated plan: the world changes, money is paid, version counters move.
+
+use super::*;
+
+pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
+    let preview = plan.preview(world);
+    match plan {
+        Plan::Road { plan, .. } => {
+            // The buildings in the way go first (as the bulldozer takes
+            // them: residents leave, staff lose the job).
+            crate::growth::remove_buildings(world, &plan.clears);
+            // Redrawing a road as it is changes nothing (and splits nothing).
+            if !preview.pieces.is_empty() {
+                build::execute_road(world, &plan);
+                world.versions.roads += 1;
+            }
+            world.economy.money -= plan.cost;
+            let tick = world.time.tick;
+            world.economy.receipts.issue(tick, preview.road_cost);
+        }
+        Plan::Kind {
+            part,
+            kind,
+            cost,
+            old,
+            clears,
+            ..
+        } => {
+            crate::growth::remove_buildings(world, &clears);
+            if old != kind {
+                build::execute_kind(world, part, kind);
+                world.versions.roads += 1;
+            }
+            world.economy.money -= cost;
+            let tick = world.time.tick;
+            world.economy.receipts.issue(tick, preview.road_cost);
+        }
+        Plan::Remove {
+            parts, buildings, cost, ..
+        } => {
+            build::execute_remove(world, &parts);
+            if !buildings.is_empty() {
+                // Residents of removed buildings leave, their workers lose
+                // the job; the zoning stays.
+                crate::growth::remove_buildings(world, &buildings);
+            }
+            world.economy.money -= cost;
+            if !parts.is_empty() {
+                world.versions.roads += 1;
+            }
+        }
+        Plan::Zone { cells, zone } => {
+            for &c in &cells {
+                if let Some(x) = world.zoning.cell_mut(c) {
+                    x.zone = zone;
+                }
+                if zone.is_none()
+                    && let Some(l) = world.zoning.lattice_mut(c.lattice)
+                    && l.cells
+                        .get(&(c.i, c.j))
+                        .is_some_and(|x| !x.covered && x.building.is_none())
+                {
+                    l.cells.remove(&(c.i, c.j));
+                }
+            }
+            if !cells.is_empty() {
+                world.versions.grid += 1;
+                world.zoning.zones_version += 1;
+            }
+        }
+        Plan::Tax(r) => world.economy.tax_rate = r,
+        Plan::Restore { rec, footprint } => {
+            crate::restore::execute(world, &rec, footprint);
+        }
+        Plan::Roundabout {
+            change,
+            buildings,
+            cost,
+            ..
+        } => {
+            crate::growth::remove_buildings(world, &buildings);
+            crate::roundabout::set(world, change.node, change.after);
+            world.economy.money -= cost;
+            // The ring's price can be given back by undo (`Refund`).
+            if preview.road_cost > 0 {
+                let tick = world.time.tick;
+                world.economy.receipts.issue(tick, preview.road_cost);
+            }
+        }
+        Plan::Refund { tick, amount } => {
+            if world.economy.receipts.redeem(tick, amount) {
+                world.economy.money += amount;
+            }
+        }
+        Plan::Junction { change, .. } => {
+            crate::traffic::sync_junctions(world);
+            if let Some(j) = world.traffic.junction_states.get_mut(change.node) {
+                crate::junction::set_setting(j, change.setting_after);
+            }
+            world.traffic.control_version += 1;
+        }
+    }
+    preview
+}

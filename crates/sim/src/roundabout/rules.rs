@@ -1,0 +1,293 @@
+//! The rules of the ring for drivers: give way to the circulating cars, room ahead on the ring, waiting for people
+//! on the arm's zebra.
+
+use super::*;
+
+/// A car in a roundabout (or let in at its give-way line) for the ring's
+/// rules: its movement, the distance of its centre along the path
+/// (negative before the line), speed, half its length and its pose.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RingCar {
+    pub movement: usize,
+    pub d: f32,
+    pub speed: f32,
+    pub half: f32,
+    pub pos: [f32; 2],
+    pub dir: [f32; 2],
+}
+
+impl RingCar {
+    pub(crate) fn new(j: &crate::junction::JunctionState, movement: usize, d: f32, speed: f32, half: f32) -> RingCar {
+        let (pos, dir) = j.movements.get(movement).map_or(([0.0; 2], [1.0, 0.0]), |m| {
+            if d >= 0.0 {
+                m.pose_at(d)
+            } else {
+                let (p, dir) = m.pose_at(0.0);
+                ([p[0] + dir[0] * d, p[1] + dir[1] * d], dir)
+            }
+        });
+        RingCar {
+            movement,
+            d,
+            speed,
+            half,
+            pos,
+            dir,
+        }
+    }
+}
+
+/// Speed on the ring for movement `m` of junction `j` (its ring lane's).
+pub(crate) fn path_speed(ring: &Ring, j: &crate::junction::JunctionState, m: usize) -> f32 {
+    let lane = j
+        .movements
+        .get(m)
+        .and_then(|m| m.ring_path())
+        .map_or(0, |p| p.ring_lane);
+    ring.size.lane_speed(lane)
+}
+
+/// Seconds until a car `dist` metres from a point gets there, starting at
+/// `v` and accelerating up to `vmax`.
+pub(super) fn arrival(dist: f32, v: f32, vmax: f32) -> f32 {
+    crate::drive::arrival_time(dist, v, vmax)
+}
+
+/// May the front car on movement `m`, `d_line` metres before its give-way
+/// line at `speed`, enter now? It gives way to every car whose path passes
+/// its merge point(s) and would get there less than `RING_SAFETY_S` after
+/// its rear has cleared them, and does not enter onto a ring standing just
+/// beyond its merge.
+pub(crate) fn may_enter(
+    ring: &Ring,
+    j: &crate::junction::JunctionState,
+    m: usize,
+    d_line: f32,
+    speed: f32,
+    half: f32,
+    cars: &[RingCar],
+) -> bool {
+    let Some(points) = ring.points.get(m) else {
+        return true;
+    };
+    // The start of its own way is free (a car ahead on the same path, or let
+    // in this tick from another lane onto it).
+    if cars
+        .iter()
+        .any(|y| y.movement == m && y.d + d_line < half + y.half + balance::RING_FRONT_GAP_M + 0.5)
+    {
+        return false;
+    }
+    let vmax = path_speed(ring, j, m);
+    let mut last_entry = 0.0f32;
+    for (ci, cp) in points.iter().enumerate() {
+        if !cp.entry {
+            continue;
+        }
+        last_entry = last_entry.max(cp.s);
+        let t_me = arrival(d_line + cp.s + half + balance::RING_CLEAR_M, speed, vmax);
+        for y in cars.iter().filter(|y| y.movement != usize::MAX) {
+            let s_y = ring.passes(m, ci, y.movement);
+            if !s_y.is_finite() {
+                continue;
+            }
+            let ahead = s_y - y.d;
+            if ahead < -(y.half + balance::RING_CLEAR_M) {
+                // Past it already.
+                continue;
+            }
+            if ahead <= y.half + balance::RING_CLEAR_M {
+                return false;
+            }
+            let t_y = arrival(ahead - y.half, y.speed, path_speed(ring, j, y.movement));
+            if t_y < t_me + balance::RING_SAFETY_S {
+                return false;
+            }
+        }
+    }
+    // Room on the ring beyond the merge: nobody standing there.
+    let Some(path) = j.movements.get(m).and_then(|x| x.ring_path()) else {
+        return true;
+    };
+    let lo = path.sample_at(last_entry);
+    let hi = path.sample_at(last_entry + 2.0 * half + balance::MIN_GAP_M);
+    let w2 = balance::RING_CONFLICT_M * balance::RING_CONFLICT_M;
+    for y in cars {
+        if y.speed >= balance::WAIT_SPEED * 2.0 || y.d < 0.0 {
+            continue;
+        }
+        if path.samples[lo..=hi].iter().any(|p| {
+            let d = geom::sub(*p, y.pos);
+            geom::dot(d, d) < w2
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Free distance ahead of each car in the ring (how far its centre may
+/// travel along its path before its body, with a margin, would touch
+/// another car), infinite when nothing is within `RING_LOOKAHEAD_M`. When
+/// two cars are each in the other's way (side by side where paths cross or
+/// merge), the one with more room to move goes on as far as it can without
+/// touching the other at all; the other waits.
+pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: &[RingCar]) -> Vec<f32> {
+    let n = cars.len();
+    let look = balance::RING_LOOKAHEAD_M.min(0.45 * std::f32::consts::TAU * ring.dims.lane_r[1]);
+    // How far car `xi` may go before touching car `yi` with margins
+    // `ahead` / `side`.
+    let hit = |xi: usize, yi: usize, ahead: f32, side: f32| -> f32 {
+        let (x, y) = (&cars[xi], &cars[yi]);
+        let Some(px) = j.movements.get(x.movement).and_then(|m| m.ring_path()) else {
+            return f32::INFINITY;
+        };
+        // From just ahead of the car to `look` beyond, straight on past
+        // the end of its path (onto its exit lane).
+        let last = px.samples.len() - 1;
+        let start = (x.d.max(0.0) / SAMPLE_M).round() as usize + 1;
+        let steps = (look / SAMPLE_M) as usize;
+        (start..start + steps)
+            .find(|&k| {
+                let (c, d) = if k <= last {
+                    (px.samples[k], px.dirs[k])
+                } else {
+                    let (e, d) = (px.samples[last], px.dirs[last]);
+                    let over = (k - last) as f32 * SAMPLE_M;
+                    ([e[0] + d[0] * over, e[1] + d[1] * over], d)
+                };
+                // A car behind this one (its centre behind this one's rear
+                // at that point) is not in the way.
+                if geom::dot(geom::sub(y.pos, c), d) < -x.half && geom::dot(y.dir, d) > 0.0 {
+                    return false;
+                }
+                // Oncoming: a car leaving by the arm this one enters by (or
+                // the other way round) keeps to its own lane.
+                if geom::dot(y.dir, d) < -0.5 {
+                    return false;
+                }
+                let c = [c[0] + d[0] * ahead * 0.5, c[1] + d[1] * ahead * 0.5];
+                boxes_overlap(
+                    (c, d, x.half + ahead * 0.5, CAR_HALF_W + side),
+                    (y.pos, y.dir, y.half, CAR_HALF_W),
+                )
+            })
+            .map_or(f32::INFINITY, |k| ((k - 1) as f32 * SAMPLE_M - x.d).max(0.0))
+    };
+    // Every car in the way of every car: (free distance, which).
+    let mut ways: Vec<Vec<(f32, usize)>> = vec![Vec::new(); n];
+    for xi in 0..n {
+        for yi in 0..n {
+            if yi == xi || geom::dist(cars[xi].pos, cars[yi].pos) > look + 8.0 {
+                continue;
+            }
+            let f = hit(xi, yi, balance::RING_FRONT_GAP_M, balance::RING_SIDE_GAP_M);
+            if f.is_finite() {
+                ways[xi].push((f, yi));
+            }
+        }
+    }
+    let mut free: Vec<f32> = ways
+        .iter()
+        .map(|w| w.iter().map(|x| x.0).fold(f32::INFINITY, f32::min))
+        .collect();
+    for xi in 0..n {
+        for &(_, yi) in &ways[xi] {
+            if yi < xi || !ways[yi].iter().any(|w| w.1 == xi) {
+                continue;
+            }
+            // Each in the other's way: the one whose front is further
+            // ahead goes, as far as it can without touching the other
+            // (real widths, no margin); if it cannot move at all, the other.
+            let (x, y) = (&cars[xi], &cars[yi]);
+            let along = geom::add2(x.dir, y.dir);
+            let front = |c: &RingCar| geom::dot(geom::add2(c.pos, geom::scale2(c.dir, c.half)), along);
+            let (tx, ty) = (hit(xi, yi, 0.1, -0.1), hit(yi, xi, 0.1, -0.1));
+            let x_first = match front(x).total_cmp(&front(y)) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => xi < yi,
+            };
+            let x_first = if x_first {
+                tx > 0.05 || ty <= 0.05
+            } else {
+                ty <= 0.05 && tx > 0.05
+            };
+            let (goes, other, room) = if x_first { (xi, yi, tx) } else { (yi, xi, ty) };
+            let rest = ways[goes]
+                .iter()
+                .filter(|w| w.1 != other)
+                .map(|w| w.0)
+                .fold(f32::INFINITY, f32::min);
+            free[goes] = rest.min(room);
+        }
+    }
+    free
+}
+
+/// Half a car's width (trucks a little more), metres.
+pub(super) const CAR_HALF_W: f32 = 1.05;
+
+/// Do two oriented rectangles `(centre, unit dir, half length, half
+/// width)` overlap? (Separating axes: only products and sums.)
+pub(super) fn boxes_overlap(a: ([f32; 2], [f32; 2], f32, f32), b: ([f32; 2], [f32; 2], f32, f32)) -> bool {
+    let t = geom::sub(b.0, a.0);
+    for &axis in &[a.1, [-a.1[1], a.1[0]], b.1, [-b.1[1], b.1[0]]] {
+        let proj = |bx: &([f32; 2], [f32; 2], f32, f32)| {
+            let r = [-bx.1[1], bx.1[0]];
+            bx.2 * geom::dot(bx.1, axis).abs() + bx.3 * geom::dot(r, axis).abs()
+        };
+        if geom::dot(t, axis).abs() > proj(&a) + proj(&b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A car on the ring about to leave across the outer lane (or merge into
+/// it): the distance it must stop within, if a car in that lane would
+/// reach the crossing too soon after it (it never cuts across a car beside
+/// it). `None`: free to go (or committed: too close to stop).
+pub(crate) fn crossing_hold(
+    ring: &Ring,
+    j: &crate::junction::JunctionState,
+    x: &RingCar,
+    cars: &[RingCar],
+) -> Option<f32> {
+    let points = ring.points.get(x.movement)?;
+    let vmax = path_speed(ring, j, x.movement);
+    for (ci, cp) in points.iter().enumerate() {
+        if cp.entry || cp.s <= x.d {
+            continue;
+        }
+        let to_point = cp.s - x.d - x.half - 0.5;
+        if to_point < 0.0 {
+            // Its front is in the lane already: it goes on.
+            continue;
+        }
+        if x.speed > 1.0 && to_point < x.speed * x.speed / (2.0 * balance::BRAKING) {
+            // Moving and too close to stop: committed.
+            continue;
+        }
+        let t_me = arrival(cp.s - x.d + x.half + balance::RING_CLEAR_M, x.speed, vmax);
+        for y in cars {
+            let s_y = ring.passes(x.movement, ci, y.movement);
+            if !s_y.is_finite() {
+                continue;
+            }
+            let ahead = s_y - y.d;
+            if ahead < -(y.half + balance::RING_CLEAR_M) {
+                continue;
+            }
+            let t_y = if ahead <= y.half {
+                0.0
+            } else {
+                arrival(ahead - y.half, y.speed, path_speed(ring, j, y.movement))
+            };
+            if t_y < t_me + balance::RING_CROSS_SAFETY_S {
+                return Some(to_point.max(0.0));
+            }
+        }
+    }
+    None
+}
