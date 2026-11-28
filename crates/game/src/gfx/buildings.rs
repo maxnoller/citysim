@@ -212,7 +212,7 @@ pub fn near_distance(q: GraphicsQuality) -> f32 {
 /// window frames, sills and roof clutter dissolve in rather than pop.
 pub fn near_fade(q: GraphicsQuality) -> Option<std::ops::Range<f32>> {
     let d = near_distance(q);
-    (d > 0.0).then(|| d - NEAR_FADE..d + NEAR_FADE)
+    (d > 0.0).then_some(d - NEAR_FADE..d + NEAR_FADE)
 }
 
 /// Half the width of the near / middle cross-fade, metres.
@@ -268,7 +268,7 @@ fn spawn_models(
 /// cross-fade through their `VisibilityRange`s (`near_fade`). Near models
 /// are made the first time a building of their key comes close, at most
 /// `NEAR_PER_FRAME` a frame. A quality change moves the fade.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn swap_near(
     mut commands: Commands,
     applied: Option<Res<QualityApplied>>,
