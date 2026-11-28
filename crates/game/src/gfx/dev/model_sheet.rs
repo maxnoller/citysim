@@ -23,9 +23,11 @@ use crate::gfx::scene::WorldMaterials;
 use crate::gfx::trees;
 use crate::gfx::vehicle_gen;
 
-/// The model sheet is on (`CITYSIM_DEMO=models`).
+/// The model sheet is on (`CITYSIM_DEMO=models`). Read once: tree placement
+/// asks for every candidate tree.
 pub fn enabled() -> bool {
-    std::env::var("CITYSIM_DEMO").is_ok_and(|v| v == "models")
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CITYSIM_DEMO").is_ok_and(|v| v == "models"))
 }
 
 /// `p` (sim metres) lies on the sheet (scattered trees keep out).
