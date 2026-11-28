@@ -215,11 +215,6 @@ fn a_road_edit_under_walking_people_reroutes_them() {
     w.check_sim_invariants().unwrap();
 }
 
-#[allow(dead_code)]
-mod rings_demo {
-    include!("../../game/src/dev/rings.rs");
-}
-
 /// The roundabouts' walks: a pavement round each ring and a zebra across
 /// each arm a car length out; people cross there, cars leaving and entering
 /// the ring wait for them and never touch them.
@@ -227,7 +222,7 @@ mod rings_demo {
 fn people_walk_round_roundabouts_and_cars_wait_for_them() {
     let mut w = World::new(4);
     scenarios::prebuilt(&mut w, |w| {
-        let refused = rings_demo::rings(w);
+        let refused = scenarios::rings(w);
         assert!(refused.is_empty(), "{refused:?}");
     });
     let until = 2 * DAY + 7 * HOUR - balance::START_TICK_OF_DAY as u64;

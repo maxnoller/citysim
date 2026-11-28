@@ -15,15 +15,6 @@ fn build(w: &mut World, a: (i32, i32), b: (i32, i32)) -> bool {
     .is_ok()
 }
 
-fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
-    w.apply(Command::SetZone {
-        min: c(a.0, a.1),
-        max: c(b.0, b.1),
-        zone: Some(z),
-    })
-    .unwrap();
-}
-
 fn bulldoze(w: &mut World, a: (i32, i32), b: (i32, i32)) {
     w.apply(Command::Bulldoze {
         min: c(a.0, a.1),
@@ -108,8 +99,8 @@ fn enormous_dead_end_tree() {
     assert!(w.households.len() > 100, "{}", w.households.len());
     // (A trunk crossed by a branch every six cells is a chain of all-way
     // stops: slow, but alive.)
-    // (Round 3: the first day's trips are newcomers driving in and the
-    // first commuters; fewer finish on this slow chain than in round 2.)
+    // (The first day's trips are newcomers driving in and the first
+    // commuters; few of them finish on this slow chain.)
     assert!(peak > 20 && done > 10, "peak {peak}, trips {done}");
     // Cut the trunk under the morning rush.
     bulldoze(&mut w, (13, 127), (13, 129));

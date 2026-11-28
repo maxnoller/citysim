@@ -1,0 +1,294 @@
+//! Keeping vehicles and junctions in step with the road graph: cars re-anchored on split or removed segments,
+//! junction states rebuilt for the nodes whose inputs changed, vehicles removed.
+
+use super::*;
+
+pub(super) fn lane_of(s: SegmentId, forward: bool) -> usize {
+    key_index(s) * 2 + RoadSegment::dir(forward)
+}
+
+pub(crate) fn set_pose(roads: &RoadNetwork, v: &mut Vehicle) {
+    let Some(s) = v.segment else { return };
+    let Some(seg) = roads.segments.get(s) else { return };
+    let p = seg.pose_dir(v.forward, v.progress.clamp(0.0, seg.length), 0.0);
+    v.pos = p.pos;
+    v.heading = p.heading();
+}
+
+pub(super) fn route_valid(roads: &RoadNetwork, v: &Vehicle, dest: Option<Access>) -> bool {
+    let Some(seg) = v.segment.and_then(|s| roads.segments.get(s)) else {
+        return false;
+    };
+    let mut node = if v.forward { seg.b } else { seg.a };
+    let mut last = v.segment.expect("checked");
+    for &r in &v.route {
+        let Some(rs) = roads.segments.get(r) else {
+            return false;
+        };
+        if rs.a == node {
+            node = rs.b;
+        } else if rs.b == node {
+            node = rs.a;
+        } else {
+            return false;
+        }
+        last = r;
+    }
+    dest.is_none_or(|d| d.segment == last)
+}
+
+pub(super) fn queue_replan(traffic: &mut TrafficState, id: VehicleId, urgent: bool) {
+    if let Some(t) = traffic.trips.get_mut(id)
+        && !t.queued
+    {
+        t.queued = true;
+        if urgent {
+            traffic.replan.push_front(id);
+        } else {
+            traffic.replan.push_back(id);
+        }
+    }
+}
+
+pub(crate) fn remove_vehicle(world: &mut World, id: VehicleId, end: TripEnd, ended: &mut Vec<Ended>) {
+    let car = world.vehicles.remove(id);
+    let at = car.as_ref().map(|v| v.pos);
+    let household = car.and_then(|v| v.household);
+    if let Some(trip) = world.traffic.trips.remove(id) {
+        if let TripEnd::Arrived(s) | TripEnd::GaveUp(s) = end {
+            world.traffic.trips_today += 1;
+            if matches!(trip.purpose, TripPurpose::ToWork | TripPurpose::ToHome) {
+                let t = &mut world.traffic;
+                t.avg_commute_s = if t.avg_commute_s == 0.0 {
+                    s
+                } else {
+                    t.avg_commute_s + (s - t.avg_commute_s) * 0.02
+                };
+            }
+            // Commutes only (errands are short and may turn back), each
+            // weighted by its length so a minute's drive counts more than
+            // a hop round the corner.
+            if let TripEnd::Arrived(s) = end
+                && matches!(trip.purpose, TripPurpose::ToWork | TripPurpose::ToHome)
+                && let (Some(a), Some(b)) = (place_pos(world, trip.from), place_pos(world, trip.to))
+            {
+                let est = crate::day::estimate_s(a, b);
+                let r = (s / est).clamp(0.5, balance::DELAY_FACTOR_MAX);
+                let k = 0.01 * (est / 60.0).min(3.0);
+                let t = &mut world.traffic;
+                t.delay_factor = if t.delay_factor == 0.0 {
+                    r.max(1.0)
+                } else {
+                    (t.delay_factor + (r - t.delay_factor) * k).max(1.0)
+                };
+            }
+        }
+        ended.push(Ended {
+            household,
+            citizen: trip.citizen,
+            owner: trip.owner,
+            purpose: trip.purpose,
+            end,
+            to: trip.to,
+            to_building: trip.to_building,
+            at,
+        });
+    }
+}
+
+/// Re-anchor vehicles after the road graph changed. Called from
+/// `World::apply` and at the start of every traffic tick (no-op when
+/// nothing changed).
+pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    world.cache.ensure_zoning(&world.zoning);
+    sync_junctions(world);
+    if world.traffic.roads_version == world.versions.roads {
+        return;
+    }
+    world.traffic.roads_version = world.versions.roads;
+    let ids: Vec<VehicleId> = world.vehicles.keys().collect();
+    for id in ids {
+        // Inside a junction box: keep the movement if the junction still
+        // has it, else put the car back at the stop line it came from.
+        let mut ok = false;
+        if let Some(jm) = world.vehicles[id].junction {
+            let kept = world.traffic.junction_states.get(jm.node).and_then(|j| {
+                let (a, b) = (j.arm_of(jm.from)?, j.arm_of(jm.to)?);
+                let m = j.movement(a, jm.from_lane, b)?;
+                Some((m, j.movements[m].length, j.movements[m].to_lane, j.arms[a].setback))
+            });
+            let seg_ok = world.roads.segments.contains_key(jm.from) && world.roads.segments.contains_key(jm.to);
+            let v = &mut world.vehicles[id];
+            match kept {
+                Some((m, length, to_lane, setback)) if seg_ok => {
+                    // The segment it left may have been cut or merged:
+                    // stay at its stop line.
+                    let from_len = world.roads.segments[jm.from].length;
+                    v.progress = (from_len - setback).clamp(0.0, from_len);
+                    let jm = v.junction.as_mut().expect("checked");
+                    jm.movement = m as u16;
+                    jm.length = length;
+                    jm.to_lane = to_lane;
+                    jm.distance = jm.distance.min(length);
+                    ok = true;
+                }
+                _ => {
+                    v.junction = None;
+                    if let Some(seg) = world.roads.segments.get(jm.from) {
+                        v.segment = Some(jm.from);
+                        v.progress = v.progress.min(seg.length);
+                        set_pose(&world.roads, v);
+                    }
+                }
+            }
+        }
+        let v = &world.vehicles[id];
+        if !ok
+            && let Some(s) = v.segment
+            && let Some(seg) = world.roads.segments.get(s)
+            && v.progress <= seg.length + 0.01
+        {
+            let mut probe = v.clone();
+            set_pose(&world.roads, &mut probe);
+            ok = geom::dist(probe.pos, v.pos) < 0.5;
+        }
+        if !ok && !relocate(world, id) {
+            remove_vehicle(world, id, TripEnd::Vanished, ended);
+            continue;
+        }
+        // Refresh the destination and check the route still leads there.
+        let to = world.traffic.trips.get(id).map(|t| t.to);
+        let dest = to.and_then(|p| resolve(world, p));
+        if let Some(t) = world.traffic.trips.get_mut(id) {
+            t.dest = dest;
+        }
+        let valid = dest.is_some() && route_valid(&world.roads, &world.vehicles[id], dest);
+        if let Some(t) = world.traffic.trips.get_mut(id) {
+            if !valid {
+                t.needs_route = true;
+            }
+            // Everyone reconsiders their route (new roads may be faster);
+            // broken routes first.
+            queue_replan(&mut world.traffic, id, !valid);
+        } else if !valid {
+            // Untracked vehicle (no trip): just let it finish its segment.
+            world.vehicles[id].route.clear();
+        }
+    }
+}
+
+/// Rebuild junction geometry / control for the current road graph (no-op
+/// when it did not change).
+/// Saves written before turn pockets existed: rebuild every junction whose
+/// geometry (its movements) is not what the roads give today, keeping its
+/// setting and counters (a save of this version is left exactly as it was).
+pub(crate) fn upgrade_junction_geometry(world: &mut World) {
+    let roads = &world.roads;
+    let states = &mut world.traffic.junction_states;
+    let stale: Vec<NodeId> = roads
+        .nodes
+        .keys()
+        .filter(|&n| {
+            states
+                .get(n)
+                .is_some_and(|j| j.ring.is_none() && junction::build_geometry(roads, n).1.len() != j.movements.len())
+        })
+        .collect();
+    for n in stale {
+        let old = states.remove(n);
+        let mut fresh = junction::build_state(roads, states, n, old.as_ref());
+        if let Some(o) = old.filter(|o| o.queue.len() == fresh.queue.len()) {
+            fresh.queue = o.queue;
+        }
+        states.insert(n, fresh);
+    }
+}
+
+pub(crate) fn sync_junctions(world: &mut World) {
+    if world.traffic.junctions_version == world.versions.roads {
+        return;
+    }
+    world.traffic.junctions_version = world.versions.roads;
+    let roads = &world.roads;
+    let states = &mut world.traffic.junction_states;
+    let inputs = &mut world.cache.junction_inputs;
+    // Roundabouts whose node went keep their land blocked until zoning
+    // looks again.
+    let mut gone: Vec<([f32; 2], f32)> = Vec::new();
+    for (n, j) in states.iter() {
+        if let Some(size) = j.ring
+            && !roads.nodes.contains_key(n)
+            && let Some(g) = &j.ring_geom.0
+        {
+            gone.push((g.center, size.dims().reserve_r()));
+        }
+    }
+    states.retain_keys(|n| roads.nodes.contains_key(n));
+    inputs.retain_keys(|n| roads.nodes.contains_key(n));
+    for n in roads.nodes.keys() {
+        // Only junctions whose own roads changed are built again; the rest
+        // get what a rebuild would give them (`rebuild_unchanged`). A
+        // roundabout is always built again: whether it still fits depends
+        // on its neighbours too (its geometry is reused when unchanged).
+        if let Some(j) = states.get_mut(n)
+            && j.ring.is_none()
+            && inputs.get(n).is_some_and(|i| i.matches(roads, n))
+        {
+            junction::rebuild_unchanged(j);
+            continue;
+        }
+        let old = states.remove(n);
+        let fresh = junction::build_state(roads, states, n, old.as_ref());
+        // A road edit left no room for the ring: an ordinary junction again.
+        if let Some(size) = old.as_ref().and_then(|o| o.ring)
+            && fresh.ring.is_none()
+        {
+            gone.push((roads.nodes[n].pos, size.dims().reserve_r()));
+        }
+        states.insert(n, fresh);
+        inputs.insert(n, junction::JunctionInputs::of(roads, n));
+    }
+    if !gone.is_empty() {
+        world.traffic.control_version += 1;
+        let boxes: Vec<([f32; 2], [f32; 2])> = gone
+            .iter()
+            .map(|&(c, r)| ([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]))
+            .collect();
+        let doomed = crate::blocks::refresh_boxes(world, &boxes);
+        crate::growth::remove_buildings(world, &doomed);
+    }
+}
+
+/// Put a vehicle on the segment under its position, keeping its heading.
+pub(super) fn relocate(world: &mut World, id: VehicleId) -> bool {
+    let v = &world.vehicles[id];
+    let pos = v.pos;
+    let dir = [libm::cosf(v.heading), libm::sinf(v.heading)];
+    let c = crate::Cell::from_pos(pos);
+    let mut best: Option<(f32, SegmentId, f32)> = None;
+    for y in c.y - 1..=c.y + 1 {
+        for x in c.x - 1..=c.x + 1 {
+            for &s in world.cache.segments_in(crate::Cell::new(x, y)) {
+                let Some(seg) = world.roads.segments.get(s) else {
+                    continue;
+                };
+                let (from_a, d, _) = seg.nearest(pos);
+                if d < 1.0 && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, s, from_a));
+                }
+            }
+        }
+    }
+    let Some((_, s, from_a)) = best else {
+        return false;
+    };
+    let forward = geom::dot(world.roads.segments[s].pose(from_a, 0.0).dir, dir) >= 0.0;
+    let len = world.roads.segments[s].length;
+    let v = &mut world.vehicles[id];
+    v.segment = Some(s);
+    v.forward = forward;
+    v.progress = if forward { from_a } else { len - from_a };
+    set_pose(&world.roads, v);
+    true
+}

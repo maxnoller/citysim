@@ -1,0 +1,241 @@
+//! Roundabouts: a junction upgraded to a one-way ring inside its own box.
+//!
+//! # Representation
+//!
+//! A roundabout is a setting of a junction node (`JunctionState::ring`,
+//! set with `Command::SetRoundabout`), not road pieces: the road graph,
+//! the zoning lattices along the roads and the save body stay as they are.
+//! The arms are shortened to the ring (their stop lines become give-way
+//! lines just outside it) and the junction's movements become ring paths:
+//! an entry curve from the give-way line onto one of the ring's lanes, an
+//! arc of that lane in the direction of circulation and an exit curve onto
+//! the out-lane of the arm it leaves by ([`RingPath`]). The land the ring
+//! needs beyond the old junction is a disc round the node
+//! ([`RingDims::reserve_r`]): zone cells under it are blocked as under a
+//! road, buildings on it are taken down when the ring is built.
+//!
+//! Traffic drives on the right, so the ring runs with the island on the
+//! driver's left: in sim axes (the right of `d` is `(-d.y, d.x)`) the
+//! angle round the centre *decreases* along the circulation.
+//!
+//! # Rules of the ring (see `drive`)
+//!
+//! * Entering traffic gives way to every car whose path will pass the
+//!   entry's merge point (on the ring, or entering upstream): it goes only
+//!   when that car reaches the point at least `RING_SAFETY_S` after the
+//!   entering car's rear has cleared it, judged from both cars' speed and
+//!   distance (and acceleration from a stand).
+//! * A car enters only when its exit has room for it and everyone in the
+//!   ring heading there (as at any junction) and the ring just beyond its
+//!   merge point is not standing: a full ring cannot lock itself up.
+//! * Cars on the ring follow whatever is ahead on their own path: a car in
+//!   their lane, or a car crossing it. On a two-lane ring a car leaving
+//!   from the inner lane across the outer one waits for a gap there (it
+//!   never cuts across a car beside it); lanes are chosen by exit.
+//! * Speed on the ring follows its radius (`RING_LATERAL_ACCEL`).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::curve::{ArcTable, Curve};
+use crate::junction::{Arm, Movement, Turn};
+use crate::roads::{NodeId, RoadKind, RoadNetwork, SegmentId};
+use crate::zoning::CellRef;
+use crate::{BuildingId, World, balance, geom};
+
+mod fit;
+mod geometry;
+mod rules;
+mod size;
+pub(crate) use fit::*;
+pub use geometry::*;
+pub(crate) use rules::*;
+pub use size::*;
+
+// ------------------------------------------------------------- geometry ----
+
+/// Derived geometry and tables of a roundabout (rebuilt with the junction,
+/// not saved).
+#[derive(Debug, Clone)]
+pub struct Ring {
+    pub size: RoundaboutSize,
+    pub center: [f32; 2],
+    pub dims: RingDims,
+    /// In the junction's arm order.
+    pub arms: Vec<RingArm>,
+    /// Per movement: its conflict points.
+    pub(crate) points: Vec<Vec<ConflictPoint>>,
+    /// `passes[(mx * MAX_POINTS + c) * n + my]`: metres along movement
+    /// `my` where its path passes conflict point `c` of `mx` (infinite if
+    /// it never does).
+    pub(crate) passes: Vec<f32>,
+    /// Movements.
+    pub(crate) n: usize,
+    /// What the geometry was built from (reused while unchanged).
+    sig: Vec<(SegmentId, Curve, RoadKind)>,
+    /// The movements built with it (reused with it).
+    movements: Vec<Movement>,
+}
+
+impl PartialEq for Ring {
+    fn eq(&self, o: &Self) -> bool {
+        self.size == o.size && self.center == o.center && self.arms == o.arms
+    }
+}
+
+pub(crate) const MAX_POINTS: usize = 3;
+
+impl Ring {
+    pub(crate) fn passes(&self, mx: usize, c: usize, my: usize) -> f32 {
+        self.passes
+            .get((mx * MAX_POINTS + c) * self.n + my)
+            .copied()
+            .unwrap_or(f32::INFINITY)
+    }
+}
+
+/// The size of the roundabout at node `n`, if it is one.
+pub fn roundabout(world: &World, n: NodeId) -> Option<RoundaboutSize> {
+    world.traffic.junction_states.get(n).and_then(|j| j.ring)
+}
+
+/// Ring geometry of the roundabout at node `n` (renderers, the interface).
+pub fn ring(world: &World, n: NodeId) -> Option<&Ring> {
+    world
+        .traffic
+        .junction_states
+        .get(n)
+        .and_then(|j| j.ring_geom.0.as_deref())
+}
+
+/// Which sizes fit at node `n` (in size order), with the reason for each
+/// that does not.
+pub fn sizes(world: &World, n: NodeId) -> Vec<(RoundaboutSize, Result<(), RingProblem>)> {
+    RoundaboutSize::ALL
+        .iter()
+        .map(|&s| (s, fit(&world.roads, &world.traffic.junction_states, n, s).map(|_| ())))
+        .collect()
+}
+
+/// The ring of `size` at node `n` as it would be built, for the tool's
+/// preview: geometry, or why it does not fit.
+pub fn plan_ring(world: &World, n: NodeId, size: RoundaboutSize) -> Result<Ring, RingProblem> {
+    let ring_arms = fit(&world.roads, &world.traffic.junction_states, n, size)?;
+    let (mut arms, _) = crate::junction::build_geometry(&world.roads, n);
+    let (ring, _) = build(&world.roads, n, size, ring_arms, &mut arms, None, false);
+    Ok(Arc::unwrap_or_clone(ring))
+}
+
+/// Make node `n` a roundabout of `size` (or an ordinary junction again):
+/// the junction is rebuilt with the roads (`versions.roads`), its land
+/// taken or given back to zoning.
+pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
+    let Some(pos) = world.roads.nodes.get(n).map(|x| x.pos) else {
+        return;
+    };
+    let before = world.traffic.junction_states.get(n).and_then(|j| j.ring);
+    if let Some(j) = world.traffic.junction_states.get_mut(n) {
+        j.ring = size;
+        j.ring_geom = crate::junction::RingCache::default();
+    }
+    // Its roads are the same, but it must be built again (with or without
+    // the ring): the incremental sync keys on roads alone.
+    world.cache.junction_inputs.remove(n);
+    world.versions.roads += 1;
+    world.traffic.control_version += 1;
+    // Rebuild the junctions now (zoning and the drawn roads follow them).
+    crate::traffic::sync_junctions(world);
+    let r = [before, size]
+        .iter()
+        .flatten()
+        .map(|s| s.dims().reserve_r())
+        .fold(0.0f32, f32::max);
+    let boxes = [([pos[0] - r, pos[1] - r], [pos[0] + r, pos[1] + r])];
+    let doomed = crate::blocks::refresh_boxes(world, &boxes);
+    crate::growth::remove_buildings(world, &doomed);
+    // Cars on an arm that now stand past the ring's give-way line (the ring
+    // reaches further out than the junction did) go back to the line, one
+    // behind another (lane by lane, front first).
+    let arms: Vec<SegmentId> = world.roads.nodes[n].segments.clone();
+    let mut on_arms: Vec<(SegmentId, bool, u8, f32, crate::VehicleId)> = world
+        .vehicles
+        .iter()
+        .filter_map(|(id, v)| {
+            let s = v.segment?;
+            let seg = world.roads.segments.get(s)?;
+            // (A turn pocket's cars join the inner lane: a ring has none.)
+            (v.junction.is_none() && arms.contains(&s) && (if v.forward { seg.b } else { seg.a }) == n).then_some((
+                s,
+                v.forward,
+                v.lane.min(seg.lane_count().saturating_sub(1)),
+                v.progress,
+                id,
+            ))
+        })
+        .collect();
+    on_arms.sort_by(|x, y| {
+        (x.0, x.1, x.2)
+            .cmp(&(y.0, y.1, y.2))
+            .then(y.3.total_cmp(&x.3))
+            .then(x.4.cmp(&y.4))
+    });
+    let mut lane: Option<(SegmentId, bool, u8)> = None;
+    let mut room = 0.0f32;
+    let mut lifted = Vec::new();
+    for (s, fwd, l, progress, id) in on_arms {
+        if lane != Some((s, fwd, l)) {
+            lane = Some((s, fwd, l));
+            room = crate::drive::drivable_range(world, s, fwd).map_or(f32::INFINITY, |r| r.1);
+        }
+        if progress > room && room < balance::VEHICLE_SPACING_M * 0.5 {
+            // No room left on the arm: off the road (as when a road goes).
+            lifted.push(id);
+            continue;
+        }
+        let to = progress.min(room).max(0.0);
+        if world.vehicles[id].lane != l {
+            let v = &mut world.vehicles[id];
+            v.lane = l;
+            v.lane_shift = 1.0;
+        }
+        if to < progress {
+            let v = &mut world.vehicles[id];
+            v.progress = to;
+            v.speed = 0.0;
+            crate::traffic::set_pose(&world.roads, v);
+        }
+        room = to - balance::VEHICLE_SPACING_M;
+    }
+    let mut ended = Vec::new();
+    for id in lifted {
+        crate::traffic::remove_vehicle(world, id, crate::traffic::TripEnd::Vanished, &mut ended);
+    }
+    crate::day::end_trips(world, ended);
+}
+
+// -------------------------------------------------------------- driving ----
+
+/// After loading a save: the roundabouts of the extension block, their
+/// junctions rebuilt (counters, setting and the cars on the ring kept).
+pub(crate) fn restore(world: &mut World, rings: &[(NodeId, RoundaboutSize)]) {
+    let mut any = false;
+    for &(n, size) in rings {
+        if let Some(j) = world.traffic.junction_states.get_mut(n) {
+            j.ring = Some(size);
+            any = true;
+        }
+    }
+    if !any {
+        return;
+    }
+    for &(n, _) in rings {
+        let Some(old) = world.traffic.junction_states.remove(n) else {
+            continue;
+        };
+        let mut fresh = crate::junction::build_state(&world.roads, &world.traffic.junction_states, n, Some(&old));
+        fresh.queue = old.queue;
+        fresh.signal = old.signal;
+        world.traffic.junction_states.insert(n, fresh);
+    }
+}

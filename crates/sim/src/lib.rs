@@ -4,7 +4,7 @@
 //! crate owns a [`World`], sends it [`Command`]s, calls [`World::step`] on a
 //! fixed timestep and draws what it reads from the World's public fields.
 //!
-//! # People (round 3)
+//! # People
 //!
 //! Every resident is a [`Citizen`] in a [`Household`]: an age on a
 //! compressed calendar (`balance::DAYS_PER_YEAR` days a year), a life stage,
@@ -17,7 +17,7 @@
 //! (payday, ageing, births, moving out, couples, deaths, happiness, leaving,
 //! the job search), `households` (arrivals by household type, leaving),
 //! `errands` (goods deliveries driven by shop sales), `people`
-//! (bookkeeping). Read API for the interface: [`inspect`]. Round-2 fields
+//! (bookkeeping). Read API for the interface: [`inspect`]. Some fields
 //! (`Household::job`, `Stats::population`, `Stats::workforce`, the budget)
 //! are derived from the citizens.
 //!
@@ -28,7 +28,7 @@
 pub mod balance;
 pub(crate) mod blocks;
 pub(crate) mod build;
-pub mod buildings;
+mod buildings;
 pub mod capacity;
 pub mod citizens;
 pub mod command;
@@ -38,36 +38,34 @@ pub mod demand;
 pub mod derived;
 pub mod drive;
 pub mod economy;
-pub mod errands;
+mod errands;
 pub mod faces;
 pub mod geom;
-pub mod grid;
+mod grid;
 pub mod growth;
 pub mod households;
-pub mod idmap;
+mod idmap;
 pub mod inspect;
 pub mod junction;
 pub mod life;
-pub mod path;
+mod path;
 pub mod people;
-pub mod restore;
-pub mod rng;
-pub mod roads;
+mod restore;
+mod rng;
+mod roads;
 pub mod roundabout;
 pub mod save;
 pub mod scenarios;
-pub mod side;
-pub mod stats;
-pub mod time;
+mod side;
+mod stats;
+mod time;
 pub mod traffic;
 pub mod walk;
-pub mod world;
+mod world;
 pub mod zoning;
 
 #[cfg(test)]
-mod people_tests;
-#[cfg(test)]
-mod trip_tests;
+mod tests;
 
 pub use buildings::{Building, BuildingId, Facing, Footprint};
 pub use citizens::{

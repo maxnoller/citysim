@@ -62,11 +62,6 @@ impl<K: Key, V> IdMap<K, V> {
         Self::default()
     }
 
-    /// Same as `new`; mirrors `SlotMap::with_key`.
-    pub fn with_key() -> Self {
-        Self::default()
-    }
-
     pub fn len(&self) -> usize {
         self.len
     }

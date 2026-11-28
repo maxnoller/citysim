@@ -4,7 +4,7 @@
     python3 crates/sim/examples/plot_headless.py target/headless out.png [title] [before_dir]
 
 `PLOT_ONLY=hierarchy,streets,single_artery` limits the chart to those
-scenarios (the round-2 comparison).
+scenarios.
 
 With `before_dir` (CSVs of an earlier run), the money panel also shows the
 earlier grid player's money as a dashed grey reference line.

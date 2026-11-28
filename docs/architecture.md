@@ -1,0 +1,368 @@
+# CitySim architecture
+
+This document has three parts:
+1. How the game is built. This part stays as the project's architecture document.
+2. An assessment of the structure as it stood on `main` before the refactor pass (commit `81c8add`).
+3. The plan for that pass.
+
+Numbers are from that commit unless a part says otherwise.
+
+## 1. How it is built
+
+### Crates
+
+```text
+                      +--------------------------------------------------------------+
+                      |  crates/game  (binary `citysim`, Bevy 0.20)                  |
+                      |                                                              |
+                      |   main.rs  builds the App: SharedPlugin, GfxPlugin, UiPlugin,|
+                      |            DevPlugin (features `gfx`, `ui`, both default)    |
+                      |                                                              |
+                      |   +--------+    shared.rs    +--------+                      |
+                      |   |  gfx/  | <-------------> |  ui/   |   never import       |
+                      |   | 3D,    |  resources,     | HUD,   |   each other         |
+                      |   | camera |  messages,      | tools, |                      |
+                      |   +--------+  coordinates    | input, |                      |
+                      |        \         |           | saves  |                      |
+                      |         \        |           +--------+                      |
+                      |          \       |            /                              |
+                      |      dev/ (demo towns, stills, autoshot, control channel)    |
+                      +----------------------------|---------------------------------+
+                                                   | owns one `World`; sends `Command`s,
+                                                   | calls `World::step()`, reads fields
+                                                   | and view functions
+                      +----------------------------v---------------------------------+
+                      |  crates/sim  (`citysim_sim`: no Bevy, deterministic, serde)  |
+                      |  World = all state;  apply(Command) / preview(cmd) / step()  |
+                      +--------------------------------------------------------------+
+```
+
+- **`crates/sim`** holds all state and all rules. It is pure Rust with serde and postcard, and has no Bevy dependency.
+  - The only randomness is `world.rng`.
+  - No hash-map iteration order ever reaches the state.
+  - Float maths that feeds the state goes through `libm`.
+  - Determinism is pinned by `long_scripted_run_has_a_pinned_checksum`: a hash of the save bytes after half a day of a scripted city.
+- **`crates/game`** is the Bevy front end. It is one binary with four parts:
+  - **`shared`**: the contract.
+  - **`gfx`**: drawing and the camera.
+  - **`ui`**: interface, tools, input and save/load.
+  - **`dev`**: demo towns, windowless stills, autoshot, the scripted control channel.
+  - Features `gfx` and `ui` let either half be built alone. The ownership check is clippy on each.
+
+### The simulation crate
+
+The modules, grouped by job (lines on `main`):
+
+| group | modules | job |
+|---|---|---|
+| state | `world` (333), `idmap`, `side`, `rng`, `time`, `derived` (539) | `World` and its entry points, generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
+| commands and roads | `command` (1104), `build` (1054), `roads` (705), `curve` (755), `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation (`plan`) and execution, the road graph and Bézier pieces, undo of demolitions |
+| land | `zoning` (1288), `blocks` (1601), `faces` (868), `growth` (689), `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
+| people | `citizens`, `households` (960), `life` (999), `day` (1364), `errands`, `people` (700), `demand`, `economy` (617), `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
+| movement | `traffic` (1454), `drive` (1954), `junction` (1911), `roundabout` (1322), `path`, `walk` (2138) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
+| views | `inspect` (1013), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface |
+| persistence | `save/` (mod 709, frozen layouts `v3`, `v4`, `v5`) | the save format |
+| tooling in the library | `scenarios` (769), `capacity` (464), `balance` (1278 lines, 438 constants) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
+
+#### A step
+
+`World::step()` (`world.rs`) runs the phases below in this order. The order is the model: moving a phase moves the pinned checksum.
+
+```text
+ 0  roads edited directly since the last step?  -> blocks::sync, growth::remove_buildings
+ 1  time.advance()                                   (new day? hour?)
+ 2  demand::tick            every 20 ticks
+ 3  growth::tick            abandonment; every 10 ticks spawn / upgrade buildings (RNG)
+ 4  economy::end_of_day     only on a new day: stats, payday, the day's budget, fiscal state (RNG)
+ 5  economy::hourly         a 24th of yesterday's net each hour
+ 6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
+                            day::tick (each citizen's next step), inspect::gather (city stats)
+ 7  errands::tick           goods deliveries, every 10 ticks
+ 8  walk::prepare           walking network up to date, crossing states gathered
+ 9  traffic::tick           sync with the road graph, drive::step (cars move), re-plans,
+                            departures, segment loads, trips that ended
+10  walk::tick              walkers move, cross, arrive
+11  stats::update           HUD figures
+```
+
+#### A command
+
+`apply(cmd)` runs in this order:
+1. `command::plan(&World, &cmd)` validates the command. It changes nothing.
+2. `command::execute` mutates the world and bumps `versions.roads` / `grid` / `buildings`.
+3. The post-edit sequence:
+   - `blocks::sync`, which regenerates the zone blocks of changed roads; buildings now under a road go.
+   - `traffic::sync_network`, which re-anchors cars on split or removed segments and re-plans their routes.
+   - `households::trip_ended` for the trips that could not go on.
+   - `stats::update`.
+
+`preview(cmd)` is `plan` followed by `Plan::preview`. It neither clones the world nor runs a dry run. That is why "`preview` is Ok exactly when `apply` is Ok" holds by construction: both run the same `plan`.
+
+The other derived state follows lazily, keyed on the version counters:
+
+| derived state | key | rebuilt by |
+|---|---|---|
+| zone blocks (`zoning.roads_version`) | `versions.roads` | `blocks::sync` (after every command, and at the start of a step) |
+| road index, cell sets, places, access fields (`world.cache`) | versions and lengths | `Derived::ensure_*` at use |
+| junction states (`traffic.junction_states`), per-node inputs (`cache.junction_inputs`) | `versions.roads`, per node | `traffic::sync_junctions`: only nodes whose inputs changed, every ring |
+| driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables` |
+| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: a full rebuild, then every walker re-routed |
+
+#### Saves
+
+```text
+"CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
+                                   | postcard((7, ExtensionV7))  optional; older readers ignore trailing bytes
+
+ExtensionV7 { v6: ExtensionV6 { v5: ExtensionV5 { v4: ... { v1: ExtensionV1 { .. } .. } .. }, walkers .. }, rings .. }
+  block 1 budgets, unreachable_since      block 5 per-day traffic losses, advanced_today
+  block 2 junction minor-road counters    block 6 walkers, crossing timers, walk stats
+  block 3 traffic losses, trip times      block 7 roundabouts and their upkeep
+  block 4 strips of curved roads
+```
+
+- **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
+- **Version 5** is refused.
+- **Version 6** decodes as the current body; its zoning is made again.
+- **Version 7** is current.
+- **Compatibility rule:** a field added to the state goes into a new extension block, never into the body. That keeps saves loadable both ways.
+- **`World::load` checks the structure** (`check_loaded`) and returns `LoadError` instead of panicking.
+
+### The game crate
+
+#### A frame
+
+```text
+First        shared::fixed_rate            fixed rate = TICKS_PER_SECOND x fixed_per_tick(speed)
+FixedUpdate  SimStep: shared::step_sim     World::step() x steps_per_tick (none while paused or held)
+             gfx: sample_vehicles, then sample_people (a pose sample after each update that moved the sim)
+Update       GameSet::Input   ui: pointer over UI, keys; dev scripts inject input
+             GameSet::Hover   shared: HoveredCell / HoveredPoint from the WorldCamera ray
+             GameSet::Tools   ui: tool state machine -> planner thread -> SimCommand; gfx: camera control
+             GameSet::Sim     shared: apply_commands (World::apply), LastCommand, CommandTime
+             GameSet::Render  gfx: re-mesh what changed (keyed on SimWorld::key(versions.*)), place cars
+                              and figures (DrawnSet), routes, guides; ui: HUD, panels, RouteView
+PostUpdate   ui: leader line placed with this frame's camera; Bevy UI layout, transforms, rendering
+```
+
+#### `shared.rs`, the contract between gfx and ui
+
+These are resources and messages, each with one writer:
+- **The sim driver.** `SimWorld` (the world, plus a `generation` that changes when the world is replaced), `SimClock`, `SimCommand` → `LastCommand`, `CommandTime`.
+- **Hover.** `HoveredCell` / `HoveredPoint`, which shared computes. `PointerOverUi`, `CameraInputBlocked` and `ScriptPointer` come from ui and dev.
+- **Tool feedback, written by ui and drawn by gfx.** `ActiveTool`, `ToolModes`, `RoadChoice`, `SnapFeedback`, `CurveToolView`, `ToolPreview`, `WorldHighlight`.
+- **Selection.** `RouteView` from ui. `DrawnPoses` from gfx: where the selected and followed things are drawn this frame.
+- **Camera.** `WorldCamera` (gfx), `CameraPose` / `CameraOverride` (dev), `CameraFollow` and `CameraGoTo` (ui).
+- **Settings.** `OverlayMode`, `GraphicsQuality`, `DisplaySettings`, `PerfProbe`, `SceneReady`.
+- **Coordinates.** `sim_to_world`, `world_to_sim`, `cell_center`, `world_to_cell`.
+
+#### gfx
+
+- **Plugins.** `GfxPlugin` is about 27 sub-plugins, one per thing drawn. Each module keeps its own caches keyed on `SimWorld::key(world.versions.*)` and rebuilds only what changed:
+  - roads in 128 m chunks;
+  - land fitting through `land::RoadEdges` and `FitCache`;
+  - zones, lots, yards, greens and trees in chunks;
+  - buildings refit only near changed 64 m buckets.
+- **Spreading work over frames.** Large work is spread by per-frame budgets (`QUALITY_REMESH_MS`, `FILL_PER_FRAME`, the fit warm-up).
+- **Models.** They are generated in code (`building_*`, `vehicle_gen`, `person_gen`) in three levels of detail, all drawn with one shared vertex-coloured `CityMaterial`.
+- **Moving things.** Cars and people on foot are sampled after every fixed update and drawn at one continuous moment one update behind (`vehicles::DrawClock`).
+
+#### ui
+
+- **Tools.** The tools are a state machine in `tools.rs`:
+  1. Input becomes a pending shape (`shapes`: drafts, grids, stretches) snapped by `fsnap`.
+  2. That becomes a plan of `Op`s (`plan`), checked on a scratch copy of the world on a worker thread (`planner`).
+  3. Each frame waits at most 1 ms for the check.
+  4. A click sends the plan's commands a few milliseconds a frame, with `SimClock::hold` set.
+- **Undo.** Undo records serials, curves, zone cells and building records.
+- **HUD.** The HUD (`bar`, `top`, `tray`, `city`, `panel`, `menu`, `settings`) is built from `theme` and `widgets` and drawn with `plate` materials.
+
+#### dev
+
+- **Tooling.** `dev/` holds scripted demo towns (cached as saves, keyed on a hash of the sim's sources from `build.rs`), windowless stills, autoshot, and a file control channel for `scripts/play.py`.
+- **gfx-side tooling.** The benchmark (`gfx/bench*.rs`), the video recorder (`gfx/record.rs`), the model sheet and the tool demos live inside gfx, because they drive gfx internals.
+
+### Where the determinism rules bite
+
+Everything that reaches the state in a step or a command must be the same on every machine and every run:
+- iteration order over `IdMap`s (slot order);
+- the order of RNG draws, including draws inside filters;
+- the float expression order: the same arithmetic, `libm` for transcendental functions;
+- the order of the phases above.
+
+The save bytes are part of the pinned checksum, so field order in serialised types matters too. Caches (`world.cache`, `walking.net`) are rebuilt from the state, never saved. Two worlds that compare equal after a load step in lockstep (`busy_city_save_load_lockstep`). The game may use any order it likes for drawing.
+
+## 2. What is wrong with it (assessment of `main`, ranked by what it costs the next person)
+
+1. **The documentation is shaped by history, not by subject.**
+   - `CLAUDE.md` has grown to 470 dense lines and is loaded into every agent's context. It mixes build commands, contracts, dev flags, Bevy traps and per-round notes.
+   - `docs/r4-sim-contract.md` (1068 lines) is a changelog by date and round ("r5-zoning", "r7-walk"). To learn how roundabouts work you read four sections in three places.
+   - Module docs carry stale history. Some of it is false:
+     - `save/mod.rs` says the body "keeps exactly the version-3 layout".
+     - `lib.rs` describes "People (round 3)".
+     - `traffic.rs` describes single-file lanes and a constant that no longer exists.
+     - `citizens.rs` says pedestrians are still to come.
+   - The cost: every newcomer reads hundreds of lines to find one fact, and some of what they read is wrong.
+
+2. **Modules past what one mind holds.**
+   - Sizes:
+
+     | crate | modules |
+     |---|---|
+     | sim | `walk` 2138, `drive` 1954, `junction` 1911, `blocks` 1601, `traffic` 1454, `day` 1364, `roundabout` 1322, `zoning` 1288, `command` 1104, `build` 1054 |
+     | ui | `tools` 2680, `tray` 1956, `panel` 1945, `shots` 1770, `perf` 1734, `city` 1687 |
+     | gfx | `road_geom` 1564, `bench` 1563 |
+
+   - Each of these mixes four to seven concerns. Examples:
+     - `drive.rs` holds routing tables, entry rules, box motion, lane motion, lane changes and signals.
+     - `walk.rs` holds the network build, its own A*, walker motion and crossing rules.
+     - `tools.rs` holds tool options, pending shapes, planning and sending, junction clicks, picking and publishing.
+   - `drive::step` is one function of about 1,100 lines.
+
+3. **Road-edit propagation is kept in step by hand in many places.**
+   - The post-edit sequence (`blocks::sync`, `remove_buildings`, `sync_network`, the `trip_ended` drain, `stats::update`) is written out three times in `world.rs`.
+   - The `trip_ended` drain appears a fourth time in `traffic.rs` and a fifth in `roundabout.rs`.
+   - Junction inputs are refreshed or invalidated from six modules.
+   - In gfx there is no one place that knows what a road edit touches. Sixteen modules each key on `versions.*` in their own `Local`.
+   - Each gfx module handles "a new world arrived" its own way.
+   - There are four separate per-frame budget mechanisms.
+
+4. **Layering leaks.**
+   - `ui/plan.rs::scratch` builds a partial `World` field by field: "the parts commands read". If the sim adds a field that commands read, the copy silently breaks the guarantee that a preview equals the result.
+   - `ui/route.rs` re-implements the sim's lane and movement choice from `traffic.junction_states`.
+   - `gfx/vehicles.rs` re-implements `drive::vehicle_pose`, with slightly different clamping.
+   - `traffic.trips` is read directly in eight places of ui, gfx and dev.
+   - About 3,100 lines of dev tooling live inside gfx:
+     - the benchmark's timer is a parameter of four drawing systems;
+     - tree placement asks the model sheet, which reads an environment variable for every tree;
+     - gfx imports `crate::dev`.
+   - Other dev tooling lives in the ui plugin's module list: UI shots and the follow demo.
+
+5. **Duplicated logic.** These are the copies whose divergence would be a bug:
+   - Choosing where to go:
+     - home samplers: five;
+     - venue and shop samplers: three in `day`, two in `errands`;
+     - a car trip's mode: decided in three styles.
+   - Off-screen arrival time is computed four ways in `day.rs`, one of them halved. That is a rule question, not a refactor.
+   - Within `drive::step` itself, these blocks are written twice:
+     - recording a denial;
+     - the box-exit hand-off;
+     - the "committed" test.
+   - gfx:
+     - sampling and interpolation of cars versus people (`lerp_angle`, the teleport reset, the new-world reset, publishing drawn poses);
+     - the same chunk diff-and-remesh loop in five modules.
+   - ui: `tone_color` three times, `mood_color` twice, `dist` three times, two different `day_label`s.
+
+6. **Costs that grow with the city where they need not.** These matter for a map many times larger and a million residents:
+   - **Every tick:**
+     - `stats::update` walks every building and segment;
+     - `traffic::update_loads` walks every segment twice;
+     - `tick_signals` walks every node;
+     - `drive` allocates arrays sized to every segment slot.
+   - **Every road edit:**
+     - every car is queued for a re-plan;
+     - the walking network is rebuilt;
+     - every walker is re-routed;
+     - every ring re-fits against every segment.
+   - **Every preview:** previews scan every node, segment and building, because `plan` takes `&World` and cannot use the lazy indices. The 1-metre spacing check rebuilds a curve's arc table for every metre.
+   - **Every load:** `RoadNetwork::validate` is O(segments × nodes + nodes²); `derive_faces` is O(segments × blocks).
+   - **Zoning lookups** (`cell_at`, `building_at`, `find_strip`) loop over every lattice.
+   - **The map is a constant.** `MAP_CELLS`, the highway stub at a fixed cell and trees iterating `MAP_CELLS / CHUNK` are assumed everywhere.
+   - **No level-of-detail seam for citizens.** Every citizen is stepped by `day::tick` (a tenth of the slots per tick) the same way.
+
+7. **The public API grew by accretion.**
+   - The sim exports 35 public modules and about 1,180 `pub` items, and re-exports about 110 names.
+   - Modules that nothing outside reaches by path are still `pub`: `derived`, `idmap`, `grid`, `rng`, `time`, `restore`, `stats`, `world`.
+   - Some `pub` functions are used nowhere: `geom::on_segment_interior`, `geom::chebyshev`, `curve::total_turn`, `roads::ensure_node`, `GridPlayer::waiting_for_money_ticks`, …
+   - The junction bench (`capacity`) and the scripted players (`scenarios`) sit in the library API beside the rules.
+
+8. **Rules not readable as rules.**
+   - 27 constants in `balance.rs` are referenced nowhere. Four of them are documented as live rules (`JUNCTION_CLEARANCE_S`, `YELLOW_GO_SPEED`, `EXIT_MOVING_SPEED`, `DELAY_HOPELESS_FACTOR`).
+   - `balance.rs` carries a running changelog ("Round 3: no longer used").
+   - Meaningful numbers sit at their point of use: the congestion threshold `0.8` in `stats.rs` and `traffic.rs` (the game has its own `CONGESTION_JAM`), lane offsets in `roads.rs`, ring sizes, happiness coefficients.
+
+9. **History in the names.**
+   - `tests/round2.rs` holds the pinned checksum.
+   - `save/v5.rs` holds the round-1 to round-3 grid types that v3 and v4 decode through; version 5 itself never loads.
+   - Test names: `round1_saves_…`, `round2_saves_…`.
+   - `shared.rs` sections are headed "Round 2/4/5/7".
+   - Contract sections are named by round and date.
+   - `legacy_*` handles round-1 saves on every tick.
+
+10. **Tests.**
+    - Helpers are duplicated across files: `town()` byte-identical in three files, `road()` / `zone()` in five, `c()` in three.
+    - A simulation test compiles game source (`tests/walking.rs` does `include!("../../game/src/dev/rings.rs")`). So does an example.
+    - Determinism and save/load lockstep are each tested in four places.
+    - File names are history (`round2`, `sim`, `regressions`).
+    - Slow tests are well marked, in the `quick` tier of `.config/nextest.toml`.
+
+11. **Examples that are really probes.** Of 31 examples, about 15 are one-off investigations of past rounds (`dfsplit`, `follow`, `sigcity`, `happy`, `midnight`, `walkspots`, …). Several duplicate others (`traffic_video` and `topdown video`, `sigtrace` and `pocketdiag`). They compile against the API and make every API change cost more.
+
+12. **Errors by string.**
+    - `LoadError::Corrupt(String)` and the invariant checkers return text.
+    - ui decides layout by matching row labels ("Length", "Price") and colours (`context.rs::tag_of`).
+    - Undo keeps an error's text and trims its full stop.
+
+13. **Panics that real input can reach** (see the bug list in the refactor report):
+    - a strip with fewer than two frames from a damaged save;
+    - a non-finite quad in `BulldozeArea`.
+
+The good parts are worth stating, because the plan keeps them:
+- One deterministic sim behind a narrow mutation API.
+- A pinned checksum that catches every rule change.
+- A save format that has stayed backward and forward compatible through seven versions.
+- A clear gfx/ui split with an explicit contract.
+- Lazy derived state keyed on version counters.
+- Real-input test scripts and windowless renders.
+- A test suite with a quick tier.
+
+## 3. The refactor plan
+
+Behaviour does not change: the pinned checksum, the headless CSVs, the save bytes, the bench counts and the step time are checked after every stage against recordings on `main`. The stages are a chain of branches, each green and mergeable alone.
+
+1. **`refactor-1-sim`**: the simulation's structure.
+   - This document.
+   - Dead code and dead constants out.
+   - One post-edit sequence (`World::after_edit`) and one trip-ended drain.
+   - The largest modules split into directories along their seams (`walk`, `drive`, `junction`, `traffic`, `day`, `command`, `build`, …), each with a small `pub` surface and the old paths kept by re-export.
+   - Test modules inside `src/` grouped.
+   - Integration tests organised by topic, with shared helpers in `tests/common`. The pinned checksum moves to `tests/determinism.rs`.
+   - The rings layout used by a sim test moves out of the game's source into `scenarios`.
+   - One-off example probes removed; the remaining examples documented as tools.
+   - History out of names (`save/v5.rs` → `save/frozen.rs`).
+2. **`refactor-2-game-contract`**: the contract between the game's parts.
+   - `shared.rs` becomes `shared/`, by concern. Each item says who writes it and who reads it. Unread fields go.
+   - The sim gains the view and helper functions the game was re-implementing. The first is `World::command_scratch` for the planner's scratch copy.
+   - Dev tooling inside gfx and ui moves into `gfx/dev/` and `ui/dev/`.
+   - Environment flags are read once.
+3. **`refactor-3-ui`**: `tools`, `tray`, `panel` and `city` split along their seams, and the duplicated helpers merged.
+4. **`refactor-4-gfx`**:
+   - `road_geom` and `land` split.
+   - One shared module for sampling and interpolating what moves.
+   - One per-frame budget helper.
+5. **`refactor-5-docs`**:
+   - `CLAUDE.md` rewritten as a short entry point.
+   - Reference material moved to `docs/` by area: simulation contract by subject, graphics, interface, dev tools and flags, performance rules. Every statement is checked against the code.
+   - A stricter clippy set where it finds real problems.
+
+### Left alone, and why
+
+- **Algorithms and rule unifications that change results.**
+  - These include one sampler for every destination search, one off-screen arrival formula, and merging the ring and non-ring entry branches of `drive::step`.
+  - Each moves the checksum, so each is a rule change for a rules round.
+  - Recommendations are in the report.
+- **Spatial indices for previews and zoning lookups.** They are the right next step for a bigger map. They must reproduce today's tie-breaks (lowest slot, first found) exactly, and are best done with a perf goal and the checksum as the judge, not inside a pure refactor.
+- **The cost of every road edit:** re-planning every car, rebuilding the walking network, re-routing walkers. This is the same kind of change: the structure now has one place for it (`World::after_edit`, `walk::ensure_net`), but making it incremental changes RNG order and results.
+- **gfx's per-module caches.** Turning them into one dependency graph or chunk framework would change mesh order and therefore pixels. Shared helpers come first; one graph is a follow-up with picture comparisons.
+- **The model generators** (`building_*`, `vehicle_gen`, `person_gen`). They are large but one-concern, and their random draw order is the look.
+
+### Where the project is going, and what the structure must allow
+
+| direction | what the structure needs |
+|---|---|
+| Mixed-use zoning in a Western European look | `Building` grows from one `kind` to several uses. `buildings`, `growth`, `economy`, `day` (destinations) and the gfx generators each switch on `kind` today; the land code (`zoning`, `blocks`, `faces`, `growth`) is one tangle of mutual dependencies that needs a clear lot API first |
+| A map many times larger, up to a million residents | per-tick and per-edit costs independent of city size (section 2, item 6); citizens stepped at more than one level of detail, so `day` needs one place that decides who is simulated in detail; spatial indices; gfx streaming by chunk |
+| Buildings placed by hand, with coverage and budgets | a `Command` per placement (the command / plan / execute split is ready); coverage as derived state keyed on versions, like `derived`; budgets as lines in `economy::Budget` |
+| Land value and pollution as fields | a field type over cells, rebuilt lazily like `derived`, saved in an extension block if it carries history |
+| Public transport lines | trips that change mode: today a trip has one mode, decided in three places |
+| Unique buildings | a building kind outside zoning growth; the restore and clearing rules already treat buildings by record |

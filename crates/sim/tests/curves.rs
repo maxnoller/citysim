@@ -2,14 +2,11 @@
 //! follow the kerb, rows that meet tidily, enclosed land that fills, the
 //! zone tool's queries, saves.
 
+mod common;
+
 use citysim_sim::zoning::{self, Side};
 use citysim_sim::*;
-
-fn world() -> World {
-    let mut w = World::new(5);
-    w.economy.money = i64::MAX / 4;
-    w
-}
+use common::world;
 
 fn build(w: &mut World, c: Curve) {
     w.apply(Command::BuildCurve {

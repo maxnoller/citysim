@@ -373,14 +373,14 @@ fn unhappiness_has_reasons() {
     assert!(top[0].1 >= top.last().unwrap().1);
 }
 
-/// Round-2 saves (format 4) load with plausible citizens, keep running and
+/// Format-4 saves load with plausible citizens, keep running and
 /// save in the current format; damaged current saves never panic.
 #[test]
-fn round2_saves_load_with_citizens() {
+fn version_4_saves_load_with_citizens() {
     let (w, _) = grid_city(17, 1);
     let old = save::v4::save_as_v4(&w);
     assert_eq!(&old[4..8], &4u32.to_le_bytes());
-    let mut l = World::load(&old).expect("round-2 save loads");
+    let mut l = World::load(&old).expect("format-4 save loads");
     assert_eq!(l.stats.population, w.stats.population, "same residents");
     assert_eq!(l.households.len(), w.households.len());
     assert_eq!(l.citizens.len() as u32, l.stats.population);

@@ -1,0 +1,136 @@
+//! Jobs: the shift a job has and the job search that matches people and vacancies.
+
+use super::*;
+
+/// A shift for a new worker of building `b`: a start time per workplace
+/// (industry early, offices later, shops in an early and a late shift,
+/// some night shifts in industry), a personal offset, two days off a week.
+pub(crate) fn shift_for(world: &mut World, b: BuildingId, part_time: bool) -> Shift {
+    let bld = &world.buildings[b];
+    let bs = bld.seed;
+    let base = |lo: f32, hi: f32| lo + habit(bs, 0x5A1F7) * (hi - lo);
+    let r = world.rng.next_f32();
+    let mut spread = balance::SHIFT_PERSONAL_SPREAD_H;
+    let (start_h, len_h) = if part_time {
+        (base(15.0, 17.0), balance::PART_TIME_SHIFT_H)
+    } else {
+        match (bld.kind, bld.level) {
+            (Zone::Industrial, _) if r < balance::NIGHT_SHIFT_SHARE => (base(21.0, 22.5), balance::SHIFT_H),
+            (Zone::Industrial, _) => (
+                base(balance::INDUSTRY_START_H[0], balance::INDUSTRY_START_H[1]),
+                balance::SHIFT_H,
+            ),
+            (Zone::Commercial, l) if l >= 3 => (
+                base(balance::OFFICE_START_H[0], balance::OFFICE_START_H[1]),
+                balance::SHIFT_H,
+            ),
+            _ if r < balance::LATE_SHIFT_SHARE => {
+                spread = balance::LATE_SHIFT_SPREAD_H;
+                (
+                    base(balance::SHOP_START_H[0], balance::SHOP_START_H[1]) + balance::LATE_SHIFT_OFFSET_H,
+                    balance::SHIFT_H,
+                )
+            }
+            _ => (
+                base(balance::SHOP_START_H[0], balance::SHOP_START_H[1]),
+                balance::SHIFT_H,
+            ),
+        }
+    };
+    // Triangular personal offset.
+    let o = (world.rng.next_f32() + world.rng.next_f32() - 1.0) * spread;
+    let start = (start_h + o).rem_euclid(24.0);
+    let first_off = world.rng.below(balance::DAYS_PER_WEEK);
+    let days_off = if part_time {
+        // Part-time: three days a week.
+        let mut m = 0u8;
+        for k in 0..4 {
+            m |= 1 << ((first_off + k * 2) % balance::DAYS_PER_WEEK);
+        }
+        m
+    } else {
+        (1 << first_off) | (1 << ((first_off + 1) % balance::DAYS_PER_WEEK))
+    };
+    Shift {
+        start: hours(start).min(balance::TICKS_PER_DAY - 1),
+        length: hours(len_h),
+        days_off,
+    }
+}
+
+/// Match job seekers to vacancies.
+pub(crate) fn match_jobs(world: &mut World) {
+    if world.people.seekers.is_empty() {
+        return;
+    }
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    // Vacancies: (building, centre, free places, wage, commercial).
+    let mut vac: Vec<(BuildingId, [f32; 2], u32, f32, bool)> = world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.kind != Zone::Residential && b.occupied < b.capacity)
+        .filter(|(_, b)| households::connected(world, b.footprint))
+        .map(|(id, b)| {
+            let w = people::wage_of(people::job_tier(b), false) as f32;
+            (
+                id,
+                rect_center(b.footprint),
+                b.capacity - b.occupied,
+                w,
+                b.kind == Zone::Commercial,
+            )
+        })
+        .collect();
+    if vac.is_empty() {
+        return;
+    }
+    let mut tries = world.people.seekers.len().min(balance::JOB_MATCH_PER_ROUND);
+    let mut retry = Vec::new();
+    while tries > 0 && !vac.is_empty() {
+        tries -= 1;
+        let Some(id) = world.people.seekers.pop_front() else {
+            break;
+        };
+        let Some(c) = world.citizens.get(id) else { continue };
+        if !c.job_seeker() {
+            continue;
+        }
+        let teen = c.stage == LifeStage::Teen;
+        let Some(h) = world.households.get(c.household) else {
+            continue;
+        };
+        let Some(hb) = world.buildings.get(h.home) else {
+            continue;
+        };
+        if !households::connected(world, hb.footprint) {
+            // Not reachable yet: try again later.
+            retry.push(id);
+            continue;
+        }
+        let home = rect_center(hb.footprint);
+        let mut best: Option<(f32, usize)> = None;
+        for _ in 0..balance::JOB_MATCH_SAMPLES.min(vac.len() * 2) {
+            let i = world.rng.below(vac.len() as u32) as usize;
+            if teen && !vac[i].4 {
+                continue;
+            }
+            let d = geom::dist(home, vac[i].1);
+            let score = vac[i].3 * (1.0 - (d / balance::JOB_DIST_SCALE_M).min(0.9));
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, i));
+            }
+        }
+        let Some((_, i)) = best else {
+            retry.push(id);
+            continue;
+        };
+        let bid = vac[i].0;
+        vac[i].2 -= 1;
+        if vac[i].2 == 0 {
+            vac.swap_remove(i);
+        }
+        let shift = shift_for(world, bid, teen);
+        people::hire(world, id, bid, shift);
+    }
+    world.people.seekers.extend(retry);
+}

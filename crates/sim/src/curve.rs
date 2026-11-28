@@ -340,11 +340,6 @@ impl Curve {
         ((k - 1) as f32 + f) / ARC_SAMPLES as f32
     }
 
-    /// Distance along the curve at parameter `t`.
-    pub fn d_at_t(&self, t: f32) -> f32 {
-        self.d_at_t_with(&self.arc_table(), t)
-    }
-
     pub fn d_at_t_with(&self, table: &ArcTable, t: f32) -> f32 {
         if table.cum.is_empty() && !self.is_straight() {
             return self.d_at_t_with(&self.arc_table(), t);
@@ -649,23 +644,6 @@ impl Curve {
             }
         }
         None
-    }
-
-    /// Largest angle the direction turns through along the curve, radians
-    /// (sum of the turning between samples; 0 for straight curves).
-    pub fn total_turn(&self) -> f32 {
-        if self.is_straight() {
-            return 0.0;
-        }
-        let n = 32;
-        let mut prev = self.dir_at_t(0.0);
-        let mut sum = 0.0;
-        for k in 1..=n {
-            let d = self.dir_at_t(k as f32 / n as f32);
-            sum += angle_between(prev, d).abs();
-            prev = d;
-        }
-        sum
     }
 }
 

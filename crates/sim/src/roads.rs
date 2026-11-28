@@ -524,25 +524,6 @@ impl RoadNetwork {
         }
     }
 
-    /// The node at `pos`: an existing one, one made by splitting the segment
-    /// passing through `pos`, or a new unconnected node.
-    pub fn ensure_node(&mut self, pos: [f32; 2]) -> NodeId {
-        if let Some(n) = self.node_at(pos) {
-            return n;
-        }
-        if let Some(s) = self.segment_through(pos) {
-            return self.split_segment(s, pos);
-        }
-        self.add_node(pos)
-    }
-
-    /// Split `s` at interior point `pos`. `s` keeps its id and becomes the
-    /// `a`-side half; a new segment is the `b`-side half.
-    pub fn split_segment(&mut self, s: SegmentId, pos: [f32; 2]) -> NodeId {
-        let at = self.segments[s].nearest(pos).0;
-        self.split_at(s, at, Some(pos))
-    }
-
     /// Split `s` at `from_a` metres from its `a` node (interior). The node
     /// goes exactly to `pos` when given (a point on the curve), else to the
     /// curve point. `s` keeps its id and becomes the `a`-side half.

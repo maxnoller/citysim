@@ -1,8 +1,8 @@
-//! The round-1 save layout (format version 3), frozen.
+//! The save layout of format version 3, frozen.
 //!
 //! Postcard is not self-describing: a body decodes only into types with
 //! exactly the field order and types it was written from. These are copies
-//! of the round-1 definitions of every type whose layout changed since
+//! of the version-3 definitions of every type whose layout changed since
 //! (types that did not change are reused from the live crate). Never edit
 //! them; [`WorldV3::upgrade`] turns a decoded version-3 world into a live
 //! one.
@@ -11,8 +11,8 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use super::frozen::{BuildingFrozen, GridFrozen, upgrade_buildings};
 use super::v4::{DepartureV4, HouseholdV4};
-use super::v5::{BuildingV5, GridV5, upgrade_buildings};
 use crate::derived::Access;
 use crate::economy::{Budget, DaySummary, Economy};
 use crate::growth::{BuildingMeta, GrowthState};
@@ -28,8 +28,8 @@ pub(crate) struct WorldV3 {
     rng: Rng,
     time: SimTime,
     roads: RoadNetworkV3,
-    grid: GridV5,
-    buildings: IdMap<BuildingId, BuildingV5>,
+    grid: GridFrozen,
+    buildings: IdMap<BuildingId, BuildingFrozen>,
     households: IdMap<HouseholdId, HouseholdV4>,
     vehicles: IdMap<VehicleId, VehicleV3>,
     economy: EconomyV3,
@@ -204,7 +204,7 @@ fn budget(b: BudgetV3) -> Budget {
 }
 
 impl WorldV3 {
-    /// The live world this round-1 world becomes. Vehicles keep their
+    /// The live world this version-3 world becomes. Vehicles keep their
     /// place and route (on lane 0, outside any junction); junction control
     /// starts on `Auto` everywhere; old second-row buildings are converted
     /// by `growth::convert_legacy_lots` after loading.
@@ -378,9 +378,9 @@ impl WorldV3 {
     }
 }
 
-/// Write a version-3 save of a world built only from round-1 features
-/// (streets, no avenues): used by tests to check that round-1 saves load.
-/// Live state without a round-1 equivalent is dropped.
+/// Write a version-3 save of a world built only from version-3 features
+/// (streets, no avenues): used by tests to check that version-3 saves load.
+/// Live state without a version-3 equivalent is dropped.
 pub fn save_as_v3(w: &World) -> Vec<u8> {
     let roads = RoadNetworkV3 {
         nodes: w.roads.nodes.clone().map_values(|n| RoadNodeV3 {
@@ -528,7 +528,7 @@ pub fn save_as_v3(w: &World) -> Vec<u8> {
         rng: w.rng.clone(),
         time: w.time.clone(),
         roads,
-        grid: GridV5::of_world(w),
+        grid: GridFrozen::of_world(w),
         buildings: super::v4::legacy_buildings(w),
         households: w.households.clone().map_values(|h| HouseholdV4::of(&h)),
         vehicles,

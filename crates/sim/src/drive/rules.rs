@@ -1,0 +1,286 @@
+//! The driving rules one car applies: following speed and headway, stopping and turning speeds, the next step of
+//! its route and the lanes for it, its place in the queue at a junction (who is in front, their class and gap) and
+//! whether there is room beyond.
+
+use super::*;
+
+/// How far before a stop line a waiting vehicle's centre stands: half its
+/// body plus `STOP_LINE_M` (the front bumper stays behind the line).
+pub fn stop_back_m(truck: bool) -> f32 {
+    let body = if truck {
+        balance::TRUCK_BODY_M[0]
+    } else {
+        balance::CAR_BODY_M[0]
+    };
+    body * 0.5 + balance::STOP_LINE_M
+}
+
+pub(super) fn is_truck(trip: Option<&traffic::Trip>) -> bool {
+    trip.is_some_and(|t| t.purpose == traffic::TripPurpose::Goods)
+}
+
+/// Bits of a float that sort like the float (`total_cmp` order).
+pub(super) fn ordered_bits(x: f32) -> u32 {
+    let b = x.to_bits();
+    if b >> 31 == 1 { !b } else { b | 0x8000_0000 }
+}
+
+pub(super) fn follow_speed(gap: f32, headway: f32) -> f32 {
+    ((gap - balance::MIN_GAP_M) / headway).max(0.0)
+}
+
+/// Time headway drivers keep on a road of this kind
+/// (`balance::FOLLOW_HEADWAY_S`): narrow streets lined with driveways are
+/// driven with more distance than avenues.
+pub(super) fn headway_of(kind: crate::RoadKind) -> f32 {
+    match kind {
+        crate::RoadKind::Street => balance::STREET_FOLLOW_HEADWAY_S,
+        _ => balance::FOLLOW_HEADWAY_S,
+    }
+}
+
+pub(super) fn stop_speed(d: f32) -> f32 {
+    let d = d.max(0.0);
+    (2.0 * balance::BRAKING * d).sqrt().min(d / DT)
+}
+
+pub(super) fn turn_speed(turn: Turn, exit_limit: f32) -> f32 {
+    match turn {
+        Turn::Straight => exit_limit,
+        Turn::Right | Turn::Left => balance::JUNCTION_SPEED,
+        Turn::UTurn => balance::UTURN_SPEED,
+    }
+}
+
+/// [`arrival_s`] for the ring's rules.
+pub(crate) fn arrival_time(d: f32, v: f32, vmax: f32) -> f32 {
+    arrival_s(d, v, vmax)
+}
+
+/// Seconds to cover `d` metres starting at `v` m/s, accelerating up to
+/// `vmax` (a car pulling away in a queue gets there sooner than its speed
+/// says).
+pub(super) fn arrival_s(d: f32, v: f32, vmax: f32) -> f32 {
+    let d = d.max(0.0);
+    let a = balance::ACCELERATION;
+    let vmax = vmax.max(v).max(0.1);
+    let ta = (vmax - v) / a;
+    let da = (v + vmax) * 0.5 * ta;
+    if d <= da {
+        ((v * v + 2.0 * a * d).sqrt() - v) / a
+    } else {
+        ta + (d - da) / vmax
+    }
+}
+
+/// Speed factor of this driver (`1 ± DRIVER_SPEED_VARIATION`).
+pub(super) fn driver(seed: u32) -> f32 {
+    1.0 + balance::DRIVER_SPEED_VARIATION * ((seed % 1001) as f32 / 500.0 - 1.0)
+}
+
+/// The next step of a vehicle's route at the end of its segment.
+#[derive(Clone, Copy)]
+pub(super) struct Step {
+    pub(super) node: NodeId,
+    pub(super) to: SegmentId,
+    pub(super) to_forward: bool,
+}
+
+pub(super) fn next_step(roads: &RoadNetwork, seg_id: SegmentId, forward: bool, route: &[SegmentId]) -> Option<Step> {
+    let seg = roads.segments.get(seg_id)?;
+    let node = if forward { seg.b } else { seg.a };
+    let to = *route.first()?;
+    let ns = roads.segments.get(to)?;
+    let to_forward = if ns.a == node {
+        true
+    } else if ns.b == node {
+        false
+    } else {
+        return None;
+    };
+    Some(Step { node, to, to_forward })
+}
+
+/// The turn from arm `a` to arm `b` and the lanes (bit set) drivers make
+/// it from (`Movement::preferred`): the turn pocket alone when the
+/// approach has one (`pocket`), else the through lanes' preferred ones.
+pub(super) fn turn_lanes(j: &JunctionState, a: usize, b: usize, pocket: bool) -> Option<(Turn, u8)> {
+    let lanes = j.arms.get(a)?.lanes_in;
+    let (mut mask, mut pocket_mask) = (0u8, 0u8);
+    let mut turn = None;
+    for (_, m) in j.movements_between(a, b) {
+        turn = Some(m.turn);
+        if !m.preferred || m.from_lane >= 8 {
+            continue;
+        }
+        if m.from_lane >= lanes {
+            if pocket {
+                pocket_mask |= 1 << m.from_lane;
+            }
+        } else {
+            mask |= 1 << m.from_lane;
+        }
+    }
+    let turn = turn?;
+    let mask = if pocket_mask != 0 { pocket_mask } else { mask };
+    Some((turn, if mask == 0 { u8::MAX } else { mask }))
+}
+
+/// The turn a vehicle makes at the end of its segment and the lanes (bit
+/// set) drivers make it from (see [`turn_lanes`]).
+pub(super) fn next_turn(
+    roads: &RoadNetwork,
+    traffic: &TrafficState,
+    pockets: &[[f32; 2]],
+    v: &traffic::Vehicle,
+) -> Option<(Turn, u8)> {
+    let s = v.segment?;
+    let st = next_step(roads, s, v.forward, &v.route)?;
+    let j = traffic.junction_states.get(st.node)?;
+    let (a, b) = (j.arm_of(s)?, j.arm_of(st.to)?);
+    let pocket = pockets
+        .get(key_index(s))
+        .is_some_and(|p| p[usize::from(!v.forward)] > 0.0);
+    turn_lanes(j, a, b, pocket)
+}
+
+/// The front car of a lane, about to reach a junction.
+#[derive(Clone, Copy)]
+pub(super) struct Front {
+    /// Index into the sorted lane list.
+    pub(super) idx: usize,
+    pub(super) node: NodeId,
+    pub(super) arm: u8,
+    pub(super) movement: usize,
+    pub(super) turn: Turn,
+    pub(super) d_line: f32,
+    /// Where this vehicle stops before the line (`stop_back_m`).
+    pub(super) back: f32,
+    pub(super) speed: f32,
+    pub(super) eta: f32,
+    pub(super) wait: u32,
+    /// Asked to go last tick (others yield to it).
+    pub(super) go_before: bool,
+    pub(super) to: SegmentId,
+    pub(super) to_forward: bool,
+    pub(super) to_lane: u8,
+    pub(super) exit_key: usize,
+    pub(super) exit_start: f32,
+    pub(super) exit_stop: f32,
+    /// Allowed to enter (decided this tick).
+    pub(super) permit: bool,
+    /// Refused only because a conflicting car is still in the box (it goes
+    /// as soon as that one is past): cars of lower precedence wait for it.
+    pub(super) held_by_box: bool,
+    /// Reaches the stop line this tick.
+    pub(super) reaches: bool,
+    /// Cars in this lane when it is a turn pocket (0 otherwise).
+    pub(super) pocket_cars: u16,
+    /// A minor-road car let in by courtesy: it has waited
+    /// `COURTESY_WAIT_S` at its line and every conflicting car with
+    /// priority is creeping (a slow queue lets one in).
+    pub(super) courtesy: bool,
+    /// Cars the pocket of this approach holds (0 without one).
+    pub(super) pocket_room: u16,
+}
+
+/// Has the front car come to a stop at its line (all-way stops: it stood
+/// there for `STOP_DWELL_S`)?
+pub(super) fn at_stop(f: &Front) -> bool {
+    f.speed < balance::STOP_SIGN_SPEED
+        && f.d_line < f.back + balance::STOP_SIGN_DISTANCE_M
+        && f.wait >= (balance::STOP_DWELL_S * crate::TICKS_PER_SECOND as f32) as u32
+}
+
+/// Precedence class of a front (higher goes first, lower yields).
+pub(super) fn class(j: &JunctionState, f: &Front) -> u8 {
+    let left = matches!(f.turn, Turn::Left | Turn::UTurn);
+    match j.control {
+        JunctionControl::Roundabout => 1,
+        JunctionControl::Signal => {
+            if j.protected(f.movement) {
+                3
+            } else {
+                1
+            }
+        }
+        JunctionControl::Priority => {
+            let major = j.arms.get(f.arm as usize).is_some_and(|a| a.major);
+            if !j.arms.iter().any(|a| a.major) {
+                // All-way stop: everyone alike.
+                return 1;
+            }
+            if f.courtesy {
+                return 3;
+            }
+            match (major, left) {
+                (true, false) => 3,
+                (true, true) => 2,
+                (false, false) => 1,
+                (false, true) => 0,
+            }
+        }
+    }
+}
+
+/// Critical gap a car of class `mine` leaves to a conflicting car of
+/// class `theirs`, seconds.
+pub(super) fn gap_s(j: &JunctionState, mine: u8, theirs: u8) -> f32 {
+    if theirs < mine {
+        return 0.0;
+    }
+    match j.control {
+        JunctionControl::Signal => balance::PERMISSIVE_GAP_S,
+        JunctionControl::Roundabout => balance::GIVE_WAY_GAP_S,
+        JunctionControl::Priority if theirs > mine => {
+            if mine <= 1 {
+                balance::GIVE_WAY_GAP_S
+            } else {
+                balance::PERMISSIVE_GAP_S
+            }
+        }
+        // Same class: first come, first served.
+        JunctionControl::Priority => balance::PERMISSIVE_GAP_S,
+    }
+}
+
+/// Is there room for the front car `f` beyond the box: behind the last
+/// car on its out-lane (and those still in the box heading there)? A
+/// moving out-lane counts the room its last car frees by the time this car
+/// gets there (a discharging platoon keeps flowing; car following keeps
+/// the spacing), as long as the out-lane is long enough for everyone on it
+/// (a short block filling up needs the room now).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exit_room(
+    roads: &RoadNetwork,
+    f: &Front,
+    movement_len: f32,
+    rear: &[f32],
+    rear_speed: &[f32],
+    on_lane: &[u16],
+    inbox: &[u8],
+) -> bool {
+    let room = rear[f.exit_key] - f.exit_start;
+    let ahead = balance::VEHICLE_SPACING_M * inbox[f.exit_key] as f32;
+    let empty = rear[f.exit_key].is_infinite();
+    if empty {
+        return inbox[f.exit_key] == 0 || roads.segments[f.to].length > ahead + balance::MIN_GAP_M;
+    }
+    if room >= ahead + balance::MIN_GAP_M {
+        return true;
+    }
+    let v = rear_speed[f.exit_key];
+    // Storage left on the out-lane once everyone on it and in the box
+    // heading there stands in a queue, and this car too, with a margin: a
+    // short block that could fill up needs the room now (a car stuck in the
+    // box blocks every crossing movement).
+    let long = f.exit_stop - f.exit_start
+        > (on_lane[f.exit_key] as f32 + inbox[f.exit_key] as f32 + 1.0 + balance::EXIT_STORAGE_MARGIN_CARS)
+            * balance::VEHICLE_SPACING_M;
+    if v <= balance::WAIT_SPEED || !long {
+        return false;
+    }
+    // Seconds until this car reaches the box exit.
+    let t = ((f.d_line + movement_len) / f.speed.max(2.0)).clamp(0.5, balance::EXIT_LOOKAHEAD_S);
+    room + v * t >= ahead + balance::MIN_GAP_M
+}

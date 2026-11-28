@@ -1,0 +1,289 @@
+//! Resolving each cell's state after a sync: blocked under a road, handed to the lattice nearer its own road,
+//! lattices nobody uses collected.
+
+use super::*;
+
+/// Is cell `(i, j)` of `l` under a road's reserve?
+pub(super) fn under_road(ctx: &Ctx, l: &Lattice, i: i32, j: i32, scratch: &mut Vec<u32>) -> bool {
+    let sq = square(l, i, j, ROAD_SHRINK);
+    let (lo, hi) = bounds_of(&sq);
+    ctx.roads.query(lo, hi, scratch);
+    scratch.iter().any(|&k| {
+        let (pts, r, plo, phi) = &ctx.polys[k as usize];
+        if plo[0] > hi[0] + r || phi[0] < lo[0] - r || plo[1] > hi[1] + r || phi[1] < lo[1] - r {
+            return false;
+        }
+        poly_quad_dist(pts, &sq) < *r
+    })
+}
+
+/// Recompute every cell whose centre lies in one of the boxes (after
+/// buildings changed there, for example).
+pub(crate) fn refresh_boxes(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
+    let m = 2.0 * CELL_SIZE;
+    let boxes: Vec<([f32; 2], [f32; 2])> = boxes
+        .iter()
+        .map(|&(lo, hi)| ([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]))
+        .collect();
+    let d = resolve(world, &boxes);
+    world.versions.grid += 1;
+    d
+}
+
+/// Drop lattices nothing refers to (no blocks, no cells, no buildings).
+pub(super) fn gc_lattices(z: &mut Zoning) {
+    let mut used = vec![false; z.lattices.len()];
+    if let Some(u) = used.first_mut() {
+        *u = true;
+    }
+    for b in &z.blocks {
+        used[b.lattice.0 as usize] = true;
+    }
+    for (k, l) in z.lattices.iter_mut().enumerate() {
+        if let Some(lat) = l
+            && !used[k]
+            && lat.cells.is_empty()
+        {
+            *l = None;
+            z.face_lattices.remove(&LatticeId(k as u16));
+            z.band_links.remove(&LatticeId(k as u16));
+        }
+    }
+    while z.lattices.len() > 1 && z.lattices.last().is_some_and(|l| l.is_none()) {
+        z.lattices.pop();
+    }
+}
+
+/// Recompute the cells with centres in the boxes.
+pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
+    let mask = Mask::new(boxes);
+    let ctx = Ctx::new(world, &mask);
+    let z = &world.zoning;
+    // Candidate cells: block cells and existing cells with their centre in
+    // a marked tile.
+    let mut cand: Vec<CellRef> = Vec::new();
+    let mut scratch: Vec<u32> = Vec::new();
+    for (k, b) in z.blocks.iter().enumerate() {
+        let (lo, hi) = ctx.bbounds[k];
+        if !mask.touches(lo, hi, 0.0) {
+            continue;
+        }
+        let l = z.lattice(b.lattice).expect("block lattice");
+        for c in b.cells() {
+            if mask.contains(l.cell_center(c.i, c.j)) {
+                cand.push(c);
+            }
+        }
+    }
+    let lattices = z.lattices().count();
+    if mask.count * lattices > 4 * z.lattices().map(|(_, l)| l.cells.len()).sum::<usize>().max(1) / 64 {
+        for (c, _) in z.cells() {
+            let l = z.lattice(c.lattice).expect("lattice");
+            if mask.contains(l.cell_center(c.i, c.j)) {
+                cand.push(c);
+            }
+        }
+    } else {
+        // Strips: few cells each, and no straight bounds to search by.
+        for (id, l) in z.lattices().filter(|(_, l)| l.is_strip()) {
+            for &(i, j) in l.cells.keys() {
+                if mask.contains(l.cell_center(i, j)) {
+                    cand.push(CellRef::new(id, i, j));
+                }
+            }
+        }
+        for (lo, hi) in mask.tiles() {
+            for (id, l) in z.lattices().filter(|(_, l)| !l.is_strip()) {
+                let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+                let loc: Vec<[f32; 2]> = corners.iter().map(|&p| l.local(p)).collect();
+                let (llo, lhi) = bounds_of(&loc);
+                let (i0, i1) = (libm::floorf(llo[0]) as i32 - 1, libm::ceilf(lhi[0]) as i32 + 1);
+                let (j0, j1) = (libm::floorf(llo[1]) as i32 - 1, libm::ceilf(lhi[1]) as i32 + 1);
+                for (&(i, j), _) in l.cells.range((i0, i32::MIN)..=(i1, i32::MAX)) {
+                    if j >= j0 && j <= j1 && mask.contains(l.cell_center(i, j)) {
+                        cand.push(CellRef::new(id, i, j));
+                    }
+                }
+            }
+        }
+    }
+    // Road cover of cells, memoised (also needed for contest partners).
+    let mut road_memo: std::collections::HashMap<CellRef, bool> = std::collections::HashMap::new();
+    let mut road_at = |c: CellRef, scratch: &mut Vec<u32>| -> bool {
+        if let Some(&r) = road_memo.get(&c) {
+            return r;
+        }
+        let l = z.lattice(c.lattice).expect("lattice");
+        let r = under_road(&ctx, l, c.i, c.j, scratch);
+        road_memo.insert(c, r);
+        r
+    };
+    struct New {
+        covered: bool,
+        fronts: u8,
+        blocked: Option<Blocked>,
+    }
+    cand.sort_unstable();
+    cand.dedup();
+    let mut results: Vec<(CellRef, New)> = Vec::with_capacity(cand.len());
+    let mut s2: Vec<u32> = Vec::new();
+    for &c in &cand {
+        let l = z.lattice(c.lattice).expect("lattice");
+        let centre = l.cell_center(c.i, c.j);
+        ctx.blocks.query(centre, centre, &mut scratch);
+        let mut covered = false;
+        let mut fronts = 0u8;
+        // Who keeps a place where cells of two lattices overlap: the cell
+        // nearer its own road (fewer rows from it), then the older road.
+        let mut prio = (i32::MAX, u64::MAX, SegmentId::default(), u32::MAX);
+        for &k in &scratch {
+            let b = &z.blocks[k as usize];
+            if b.contains(c) {
+                covered = true;
+                prio = prio.min((b.depth_of(c), b.priority.0, b.segment, b.priority.1));
+                if b.in_front_row(c) {
+                    fronts |= facing_bit(b.front);
+                }
+            }
+        }
+        let existing = z.cell(c);
+        let has_building = existing.is_some_and(|x| x.building.is_some());
+        let mut blocked = None;
+        if covered || has_building {
+            if road_at(c, &mut s2) {
+                blocked = Some(Blocked::Road);
+            } else if !has_building {
+                let sq = square(l, c.i, c.j, SHRINK);
+                let (lo, hi) = bounds_of(&sq);
+                // Another lattice's building over it.
+                ctx.buildings.query(lo, hi, &mut s2);
+                if s2.iter().any(|&k| {
+                    let (_, bl, poly) = &ctx.bpolys[k as usize];
+                    *bl != c.lattice && quads_overlap(&sq, poly)
+                }) {
+                    blocked = Some(Blocked::Building);
+                }
+                // An older block's cell in another lattice.
+                if blocked.is_none() {
+                    let mut near: Vec<u32> = Vec::new();
+                    ctx.blocks.query(lo, hi, &mut near);
+                    'outer: for &k in &near {
+                        let b = &z.blocks[k as usize];
+                        if b.lattice == c.lattice || (0, b.priority.0, b.segment, b.priority.1) >= prio {
+                            continue;
+                        }
+                        let (blo, bhi) = ctx.bbounds[k as usize];
+                        if blo[0] > hi[0] || bhi[0] < lo[0] || blo[1] > hi[1] || bhi[1] < lo[1] {
+                            continue;
+                        }
+                        let bl = z.lattice(b.lattice).expect("lattice");
+                        let loc: Vec<[f32; 2]> = sq.iter().map(|&p| bl.local(p)).collect();
+                        let (llo, lhi) = bounds_of(&loc);
+                        let (i0, i1) = (
+                            (libm::floorf(llo[0]) as i32).max(b.min[0]),
+                            (libm::floorf(lhi[0]) as i32).min(b.max[0]),
+                        );
+                        let (j0, j1) = (
+                            (libm::floorf(llo[1]) as i32).max(b.min[1]),
+                            (libm::floorf(lhi[1]) as i32).min(b.max[1]),
+                        );
+                        for j in j0..=j1 {
+                            for i in i0..=i1 {
+                                let oc = CellRef::new(b.lattice, i, j);
+                                if (b.depth_of(oc), b.priority.0, b.segment, b.priority.1) >= prio {
+                                    continue;
+                                }
+                                let other = square(bl, i, j, SHRINK);
+                                if quads_overlap(&sq, &other) && !road_at(oc, &mut s2) {
+                                    blocked = Some(Blocked::Contested);
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        results.push((
+            c,
+            New {
+                covered,
+                fronts,
+                blocked,
+            },
+        ));
+    }
+    // Apply.
+    let mut doomed: Vec<BuildingId> = Vec::new();
+    let mut created: Vec<CellRef> = Vec::new();
+    let mut emptied: Vec<CellRef> = Vec::new();
+    let zm = &mut world.zoning;
+    for (c, n) in results {
+        let l = zm.lattice_mut(c.lattice).expect("lattice");
+        let entry = l.cells.get(&(c.i, c.j)).copied();
+        let mut cell = entry.unwrap_or_default();
+        cell.covered = n.covered;
+        cell.fronts = if n.covered { n.fronts } else { 0 };
+        cell.blocked = n.blocked;
+        if n.blocked == Some(Blocked::Road) {
+            cell.zone = None;
+            if let Some(b) = cell.building {
+                doomed.push(b);
+            }
+        }
+        if cell.covered || cell.zone.is_some() || cell.building.is_some() {
+            // Land that just became usable here (a new cell, or one that
+            // took the place from another lattice's cell).
+            if entry.is_none_or(|e| !e.usable()) && cell.usable() {
+                created.push(c);
+            }
+            l.cells.insert((c.i, c.j), cell);
+        } else if entry.is_some() {
+            l.cells.remove(&(c.i, c.j));
+            emptied.push(c);
+        }
+    }
+    // Land that became usable takes the zone of a cell of another lattice
+    // at the same place that is not usable any more: an uncovered one (its
+    // road went) hands it over; a contested one (a nearer road's rows took
+    // the place) keeps it too, for when it is usable again. Zoning
+    // survives road edits.
+    for c in created {
+        let Some(p) = zm.cell_center(c) else { continue };
+        if !zm.cell(c).is_some_and(|x| x.usable() && x.zone.is_none()) {
+            continue;
+        }
+        let mut take: Option<(f32, CellRef, crate::Zone, bool)> = None;
+        for (id, l) in zm.lattices() {
+            if id == c.lattice {
+                continue;
+            }
+            // The other lattice's cell under this one's middle.
+            let (i, j) = l.cell_of(p);
+            if let Some(x) = l.cells.get(&(i, j))
+                && !x.usable()
+                && x.building.is_none()
+                && let Some(zone) = x.zone
+            {
+                let d = geom::dist(l.cell_center(i, j), p);
+                if take.is_none_or(|t| d < t.0) {
+                    take = Some((d, CellRef::new(id, i, j), zone, !x.covered));
+                }
+            }
+        }
+        if let Some((_, from, zone, hand_over)) = take {
+            if let Some(x) = zm.cell_mut(c) {
+                x.zone = Some(zone);
+            }
+            if hand_over && let Some(l) = zm.lattice_mut(from.lattice) {
+                l.cells.remove(&(from.i, from.j));
+            }
+        }
+    }
+    let _ = emptied;
+    // Zones or usability may have changed: growth's lists follow.
+    zm.zones_version += 1;
+    doomed.sort();
+    doomed.dedup();
+    doomed
+}

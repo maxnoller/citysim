@@ -1,0 +1,188 @@
+//! Generating zone blocks from the road network and resolving their cells
+//! (see `zoning` for the model).
+//!
+//! [`sync`] runs after every road edit: blocks of new, changed or removed
+//! segments are regenerated, then the cells in the boxes around them are
+//! recomputed. A cell's state is a pure function of the blocks, roads and
+//! buildings around it, so recomputing any region gives the same result as
+//! recomputing the whole map.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::curve::{self, Curve, right_of, unit};
+use crate::faces::{self, Half, Plan};
+use crate::roads::{RoadNetwork, SegmentId};
+use crate::zoning::{Block, Blocked, CellRef, Lattice, LatticeId, Side, Strip, Zoning, facing_bit};
+use crate::{BuildingId, CELL_SIZE, Facing, MAP_SIZE_M, World, balance, geom};
+
+mod grids;
+mod index;
+mod polys;
+mod resolve;
+mod shape;
+mod straight;
+mod strip;
+pub(crate) use grids::*;
+use index::*;
+pub(crate) use polys::*;
+pub(crate) use resolve::*;
+pub(crate) use shape::*;
+pub(crate) use straight::*;
+use strip::*;
+
+/// Side length of the tiles of the spatial indices, metres.
+const TILE: f32 = 32.0;
+/// Tiles kept beyond each map edge (blocks of roads along the edge reach
+/// off the map).
+const BORDER: i64 = 3;
+const TILES: usize = (MAP_SIZE_M / TILE) as usize + 2 * BORDER as usize;
+/// Cells are shrunk by this much per side before overlap tests (touching
+/// or rounding-level overlaps do not count).
+const SHRINK: f32 = 0.5;
+/// Road reserve test: a cell is under a road when its square, shrunk by
+/// this much per side, comes closer than the reserve to the centre line.
+const ROAD_SHRINK: f32 = 0.75;
+
+/// Regenerate blocks for changed segments and recompute the cells around
+/// them. Returns buildings whose cells a road now covers (to demolish).
+pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
+    if world.zoning.roads_version == world.versions.roads {
+        return Vec::new();
+    }
+    world.zoning.roads_version = world.versions.roads;
+    let roads: &RoadNetwork = &world.roads;
+    // Segments whose blocks must change.
+    let mut changed: BTreeSet<SegmentId> = BTreeSet::new();
+    for (&s, sig) in &world.zoning.built_for {
+        match roads.segments.get(s) {
+            Some(seg) if seg.curve == sig.0 && seg.serial == sig.1 => {}
+            _ => {
+                changed.insert(s);
+            }
+        }
+    }
+    for (s, _) in roads.segments.iter() {
+        if !world.zoning.built_for.contains_key(&s) {
+            changed.insert(s);
+        }
+    }
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
+    let mut boxes: Vec<([f32; 2], [f32; 2])> = Vec::new();
+    // Blocks of land enclosed by straight roads share one grid: their
+    // roads are redone together.
+    let fp = close_over_faces(&world.zoning, roads, &mut changed, depth);
+    // Old blocks and old road reserves go.
+    let z = &mut world.zoning;
+    let mut keep = Vec::with_capacity(z.blocks.len());
+    for b in std::mem::take(&mut z.blocks) {
+        if changed.contains(&b.segment) {
+            boxes.push(block_bounds(z, &b));
+        } else {
+            keep.push(b);
+        }
+    }
+    z.blocks = keep;
+    for s in &changed {
+        if let Some((c, _)) = z.built_for.remove(s) {
+            boxes.push(c.bounds());
+        }
+    }
+    // New blocks: straight roads first (a curve continuing one lines its
+    // first column up with the straight road's block).
+    let mut order: Vec<SegmentId> = changed.iter().copied().collect();
+    order.sort_by_key(|&s| (roads.segments.get(s).is_some_and(|x| !x.curve.is_straight()), s));
+    for s in order {
+        let Some(seg) = roads.segments.get(s) else { continue };
+        boxes.push(seg.curve.bounds());
+        // Sides on a block's grid.
+        let mut gridded = [false; 2];
+        for (k, side) in [Side::Right, Side::Left].into_iter().enumerate() {
+            let Some(plan) = fp.plan_of(faces::half(s, side)) else {
+                continue;
+            };
+            gridded[k] = true;
+            for (n, &(t, sd, band, (min, max, front))) in plan.blocks.iter().enumerate() {
+                if t != s || sd != side {
+                    continue;
+                }
+                let lattice = face_lattice(z, &plan.bands[band]);
+                let b = Block {
+                    segment: s,
+                    side,
+                    lattice,
+                    min,
+                    max,
+                    front,
+                    priority: (seg.serial, n as u32),
+                };
+                boxes.push(block_bounds(z, &b));
+                z.blocks.push(b);
+            }
+        }
+        if seg.curve.is_straight() {
+            for d in drafts(&seg.curve, depth) {
+                if gridded[usize::from(d.side == Side::Left)] {
+                    continue;
+                }
+                let (lattice, min, max, front) = place(z, &d);
+                let b = Block {
+                    segment: s,
+                    side: d.side,
+                    lattice,
+                    min,
+                    max,
+                    front,
+                    priority: (seg.serial, d.sub),
+                };
+                boxes.push(block_bounds(z, &b));
+                z.blocks.push(b);
+            }
+        } else {
+            for (k, side) in [Side::Right, Side::Left].into_iter().enumerate() {
+                if gridded[k] {
+                    continue;
+                }
+                let (lattice, rects) = place_strip(z, roads, s, side, depth);
+                for (k, (min, max, front)) in rects.into_iter().enumerate() {
+                    let b = Block {
+                        segment: s,
+                        side,
+                        lattice,
+                        min,
+                        max,
+                        front,
+                        priority: (seg.serial, k as u32),
+                    };
+                    boxes.push(block_bounds(z, &b));
+                    z.blocks.push(b);
+                }
+            }
+        }
+        z.built_for.insert(s, (seg.curve, seg.serial));
+    }
+    for (_, plan) in fp.plans.values() {
+        if let Some(plan) = plan {
+            link_bands(z, plan);
+        }
+    }
+    z.blocks.sort_by(|a, b| {
+        a.segment
+            .cmp(&b.segment)
+            .then(a.side.cmp(&b.side))
+            .then(a.priority.cmp(&b.priority))
+    });
+    let m = 2.0 * CELL_SIZE;
+    let boxes: Vec<([f32; 2], [f32; 2])> = boxes
+        .into_iter()
+        .map(|(lo, hi)| ([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]))
+        .collect();
+    let doomed = resolve(world, &boxes);
+    gc_lattices(&mut world.zoning);
+    world.versions.grid += 1;
+    doomed
+}
+
+// ------------------------------------------------------------ land shapes ----

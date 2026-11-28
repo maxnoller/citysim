@@ -6,27 +6,9 @@ mod common;
 
 use citysim_sim::scenarios::{self, GridPlayer};
 use citysim_sim::*;
-use common::{DAY, HOUR, c};
+use common::{DAY, HOUR, c, road, zone};
 
 const SECOND: u64 = TICKS_PER_SECOND as u64;
-
-fn road(w: &mut World, a: (i32, i32), b: (i32, i32)) {
-    w.apply(Command::BuildRoad {
-        from: c(a.0, a.1),
-        to: c(b.0, b.1),
-        kind: citysim_sim::RoadKind::Street,
-    })
-    .unwrap();
-}
-
-fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
-    w.apply(Command::SetZone {
-        min: c(a.0, a.1),
-        max: c(b.0, b.1),
-        zone: Some(z),
-    })
-    .unwrap();
-}
 
 /// A player's first move: one street off the highway, housing on one side,
 /// shops and industry on the other.

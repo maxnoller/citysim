@@ -7,17 +7,12 @@
 
 use citysim_sim::*;
 
-#[allow(dead_code)]
-mod demo {
-    include!("../../game/src/dev/rings.rs");
-}
-
 fn main() {
     let town = std::env::args().nth(1).unwrap_or("jam".into());
     let mut base = World::new(1);
     let at = if town == "rings" {
         scenarios::prebuilt(&mut base, |w| {
-            demo::rings(w);
+            scenarios::rings(w);
         });
         let (x, y): (i32, i32) = (
             std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(80),

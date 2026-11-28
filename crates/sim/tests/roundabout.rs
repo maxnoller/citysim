@@ -8,7 +8,7 @@ use citysim_sim::capacity::{Bench, run_traced};
 use citysim_sim::junction::{self, JunctionControl};
 use citysim_sim::roundabout::{self, RingProblem, RoundaboutSize as R};
 use citysim_sim::*;
-use common::{DAY, HOUR};
+use common::town;
 
 fn at(o: [f32; 2], dx: f32, dy: f32) -> [f32; 2] {
     [o[0] + dx, o[1] + dy]
@@ -478,16 +478,6 @@ fn same_seed_same_ring_traffic() {
         sum
     });
     assert_eq!(sums[0], sums[1]);
-}
-
-/// The two-district town, grown a day and a half.
-fn town() -> World {
-    let mut w = World::new(5);
-    scenarios::prebuilt(&mut w, |w| scenarios::two_districts(w, true));
-    while w.time.tick < DAY + 6 * HOUR {
-        w.step();
-    }
-    w
 }
 
 /// A junction of the town and the biggest ring that fits it and takes

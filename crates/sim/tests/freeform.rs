@@ -1,4 +1,4 @@
-//! Free-form roads, zone blocks, rotated lots, and the round-3 save format.
+//! Free-form roads, zone blocks, rotated lots, and saves of the world-grid format (version 4).
 
 use citysim_sim::scenarios::GridPlayer;
 use citysim_sim::{World, balance, save};
@@ -16,7 +16,7 @@ fn grown(seed: u64, days: u32) -> World {
     w
 }
 
-/// World-grid saves (format 4, decoded through the frozen round-3 road,
+/// World-grid saves (format 4, decoded through the frozen grid-era road,
 /// grid and building types) load: roads become straight curves, buildings
 /// keep their place, zoning and households; the town keeps running. Format 5
 /// (the unreleased first citizens layout) is refused.

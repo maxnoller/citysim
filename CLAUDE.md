@@ -214,7 +214,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   and drawn at the cars' drawn moment); ui hovers / follows them (`FollowOn::Walker`, `DrawnPoses::walkers`).
 - Saves: format version 7 (strips in extension block 4, per-day traffic losses in block 5, walkers in block 6, roundabouts in block 7 (wrapping 6); version 6 loads, its zoning
   is remade); versions 4 and 3 load (`save::v4`, `save::v3`, fixture
-  `crates/sim/tests/data/round1_town.citysave`), version 5 is refused; `World::load` rejects structurally damaged
+  `crates/sim/tests/data/v3_town.citysave`), version 5 is refused; `World::load` rejects structurally damaged
   saves. Round-1 saves keep their old second-row buildings until they are rebuilt.
 - Scenarios: `scenarios::{GridPlayer, two_districts, add_connections, overbuilt, organic, upgrade_to_hierarchy}`;
   `scenarios::prebuilt(w, f)` pays for a static layout (they cost more than a new game's money).
@@ -242,7 +242,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   undo `plan::UndoRecord::Junction`; a click made while a plan is still going out in parts waits for its last part
   (`ToolState::junction_wait`, the simulation held), ring previews are checked on-frame (≤ 0.13 ms at 10,000 residents, cached).
   The incremental junction sync (`JunctionInputs`) always rebuilds a ring junction (its land depends on its
-  neighbours); `roundabout::set` drops the node's inputs. Demo `CITYSIM_DEMO=rings` (`dev/rings.rs`), UI shots `ring-fits|ring-refused|
+  neighbours); `roundabout::set` drops the node's inputs. Demo `CITYSIM_DEMO=rings` (`scenarios::rings`), UI shots `ring-fits|ring-refused|
   ring-buildings|ring-existing`; `CITYSIM_FRAME_STEP=fps` (dev: every frame advances 1/fps of game time) and
   `scripts/rplay.py` record real play smoothly on a slow renderer; control `find-ring-car X Y`.
 - Junction rules: a junction's stop lines sit `JUNCTION_MARGIN_M` (2.5 m) beyond the crossing
@@ -252,7 +252,7 @@ Original 3D city-builder (roads, RCI zoning, agent traffic). Rust 2024 + Bevy 0.
   (`LANE_MERGE_TAPER_M`). Waiting cars stand with the front bumper `STOP_LINE_M` behind the line
   (`drive::stop_back_m`). Auto control: avenues meeting get signals, streets joining or crossing an avenue give way
   until busy; a junction becomes signals from `AUTO_SIGNAL_PER_MINUTE` (16) vehicles let in plus still queued in its
-  busiest minute. New games start at 09:00 (`START_TICK_OF_DAY`). The pinned checksum in `tests/round2.rs` moves
+  busiest minute. New games start at 09:00 (`START_TICK_OF_DAY`). The pinned checksum in `tests/determinism.rs` moves
   with any rule change: update it deliberately.
 
 ## Dev / headless flags (the windowless modes need no display; the others run under Xvfb, see below)

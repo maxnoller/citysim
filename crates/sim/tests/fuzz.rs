@@ -172,7 +172,7 @@ struct FuzzOpts {
     /// Replace the world by `load(save())` with this chance per burst
     /// (per mille).
     reload_permille: u32,
-    /// Replace the world by a round-2 (format 4) save of it, loaded, with
+    /// Replace the world by a format-4 save of it, loaded, with
     /// this chance per burst (per mille): citizens are generated again, so
     /// this breaks lockstep; only for consistency runs.
     legacy_permille: u32,
@@ -211,7 +211,7 @@ fn fuzz(o: FuzzOpts, checkpoints: &[u64]) -> (World, Vec<Vec<u8>>) {
         }
         if o.legacy_permille > 0 && cmd_rng.below(1000) < o.legacy_permille {
             let old = save::v4::save_as_v4(&w);
-            w = World::load(&old).expect("round-2 save of the fuzz city loads");
+            w = World::load(&old).expect("format-4 save of the fuzz city loads");
             if o.check {
                 check_consistency(&w, false);
             }

@@ -2,14 +2,11 @@
 //! cells, a degree or two off true): one grid per block, fitted between its
 //! kerbs, so the rows of facing and meeting streets line up.
 
+mod common;
+
 use citysim_sim::zoning::Side;
 use citysim_sim::*;
-
-fn world() -> World {
-    let mut w = World::new(5);
-    w.economy.money = i64::MAX / 4;
-    w
-}
+use common::world;
 
 fn street(w: &mut World, a: [f32; 2], b: [f32; 2]) {
     w.apply(Command::BuildCurve {

@@ -10,17 +10,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use citysim_sim::*;
-use common::{DAY, HOUR, check_consistency};
-
-/// The two-district grid town, grown for a day and a half.
-fn town() -> World {
-    let mut w = World::new(5);
-    scenarios::prebuilt(&mut w, |w| scenarios::two_districts(w, true));
-    while w.time.tick < DAY + 6 * HOUR {
-        w.step();
-    }
-    w
-}
+use common::{DAY, check_consistency, town};
 
 fn clearing(curve: Curve, kind: RoadKind) -> Command {
     Command::Clearing(Box::new(Command::BuildCurve { curve, kind }))
