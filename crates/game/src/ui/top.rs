@@ -482,7 +482,7 @@ fn update_ribbon(
         r.t = target;
     }
     if r.t == 0.0 && want_key != r.shown {
-        r.shown = want_key.clone();
+        r.shown = want_key;
         if let Some(a) = &want {
             let (glyph, ink) = match a.kind {
                 AlertKind::Warning => (icon::ALERT, t::WARNING_INK),

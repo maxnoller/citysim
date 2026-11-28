@@ -255,7 +255,7 @@ pub(super) fn update_tag(
                 n.display = d;
             }
         }
-        cache.shown = Some(tag.clone());
+        cache.shown = Some(tag);
     }
     // Beside the cursor, flipping to stay inside the window and clear of
     // the bar and its tray.

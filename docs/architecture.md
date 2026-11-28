@@ -1,11 +1,12 @@
 # CitySim architecture
 
-This document has three parts:
-1. How the game is built. This part stays as the project's architecture document.
+This document has four parts:
+1. How the game is built. This part is kept current: it describes the code as it is.
 2. An assessment of the structure as it stood on `main` before the refactor pass (commit `81c8add`).
 3. The plan for that pass.
+4. What the pass did, and what it left for later.
 
-Numbers are from that commit unless a part says otherwise.
+Parts 2 and 3 are a record: their numbers and paths are those of commit `81c8add`.
 
 ## 1. How it is built
 
@@ -18,7 +19,7 @@ Numbers are from that commit unless a part says otherwise.
                       |   main.rs  builds the App: SharedPlugin, GfxPlugin, UiPlugin,|
                       |            DevPlugin (features `gfx`, `ui`, both default)    |
                       |                                                              |
-                      |   +--------+    shared.rs    +--------+                      |
+                      |   +--------+     shared/     +--------+                      |
                       |   |  gfx/  | <-------------> |  ui/   |   never import       |
                       |   | 3D,    |  resources,     | HUD,   |   each other         |
                       |   | camera |  messages,      | tools, |                      |
@@ -51,18 +52,24 @@ Numbers are from that commit unless a part says otherwise.
 
 ### The simulation crate
 
-The modules, grouped by job (lines on `main`):
+The modules, grouped by job. A module that grew past one concern is a directory whose `mod.rs` holds its types
+and entry points; its submodules hold one job each, and the old public paths still work through re-exports.
 
 | group | modules | job |
 |---|---|---|
-| state | `world` (333), `idmap`, `side`, `rng`, `time`, `derived` (539) | `World` and its entry points, generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
-| commands and roads | `command` (1104), `build` (1054), `roads` (705), `curve` (755), `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation (`plan`) and execution, the road graph and Bézier pieces, undo of demolitions |
-| land | `zoning` (1288), `blocks` (1601), `faces` (868), `growth` (689), `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
-| people | `citizens`, `households` (960), `life` (999), `day` (1364), `errands`, `people` (700), `demand`, `economy` (617), `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
-| movement | `traffic` (1454), `drive` (1954), `junction` (1911), `roundabout` (1322), `path`, `walk` (2138) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
-| views | `inspect` (1013), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface |
-| persistence | `save/` (mod 709, frozen layouts `v3`, `v4`, `v5`) | the save format |
-| tooling in the library | `scenarios` (769), `capacity` (464), `balance` (1278 lines, 438 constants) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
+| state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
+| commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; undo of demolitions |
+| land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
+| people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
+| movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
+| views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
+| persistence | `save/` (`mod`: format and extension blocks; `v3`, `v4`: frozen layouts of formats 3 and 4; `frozen`: their grid-era types) | the save format |
+| tooling in the library | `scenarios/` (`rings`), `capacity`, `balance/` (one file per topic, constants addressed as `balance::NAME`) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
+
+Private modules (reached through the crate's re-exports only): `buildings`, `errands`, `grid`, `idmap`, `path`,
+`restore`, `rng`, `roads`, `side`, `stats`, `time`, `world`, and `blocks`, `build`, `day`. Tests that need crate
+access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (the pinned checksum in
+`determinism.rs`).
 
 #### A step
 
@@ -145,7 +152,9 @@ Update       GameSet::Input   ui: pointer over UI, keys; dev scripts inject inpu
 PostUpdate   ui: leader line placed with this frame's camera; Bevy UI layout, transforms, rendering
 ```
 
-#### `shared.rs`, the contract between gfx and ui
+#### `shared/`, the contract between gfx and ui
+
+Details, and the table of who writes and reads each item: `docs/game-contract.md` and `shared/mod.rs`.
 
 These are resources and messages, each with one writer:
 - **The sim driver.** `SimWorld` (the world, plus a `generation` that changes when the world is replaced), `SimClock`, `SimCommand` → `LastCommand`, `CommandTime`.
@@ -180,7 +189,7 @@ These are resources and messages, each with one writer:
 #### dev
 
 - **Tooling.** `dev/` holds scripted demo towns (cached as saves, keyed on a hash of the sim's sources from `build.rs`), windowless stills, autoshot, and a file control channel for `scripts/play.py`.
-- **gfx-side tooling.** The benchmark (`gfx/bench*.rs`), the video recorder (`gfx/record.rs`), the model sheet and the tool demos live inside gfx, because they drive gfx internals.
+- **Tooling inside the halves.** The benchmark and its scripts, the video recorder, the model sheet and the graphics dev aids drive gfx internals and live in `gfx/dev/`; the UI captures and the follow demo drive ui internals and live in `ui/dev/`. Nothing there runs unless its environment variable is set (`docs/dev-tools.md`).
 
 ### Where the determinism rules bite
 
@@ -366,3 +375,52 @@ Behaviour does not change: the pinned checksum, the headless CSVs, the save byte
 | Land value and pollution as fields | a field type over cells, rebuilt lazily like `derived`, saved in an extension block if it carries history |
 | Public transport lines | trips that change mode: today a trip has one mode, decided in three places |
 | Unique buildings | a building kind outside zoning growth; the restore and clearing rules already treat buildings by record |
+
+## 4. What the pass did (branches `refactor-1-sim` … `refactor-5-docs`)
+
+Behaviour did not change. After every stage these were compared with recordings on `main`:
+- the pinned checksum;
+- the headless CSVs: three seeds each of the avenue city, the streets city and the organic town, byte-identical
+  except the wall-clock step-time column;
+- the save bytes, both ways;
+- the demo worlds;
+- the bench counts;
+- the step time;
+- windowless stills and every UI capture, which differ only where two runs of `main` differ: moving traffic, cloud
+  shadows, clocks.
+
+1. **Simulation.**
+   - One post-edit sequence: `World::after_edit` and `day::end_trips`.
+   - The large modules are directories, as in section 1.
+   - `balance` has one file per topic.
+   - Dead code is gone: 24 constants, about a dozen functions, values thrown away. 12 internal modules are private.
+   - Tests are organised by topic, with shared helpers.
+   - The rings demo town moved into `scenarios`.
+   - 17 one-off examples are removed.
+   - History is gone from names and comments.
+2. **Game contract.**
+   - `shared/` is organised by concern, with the writer/reader table. Unread fields are gone.
+   - `World::command_scratch` replaces two hand-kept copies.
+   - The lane route tracer is a simulation view (`inspect::vehicle_path`, `planned_path`).
+   - Dev tooling lives in `gfx/dev/` and `ui/dev/`.
+   - The model sheet's environment flag is read once.
+3. **Interface.**
+   - `tools`, `tray`, `panel`, `city`, `perf`, `context` and `people` are split along their seams.
+   - Tone and mood colours are once, in `theme`; one `dist`, one eased share.
+4. **Graphics.**
+   - `road_geom` and `land` are split.
+   - `motion.rs` holds what cars and people share; `budget.rs` is the one per-frame budget.
+   - The tests are in files of their own.
+5. **Documents.**
+   - `CLAUDE.md` is a short entry point.
+   - The reference material is in `docs/` by area; the old contract organised by round is replaced by
+     `docs/simulation.md`.
+
+Still as described in section 2, for later rounds:
+- `drive::step` is one function of about 1,100 lines.
+- Every road edit re-plans every car and rebuilds the walking network.
+- Previews scan the whole city.
+- Destination choice and trip mode are spread over several modules, with differing rules.
+- gfx's per-module caches have no single dependency graph.
+- The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
+- ui decisions match label strings.

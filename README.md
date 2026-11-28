@@ -114,10 +114,11 @@ kept in `~/.config/citysim/settings.cfg` (the same folders on macOS and Windows;
 - `crates/sim` — the simulation: all state and rules, pure Rust (no Bevy), deterministic, driven by `Command`s and a
   fixed-step `World::step()`.
 - `crates/game` — the Bevy front-end: `gfx/` (3D drawing and camera), `ui/` (interface, tools, input, save/load),
-  `shared.rs` (the only contract between the two), `dev/` (development scenarios, screenshots, scripted play).
+  `shared/` (the only contract between the two), `dev/` (development scenarios, screenshots, scripted play).
 - `scripts/play.py` — scripted play-through driving the real game with OS input (development).
 
-See `CLAUDE.md` for developer notes and dev flags, and `THIRD_PARTY_NOTICES.md` for bundled font licences.
+See `CLAUDE.md` for developer notes (it points to the reference in `docs/`: architecture, simulation, the game's
+contract, graphics, interface, dev tools and flags, performance), and `THIRD_PARTY_NOTICES.md` for bundled font licences.
 
 ## Development shortcuts
 
