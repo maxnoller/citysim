@@ -14,6 +14,8 @@ pub(crate) fn night(world: &mut World) {
         p.events_yesterday = p.events_today;
         p.events_today = Default::default();
         p.trips_yesterday = p.trips_today;
+        p.modes_yesterday = p.modes_today;
+        p.modes_today = Default::default();
         p.trips_today = Default::default();
         p.trips_by_hour_yesterday = p.trips_by_hour;
         p.trips_by_hour = Default::default();

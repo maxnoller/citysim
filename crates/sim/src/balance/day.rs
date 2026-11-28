@@ -33,6 +33,9 @@ pub const SHOP_DURATION_H: f32 = 0.75;
 /// many at random (full homes, shut shops and places cut off from the
 /// highway are drawn and passed over).
 pub const DESTINATION_DRAWS_PER_SAMPLE: usize = 3;
+/// A trip within one building (down from the flat to the shop or the
+/// office below) is walked, off the map, in this many seconds.
+pub const DOWNSTAIRS_S: f32 = 40.0;
 /// Shops compared when choosing one; a shop without all that is wanted
 /// counts as this much farther, metres.
 pub const SHOP_SAMPLES: usize = 6;

@@ -70,6 +70,7 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     }
     // A walk is walked on the map while there is room for it.
     let walked = mode == TravelMode::Walking
+        && walk.is_some()
         && from.is_some()
         && world.walking.walkers.len() < crate::walk::walker_budget(world)
         && !world.walking.walkers.contains_key(&id);
@@ -110,6 +111,7 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     let until = arrive_tick.unwrap_or(now + HOUR);
     people::set_place(world, id, Activity::Travelling, Location::Travelling(journey), until);
     people::count_trip(world, purpose);
+    people::count_mode(world, mode);
     crate::walk::count_trip(world, mode == TravelMode::Walking);
     if walked && let Some(route) = walk {
         // Children walk along with them (car-sharing riders do not: below).
@@ -204,6 +206,7 @@ pub(crate) fn move_in(world: &mut World, hid: crate::HouseholdId, driver: Citize
         until,
     );
     people::count_trip(world, TripPurpose::MoveIn);
+    people::count_mode(world, journey.mode);
     for &m in members {
         if m == driver {
             continue;

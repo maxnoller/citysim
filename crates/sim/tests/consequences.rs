@@ -117,7 +117,7 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
     // hours, few over four, hardly any journey that long at all.
     let towns = par_map([7, 8, 9], |seed| {
         let mut w = World::new(seed);
-        let mut p = scenarios::GridPlayer::new(&Zone::ALL);
+        let mut p = scenarios::GridPlayer::new(&Zone::APART);
         while w.time.tick < 4 * DAY {
             p.act(&mut w);
             w.step();
