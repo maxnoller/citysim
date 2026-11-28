@@ -161,7 +161,7 @@ pub(super) fn capitalise(s: &str) -> String {
 pub fn travel(ticks: u64) -> String {
     let s = (ticks + citysim_sim::TICKS_PER_SECOND as u64 / 2) / citysim_sim::TICKS_PER_SECOND as u64;
     if s < 60 {
-        return format!("{} s", (s.max(1) + 4) / 5 * 5);
+        return format!("{} s", s.max(1).div_ceil(5) * 5);
     }
     if s < 600 {
         let s = (s + 5) / 10 * 10;
