@@ -303,3 +303,24 @@ fn people_walk_round_roundabouts_and_cars_wait_for_them() {
     assert!(held > 0, "cars waited at zebras");
     w.check_sim_invariants().unwrap();
 }
+
+/// A car turning into a street whose zebra is in use pulls into the
+/// junction and waits there, short of the zebra, so the cars behind it are
+/// not held at the line for people only the turner must let across; cars
+/// still wait at their line for people on the zebra of their own arm.
+#[test]
+fn turning_cars_wait_for_people_inside_the_junction_not_at_the_line() {
+    use citysim_sim::capacity::{Bench, run_traced};
+    let bench = Bench::crossing(RoadKind::Street, RoadKind::Street, JunctionSetting::Priority)
+        .tee()
+        .turning(0.25, 0.25)
+        .walkers(20.0);
+    let mut h = [0u64; 8];
+    let r = run_traced(&bench, 7, 60, 300, &mut |w, _, _| h = walk::debug_holds(w));
+    eprintln!("holds {h:?}, {:.1} cars a minute", r.per_minute);
+    // [signals own, elsewhere own, in a box, mid-block, mid-block full,
+    //  signals turn-onto, elsewhere turn-onto]
+    assert_eq!(h[5] + h[6], 0, "held at the line for the zebra it turns onto: {h:?}");
+    assert!(h[2] > 0, "turners wait in the box: {h:?}");
+    assert!(h[1] > 0, "cars wait at the line for their own arm's zebra: {h:?}");
+}

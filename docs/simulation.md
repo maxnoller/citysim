@@ -469,9 +469,10 @@ half): always re-check ids held across frames.
 - A road edit makes every walker find their way again from where they stand (`Walking::routes_for`); without a way
   they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
   `share()`).
-- Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm or of
-  the arm it turns onto, on its half of the road; a car in a box stops short of the zebra it turns onto; a car stops
-  short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
+- Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm on its
+  half of the road; a turning car pulls into the box and waits there, short of the zebra it turns onto, while someone
+  is on its half of it (the cars behind it are not held at the line for people only the turner must let across); a car
+  stops short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
   between ring and zebra (blocking the ring by at most a car length).
 - People never step in front of a car that cannot stop: braking distance plus two ticks plus `PED_SAFETY_M` (1.5 m),
   or a car over the zebra. A standing car can stop. At a ring zebra they watch the cars in the ring that will leave by
