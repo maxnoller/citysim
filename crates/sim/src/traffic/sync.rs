@@ -209,6 +209,23 @@ pub(crate) fn upgrade_junction_geometry(world: &mut World) {
     }
 }
 
+/// Remember every junction's inputs (a loaded world has none), so the next
+/// road edit rebuilds only the junctions whose roads it changed, as in a
+/// world that was never saved. Only when the junction states were built for
+/// the roads as they are.
+pub(crate) fn remember_junction_inputs(world: &mut World) {
+    if world.traffic.junctions_version != world.versions.roads {
+        return;
+    }
+    let roads = &world.roads;
+    let inputs = &mut world.cache.junction_inputs;
+    for n in roads.nodes.keys() {
+        if world.traffic.junction_states.get(n).is_some() && inputs.get(n).is_none() {
+            inputs.insert(n, junction::JunctionInputs::of(roads, n));
+        }
+    }
+}
+
 pub(crate) fn sync_junctions(world: &mut World) {
     if world.traffic.junctions_version == world.versions.roads {
         return;

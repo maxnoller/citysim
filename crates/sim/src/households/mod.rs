@@ -269,12 +269,24 @@ pub(crate) fn tick(world: &mut World) {
     if world.people.known_households != world.households.len() {
         adopt(world);
     }
-    crate::life::night(world);
+    use crate::prof::span;
+    {
+        let _p = span("households.night");
+        crate::life::night(world);
+    }
     if world.time.tick.is_multiple_of(balance::JOB_MATCH_INTERVAL_TICKS) {
+        let _p = span("households.jobs");
         crate::life::match_jobs(world);
     }
-    arrivals(world);
-    crate::day::tick(world);
+    {
+        let _p = span("households.arrivals");
+        arrivals(world);
+    }
+    {
+        let _p = span("households.day");
+        crate::day::tick(world);
+    }
+    let _p = span("households.gather");
     crate::inspect::gather(world);
     // Nobody left to commute: the average describes a city that is gone.
     // Forget it (0 = no data) so it cannot pin demand at the bottom with no

@@ -62,6 +62,28 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("grow") => grow(args.get(1).and_then(|a| a.parse().ok()).unwrap_or(u32::MAX)),
         Some("measure") => measure(&args[1..]),
+        // For a profiler: the sample edits of one save, each applied to 5
+        // clones (with the next step).
+        Some("edits") => {
+            let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
+            for (what, cmd) in sample_edits(&w) {
+                for _ in 0..5 {
+                    let mut c = w.clone();
+                    let t = Instant::now();
+                    let ok = c.apply(cmd.clone()).is_ok();
+                    c.step();
+                    println!("{what}: {ok} {:.0} us", t.elapsed().as_nanos() as f64 / 1e3);
+                }
+            }
+        }
+        // For a profiler: one save, its next step on 20 clones.
+        Some("steps") => {
+            let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
+            for _ in 0..20 {
+                let (_, t) = best_step(&w);
+                println!("{t:.0} us");
+            }
+        }
         _ => eprintln!("usage: scale grow [max_pop] | scale measure [SAVE...]"),
     }
 }

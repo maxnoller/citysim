@@ -488,6 +488,16 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         let _p = crate::prof::span("load.walking");
         crate::walk::restore(&mut world, e.walkers, e.timers, e.stats, e.routes_for);
     }
+    {
+        // Derived state built now rather than on the first step or edit
+        // (the same content whenever it is built).
+        let _p = crate::prof::span("load.warm");
+        crate::traffic::remember_junction_inputs(&mut world);
+        crate::drive::ensure_tables(&mut world);
+        for j in world.traffic.junction_states.values_mut() {
+            j.ensure_clear();
+        }
+    }
     Ok(world)
 }
 
