@@ -15,9 +15,14 @@
 //! * `CameraFollow` keeps the focus on what is followed (panning ignored):
 //!   a car's body or the off-map traveller's marker as drawn this frame
 //!   (`follow_drawn`, after they are placed), else its point. It glides
-//!   onto a new target (an offset from it that dies away) and is then
-//!   locked to it exactly, so the followed thing holds still on screen
-//!   whatever the frame times. `CameraGoTo` moves the focus (and zoom) once.
+//!   onto a new target (an offset from it that dies away through two
+//!   springs in series, so even a long glide starts without a jolt) and is
+//!   then locked to it exactly up to 3x, so the followed thing holds still
+//!   on screen whatever the frame times. At 6x and 12x the focus follows a
+//!   smoothed path of the target instead (its velocity low-passed, kept
+//!   within a box round it): the view glides round a car's turns and stops
+//!   while the body stays near the centre. `CameraGoTo` moves the focus (and
+//!   zoom) once.
 
 use bevy::camera::PerspectiveProjection;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
@@ -29,7 +34,7 @@ use super::scene::camera_look;
 use super::vehicles::DrawnSet;
 use crate::shared::{
     CameraFollow, CameraGoTo, CameraInputBlocked, CameraOverride, CameraPose, DisplaySettings, DrawnPoses, FollowOn,
-    GameSet, PointerOverUi, WorldCamera, cell_center,
+    GameSet, PointerOverUi, SimClock, WorldCamera, cell_center,
 };
 
 pub const MIN_DISTANCE: f32 = 22.0;
@@ -314,12 +319,25 @@ fn camera_controls(
     }
 }
 
-/// How fast the camera glides onto a new followed target (rad/s of a
-/// critically damped spring, about the camera's easing).
-const FOLLOW_GLIDE: f32 = 9.0;
+/// How fast the camera glides onto a new followed target (rad/s of each of
+/// the two critically damped springs in series: the offset follows a goal
+/// that itself springs to zero, so the glide's acceleration starts at nought).
+const FOLLOW_GLIDE: f32 = 11.0;
 /// A followed point that moves further than this in a frame jumped (a new
 /// building): glide there.
 const FOLLOW_JUMP_M: f32 = 12.0;
+/// From this sim speed index (6x) the focus follows a smoothed path of the
+/// target.
+pub(super) const SMOOTH_FROM_SPEED: usize = 2;
+/// How fast the smoothed focus takes on the target's velocity (1/s).
+const SMOOTH_RATE: f32 = 10.0;
+/// How strongly it is pulled back onto the target (1/s).
+const SMOOTH_PULL: f32 = 4.0;
+/// Most the smoothed focus may lag the target: this share of the camera
+/// distance (the body stays well inside the view), metres.
+pub(super) fn smooth_box(distance: f32) -> f32 {
+    (distance * 0.15).clamp(3.0, 30.0)
+}
 
 /// What the camera follows and how far it still is from it.
 #[derive(Default)]
@@ -329,28 +347,67 @@ struct FollowState {
     /// The followed point last frame.
     last: Vec3,
     /// The camera's focus minus the followed point, and how fast that
-    /// changes: a critically damped spring brings both to zero.
+    /// changes: it springs towards `goal`, which springs to zero.
     offset: Vec3,
     offset_vel: Vec3,
+    goal: Vec3,
+    goal_vel: Vec3,
     /// The target's own speed is not known yet (its first frame).
     target_unknown: bool,
+    /// At 6x and 12x: the smoothed point followed instead of the target,
+    /// and its velocity.
+    smooth: Option<(Vec3, Vec3)>,
     /// The shown focus last frame and its velocity (following or not).
     focus: Option<Vec3>,
     focus_vel: Vec3,
 }
 
-/// One step of `dt` s of a critically damped spring of rate `w`:
-/// (offset, its velocity) -> the same `dt` later (exact for any `dt`).
+/// Critically damped spring: error `e` and its velocity `v` after `dt`
+/// (exact solution, stable for any step).
 fn spring(e: Vec3, v: Vec3, w: f32, dt: f32) -> (Vec3, Vec3) {
     let k = (-w * dt).exp();
     let c = v + e * w;
     ((e + c * dt) * k, (v - c * (w * dt)) * k)
 }
 
+/// The glide's two springs over `dt`: `goal` springs to zero (exactly),
+/// the offset is pulled towards the goal (`-w^2 (offset - goal) - 2w
+/// (offset' - goal')`, in small semi-implicit steps), so the offset's own
+/// acceleration starts from nothing however far the glide.
+fn glide(st: &mut FollowState, dt: f32) {
+    let n = (dt / (1.0 / 240.0)).ceil().max(1.0) as usize;
+    let h = dt / n as f32;
+    let w = FOLLOW_GLIDE;
+    for _ in 0..n {
+        let acc = -(st.offset - st.goal) * (w * w) - (st.offset_vel - st.goal_vel) * (2.0 * w);
+        st.offset_vel += acc * h;
+        st.offset += st.offset_vel * h;
+        let (g, gv) = spring(st.goal, st.goal_vel, w, h);
+        st.goal = g;
+        st.goal_vel = gv;
+    }
+}
+
+/// The smoothed point after `dt` following `p` (moving at `vel`): its
+/// velocity eases towards the target's (plus a pull back onto it), and it
+/// never lags more than `box_m`.
+fn smooth_step(s: (Vec3, Vec3), p: Vec3, vel: Vec3, box_m: f32, dt: f32) -> (Vec3, Vec3) {
+    let (mut f, mut u) = s;
+    let want = vel + (p - f) * SMOOTH_PULL;
+    u += (want - u) * (1.0 - (-SMOOTH_RATE * dt).exp());
+    f += u * dt;
+    let d = f - p;
+    if d.length() > box_m {
+        f = p + d.normalize() * box_m;
+    }
+    (f, u)
+}
+
 /// Keep the camera on the followed thing as it is drawn this frame: the
-/// focus is the drawn point plus an offset that dies away (a glide onto a
-/// new target that starts at the camera's own speed: never a snap or a
-/// lurch), so once settled the followed body stays put on screen.
+/// focus is the drawn point (or at 6x and 12x a smoothed path of it) plus
+/// an offset that dies away (a glide onto a new target that starts at the
+/// camera's own speed and without a jolt: never a snap or a lurch), so
+/// once settled the followed body stays put on screen.
 #[allow(clippy::too_many_arguments)]
 fn follow_drawn(
     time: Res<Time<Real>>,
@@ -359,11 +416,13 @@ fn follow_drawn(
     overridden: Res<CameraOverride>,
     gfx_pose: Res<GfxPose>,
     tour: Res<GfxTour>,
+    clock: Option<Res<SimClock>>,
     mut rigs: Query<(&mut CameraRig, &mut Transform)>,
     mut state: Local<FollowState>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let scripted = tour.0 || gfx_pose.0.is_some() || overridden.0.is_some();
+    let fast = clock.is_some_and(|c| c.speed >= SMOOTH_FROM_SPEED && !c.paused);
     // The point, and whether it is a drawn one (moving continuously).
     let point = follow.focus.filter(|_| !scripted).map(|f| {
         let (p, drawn) = match follow.on {
@@ -387,27 +446,50 @@ fn follow_drawn(
         // point that jumped: glide from where the camera is, as fast as it
         // moves.
         let fresh = state.on != Some(source) || (!source.1 && p.distance(state.last) > FOLLOW_JUMP_M);
+        let target_vel = if !fresh && dt > 1e-5 {
+            (p - state.last) / dt
+        } else {
+            Vec3::ZERO
+        };
         if fresh {
             state.offset = rig.current.focus - p;
             state.offset_vel = state.focus_vel;
+            state.goal = state.offset;
+            state.goal_vel = state.offset_vel;
             state.target_unknown = true;
+            state.smooth = None;
         } else {
             if state.target_unknown && dt > 1e-5 {
                 // Now the target's speed is known: the camera keeps its own.
-                let target_vel = (p - state.last) / dt;
                 state.offset_vel -= target_vel;
+                state.goal_vel = state.offset_vel;
                 state.target_unknown = false;
             }
-            let (e, v) = spring(state.offset, state.offset_vel, FOLLOW_GLIDE, dt);
-            state.offset = e;
-            state.offset_vel = v;
+            glide(&mut state, dt);
         }
-        if state.offset.length() < 1e-4 && state.offset_vel.length() < 1e-3 {
+        if state.offset.length() < 1e-4 && state.offset_vel.length() < 1e-3 && state.goal.length() < 1e-4 {
             state.offset = Vec3::ZERO;
             state.offset_vel = Vec3::ZERO;
+            state.goal = Vec3::ZERO;
+            state.goal_vel = Vec3::ZERO;
+        }
+        // At 6x and 12x the camera follows a smoothed path of a drawn
+        // target; slowing down hands what it still lags to the glide.
+        let mut followed = p;
+        if fast && source.1 && !fresh {
+            let box_m = smooth_box(rig.current.distance);
+            let s = state.smooth.unwrap_or((p, target_vel));
+            let s = smooth_step(s, p, target_vel, box_m, dt);
+            state.smooth = Some(s);
+            followed = s.0;
+        } else if let Some((f, u)) = state.smooth.take() {
+            state.offset += f - p;
+            state.goal += f - p;
+            state.offset_vel += u - target_vel;
+            state.goal_vel += u - target_vel;
         }
         rig.target.focus = p;
-        rig.current.focus = p + state.offset;
+        rig.current.focus = followed + state.offset;
         let new = rig.current.transform();
         if *tf != new {
             *tf = new;
@@ -416,6 +498,7 @@ fn follow_drawn(
         state.last = p;
     } else {
         state.on = None;
+        state.smooth = None;
     }
     let focus = rig.current.focus;
     if let Some(last) = state.focus
