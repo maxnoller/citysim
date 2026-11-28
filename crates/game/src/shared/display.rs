@@ -37,9 +37,9 @@ pub enum GraphicsQuality {
 pub struct DisplaySettings {
     /// Move the camera when the cursor touches a window edge.
     pub edge_scroll: bool,
-    /// Mark zoned-but-empty lots always; when false (the default) gfx marks
-    /// them only while a zoning tool is active (the zones overlay shows them
-    /// anyway).
+    /// Mark zoned-but-empty lots always; when false (the default) gfx draws
+    /// no lot markers, and zoned land shows only in the zone overlay (the
+    /// Zones map or a zoning tool).
     pub lot_markers: bool,
 }
 

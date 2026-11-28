@@ -153,7 +153,10 @@ or the car 2.5 m further on), and gfx draws it.
 - **`GraphicsQuality`:** low, medium or high.
 - **`DisplaySettings { edge_scroll, lot_markers }`:**
   - edge panning is off by default;
-  - empty zoned lots are marked only while zoning, unless the player picks "Always" (saved as `lot_markers_always`).
+  - empty zoned lots are marked only when the player picks "Always" (saved as `lot_markers_always`); otherwise they
+    show only in the zone overlay, which is on while zoning.
+- **`SettingsFile { dir }`:** written by dev at start-up, read by ui's settings: the folder of `settings.cfg`, `None`
+  for a windowless or scripted run (which then starts from the defaults and never writes the player's file).
 - **`PerfProbe { detail, render }`:** ui writes `detail`, the performance panel's size (`PerfDetail::{Off, Small,
   Full}`).
   - gfx fills `render` four times a second only while it is `Full`: GPU ms per top-level pass, render-thread CPU ms,

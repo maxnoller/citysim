@@ -295,6 +295,8 @@ ignored while the menu is open or the keyboard is in a plate.
   Linux, `~/Library/Application Support/CitySim` on macOS, `%APPDATA%\CitySim` on Windows.
   - It holds `quality`, `interface_size`, `edge_scroll`, `lot_markers_always` and `performance_panel`.
   - Unknown or bad values keep the default.
+  - Where it is read and written is decided once, at start-up, by dev (`shared::SettingsFile`): windowless and
+    scripted development runs have no settings file unless `CITYSIM_CONFIG_DIR` names one.
   - Display choices gfx honours go to `shared::DisplaySettings`:
     - edge panning, off by default;
     - lot markers, which gfx draws on empty zoned lots only when the player picks "Always". Otherwise empty lots show
