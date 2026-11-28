@@ -362,7 +362,11 @@ impl GridPlayer {
                 for north in [true, false] {
                     let x0 = 20 + 10 * j;
                     let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
-                    let z = if north { NORTH[row as usize % 8] } else { SOUTH[row as usize % 8] };
+                    let z = if north {
+                        NORTH[row as usize % 8]
+                    } else {
+                        SOUTH[row as usize % 8]
+                    };
                     // Doubled block centre against the trunk's start.
                     let (dx, dy) = ((2 * x0 + 10 - 40) as i64, (2 * y0 + 5 - 256) as i64);
                     lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, Block { x0, y0 }));

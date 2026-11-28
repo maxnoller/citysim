@@ -32,14 +32,15 @@
 //!   steps), by phase, and the 99th percentile;
 //! * **midnight**: the step at midnight on the `-night` snapshot, best of
 //!   3 on clones, by phase;
-//! * **edit**: six road edits spread over the city, three of each kind: a
-//!   street built across a grown block (buildings in its way cleared) and
-//!   a street removed. Each on a clone: `World::apply` by phase, plus what
+//! * **edit**: road edits spread over the city: three streets removed and
+//!   two built across grown blocks (buildings in their way cleared), after a
+//!   warm-up edit (a third street built, reported as `first_edit`: the first
+//!   edit after a load also fills caches the load leaves empty). Each on a
+//!   clone: `World::apply` by phase, plus what
 //!   the next step costs beyond the same step without the edit (the lazily
-//!   rebuilt state: walking network, junctions, re-anchored cars), median
-//!   of the six;
-//! * **preview**: `World::preview` of the same six commands, best of 3
-//!   each, median.
+//!   rebuilt state: walking network, junctions, re-anchored cars), median;
+//! * **preview**: `World::preview` of the same commands, best of 3 each,
+//!   median; **preview_long**: a 100-cell street through grown blocks.
 //!
 //! It prints a table and writes `measure.csv` (`city,population,
 //! citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`;
@@ -100,7 +101,10 @@ fn grow(max_pop: u32) {
         .and_then(|s| s.parse().ok())
         .unwrap_or(f64::INFINITY);
     let (mut w, mut p, mut next, mut pending, mut night_saved, mut day_start_pop, mut done) =
-        match std::fs::read(&checkpoint).ok().and_then(|b| postcard::from_bytes::<Checkpoint>(&b).ok()) {
+        match std::fs::read(&checkpoint)
+            .ok()
+            .and_then(|b| postcard::from_bytes::<Checkpoint>(&b).ok())
+        {
             Some(c) => {
                 println!("carrying on from {checkpoint}");
                 let w = World::load(&c.world).expect("checkpoint loads");
@@ -181,7 +185,10 @@ fn grow(max_pop: u32) {
                 };
                 std::fs::write(&checkpoint, postcard::to_stdvec(&c).expect("checkpoint encodes"))
                     .expect("write checkpoint");
-                println!("stopped after {:.0} s; run grow again to carry on", t0.elapsed().as_secs_f64());
+                println!(
+                    "stopped after {:.0} s; run grow again to carry on",
+                    t0.elapsed().as_secs_f64()
+                );
                 return;
             }
         }
@@ -214,11 +221,27 @@ fn profiled<T>(f: impl FnOnce() -> T) -> (T, Phases, f64) {
     let r = f();
     let total = t.elapsed().as_nanos() as f64 / 1e3;
     prof::enable(false);
-    let spans = prof::take().into_iter().map(|(k, _, ns)| (k, ns as f64 / 1e3)).collect();
+    let spans = prof::take()
+        .into_iter()
+        .map(|(k, _, ns)| (k, ns as f64 / 1e3))
+        .collect();
     (r, spans, total)
 }
 
 /// The run with the lowest total of `n`.
+/// The fastest of 3 steps of fresh clones of `w` (the clone not timed).
+fn best_step(w: &World) -> (Phases, f64) {
+    let mut best: Option<(Phases, f64)> = None;
+    for _ in 0..3 {
+        let mut c = w.clone();
+        let (_, phases, total) = profiled(|| c.step());
+        if best.as_ref().is_none_or(|b| total < b.1) {
+            best = Some((phases, total));
+        }
+    }
+    best.expect("3 runs")
+}
+
 fn best_of<T>(n: usize, mut f: impl FnMut() -> T) -> (T, Phases, f64) {
     let mut best: Option<(T, Phases, f64)> = None;
     for _ in 0..n {
@@ -308,9 +331,40 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
         phases,
         total,
     });
-    let start = w.clone();
-    // Edits and previews on the morning world.
-    let edits = sample_edits(&start);
+    let fresh = w.clone();
+    let mut start = w;
+    // Edits and previews on the morning world, after one warm-up edit (the
+    // first edit after a load also fills caches a load leaves empty; that
+    // one is reported apart as `first_edit`).
+    let mut edits = sample_edits(&start);
+    if let Some((_, cmd)) = edits.pop() {
+        let (r, phases, total) = profiled(|| start.apply(cmd));
+        if r.is_ok() {
+            rows.push(Row {
+                metric: "first_edit",
+                phases,
+                total,
+            });
+        }
+        start.step();
+    }
+    // A long street through grown blocks (100 cells, buildings in its way
+    // cleared), previewed only: what the road tool checks as it is drawn.
+    let long = Command::Clearing(Box::new(Command::BuildRoad {
+        from: Cell::new(40, 130),
+        to: Cell::new(140, 130),
+        kind: RoadKind::Street,
+    }));
+    let (ok, phases, total) = best_of(3, || start.preview(&long).is_ok());
+    if ok {
+        rows.push(Row {
+            metric: "preview_long",
+            phases,
+            total,
+        });
+    } else {
+        eprintln!("  long street: preview refused");
+    }
     let mut edit_runs = Vec::new();
     let mut preview_runs = Vec::new();
     for (what, cmd) in &edits {
@@ -327,9 +381,8 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
             continue;
         }
         // The next step against the same step without the edit (best of 3).
-        let (_, next_phases, next_us) = best_of(3, || a.clone().step());
-        let (_, _, plain_us) = best_of(3, || start.clone().step());
-        // The clone itself is in both and cancels out.
+        let (next_phases, next_us) = best_step(&a);
+        let (_, plain_us) = best_step(&start);
         let extra = (next_us - plain_us).max(0.0);
         for (k, v) in next_phases {
             if k.starts_with("roads.") || k.starts_with("blocks.") {
@@ -353,8 +406,8 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
             total,
         });
     }
-    // The morning rush: 06:00 to 08:00.
-    let mut w = start;
+    // The morning rush: 06:00 to 08:00, from the snapshot as loaded.
+    let mut w = fresh;
     let steps = 2 * balance::TICKS_PER_HOUR as usize;
     let mut sums = Phases::new();
     let mut times = Vec::with_capacity(steps);
@@ -380,12 +433,11 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
     let night = path.replace(".citysave", "-night.citysave");
     if let Ok(bytes) = std::fs::read(&night) {
         let n = World::load(&bytes).expect("night snapshot loads");
-        let (_, phases, total) = best_of(3, || n.clone().step());
-        let (_, _, clone_us) = best_of(3, || drop(n.clone()));
+        let (phases, total) = best_step(&n);
         rows.push(Row {
             metric: "midnight",
             phases,
-            total: (total - clone_us).max(0.0),
+            total,
         });
     }
     (rows, w)
@@ -456,6 +508,7 @@ fn measure(args: &[String]) {
             }
         }
     }
+    std::fs::create_dir_all(&out).expect("output dir");
     let path = format!("{out}/measure.csv");
     std::fs::write(&path, csv).expect("write csv");
     println!("\nwrote {path}");
