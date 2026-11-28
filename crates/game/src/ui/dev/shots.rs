@@ -200,7 +200,11 @@ fn reset(world: &mut World) {
     }
     // Directly (a ClosePeople message would also drop a selection the
     // step makes this frame).
-    world.resource_mut::<crate::ui::panel::PeopleView>().stack.clear();
+    let generation = world.resource::<SimWorld>().generation;
+    let mut view = world.resource_mut::<crate::ui::panel::PeopleView>();
+    view.stack.clear();
+    // The panel's world is the one put back (steps select on it straight away).
+    view.generation = generation;
     world.resource_mut::<SimClock>().paused = false;
     world.resource_mut::<crate::ui::top::PinnedAlert>().0 = None;
     world.resource_mut::<crate::ui::loading::HoldLoading>().0 = false;
@@ -265,6 +269,32 @@ fn street_spot(w: &World, curved: bool) -> Option<([f32; 2], [f32; 2])> {
             let p = g.curve.pose_at(g.length * 0.5, 0.0);
             (p.pos, p.dir)
         })
+}
+
+/// A home near the town's middle with a straight piece of `kind` that could be built from the road in front of it
+/// out through its lot: the point on the road and the direction to the home.
+fn home_front(w: &World, kind: RoadKind) -> Option<([f32; 2], [f32; 2])> {
+    let s = sim(w);
+    let f = town_focus(w);
+    let base = crate::ui::plan::scratch(s);
+    let mut homes: Vec<&Building> = s
+        .buildings
+        .values()
+        .filter(|b| b.kind == Zone::Residential && b.occupied > 0)
+        .collect();
+    homes.sort_by(|a, b| dist(a.center(), f).total_cmp(&dist(b.center(), f)));
+    homes.into_iter().take(40).find_map(|b| {
+        let c = b.center();
+        let (seg, _, _) = s.roads.nearest_segment(c, 40.0)?;
+        let p = s.roads.segments[seg].nearest(c).2;
+        let d = citysim_sim::curve::unit([c[0] - p[0], c[1] - p[1]]);
+        let op = crate::ui::plan::road_op(Curve::straight(p, add(p, d, 40.0)), kind);
+        crate::ui::plan::evaluate(&base, &[op])
+            .0
+            .first_error()
+            .is_none()
+            .then_some((p, d))
+    })
 }
 
 /// Centre and half-size of a set of points.
@@ -687,6 +717,23 @@ fn steps() -> Vec<Step> {
                 drawing(w, RoadMode::Straight, Shape::Straight, &[p], &[]);
                 point(w, Some(add(p, r, 80.0)));
                 look(w, add(p, r, 40.0), 220.0);
+            },
+        },
+        Step {
+            // A chain whose first piece runs through homes and whose live piece is refused: nothing would be
+            // built, so no home is marked as going.
+            name: "road-chain-refused",
+            wait: 1.4,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = home_front(w, RoadKind::Avenue) else { return };
+                *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+                let b = add(p, d, 40.0);
+                // A curve on from the first piece, bending too tightly for an avenue.
+                let corner = add(b, d, 10.0);
+                drawing(w, RoadMode::Curve, Shape::Curve, &[b, corner], &[Curve::straight(p, b)]);
+                point(w, Some(add(add(corner, d, -16.0), right_of(d), 26.0)));
+                look(w, add(p, d, 25.0), 170.0);
             },
         },
         Step {

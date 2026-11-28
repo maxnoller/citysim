@@ -123,12 +123,11 @@ pub(super) fn follow(
     mut highlight: ResMut<WorldHighlight>,
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut owner_of: Local<Option<(citysim_sim::VehicleId, citysim_sim::CitizenId)>>,
-    mut generation: Local<u64>,
 ) {
     routes.on_world(sim.generation);
     // A new world (a load, a new game): what was shown belonged to the one before, whose ids mean other things here.
-    if *generation != sim.generation {
-        *generation = sim.generation;
+    if view.generation != sim.generation {
+        view.generation = sim.generation;
         view.stack.clear();
         *owner_of = None;
         highlight.selected = None;

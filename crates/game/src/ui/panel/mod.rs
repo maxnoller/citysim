@@ -52,6 +52,9 @@ use spawn::*;
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct PeopleView {
     pub stack: Vec<Target>,
+    /// The world the targets belong to (`SimWorld::generation`): a new world closes the panel, as its ids name
+    /// other things there.
+    pub generation: u64,
 }
 
 impl PeopleView {

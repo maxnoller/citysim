@@ -330,8 +330,8 @@ pub fn road(
         let upkeep = plan.eval.length_m as f64 * kind.upkeep_per_m();
         lines.push(price_line(plan.eval.cost, upkeep));
     }
-    // The grown buildings in the road's way go with it.
-    lines.extend(loss_lines(world, &plan.eval.buildings(), Some(demolition_cost(plan))));
+    // The grown buildings in the road's way go with it (nothing goes while a piece is refused).
+    lines.extend(loss_lines(world, &plan.eval.doomed(), Some(demolition_cost(plan))));
     if let Some(s) = live.and_then(|s| snap_words(s, suspended)) {
         lines.push(Line::text(s, Tone::Accent));
     }
@@ -440,7 +440,7 @@ pub fn upgrade(world: &World, plan: &ToolPlan, dragging: bool) -> Option<Readout
                 Tone::Muted,
             ));
         }
-        lines.extend(loss_lines(world, &plan.eval.buildings(), Some(demolition_cost(plan))));
+        lines.extend(loss_lines(world, &plan.eval.doomed(), Some(demolition_cost(plan))));
         if let Some(e) = error {
             lines.push(Line::text(super::context::error_text(e), Tone::Bad));
         }
@@ -520,7 +520,7 @@ pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Re
     let removed = plan.eval.removed();
     let road: f32 = removed.iter().map(|(c, _)| c.length()).sum();
     let upkeep: f64 = removed.iter().map(|(c, k)| c.length() as f64 * k.upkeep_per_m()).sum();
-    let houses = plan.eval.buildings();
+    let houses = plan.eval.doomed();
     if let Some(h) = hint {
         lines.push(Line::text(*h, Tone::Muted));
     }
@@ -529,7 +529,7 @@ pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Re
         lines.push(Line::new("Length", metres(road), Tone::Normal));
     }
     lines.extend(loss_lines(world, &houses, None));
-    if hint.is_none() && road == 0.0 && houses.is_empty() {
+    if hint.is_none() && road == 0.0 && houses.is_empty() && plan.error().is_none() {
         lines.push(Line::text("Nothing to remove here", Tone::Muted));
     }
     if road > 0.0 || !houses.is_empty() {

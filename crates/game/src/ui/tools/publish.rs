@@ -136,8 +136,8 @@ pub(super) fn publish(
             tp.error = error;
             tp.cost = plan.eval.cost;
             // The grown buildings the road takes down, marked as the
-            // bulldozer marks them.
-            doomed_buildings = plan.eval.buildings();
+            // bulldozer marks them (none while any piece is refused).
+            doomed_buildings = plan.eval.doomed();
             if let Pending::Upgrade { stretch, .. } = &plan.pending {
                 stretch_hl = Some(stretch.clone());
             }
@@ -158,7 +158,7 @@ pub(super) fn publish(
             tp.cost = plan.eval.cost;
             tp.error = error;
             doomed_roads = plan.eval.removed();
-            doomed_buildings = plan.eval.buildings();
+            doomed_buildings = plan.eval.doomed();
             if !stretch.is_empty() && doomed_roads.is_empty() {
                 stretch_hl = Some(stretch.clone());
             }

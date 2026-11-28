@@ -219,6 +219,17 @@ impl Evaluated {
     }
 
     /// Buildings demolished (bulldozed, or in the way of a road).
+    /// The buildings a click would take down: those of `buildings` when every step passes, else none (a plan is
+    /// sent whole or not at all, so a refused piece anywhere means nothing goes). The marks on the map and the
+    /// cursor card's losses show these.
+    pub fn doomed(&self) -> Vec<BuildingId> {
+        if self.first_error().is_some() {
+            return Vec::new();
+        }
+        self.buildings()
+    }
+
+    /// The buildings the steps that pass would take down, whether or not the whole plan passes.
     pub fn buildings(&self) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = self.previews().flat_map(|p| p.buildings.iter().copied()).collect();
         out.sort();
@@ -1165,6 +1176,9 @@ mod tests {
         let (e, _) = evaluate(&before, &[through.clone(), back]);
         assert!(!e.ok());
         assert!(e.first_error().is_some());
+        // The first piece alone would take buildings, but nothing is built, so nothing is marked as going.
+        assert!(!e.buildings().is_empty());
+        assert!(e.doomed().is_empty(), "a refused plan marks no building");
         // Not enough money for road and demolitions.
         let mut poor = w.clone();
         poor.economy.money = 10;
