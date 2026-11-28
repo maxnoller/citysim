@@ -154,9 +154,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             && let Some(seg) = world.roads.segments.get(s)
             && v.progress <= seg.length + 0.01
         {
-            let mut probe = v.clone();
-            set_pose(&world.roads, &mut probe);
-            ok = geom::dist(probe.pos, v.pos) < 0.5;
+            // Where `set_pose` would put it (without copying the car).
+            let p = seg.pose_dir(v.forward, v.progress.clamp(0.0, seg.length), 0.0);
+            ok = geom::dist(p.pos, v.pos) < 0.5;
         }
         if !ok && !relocate(world, id) {
             remove_vehicle(world, id, TripEnd::Vanished, ended);

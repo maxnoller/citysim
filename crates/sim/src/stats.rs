@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, Zone, balance};
+use crate::{World, balance};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stats {
@@ -90,6 +90,18 @@ pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
     )
 }
 
+/// Buildings by kind, residential capacity, commercial and industrial job
+/// places.
+fn building_sums(world: &World) -> [u32; 6] {
+    let mut v = [0u32; 6];
+    for b in world.buildings.values() {
+        let k = crate::derived::zone_index(b.kind);
+        v[k] += 1;
+        v[3 + k] += b.capacity;
+    }
+    v
+}
+
 /// Recompute what can be derived cheaply from state.
 pub(crate) fn update(world: &mut World) {
     let road_cells = world.cache.road_cells(&world.roads, world.versions.roads);
@@ -105,22 +117,14 @@ pub(crate) fn update(world: &mut World) {
         waiting_departures: world.traffic.pending.len() as u32,
         ..Stats::default()
     };
-    for b in world.buildings.values() {
-        match b.kind {
-            Zone::Residential => {
-                s.buildings_by_kind[0] += 1;
-                s.residential_capacity += b.capacity;
-            }
-            Zone::Commercial => {
-                s.buildings_by_kind[1] += 1;
-                s.commercial_jobs += b.capacity;
-            }
-            Zone::Industrial => {
-                s.buildings_by_kind[2] += 1;
-                s.industrial_jobs += b.capacity;
-            }
-        }
-    }
+    [
+        s.buildings_by_kind[0],
+        s.buildings_by_kind[1],
+        s.buildings_by_kind[2],
+        s.residential_capacity,
+        s.commercial_jobs,
+        s.industrial_jobs,
+    ] = building_sums(world);
     s.jobs = s.commercial_jobs + s.industrial_jobs;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);
@@ -130,12 +134,16 @@ pub(crate) fn update(world: &mut World) {
     } else {
         0.0
     };
-    s.congested_segments = world
-        .roads
-        .segments
-        .values()
-        .filter(|seg| seg.congestion() > balance::JAMMED_CONGESTION)
-        .count() as u32;
+    // Counted by the traffic tick if the roads are as they were then.
+    s.congested_segments = match world.cache.jammed {
+        Some((v, n)) if v == world.versions.roads => n,
+        _ => world
+            .roads
+            .segments
+            .values()
+            .filter(|seg| seg.congestion() > balance::JAMMED_CONGESTION)
+            .count() as u32,
+    };
     s.congestion_share = world.traffic.congestion_share;
     world.stats = s;
 }

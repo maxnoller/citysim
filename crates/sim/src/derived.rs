@@ -61,6 +61,15 @@ pub(crate) struct Derived {
     /// Buildings by tile (`spatial::buildings`; cleared wherever a building
     /// is added, removed or changes its footprint).
     pub(crate) buildings_ix: crate::spatial::LazyIndex,
+    /// Segments with cars on them at the last `update_loads`, sorted, and
+    /// the road version it ran on; junctions with queues then, and their
+    /// version; how many segments were jammed.
+    pub(crate) loaded: Vec<SegmentId>,
+    pub(crate) loaded_for: Option<u64>,
+    pub(crate) queued: Vec<NodeId>,
+    pub(crate) queued_for: Option<u64>,
+    pub(crate) jammed: Option<(u64, u32)>,
+
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.
     pub setbacks: Vec<[f32; 2]>,
