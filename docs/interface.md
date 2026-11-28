@@ -170,7 +170,7 @@ What the tools do:
     - `draw.rs` redraws when the sheet changes;
     - `input.rs` handles links, actions and following.
   - Sections made with `Section::folding` can be folded; the choice is remembered in `panel::Folds`.
-  - One-line texts are cut with "…" by measured width (`panel::Ellipsis`).
+  - One-line texts are cut with "…" by measured width (`widgets::Ellipsis`, also on the performance panel's rows).
 - **Following**: F (or the panel's action) toggles following; a pan key stops it. While following, ui writes
   `CameraFollow` each frame.
 - **Leader line** (`panel/leader.rs`): from the panel to the selected thing, on its drawn pose (`DrawnPoses`; without
