@@ -37,7 +37,7 @@ with the demo cached). Interface states with hover or tools need `CITYSIM_UI_SHO
 in `docs/dev-tools.md`.
 
 **Balance edit → numbers.** `cargo run -p citysim_sim --release --example headless -- --seeds 10 hierarchy` (one
-seed per core, ≈85 s for ten 10,000-resident cities).
+seed per core, ≈8 min on 8 cores for ten 18,000-resident cities).
 
 **Before pushing.**
 - `scripts/ci-local.sh` runs what CI runs (≈3 min). `--full` adds clippy on the game in all three feature sets.

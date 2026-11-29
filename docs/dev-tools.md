@@ -399,8 +399,11 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   apart_town short_industry
   short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
-  sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
-  (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
+  sets the length (the avenue and streets-only cities run 22 days, the avenue city to about 18,000 residents). The
+  daily CSV also has the day's parkings by kind (`parked_lot`, `parked_kerb`, `parked_far`, `parked_gave_up`), the
+  household cars and the hourly mean and peak share of them out of sight for want of a space (`unseen_mean`,
+  `unseen_peak`), and the lot land of housing and of all buildings (`housing_ha`, `lots_ha`). "min" is real minutes
+  at 2.5x on average. Ten avenue cities take ≈8 min on 8 cores (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
   loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
