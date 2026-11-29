@@ -324,6 +324,25 @@ impl Route {
         self.pts.push(p);
     }
 
+    /// The same walk starting at door `from` and ending at door `to` (each
+    /// joined straight to the route's end on the lot's front edge).
+    pub(super) fn between_doors(self, from: Option<[f32; 2]>, to: Option<[f32; 2]>) -> Route {
+        let mut out = Route::default();
+        if let Some(d) = from {
+            out.push(d, None);
+        }
+        for (i, &p) in self.pts.iter().enumerate() {
+            let mark = (i > 0)
+                .then(|| self.marks.iter().find(|m| m.0 as usize + 1 == i).map(|m| m.1))
+                .flatten();
+            out.push(p, mark);
+        }
+        if let Some(d) = to {
+            out.push(d, None);
+        }
+        out.finish()
+    }
+
     pub(super) fn finish(mut self) -> Route {
         self.len = poly_len(&self.pts);
         self
@@ -364,13 +383,10 @@ pub fn zebra_line_at(world: &World, n: NodeId, s: SegmentId) -> f32 {
     if deg >= 3 { zebra_line(sb) } else { sb }
 }
 
-/// Where people step out of a building: the middle of the lot's front
-/// edge, `DOOR_INSET_M` inside it.
+/// Where people step out of a building: its model's first door (see
+/// [`doors`], [`door_for`]).
 pub fn door(b: &crate::Building) -> [f32; 2] {
-    let f = b.front_dir();
-    let depth = b.footprint.size[1] as f32 * crate::CELL_SIZE;
-    let k = (depth * 0.5 - balance::DOOR_INSET_M).max(0.0);
-    [b.footprint.center[0] + f[0] * k, b.footprint.center[1] + f[1] * k]
+    doors(b)[0]
 }
 
 /// An arm of a node while building the network: (angle, segment, direction
@@ -804,12 +820,20 @@ pub fn network(world: &World) -> Option<&WalkNet> {
 
 /// A walking route between two buildings (door to door), if one exists
 /// within `limit` metres.
-pub(crate) fn route_between(world: &mut World, from: BuildingId, to: BuildingId, limit: f32) -> Option<Route> {
+pub(crate) fn route_between(
+    world: &mut World,
+    from: BuildingId,
+    to: BuildingId,
+    who: u64,
+    limit: f32,
+) -> Option<Route> {
     let (a, b) = (world.buildings.get(from)?, world.buildings.get(to)?);
-    let (pa, pb) = (door(a), door(b));
-    if geom::dist(pa, pb) > limit {
+    let (pa, pb) = (door_path(a, who), door_path(b, who));
+    if geom::dist(pa[0], pb[0]) > limit {
         return None;
     }
     ensure_net(world);
-    world.walking.net.route(pa, pb, limit)
+    let lead = geom::dist(pa[0], pa[1]) + geom::dist(pb[0], pb[1]);
+    let r = world.walking.net.route(pa[1], pb[1], limit - lead)?;
+    Some(r.between_doors(Some(pa[0]), Some(pb[0])))
 }

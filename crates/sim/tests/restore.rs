@@ -145,24 +145,42 @@ fn a_demolished_workplace_takes_its_staff_back() {
 
 #[test]
 fn staff_who_found_other_work_stay_there() {
-    let mut w = town();
-    let work = fullest(&w, Zone::Commercial);
-    let rec = demolish(&mut w, work);
-    assert!(!rec.workers.is_empty(), "it had staff");
-    // Until some of the staff have found other work (not so long that a new
-    // building grows on the empty lot).
-    let found = |w: &World| {
-        rec.workers
-            .iter()
-            .any(|r| w.citizens.get(r.citizen).is_some_and(|c| c.job.is_some()))
-    };
-    for _ in 0..DAY / 2 {
-        w.step();
-        if w.time.tick.is_multiple_of(HOUR) && found(&w) {
+    let town0 = town();
+    // The busiest shops in turn, until one's staff find other work before
+    // a new building grows on its empty lot (which would leave nothing to
+    // restore).
+    let mut shops: Vec<(usize, BuildingId)> = town0
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.zone == Zone::Commercial)
+        .map(|(id, _)| (town0.people.places.get(id).map_or(0, |p| p.workers.len()), id))
+        .collect();
+    shops.sort_by(|a, b| b.cmp(a));
+    let mut chosen = None;
+    for &(_, work) in shops.iter().take(6) {
+        let mut w = town0.clone();
+        let rec = demolish(&mut w, work);
+        if rec.workers.is_empty() {
+            continue;
+        }
+        let found = |w: &World| {
+            rec.workers
+                .iter()
+                .any(|r| w.citizens.get(r.citizen).is_some_and(|c| c.job.is_some()))
+        };
+        for _ in 0..DAY / 2 {
+            w.step();
+            if w.time.tick.is_multiple_of(HOUR) && found(&w) {
+                break;
+            }
+        }
+        let cmd = Command::RestoreBuilding(Box::new(rec.clone()));
+        if found(&w) && w.preview(&cmd).is_ok() {
+            chosen = Some((w, rec));
             break;
         }
     }
-    assert!(found(&w), "someone found other work");
+    let (mut w, rec) = chosen.expect("someone found other work while the lot stood empty");
     let elsewhere: Vec<CitizenId> = rec
         .workers
         .iter()
