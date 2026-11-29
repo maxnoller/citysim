@@ -259,7 +259,14 @@ impl World {
     }
 
     pub fn load(bytes: &[u8]) -> Result<World, save::LoadError> {
-        save::load(bytes)
+        let mut w = save::load(bytes)?;
+        // The junctions' conflict tables (derived, not saved): built here,
+        // as a road edit builds them, so the first step after a load does
+        // not build every junction's at once.
+        for j in w.traffic.junction_states.values_mut() {
+            j.ensure_clear();
+        }
+        Ok(w)
     }
 
     /// Check the simulation's own invariants (cheap enough for big worlds):
