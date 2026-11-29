@@ -272,8 +272,10 @@ fn follow_one(
 
 #[test]
 fn a_followed_car_holds_still_with_its_marks_on_it() {
-    for (speed, pause) in [(0, 200..260), (3, 0..0)] {
-        let (checked, mark, moved) = follow(speed, 400, pause, false);
+    // (At 3x a car may arrive within a few seconds: then the next one is
+    // followed, and each gets its glide in first.)
+    for (speed, frames, pause) in [(0, 400, 200..260), (3, 700, 0..0)] {
+        let (checked, mark, moved) = follow(speed, frames, pause, false);
         println!("speed {speed}: {checked} frames, marks {mark:.5} m off, body moved {moved:.5} m in view");
         assert!(checked > 100, "speed {speed}: only {checked} frames followed");
         assert!(mark < 1e-3, "speed {speed}: a mark is {mark} m off the body");

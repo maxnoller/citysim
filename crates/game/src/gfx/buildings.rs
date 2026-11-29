@@ -287,8 +287,10 @@ pub struct DrivewayMouths {
 
 /// Where each finished building's front doors are (sim metres, on the
 /// ground at the facade), from the drawn models: the entrance a walker
-/// would use (issue 51; the sim still lets people in and out at the middle
-/// of the lot's front edge). `version` changes whenever any door moves.
+/// would use: the sim lets people in and out at the same doors
+/// (`walk::doors`, from a table the door tests keep in step with the models;
+/// this includes the fit beside curved roads, which the sim does not know).
+/// `version` changes whenever any door moves.
 /// Several doors for a terrace (one per house); a building under
 /// construction has none.
 #[derive(Resource, Default)]
