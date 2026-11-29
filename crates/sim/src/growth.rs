@@ -168,7 +168,8 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
 /// * town centre and shops: a row of the perimeter block, a corner
 ///   building on a corner lot;
 /// * housing: in town (at least `balance::TOWN_NEIGHBOURS` buildings within
-///   `TOWN_RADIUS_M`) a terrace, at level 3 a row of flats (a corner block
+///   `TOWN_RADIUS_M`, and not on the edge: within `TOWN_EDGE_FACTOR` times
+///   the buildings' mean distance from their centre) a terrace, at level 3 a row of flats (a corner block
 ///   on a corner); at the edge of town detached, or semi-detached beside a
 ///   detached house, the top level a block of flats in green space; a
 ///   detached house in town is rebuilt as a terrace at level 2;
@@ -190,7 +191,8 @@ pub fn form_for(
         Zone::Industrial => Form::Detached,
         Zone::Commercial | Zone::Mixed => row,
         Zone::Residential => {
-            let in_town = || town_neighbours(world, fp.center) >= balance::TOWN_NEIGHBOURS;
+            let in_town =
+                || town_neighbours(world, fp.center) >= balance::TOWN_NEIGHBOURS && !edge_of_town(world, fp.center);
             match was {
                 Some(Form::Terrace | Form::Row | Form::Corner) if level >= 3 => row,
                 Some(f @ (Form::Terrace | Form::Row | Form::Corner)) => f,
@@ -202,6 +204,28 @@ pub fn form_for(
             }
         }
     }
+}
+
+/// Is `p` on the edge of town: farther from the buildings' centre than
+/// `balance::TOWN_EDGE_FACTOR` times their mean distance from it?
+fn edge_of_town(world: &World, p: [f32; 2]) -> bool {
+    let n = world.buildings.len();
+    if n == 0 {
+        return true;
+    }
+    let mut c = [0.0f64; 2];
+    for b in world.buildings.values() {
+        c[0] += b.footprint.center[0] as f64;
+        c[1] += b.footprint.center[1] as f64;
+    }
+    let c = [(c[0] / n as f64) as f32, (c[1] / n as f64) as f32];
+    let mean = world
+        .buildings
+        .values()
+        .map(|b| crate::geom::dist(b.footprint.center, c) as f64)
+        .sum::<f64>()
+        / n as f64;
+    crate::geom::dist(p, c) > balance::TOWN_EDGE_FACTOR * mean as f32
 }
 
 /// Buildings standing within `balance::TOWN_RADIUS_M` of `p`.

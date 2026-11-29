@@ -33,6 +33,9 @@ pub const HOMES_PER_CELL: [[u32; 3]; 5] = [[3, 6, 14], [4, 7, 14], [5, 9, 18], [
 /// town (detached or semi-detached).
 pub const TOWN_RADIUS_M: f32 = 48.0;
 pub const TOWN_NEIGHBOURS: usize = 4;
+/// ... and it is no farther from the centre of all buildings than this many
+/// times their mean distance from it (the outskirts are detached).
+pub const TOWN_EDGE_FACTOR: f32 = 1.45;
 /// A town-centre building per footprint cell at levels 1, 2, 3, from the
 /// street up: the ground floor's shop jobs, the offices of level 3 (one
 /// floor), the flats above (residents). About the housing of a residential

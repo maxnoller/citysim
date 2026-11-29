@@ -279,7 +279,16 @@ fn shopfront(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, opt
         // Awning: striped on some.
         let stripes = rng.chance(0.55);
         if !opts.office && !(cafe && rng.chance(0.4)) {
-            awning(m, &f, 0.3, f.width - 0.3, 3.0, 1.3, accent, stripes);
+            awning(
+                m,
+                &f,
+                0.3,
+                f.width - 0.3,
+                3.0,
+                if opts.joined { 0.95 } else { 1.3 },
+                accent,
+                stripes,
+            );
         }
         // Fascia sign with lettering (glows at night).
         let sign_y = if storeys == 1 { top - 0.75 } else { fascia_y };

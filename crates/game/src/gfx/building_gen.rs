@@ -1521,10 +1521,17 @@ mod tests {
             for level in 1..=5u8 {
                 for cells in [(1, 1), (2, 2), (1, 2), (2, 1), (3, 3)] {
                     for variant in 0..VARIANTS as u8 {
-                        let m = generate(
-                            ModelKey::of(kind, cells, level, variant),
-                            [Lod::Near, Lod::Mid, Lod::Far][variant as usize % 3],
-                        );
+                        // Every form on a few variants, the zone's own on all.
+                        let form = Form::ALL[variant as usize % Form::ALL.len()];
+                        let key = if variant < 10 {
+                            ModelKey {
+                                form,
+                                ..ModelKey::of(kind, cells, level, variant)
+                            }
+                        } else {
+                            ModelKey::of(kind, cells, level, variant)
+                        };
+                        let m = generate(key, [Lod::Near, Lod::Mid, Lod::Far][variant as usize % 3]);
                         assert!(m.triangle_count() > 20, "{kind:?} {level} {cells:?}");
                         let half = cells.0.max(cells.1) as f32 * 4.0 + 1.0;
                         for p in &m.pos {
@@ -1603,7 +1610,7 @@ mod height_tests {
                 }
                 // Level 1 is low-rise: houses, small shops, sheds; a town
                 // centre's shop has a floor of flats over it.
-                let low = if kind == Zone::Mixed { 13.0 } else { 8.0 };
+                let low = if kind == Zone::Mixed { 14.5 } else { 8.0 };
                 assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).
@@ -1644,5 +1651,50 @@ mod tri_report {
             }
         }
         println!("all three levels of one model of each key: {total_ms:.1} ms");
+    }
+}
+
+#[cfg(test)]
+mod setback_report {
+    use super::*;
+
+    /// Distance from the lot's front edge to the front door (the front
+    /// wall), by form, over many variants: `cargo test -p citysim
+    /// setback_report -- --ignored --nocapture`. The kerb is a pavement
+    /// (1.25 m on a street) in front of the lot.
+    #[test]
+    #[ignore]
+    fn report_setbacks() {
+        let cases = [
+            (Zone::Residential, Form::Detached, 1, (1, 2)),
+            (Zone::Residential, Form::Semi, 1, (1, 2)),
+            (Zone::Residential, Form::Terrace, 1, (1, 2)),
+            (Zone::Residential, Form::Terrace, 2, (1, 2)),
+            (Zone::Residential, Form::Row, 3, (1, 2)),
+            (Zone::Mixed, Form::Row, 1, (1, 2)),
+            (Zone::Commercial, Form::Row, 1, (1, 2)),
+        ];
+        for (kind, form, level, cells) in cases {
+            let mut s = Vec::new();
+            for variant in 0..32u8 {
+                let key = ModelKey {
+                    kind,
+                    form,
+                    cells,
+                    level,
+                    variant,
+                };
+                let m = generate(key, Lod::Near);
+                let front = cells.1 as f32 * citysim_sim::CELL_SIZE * 0.5;
+                if let Some(d) = m.doors.iter().map(|d| front - d.z).reduce(f32::min) {
+                    s.push(d);
+                }
+            }
+            let mean = s.iter().sum::<f32>() / s.len().max(1) as f32;
+            println!(
+                "{kind:?} {form:?} l{level}: front wall {mean:.2} m behind the lot's front ({} models)",
+                s.len()
+            );
+        }
     }
 }

@@ -59,7 +59,12 @@ and the followed body holds still on screen).
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
   big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
   render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
-  floor is `building_gen::OFFICE_GROUND` in the key's variant); `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
+  floor is `building_gen::OFFICE_GROUND` in the key's variant), drawn by `Form` (`ModelKey::form`): `town_terrace`
+  (joined, the full lot width, a small front garden, pastel render, steep red or brown roof), `block_row` (a row of a
+  perimeter block of flats: four or five storeys at the back of the pavement, tall windows, balconies on the
+  courtyard side), `shop_row`, and corner buildings (the full lot depth, fronts and shop windows on both sides, a
+  hipped roof); detached houses, semi-detached pairs (`terrace`) and blocks of flats in green space (`apartments`) at
+  the edge of town; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a

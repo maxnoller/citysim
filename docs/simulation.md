@@ -603,6 +603,16 @@ half): always re-check ids held across frames.
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, chosen as a building grows or levels up,
+  `growth::form_for`): town centre and shops stand in rows, a corner building on a corner lot (its front cell fronts
+  two roads); housing is a terrace in town (at least `TOWN_NEIGHBOURS` (4) buildings within `TOWN_RADIUS_M` (48 m)
+  and no farther from the buildings' centre than `TOWN_EDGE_FACTOR` (1.45) times their mean distance), a row of flats
+  (a corner block on a corner) at level 3; at the edge of town detached, or semi-detached beside a detached house, a
+  block of flats in green space at level 3; a detached house in town is rebuilt as a terrace at level 2; industry is
+  free-standing. Housing capacity follows the form (`HOMES_PER_CELL` per built cell: detached [3, 6, 14],
+  semi-detached [4, 7, 14], terraces and rows [5, 9, 18]). Joined forms (`Form::joined`: terrace, row, corner) keep
+  their one-cell frontage (never widened) and are drawn at the front of the lot, joined to their neighbours, the
+  garden or courtyard behind. `Form::default_for(zone, level)` is the form of a building from an older save.
 - Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
   it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
@@ -812,7 +822,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 9 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 10 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -821,13 +831,14 @@ half): always re-check ids held across frames.
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
      made for them. In the body a roundabout's control is written as `Priority`;
+  10. building forms that differ from what zone and level imply;
   9. the town centre: its cells and buildings (written as residential in the body), its pending growth
      (`GrowthState::acc_mixed`), and the day's trips by mode;
   8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
      each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
      zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
      build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
-- What loads: format 7 with any block 1-9 (a block older than 6 leaves walks timed off screen); block grids are found
+- What loads: format 7 with any block 1-10 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
