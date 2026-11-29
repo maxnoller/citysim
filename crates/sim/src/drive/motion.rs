@@ -134,7 +134,22 @@ pub(super) fn move_lanes(
                 // Parking: the car stands at the kerb for a moment before it
                 // is gone (on a one-lane street everyone behind waits; on an
                 // avenue they pass in the other lane).
-                let dwell = secs_to_ticks(balance::PARK_DWELL_S) as u32;
+                // (Parallel parking into a kerb bay takes a few seconds,
+                // `parking`; the cars behind wait.)
+                let kerb = trip
+                    .and_then(|t| t.citizen)
+                    .and_then(|c| net.parking.trips.get(&c))
+                    .is_some_and(|t| {
+                        matches!(
+                            t.leg,
+                            crate::parking::Leg::Searching(crate::parking::SpotKey::Kerb { .. })
+                        )
+                    });
+                let dwell = secs_to_ticks(if kerb {
+                    balance::KERB_PARK_DWELL_S
+                } else {
+                    balance::PARK_DWELL_S
+                }) as u32;
                 if trip.is_none_or(|t| t.wait_ticks >= dwell) {
                     let secs = trip.map_or(0.0, |t| (now - t.requested_tick.min(now)) as f32 * DT);
                     finished = Some(TripEnd::Arrived(secs));

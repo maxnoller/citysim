@@ -1409,6 +1409,67 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            // Someone walking from their door to their parked car (`parking`).
+            name: "people-to-car",
+            wait: 1.5,
+            setup: |w| {
+                use citysim_sim::parking::{self, CarStage};
+                reset(w);
+                let s = sim(w);
+                let f = town_focus(w);
+                let who = s
+                    .walking
+                    .walkers
+                    .iter()
+                    .filter(|(id, x)| parking::stage(s, **id) == Some(CarStage::WalkingToCar) && x.left_m() > 15.0)
+                    .map(|(id, x)| (*id, x.pos))
+                    .min_by(|a, b| dist(a.1, f).total_cmp(&dist(b.1, f)));
+                w.resource_mut::<SimClock>().paused = true;
+                if let Some((id, at)) = who {
+                    w.write_message(UiAction::Person(id));
+                    look(w, add(at, [1.0, 0.0], 12.0), 45.0);
+                }
+            },
+        },
+        Step {
+            // A driver looking for parking on a full street, their space a
+            // block from where they are going (`parking`).
+            name: "people-parking",
+            wait: 1.5,
+            setup: |w| {
+                use citysim_sim::parking::{self, CarStage};
+                reset(w);
+                let s = sim(w);
+                let f = town_focus(w);
+                let who = s
+                    .citizens
+                    .iter()
+                    .filter(|(id, _)| parking::stage(s, *id) == Some(CarStage::LookingForParking))
+                    .filter_map(|(id, c)| {
+                        let j = c.location.journey()?;
+                        let car = citysim_sim::drive::vehicle_pose(s, s.vehicles.get(j.vehicle?)?).0;
+                        let space = parking::spot_pose(s, parking::held_space(s, id)?)?.0;
+                        let door = citysim_sim::walk::door(s.buildings.get(j.to)?);
+                        Some((id, car, space, dist(space, door)))
+                    })
+                    // A block away (over 35 m) and near the town's middle,
+                    // else whoever parks furthest from their door.
+                    .min_by(|a, b| {
+                        let key = |x: &(_, [f32; 2], [f32; 2], f32)| {
+                            (x.3 <= 35.0, if x.3 > 35.0 { dist(x.1, f) } else { -x.3 })
+                        };
+                        let (ka, kb) = (key(a), key(b));
+                        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+                    });
+                w.resource_mut::<SimClock>().paused = true;
+                if let Some((id, car, space, _)) = who {
+                    w.write_message(UiAction::Person(id));
+                    let mid = [(car[0] + space[0]) * 0.5, (car[1] + space[1]) * 0.5];
+                    look(w, add(mid, [1.0, 0.0], 20.0), 90.0);
+                }
+            },
+        },
+        Step {
             name: "people-city",
             wait: 1.5,
             setup: |w| {

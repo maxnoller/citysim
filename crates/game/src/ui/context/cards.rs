@@ -346,6 +346,14 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
             ));
         }
     }
+    // Its own parking (a driveway, a car park).
+    let (used, all) = citysim_sim::parking::lot_use(world, id);
+    if all > 0 {
+        let b = Band::of(used as f32 / all as f32);
+        let what = if all == 1 { "Driveway" } else { "Car park" };
+        card.rows
+            .push(Row::new(what, format!("{used} of {all} spaces taken"), b.tone()));
+    }
     if card.rows.iter().any(|r| r.tone == Tone::Bad) {
         card.color = t::NEGATIVE;
         card.glyph = icon::ALERT;
@@ -425,6 +433,19 @@ pub(super) fn road_card(world: &World, ids: &[citysim_sim::SegmentId]) -> Option
         card.rows
             .push(dir_row(&format!("{}{busiest}", heading_name(pa, pb)), s, true));
         card.rows.push(dir_row(heading_name(pb, pa), s, false));
+    }
+    // Kerb parking along the stretch: spaces taken of all.
+    let (used, all) = ids.iter().fold((0, 0), |(u, a), &s| {
+        let (x, y) = citysim_sim::parking::segment_use(world, s);
+        (u + x, a + y)
+    });
+    if all > 0 {
+        let b = Band::of(used as f32 / all as f32);
+        card.rows.push(Row::new(
+            "Kerb parking",
+            format!("{used} of {all} spaces taken"),
+            b.tone(),
+        ));
     }
     // Cars on these segments right now (the sim's per-direction loads are
     // vehicle counts) and how fast they actually go.

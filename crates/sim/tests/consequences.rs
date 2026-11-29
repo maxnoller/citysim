@@ -78,9 +78,8 @@ fn a_jammed_town_is_unhappy_about_its_commutes_and_says_so() {
     assert!(bc < gc - 0.2, "commute happiness {bc} vs {gc}");
     assert!(bh < gh - 0.03, "happiness {bh} vs {gh}");
     // (The grid town is a streets-only grid too: a good share of its own
-    // commuters name the traffic, but well under half as many as in the
-    // jammed town.)
-    // (About twice: 0.85-0.88 against 0.41-0.43.)
+    // commuters name the traffic, about half as many as in the jammed town;
+    // the ratio moves with how the towns' days run, 1.9-2.3 so far.)
     assert!(bs > 0.25 && bs > 1.8 * gs, "stuck in traffic {bs} vs {gs}");
     // Some give up on it (move nearer work or leave).
     assert!(bad.iter().map(|x| x.4).sum::<u32>() > good.iter().map(|x| x.4).sum::<u32>());
@@ -140,11 +139,14 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
             t.over_4h
         );
         assert!(commutes > 1000);
-        // (A streets-only town at its busiest: two to five percent of
-        // commutes take over four hours of the compressed day, hardly any
-        // over eight; town housing puts more people on its streets.)
-        assert!(over8 < 0.002, "{t:?}");
-        assert!(over4 < 0.05, "{t:?}");
+        // (A streets-only town at its busiest: a few percent of commutes
+        // take over four hours of the compressed day, hardly any over
+        // eight; town housing puts more people on its streets. A car
+        // commute is door to door: the walks to and from the parked car
+        // (each up to `PARK_WALK_MAX_M`, together about an hour of the day,
+        // people walking in real time) are part of it.)
+        assert!(over8 < 0.005, "{t:?}");
+        assert!(over4 < 0.08, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");
     }
 }

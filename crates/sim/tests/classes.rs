@@ -80,3 +80,32 @@ fn a_household_always_drives_the_same_class_of_car() {
         .count();
     assert!((3500..4500).contains(&shares), "{shares}");
 }
+
+/// Every class a household's own car can be fits a kerb bay with room to get
+/// in and out, and a lot's row: the bay holds the vehicle that parks in it.
+#[test]
+fn household_cars_fit_the_kerb_bays_and_lot_rows() {
+    use citysim_sim::{balance, traffic};
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..2_000u32 {
+        seen.insert(traffic::private_car(seed.wrapping_mul(0x9e37_79b9)));
+    }
+    assert!(seen.len() >= 3, "{seen:?}");
+    for class in seen {
+        let [len, wid] = class.dims();
+        assert!(
+            len + 1.0 <= balance::KERB_SPOT_M,
+            "{class:?} {len} m in a {} m bay",
+            balance::KERB_SPOT_M
+        );
+        assert!(
+            len <= balance::LOT_ROW_M,
+            "{class:?} {len} m in a {} m row",
+            balance::LOT_ROW_M
+        );
+        assert!(
+            wid <= balance::KERB_BAY_W_M && wid + 0.4 <= balance::LOT_BAY_W_M,
+            "{class:?} {wid} m wide"
+        );
+    }
+}

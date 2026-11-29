@@ -91,8 +91,9 @@ fn unit(seed: u32, salt: u32) -> f32 {
 
 /// The class of the vehicle a trip goes in: goods to or from the highway
 /// in a long lorry, other goods in a lorry or a van, a household moving in
-/// a van, everyone else in their household's own car (by the household's
-/// seed, so a family keeps its car; `seed` when there is none).
+/// a van, everyone else in their household's own car: the one the driver
+/// has (`parking::car_of`, by its looks seed, so a car is the same parked
+/// and driving), else by the household's seed (`seed` when there is none).
 pub fn class_for(
     world: &World,
     purpose: TripPurpose,
@@ -112,6 +113,12 @@ pub fn class_for(
         }
         TripPurpose::MoveIn | TripPurpose::MoveOut => VehicleClass::Van,
         _ => {
+            if let Some(car) = citizen
+                .and_then(|c| crate::parking::car_of(world, c))
+                .and_then(|k| world.parking.cars.get(&k))
+            {
+                return private_car(car.seed);
+            }
             let hh = citizen
                 .and_then(|c| world.citizens.get(c))
                 .and_then(|c| world.households.get(c.household))
@@ -121,7 +128,9 @@ pub fn class_for(
     }
 }
 
-/// The class of a household's own car, by its seed.
+/// The class of a household's own car, by its seed (a parked car's
+/// `parking::Car::seed`: drawn at this class's size, it fits a kerb bay and
+/// a lot's row, `balance::KERB_SPOT_M`, `LOT_ROW_M`).
 pub fn private_car(household_seed: u32) -> VehicleClass {
     let [compact, car, _] = balance::PRIVATE_CAR_SHARES;
     let x = unit(household_seed, 0x51ed_270b);

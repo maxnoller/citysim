@@ -24,9 +24,10 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 - `buildings`, `building_gen`, `building_res`, `building_com`, `building_ind`, `lot_props`, `props`, `smoke`:
   buildings, sites, their models, small props, chimney smoke.
 - `vehicles`, `vehicle_gen`, `people`, `person_gen`, `motion`: cars, trucks and people on foot.
+- `parked`: the household cars standing on parking spaces.
 - `cursor`, `guides`, `road_tool`: tool feedback, highlights, selection marks.
 - `route`: the selected trip's line, its ends, the off-map traveller's marker.
-- `overlay`: the traffic map. `loading`: `SceneReady`. `perf`: what only the renderer can measure.
+- `overlay`: the traffic map and the parking map. `loading`: `SceneReady`. `perf`: what only the renderer can measure.
 - `mesh_util`, `palette`, `noise`, `budget`: mesh building, the one colour palette, hashing and value noise for
   visual variation (never used for rules), per-frame budgets.
 
@@ -210,6 +211,12 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `road_geom::Frame` samples a centre line from the curve's flattening: two points when straight, more where it
   bends. Everything along a road is a ribbon over the frame at an offset right of travel (`a -> b`).
   Cross-sections: `road_geom::style(kind)`; lane offsets are the sim's (`RoadKind::lane_offset_m`).
+- **Kerb bays** (`citysim_sim::parking::kerb_bays`, in `SegLayout::bays` per side): where a side has runs of bays
+  the kerb and pavement step out round them by `parking::bay_out` (build-outs at the ends, a ramp of `KERB_RAMP_M`,
+  `segment_mesh::bay_steps`), and `bay_surface` lays the bay's asphalt a shade lighter with a broken white edge line
+  and a short mark between spaces (inside `surface::paint`). Lamps stand at the stepped kerb (`furniture`), and
+  `land/edges.rs` widens the drawn road edge along the bays so lots and yards keep clear. The walking network's
+  pavement follows the same `bay_out`, so people walk round the bays as drawn.
 - `roads` keeps street furniture clear of driveways (`buildings::DrivewayMouths`).
 - `ring_geom` draws a roundabout inside its junction mesh: the circulating carriageway with kerb fillets onto the
   outer kerb, a pavement round the outside, an island with a mountable apron (a low painted dome on a mini) and a
@@ -219,6 +226,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `signals`: static furniture (poles, mast arms over avenues, signs, shark teeth) is one mesh per junction, rebuilt
   when its control or geometry changes; each signal head has one lens entity that swaps mesh and material handle
   when the aspect changes.
+- `overlay`, parking map (`OverlayMode::Parking`): the same veil, each run of kerb bays as a strip beside the
+  kerb coloured by the share of its spaces taken (`parking::segment_use`, the bands of the ui legend), and each lot
+  space as a small patch, taken or free. Redrawn when `world.parking.version` or the roads change.
 - `overlay` (traffic map): a light veil and a strip per direction of every segment, coloured by `congestion_in`:
   green below `CONGESTION_BUSY`, amber up to `CONGESTION_JAM`, red from it (the bands of the ui legend). Strips stop
   at junction edges.
@@ -240,7 +250,10 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
   garden one and a half times the house's depth, at most 16 m (flats share one); shops and offices a car park;
-  industry a fenced storage yard (both at most three rows). The rest of a deep lot is open common green in one shade,
+  industry a fenced storage yard (both at most three rows). Car park stalls are marked where the sim's lot spaces
+  are (`parking::lot_spots`: the model's own spaces, then up to `WORK_YARD_ROWS` rows in a shop's yard, a works' first
+  row); models publish their driveway and bay spaces (`MeshModel::spots`, written into `walk/door_table.rs` with the
+  doors) and draw no cars of their own: the parked cars are the sim's. The rest of a deep lot is open common green in one shade,
   so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once.
 - `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park (mown lawns, a gravel path
   loop, a path worn across the grass between the edge points furthest apart), recomputed per face when its
@@ -280,12 +293,18 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
   its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
 - **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback, a car a
-  saloon or SUV, an estate an estate, people carrier or pickup (`car_for(class, seed)`: the household's seed, so a
-  family keeps its car all day); a `Van` a box van (households moving, small deliveries); a `Lorry` a delivery truck (box or flatbed); a
+  saloon or SUV, an estate an estate, people carrier or pickup (`car_for(class, seed)`: the household car's own looks seed, so a
+  car is the same all day, driving and parked); a `Van` a box van (households moving, small deliveries); a `Lorry` a delivery truck (box or flatbed); a
   `LongLorry` a long-distance lorry of five kinds. Every model is built at its class's body size
   (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`, `TRUCK_LEN`, `LORRY_LEN`, `MOVING_VAN_SIZE`), so what is drawn
   is what the rules space. ui's vehicle sheet names them the same way. Brake lights come on when the sim says the car
   brakes or stands.
+- **Parked cars** (`parked`): every car `parking::parked` lists (at the kerb or on a lot), as the model it drives as
+  (`car_for` of the car's own seed and the class it gives, `traffic::private_car`: the size the sim gives it; every
+  household car class fits a kerb bay and a lot row), lights dark, two entities sharing the models' meshes (the middle model near the
+  camera, the distant one beyond 220-250 m, cross-faded by `VisibilityRange`, none beyond about 650 m). Only cars
+  whose place changed are touched, when `world.parking.version` moves. A car pulling into a kerb space stops for
+  `KERB_PARK_DWELL_S` and then becomes a parked car in the same place.
 - **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
   them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk
   beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.

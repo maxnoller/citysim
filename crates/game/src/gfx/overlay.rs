@@ -4,6 +4,11 @@
 //! green below `CONGESTION_BUSY`, amber up to `CONGESTION_JAM`, red from it
 //! on. Strips follow the road layout (they stop at junction edges) and
 //! refresh a few times a second.
+//!
+//! Parking overlay (`OverlayMode::Parking`): under the same veil, each run of
+//! kerb bays is coloured by the share of its spaces taken, in the same bands,
+//! and every space on a lot is a small patch, green while free, red while a
+//! car stands on it or is on its way to it. Refreshed once a second.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -23,6 +28,9 @@ struct TrafficStrips;
 #[derive(Component)]
 struct Veil;
 
+#[derive(Component)]
+struct ParkingPatches;
+
 #[derive(Default)]
 struct OverlayState {
     layout_key: Option<(u64, u64)>,
@@ -35,7 +43,7 @@ pub struct OverlayPlugin;
 impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup)
-            .add_systems(Update, draw_traffic.in_set(GameSet::Render));
+            .add_systems(Update, (draw_traffic, draw_parking).in_set(GameSet::Render));
     }
 }
 
@@ -63,6 +71,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
         Mesh3d(meshes.add(b.build())),
         MeshMaterial3d(veil_mat),
         Transform::from_xyz(0.0, 0.22, 0.0),
+        Visibility::Hidden,
+        NotShadowCaster,
+    ));
+    commands.spawn((
+        Name::new("Parking overlay"),
+        ParkingPatches,
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            depth_bias: 4.0,
+            ..default()
+        })),
+        Transform::default(),
         Visibility::Hidden,
         NotShadowCaster,
     ));
@@ -189,8 +210,14 @@ fn draw_traffic(
     };
     let target = if on { Visibility::Inherited } else { Visibility::Hidden };
     vis.set_if_neq(target);
+    // (The veil is under both maps.)
+    let veiled = if on || *mode == OverlayMode::Parking {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
     for mut v in &mut veil {
-        v.set_if_neq(target);
+        v.set_if_neq(veiled);
     }
     if !on {
         state.last = -1.0;
@@ -208,6 +235,103 @@ fn draw_traffic(
     }
     state.last = now;
     let m = strips(&sim.world.roads, &state.layout);
+    if m.is_empty() {
+        commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
+    } else {
+        commands
+            .entity(entity)
+            .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
+    }
+}
+
+/// How full the kerbs and car parks are (see the module docs).
+fn parking_patches(world: &citysim_sim::World) -> MeshBuilder {
+    use citysim_sim::parking::{self, SpotKey};
+    let mut m = MeshBuilder::new();
+    let ix = &world.parking.index;
+    // Kerb: each run of a street side, coloured by its share taken.
+    let mut runs: std::collections::BTreeMap<(citysim_sim::SegmentId, u8), (u32, u32)> = Default::default();
+    for s in &ix.spots {
+        if let SpotKey::Kerb { segment, side, .. } = s.key {
+            let e = runs.entry((segment, side)).or_default();
+            e.1 += 1;
+            if parking::taken(world, s.key) {
+                e.0 += 1;
+            }
+        }
+    }
+    for ((sid, side), (used, all)) in runs {
+        let Some(seg) = world.roads.segments.get(sid) else {
+            continue;
+        };
+        let col = lin(congestion_color(used as f32 / all.max(1) as f32));
+        let bays = parking::kerb_bays(world, sid);
+        let sign = if side == 1 { 1.0 } else { -1.0 };
+        let h = seg.kind.half_width_m();
+        for &(a, b) in &bays[side as usize] {
+            let n = ((b - a) / 2.0).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let (t0, t1) = (
+                    a + (b - a) * k as f32 / n as f32,
+                    a + (b - a) * (k + 1) as f32 / n as f32,
+                );
+                let p = |t: f32, o: f32| {
+                    let q = seg.pose(t, sign * o).pos;
+                    Vec3::new(q[0], STRIP_Y, q[1])
+                };
+                let (o0, o1) = (h + 0.2, h + citysim_sim::balance::KERB_BAY_W_M - 0.1);
+                m.quad_up([p(t0, o0), p(t1, o0), p(t1, o1), p(t0, o1)], col);
+            }
+        }
+    }
+    // Lots: every space a patch.
+    for (b, _) in world.buildings.iter() {
+        for (k, (p, h)) in parking::lot_spots(world, b).into_iter().enumerate() {
+            let taken = parking::taken(
+                world,
+                SpotKey::Lot {
+                    building: b,
+                    k: k as u16,
+                },
+            );
+            let col = lin(congestion_color(if taken { 1.0 } else { 0.0 }));
+            let (along, across) = (Vec2::from_angle(h) * 2.2, Vec2::from_angle(h).perp() * 1.1);
+            let c = Vec2::from(p);
+            let q = [
+                c - along - across,
+                c + along - across,
+                c + along + across,
+                c - along + across,
+            ];
+            m.quad_up(q.map(|v| Vec3::new(v.x, STRIP_Y, v.y)), col);
+        }
+    }
+    m
+}
+
+fn draw_parking(
+    mut commands: Commands,
+    mode: Res<OverlayMode>,
+    sim: Res<SimWorld>,
+    time: Res<Time<Real>>,
+    mut last: Local<Option<(f32, u64)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut q: Query<(Entity, &mut Visibility), With<ParkingPatches>>,
+) {
+    let Ok((entity, mut vis)) = q.single_mut() else { return };
+    let on = *mode == OverlayMode::Parking;
+    if !on {
+        vis.set_if_neq(Visibility::Hidden);
+        *last = None;
+        return;
+    }
+    let now = time.elapsed_secs();
+    let generation = sim.generation;
+    if last.is_some_and(|(t, g)| g == generation && now - t < 1.0) && !mode.is_changed() {
+        return;
+    }
+    *last = Some((now, generation));
+    let m = parking_patches(&sim.world);
     if m.is_empty() {
         commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
     } else {

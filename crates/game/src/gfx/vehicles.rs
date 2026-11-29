@@ -178,7 +178,12 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             };
             VModel::Mover((hash(seed) % vehicle_gen::MOVING_LIVERIES.len() as u32) as u8)
         }
-        class => car_for(class, household),
+        // A household's own car: the one that stands parked when it is not
+        // driving (`parked.rs` draws it there with the same model).
+        class => match citysim_sim::parking::car_on_road(world, id) {
+            Some((_, seed)) => car_for(class, seed),
+            None => car_for(class, household),
+        },
     }
 }
 

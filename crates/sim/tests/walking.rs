@@ -338,11 +338,12 @@ fn walks_start_and_end_at_the_models_doors() {
     let mut checked = 0;
     for _ in 0..2_000 {
         w.step();
-        for (_, wk) in w.walking.walkers.iter() {
+        for (lead, wk) in w.walking.walkers.iter() {
             let (Some(from), Some(to)) = (wk.from.and_then(|b| w.buildings.get(b)), w.buildings.get(wk.to)) else {
                 continue;
             };
-            if wk.done_m() > 0.5 {
+            // (Walks to and from a parked car start or end at the car.)
+            if wk.done_m() > 0.5 || citysim_sim::parking::stage(&w, *lead).is_some() {
                 continue;
             }
             let pts = &wk.route.pts;

@@ -6,10 +6,12 @@
 //!   the lot lines, garden trees, and by the household's luck a shed, a
 //!   patio, vegetable beds, a washing line, a pool; flats (level 3) share a
 //!   garden with paths and benches;
-//! * shops and offices: a car park with marked bays and parked cars,
-//!   fuller at higher levels, kerbed and with a tree or two;
+//! * shops and offices: a car park with its bays marked where the
+//!   simulation's spaces are (`parking::lot_spots`; the cars standing there
+//!   are drawn by `parked.rs`), kerbed and with a tree or two;
 //! * industry: a concrete or gravel storage yard behind a wire fence, with
-//!   containers, pallets, crates, tanks and at higher levels a lorry.
+//!   containers, pallets, crates, tanks and at higher levels a lorry; its
+//!   first row is the staff car park (the simulation's spaces, marked).
 //!
 //! The furnished part reaches only so far back: a garden one and a half
 //! times the house's depth (12-16 m, at most two rows), a car park or storage
@@ -81,6 +83,8 @@ struct Yard {
     /// The lot's land behind the furnished yard, drawn as open common
     /// green (same corner order).
     rest: Option<[Vec2; 4]>,
+    /// The simulation's parking spaces in the yard: centre and heading.
+    stalls: Vec<(Vec2, f32)>,
 }
 
 impl Yard {
@@ -143,6 +147,12 @@ fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
         quad: [fl, fr, br, bl],
         front: Vec2::from(b.front_dir()).normalize_or(Vec2::Y),
         rest: (tb < 0.999).then_some([bl, br, q[2], q[3]]),
+        // (The model's own spaces come first; the yard's follow.)
+        stalls: citysim_sim::parking::lot_spots(world, id)
+            .into_iter()
+            .skip(citysim_sim::walk::building_spots(b).len())
+            .map(|(p, h)| (Vec2::from(p), h))
+            .collect(),
     })
 }
 
@@ -164,18 +174,6 @@ fn clear_of_roads(quad: [Vec2; 4], edges: &RoadEdges) -> Option<[Vec2; 4]> {
     Some(out)
 }
 
-/// Car models by body colour and shape (built once).
-#[derive(Default)]
-struct Cars(HashMap<(usize, u32), MeshBuilder>);
-
-impl Cars {
-    fn get(&mut self, body: usize, shape: u32) -> &MeshBuilder {
-        self.0
-            .entry((body, shape))
-            .or_insert_with(|| vehicle_gen::car_model(palette::CAR_BODIES[body], shape, super::building_gen::Lod::Mid))
-    }
-}
-
 #[derive(Default)]
 struct YardChunks {
     /// Chunks the world's changes reached, still to redo, and those of
@@ -183,7 +181,6 @@ struct YardChunks {
     dirty: DirtyChunks,
     roads: DirtyChunks,
     chunks: HashMap<IVec2, (u64, [Entity; 2])>,
-    cars: Cars,
     lorry: Option<MeshBuilder>,
 }
 
@@ -206,7 +203,7 @@ impl Plugin for YardsPlugin {
 fn yard_hash(yards: &[Yard]) -> u64 {
     let mut h = DefaultHasher::new();
     for y in yards {
-        (y.id, y.kind, y.level, y.seed).hash(&mut h);
+        (y.id, y.kind, y.level, y.seed, y.stalls.len()).hash(&mut h);
         for p in y.quad.iter().chain(y.rest.iter().flatten()) {
             p.x.to_bits().hash(&mut h);
             p.y.to_bits().hash(&mut h);
@@ -290,7 +287,7 @@ fn rebuild_yards(
         let mut far = MeshBuilder { lod: true, ..default() };
         let mut lines: HashSet<[i32; 4]> = HashSet::new();
         for y in yards {
-            draw_yard(&mut near, &mut far, &mut lines, y, &edges, &mut st.cars, &mut st.lorry);
+            draw_yard(&mut near, &mut far, &mut lines, y, &edges, &mut st.lorry);
         }
         // Meshes local to the chunk centre (the LOD fade is measured from
         // the entity origin).
@@ -399,7 +396,6 @@ fn draw_yard(
     lines: &mut HashSet<[i32; 4]>,
     y: &Yard,
     edges: &RoadEdges,
-    cars: &mut Cars,
     lorry: &mut Option<MeshBuilder>,
 ) {
     if let Some(rest) = y.rest {
@@ -482,12 +478,34 @@ fn draw_yard(
     let mut m = MeshBuilder::new();
     let mut f = MeshBuilder { lod: true, ..default() };
     let (ix0, iz0, ix1, iz1) = (x0 + 0.9, z0 + 0.9, x1 - 0.9, z1 - 0.4);
+    // The simulation's spaces in the yard's frame (`+z` towards the building).
+    let stalls: Vec<(Vec2, f32)> = y
+        .stalls
+        .iter()
+        .map(|&(p, h)| {
+            let d = Vec2::from_angle(h);
+            (
+                y.local(p),
+                Vec2::new(d.x * y.front.y - d.y * y.front.x, d.dot(y.front)).to_angle(),
+            )
+        })
+        .collect();
     match y.kind {
         Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => {
             garden(&mut m, &mut f, &mut rng, level, (ix0, iz0, ix1, iz1))
         }
-        Zone::Commercial => car_park(&mut m, &mut f, &mut rng, level, (ix0, iz0, ix1, iz1), cars),
-        Zone::Industrial => storage(&mut m, &mut rng, level, (ix0, iz0, ix1, iz1), lorry),
+        Zone::Commercial => car_park(&mut m, &mut f, &mut rng, (ix0, iz0, ix1, iz1), &stalls),
+        Zone::Industrial => {
+            // The staff car park along the building, storage behind it.
+            let front_row = stalls.iter().map(|s| s.0.y).fold(f32::MAX, f32::min);
+            let iz1 = if stalls.is_empty() {
+                iz1
+            } else {
+                (front_row - 3.0).max(iz0)
+            };
+            stall_marks(&mut m, &stalls);
+            storage(&mut m, &mut rng, level, (ix0, iz0, ix1, iz1), lorry);
+        }
     }
     let at = v3(y.centre(), 0.0);
     near.append(&m, at, y.yaw(), Vec3::ONE, [1.0; 4]);
@@ -616,61 +634,23 @@ fn garden(m: &mut MeshBuilder, f: &mut MeshBuilder, rng: &mut Stream, level: u8,
     }
 }
 
-/// A car park behind shops and offices: bays along the back, cars in some.
+/// A car park behind shops and offices: its bays marked where the
+/// simulation's spaces are (the cars on them are drawn by `parked.rs`).
 fn car_park(
     m: &mut MeshBuilder,
     f: &mut MeshBuilder,
     rng: &mut Stream,
-    level: u8,
     r: (f32, f32, f32, f32),
-    cars: &mut Cars,
+    stalls: &[(Vec2, f32)],
 ) {
     let (x0, z0, x1, z1) = r;
     let (w, d) = (x1 - x0, z1 - z0);
-    let bay = 2.6;
-    let fill = [0.45, 0.65, 0.85][(level - 1) as usize];
-    // Rows of bays 5 m deep, an aisle between two rows.
-    let mut rows: Vec<(f32, bool)> = Vec::new();
-    let mut z = z0;
-    let mut facing = true;
-    while z + 5.0 <= z1 - 0.2 {
-        rows.push((z, facing));
-        z += 5.0;
-        if !facing {
-            z += 6.0;
-        }
-        facing = !facing;
-    }
-    let n = (w / bay).floor() as i32;
-    let xs = x0 + (w - n as f32 * bay) * 0.5;
-    let line = palette::MARKING;
-    for &(rz, fwd) in &rows {
-        for k in 0..=n {
-            let x = xs + k as f32 * bay;
-            lot_props::patch(m, x - 0.05, rz + 0.3, x + 0.05, rz + 4.7, GROUND_Y + 0.01, line);
-        }
-        for k in 0..n {
-            if !rng.chance(fill) {
-                continue;
-            }
-            let x = xs + (k as f32 + 0.5) * bay;
-            let body = vehicle_gen::paint(rng.next_u32());
-            let shape = [1, 1, 4, 0, 1, 4, 2, 5][rng.below(8) as usize];
-            let yaw = if fwd { 0.0 } else { std::f32::consts::PI } + rng.range(-0.04, 0.04);
-            let car = cars.get(body, shape);
-            let start = m.pos.len();
-            m.append(car, Vec3::new(x, 0.04, rz + 2.5), yaw, Vec3::ONE, [1.0; 4]);
-            // Parked: dark lights.
-            for uv in &mut m.uv[start..] {
-                *uv = [0.0, 0.0];
-            }
-        }
-    }
+    stall_marks(m, stalls);
     // A tree or two in the corners, a lamp post.
     if d > 6.0 {
-        tree(m, f, rng, Vec2::new(x0 + 0.4, z1 - 0.6));
+        tree(m, f, rng, Vec2::new(x0 + 0.4, z0 + 0.6));
         if w > 12.0 {
-            tree(m, f, rng, Vec2::new(x1 - 0.4, z1 - 0.6));
+            tree(m, f, rng, Vec2::new(x1 - 0.4, z0 + 0.6));
         }
     }
     let p = Vec3::new((x0 + x1) * 0.5, 0.0, z0 + d * 0.5);
@@ -682,6 +662,25 @@ fn car_park(
         palette::LAMP,
         palette::LAMP_GLASS,
     );
+}
+
+/// White lines either side of each parking space (centre and the way the
+/// car's nose points, in the yard's frame).
+fn stall_marks(m: &mut MeshBuilder, stalls: &[(Vec2, f32)]) {
+    let w = citysim_sim::balance::LOT_BAY_W_M;
+    for &(c, a) in stalls {
+        let along = Vec2::from_angle(a);
+        let across = along.perp();
+        for side in [-0.5f32, 0.5] {
+            let o = c + across * side * w;
+            let (p0, p1) = (o - along * 2.3, o + along * 2.3);
+            let n = across * 0.05;
+            m.quad_up(
+                [p0 - n, p1 - n, p1 + n, p0 + n].map(|p| Vec3::new(p.x, GROUND_Y + 0.01, p.y)),
+                lin(palette::MARKING),
+            );
+        }
+    }
 }
 
 /// A storage yard behind industry.

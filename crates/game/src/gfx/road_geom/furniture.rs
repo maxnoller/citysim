@@ -317,7 +317,9 @@ pub fn lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
                 .unwrap_or(t);
             let (p, d) = f.pose(t);
             let n = perp(d);
-            let base = p + n * side * off;
+            // (Round kerb bays: on the pavement beyond them.)
+            let bays = &s.bays[usize::from(side > 0.0)];
+            let base = p + n * side * (off + citysim_sim::parking::bay_out(bays, t));
             (base, base - n * side * 1.1)
         })
         .collect()

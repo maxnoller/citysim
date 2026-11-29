@@ -6,7 +6,9 @@
 
 use crate::citizens::{Activity, CitizenId, Location, TravelMode};
 use crate::traffic::{self, Departure, Place, TripEnd, TripPurpose};
-use crate::{BuildingId, Cell, Command, RoadKind, World, Zone, balance, day, economy, geom, people, scenarios};
+use crate::{
+    BuildingId, Cell, Command, RoadKind, World, Zone, balance, day, economy, geom, parking, people, scenarios,
+};
 
 const DAY: u64 = balance::TICKS_PER_DAY as u64;
 
@@ -94,6 +96,7 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
         w.citizens[m].has_car = false;
         people::set_place(w, m, Activity::Home, Location::In(home), now + DAY);
     }
+    cars_home(w, hid);
     let hp = centre(w, home);
     let mut shops: Vec<(f32, BuildingId)> = w
         .buildings
@@ -105,6 +108,33 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
     let near = shops.first().expect("shops").1;
     let far = shops.last().unwrap().1;
     (id, near, far)
+}
+
+/// The cars of `hid`, whose members a test has just put at home: free,
+/// parked near home (not where someone last left one), no car trip under
+/// way.
+fn cars_home(w: &mut World, hid: crate::HouseholdId) {
+    for m in w.households[hid].citizens.clone() {
+        if let (Some(s), Some(k)) = (parking::held_space(w, m), parking::car_of(w, m)) {
+            w.parking.trips.remove(&m);
+            parking::release_hold(w, s, k);
+        }
+        w.parking.trips.remove(&m);
+    }
+    let home = w.households[hid].home;
+    let cars: Vec<parking::CarKey> = w
+        .parking
+        .cars
+        .range((hid, 0)..=(hid, u8::MAX))
+        .map(|(k, _)| *k)
+        .collect();
+    for k in cars {
+        if let Some(c) = w.parking.cars.get_mut(&k) {
+            c.holder = None;
+        }
+        parking::put(w, k, parking::CarAt::Away);
+        parking::park_near(w, k, home);
+    }
 }
 
 fn journey(w: &World, id: CitizenId) -> crate::Journey {
@@ -181,16 +211,18 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
 }
 
 /// Start a car trip of `id` to `to` and step until the car is on the road
-/// (a start the busy street did not let through within
-/// `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home).
+/// (after the walk to it; a start the busy street did not let through
+/// within `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home, the
+/// car parked near it).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
     let home = w.households[w.citizens[id].household].home;
     for _ in 0..5 {
         let now = w.time.tick;
         w.citizens[id].has_car = false;
         people::set_place(w, id, Activity::Home, Location::In(home), now + DAY);
+        cars_home(w, w.citizens[id].household);
         day::go(w, id, to, TripPurpose::Shopping, &[]);
-        for _ in 0..2000 {
+        for _ in 0..8000 {
             w.step();
             let j = w.citizens[id].location.journey();
             if let Some(v) = j.and_then(|j| j.vehicle) {
@@ -235,10 +267,12 @@ fn people_stay_in_the_car_until_it_arrives() {
             );
         }
     }
-    // The car arrived: they are in the shop (or on the way home from it).
+    // The car arrived (parked): they are in the shop, walking to it from
+    // the car, or on the way home from it.
     let c = &w.citizens[id];
+    let walking_in = crate::parking::stage(&w, id) == Some(crate::parking::CarStage::WalkingFromCar);
     assert!(
-        c.location == Location::In(far) || c.location.journey().is_some_and(|j| j.from == Some(far)),
+        c.location == Location::In(far) || walking_in || c.location.journey().is_some_and(|j| j.from == Some(far)),
         "{:?} {:?}, due {due}, far {far:?}, now {}",
         c.activity,
         c.location,
@@ -266,7 +300,12 @@ fn a_car_taken_off_the_road_leaves_its_people_on_their_way() {
                 assert!(j.arrive_tick.is_some_and(|t| t > now), "{j:?}");
                 assert_eq!(j.to, far);
             }
-            _ => assert_eq!(w.citizens[id].location, Location::In(far), "arrived"),
+            // Parked: in the shop, or walking to it from the car.
+            _ => assert!(
+                w.citizens[id].location == Location::In(far)
+                    || crate::parking::stage(&w, id) == Some(crate::parking::CarStage::WalkingFromCar),
+                "arrived"
+            ),
         }
         w.check_sim_invariants().unwrap();
     }

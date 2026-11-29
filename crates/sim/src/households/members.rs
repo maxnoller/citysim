@@ -72,6 +72,8 @@ pub(crate) fn add_member(world: &mut World, c: Citizen) -> CitizenId {
 /// itself stays, even if now empty.
 pub(crate) fn remove_member(world: &mut World, id: CitizenId) -> Option<Citizen> {
     people::fire(world, id, false);
+    // A car trip of theirs is over (the car stays where it stands).
+    crate::day::drop_car_trip(world, id);
     let c = world.citizens.get(id)?;
     let hid = c.household;
     // Off the books: presence, guest lists and workforce.

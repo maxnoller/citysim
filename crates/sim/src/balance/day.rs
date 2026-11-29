@@ -166,6 +166,9 @@ pub const WALK_OFFSET_M: [f32; 2] = [-0.35, 0.42];
 /// row `KERB_ROW_M` further back (those waiting longest at the front), at
 /// most `KERB_ROWS` deep (the pavement), then further along the kerb.
 pub const KERB_SLOT_ACROSS: usize = 3;
+/// On a zebra people keep this far inside its edges (those who waited
+/// further along the kerb walk in at an angle).
+pub const ZEBRA_EDGE_M: f32 = 0.4;
 pub const KERB_ROWS: usize = 3;
 pub const KERB_SLOT_GAP_M: f32 = 0.55;
 pub const KERB_ROW_M: f32 = 0.5;

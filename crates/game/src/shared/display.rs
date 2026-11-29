@@ -10,6 +10,8 @@ pub enum OverlayMode {
     None,
     Zones,
     Traffic,
+    /// How full the kerbs and car parks are.
+    Parking,
 }
 
 /// Traffic overlay bands for a segment direction's `congestion_in` (load /

@@ -155,6 +155,8 @@ pub(super) fn at_home(world: &mut World, id: CitizenId) {
     let home = world.households[c.household].home;
     if c.has_car {
         world.citizens[id].has_car = false;
+        // The car stays where it stands, free for the household.
+        crate::parking::let_go(world, id);
     }
     let next = next_shift(world, id);
     if let Some((d, leave, _)) = next

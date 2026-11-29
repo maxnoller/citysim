@@ -29,6 +29,8 @@
 //!   of `1 / fps` (uneven frames, for measurements);
 //! * `CITYSIM_RECORD_PAUSE="a,b"`: paused from `a` to `b` seconds;
 //! * `CITYSIM_RECORD_SAVE=0`: no frames written (measurements only);
+//! * `CITYSIM_RECORD_FRAMES=a,b`: write only video frames `a..=b`; the frames
+//!   before run without the world drawn (a long video in pieces);
 //! * `CITYSIM_RECORD_UI=1`: the interface is drawn into the frames;
 //! * `CITYSIM_RECORD_LOG=file.csv`: per frame, the followed car's drawn
 //!   body, the sim's point for it, the ring, the diamond, the off-map
@@ -87,6 +89,9 @@ struct Recorder {
     save: bool,
     ui: bool,
     log: Option<std::fs::File>,
+    /// `CITYSIM_RECORD_FRAMES=a,b`: write only frames `a..=b` (those before
+    /// run without the world being drawn: a long video in pieces).
+    frames: Option<(u32, u32)>,
 }
 
 /// Following something (`CITYSIM_FOLLOW`).
@@ -182,6 +187,10 @@ impl Plugin for RecordPlugin {
                 dts,
                 pause,
                 save: std::env::var("CITYSIM_RECORD_SAVE").map_or(true, |v| v != "0"),
+                frames: std::env::var("CITYSIM_RECORD_FRAMES").ok().and_then(|v| {
+                    let (a, b) = v.split_once(',')?;
+                    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+                }),
                 ui: std::env::var("CITYSIM_RECORD_UI").is_ok_and(|v| v == "1"),
                 log,
             })
@@ -250,7 +259,7 @@ fn record(
     follow: Res<CameraFollow>,
     mut goto: MessageWriter<CameraGoTo>,
     mut images: ResMut<Assets<Image>>,
-    cams: Query<(Entity, Option<&RenderTarget>), With<WorldCamera>>,
+    mut cams: Query<(Entity, Option<&RenderTarget>, &mut Camera), With<WorldCamera>>,
     mut exit: MessageWriter<AppExit>,
     (sim, people, mut hour): (
         Res<SimWorld>,
@@ -259,7 +268,13 @@ fn record(
     ),
 ) {
     clock.speed = rec.speed;
-    for (cam, target) in &cams {
+    // Frames before the piece asked for are not drawn (but the last few
+    // before it are, so the scene is filled in by its first frame).
+    let drawn = rec.frames.is_none_or(|(a, _)| rec.saved + 8 >= a);
+    for (cam, target, mut c) in &mut cams {
+        if c.is_active != drawn {
+            c.is_active = drawn;
+        }
         if !matches!(target, Some(RenderTarget::Image(_))) {
             let (w, h) = rec.size;
             let image = images.add(Image::new_target_texture(w, h, TextureFormat::Bgra8UnormSrgb, None));
@@ -322,6 +337,16 @@ fn record(
     }
     if !rec.save {
         return;
+    }
+    if let Some((a, b)) = rec.frames {
+        if rec.saved > b {
+            rec.done_at = Some(rec.frame);
+            return;
+        }
+        if rec.saved < a {
+            rec.saved += 1;
+            return;
+        }
     }
     if let Some(image) = rec.image.clone() {
         let path = rec.dir.join(format!("frame_{:05}.png", rec.saved));

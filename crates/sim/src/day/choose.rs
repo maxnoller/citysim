@@ -263,8 +263,19 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
     // On foot when the way is short enough; a worker's lunch may be walked
     // though the car is at work.
     let lunch_break = a.purpose == TripPurpose::Leisure && on_shift(world, a.id).is_some();
-    if (!car_with_them || lunch_break)
-        && let Some(r) = walk_choice(world, a.id, a.from, a.to, a.purpose)
+    // Parking's part: nobody walks to their car to drive somewhere about as
+    // far away as the car itself.
+    let may_drive = car_with_them || (c.drives() && at_home && world.households[hid].free_cars(world) > 0);
+    let car_as_far = may_drive
+        && a.from.zip(world.buildings.get(a.to)).is_some_and(|(f, b)| {
+            let door = crate::walk::door(b);
+            world.buildings.get(f).is_some_and(|fb| {
+                crate::parking::car_walk(world, a.id, a.from)
+                    .is_some_and(|c| c + balance::CAR_AS_FAR_M >= geom::dist(crate::walk::door(fb), door))
+            })
+        });
+    if (!car_with_them || lunch_break || car_as_far)
+        && let Some(r) = walk_choice(world, a.id, a.from, a.to, a.purpose, car_as_far)
     {
         let mut pace = crate::walk::pace(world, a.id);
         for &p in a.passengers {
@@ -278,9 +289,11 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
     }
     // Public transport would be chosen here, between walking and the car.
     let (fp, tp) = (pos_of(world, a.from), pos_of(world, Some(a.to)));
-    let c = &world.citizens[a.id];
-    let drives = car_with_them || (c.drives() && at_home && world.households[hid].free_cars(world) > 0);
-    let mode = if drives { TravelMode::Driving } else { TravelMode::NoCar };
+    let mode = if may_drive {
+        TravelMode::Driving
+    } else {
+        TravelMode::NoCar
+    };
     Choice {
         mode,
         walk: None,
@@ -307,17 +320,19 @@ pub(super) fn walk_choice(
     from: Option<BuildingId>,
     to: BuildingId,
     purpose: TripPurpose,
+    // Walked whatever today's draw (the car stands about as far away).
+    sure: bool,
 ) -> Option<crate::walk::Route> {
     let from = from?;
     let (a, b) = (world.buildings.get(from)?, world.buildings.get(to)?);
     let who = crate::idmap::key_index(world.citizens[id].household) as u64;
     let d = geom::dist(crate::walk::door_for(a, who), crate::walk::door_for(b, who));
     let rule = walk_rule(world, id, purpose)?;
-    if d > rule.max_m || !rule.accepts(0.0) {
+    if d > rule.max_m || !(sure || rule.accepts(0.0)) {
         return None;
     }
     let route = crate::walk::route_between(world, from, to, who, rule.max_m)?;
-    rule.accepts(route.len).then_some(route)
+    (sure || rule.accepts(route.len)).then_some(route)
 }
 
 /// Would this citizen walk a way of about `len` metres for `purpose`? The

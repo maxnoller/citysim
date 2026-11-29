@@ -75,6 +75,8 @@ pub(super) struct Net<'a> {
     pub(super) setbacks: &'a [[f32; 2]],
     /// Turn pocket lengths per segment slot (`build_pockets`).
     pub(super) pockets: &'a [[f32; 2]],
+    /// Who is looking for a place to park (a kerb bay takes longer).
+    pub(super) parking: &'a crate::parking::Parking,
     pub(super) now: u64,
 }
 
@@ -99,6 +101,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         traffic,
         cache,
         walking,
+        parking,
         ..
     } = world;
     let setbacks = std::mem::take(&mut cache.setbacks);
@@ -108,6 +111,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         walking,
         setbacks: &setbacks,
         pockets: &pockets,
+        parking,
         now,
     };
     // 1. Who is where.

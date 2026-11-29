@@ -285,13 +285,13 @@ fn follow_one(
             .distance(ring.with_y(0.0))
             .max(body.distance(dia.with_y(0.0)));
         worst_mark = worst_mark.max(mark);
-        // After the glide in (3 s of frames), the body holds still in
-        // the camera's view (up to 3x).
+        // After the glide in (4 s of frames: a far car's glide is slower),
+        // the body holds still in the camera's view (up to 3x).
         let view = in_view(app, body);
         let fast = speed_of(app) >= super::camera::SMOOTH_FROM_SPEED && !pause.contains(&i);
         let (focus, distance) = rig_focus(app);
         let dt = if i.is_multiple_of(2) { 0.008 } else { 0.025 };
-        if i > start + 180 {
+        if i > start + 240 {
             if fast {
                 let sm = &mut steps.smooth;
                 if body.distance(focus) > sm.lag.0 {

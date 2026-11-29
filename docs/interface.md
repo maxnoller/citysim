@@ -190,6 +190,11 @@ What the tools do:
   - Trips show travel time, the real time they take on screen (`people::travel`, `bar::commute_text`: 100 s of
     driving reads "1 min 40 s"); times of day and waits at home show on the compressed clock (`people::tick_clock`,
     `people::span`). Why: `docs/simulation.md`, "Map, coordinates and time".
+- **Parking in the panels** (`citysim_sim::parking::stage`): a driver's trip bar and "Now" say "Walking to their car",
+  "Driving", "Looking for parking" or "Walking from their car" (`people/build.rs` `car_stage_word`); a person on foot
+  to or from their car is placed where they walk and their car where it stands. A street's card has a "Kerb
+  parking" row (`parking::segment_use`: spaces taken of all), a building's card one for its lot (`lot_use`), both
+  coloured by the parking map's bands. The maps page has the parking map's legend (`tray::parts::parking_bands`).
 
 ## The look
 
@@ -273,7 +278,7 @@ What the tools do:
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T | cycle maps (zones, traffic, off); traffic map on / off in every state |
+| O, T, K | cycle maps (zones, traffic, parking, off); traffic map on / off in every state; parking map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |
 | F6, Shift+F6 | keyboard into the city window, drawer and side panel (arrows, Enter, Esc; pages scroll to it) |

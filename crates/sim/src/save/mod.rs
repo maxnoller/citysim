@@ -60,9 +60,10 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// 9: version 8 plus the town centre and trips by mode; 10: version 9 plus
 /// where the roads changed since the walkers found their way; 11: version 10
 /// plus building forms and the houses zone; 12: version 11 plus narrow and
-/// pedestrian streets and squares; 13: version 12 plus the vehicles'
-/// classes.
-pub const EXTENSION_VERSION: u32 = 13;
+/// pedestrian streets and squares; 13: version 12 plus the household cars,
+/// where they stand and the car trips under way; 14: version 13 plus the
+/// vehicles' classes and the cars people at zebras look at next.
+pub const EXTENSION_VERSION: u32 = 14;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -573,62 +574,6 @@ impl ExtensionV12 {
     }
 }
 
-/// Extension block, version 13: version 12 plus the class of every vehicle
-/// on the road (`traffic::VehicleClass`), and the cars people at zebras
-/// look at next (`Derived::walk_lanes`, `walk_boxed`: where the cars were
-/// when the last tick began, so a loaded world's walkers see what the
-/// running one's would).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct ExtensionV13 {
-    v12: ExtensionV12,
-    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
-    walk_lanes: Vec<(u32, crate::VehicleId)>,
-    walk_boxed: Vec<(u32, crate::VehicleId)>,
-}
-
-impl ExtensionV13 {
-    pub(crate) fn of(w: &World) -> ExtensionV13 {
-        ExtensionV13 {
-            v12: ExtensionV12::of(w),
-            classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
-            walk_lanes: w.cache.walk_lanes.clone(),
-            walk_boxed: w.cache.walk_boxed.clone(),
-        }
-    }
-
-    pub(crate) fn restore(self, w: &mut World, redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
-        let walking = self.v12.restore(w, redo);
-        for (id, class) in self.classes {
-            if let Some(v) = w.vehicles.get_mut(id) {
-                v.class = class;
-            }
-        }
-        // (Sorted by segment slot, as the walkers search them; cars no
-        // longer there are skipped when read.)
-        let sorted = |v: &[(u32, crate::VehicleId)]| v.windows(2).all(|p| p[0].0 <= p[1].0);
-        if sorted(&self.walk_lanes) && sorted(&self.walk_boxed) {
-            w.cache.walk_lanes = self.walk_lanes;
-            w.cache.walk_boxed = self.walk_boxed;
-        }
-        walking
-    }
-}
-
-/// Saves from before vehicle classes: each vehicle on the road gets the
-/// class its trip would get now.
-fn restore_classes(w: &mut World) {
-    let ids: Vec<crate::VehicleId> = w.vehicles.keys().collect();
-    for id in ids {
-        let class = match w.traffic.trips.get(id) {
-            Some(t) => {
-                crate::traffic::class_for(w, t.purpose, t.from, t.to, t.citizen.or(t.owner), w.vehicles[id].seed)
-            }
-            None => crate::VehicleClass::Car,
-        };
-        w.vehicles[id].class = class;
-    }
-}
-
 /// The use a worker of `workplace` works for when the save does not say:
 /// its first workplace use.
 fn default_work(w: &World, workplace: BuildingId) -> Option<crate::Use> {
@@ -664,6 +609,79 @@ impl ExtensionV10 {
             v9: ExtensionV9::of(w),
             walk_redo: w.walking.redo.clone(),
         }
+    }
+}
+
+/// Extension block, version 13: version 12 plus parking (every household car,
+/// where it stands, the car trips drawn on the map under way, the counts).
+/// Saves without it get their cars parked near home on the first step.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV13 {
+    v12: ExtensionV12,
+    parking: crate::parking::ParkingSave,
+}
+
+impl ExtensionV13 {
+    pub(crate) fn of(w: &World) -> ExtensionV13 {
+        ExtensionV13 {
+            v12: ExtensionV12::of(w),
+            parking: crate::parking::ParkingSave::of(w),
+        }
+    }
+}
+
+/// Extension block, version 14: version 13 plus the class of every vehicle
+/// on the road (`traffic::VehicleClass`), and the cars people at zebras
+/// look at next (`Derived::walk_lanes`, `walk_boxed`: where the cars were
+/// when the last tick began, so a loaded world's walkers see what the
+/// running one's would).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV14 {
+    v13: ExtensionV13,
+    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+    walk_lanes: Vec<(u32, crate::VehicleId)>,
+    walk_boxed: Vec<(u32, crate::VehicleId)>,
+}
+
+impl ExtensionV14 {
+    pub(crate) fn of(w: &World) -> ExtensionV14 {
+        ExtensionV14 {
+            v13: ExtensionV13::of(w),
+            classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
+            walk_lanes: w.cache.walk_lanes.clone(),
+            walk_boxed: w.cache.walk_boxed.clone(),
+        }
+    }
+
+    /// The classes and the zebras' cars (the rest is block 13's).
+    fn restore_own(self, w: &mut World) {
+        for (id, class) in self.classes {
+            if let Some(v) = w.vehicles.get_mut(id) {
+                v.class = class;
+            }
+        }
+        // (Sorted by segment slot, as the walkers search them; cars no
+        // longer there are skipped when read.)
+        let sorted = |v: &[(u32, crate::VehicleId)]| v.windows(2).all(|p| p[0].0 <= p[1].0);
+        if sorted(&self.walk_lanes) && sorted(&self.walk_boxed) {
+            w.cache.walk_lanes = self.walk_lanes;
+            w.cache.walk_boxed = self.walk_boxed;
+        }
+    }
+}
+
+/// Saves from before vehicle classes: each vehicle on the road gets the
+/// class its trip would get now.
+fn restore_classes(w: &mut World) {
+    let ids: Vec<crate::VehicleId> = w.vehicles.keys().collect();
+    for id in ids {
+        let class = match w.traffic.trips.get(id) {
+            Some(t) => {
+                crate::traffic::class_for(w, t.purpose, t.from, t.to, t.citizen.or(t.owner), w.vehicles[id].seed)
+            }
+            None => crate::VehicleClass::Car,
+        };
+        w.vehicles[id].class = class;
     }
 }
 
@@ -725,7 +743,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -753,7 +771,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         10 => postcard::to_stdvec(&(10u32, ExtensionV10::of(w))).ok(),
         11 => postcard::to_stdvec(&(11u32, ExtensionV11::of(w))).ok(),
         12 => postcard::to_stdvec(&(12u32, ExtensionV12::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(w))).ok(),
+        13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -850,6 +869,12 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 walking = Some(e.restore(&mut world));
                 set_default_forms(&mut world);
             }
+            10 => {
+                let e = postcard::from_bytes::<ExtensionV10>(rest).map_err(bad)?;
+                walk_redo = e.walk_redo;
+                walking = Some(e.v9.restore(&mut world));
+                set_default_forms(&mut world);
+            }
             11 => {
                 let e = postcard::from_bytes::<ExtensionV11>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world, &mut walk_redo));
@@ -860,14 +885,26 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             }
             13 => {
                 let e = postcard::from_bytes::<ExtensionV13>(rest).map_err(bad)?;
-                walking = Some(e.restore(&mut world, &mut walk_redo));
-                classes = true;
+                walking = Some(e.v12.restore(&mut world, &mut walk_redo));
+                e.parking.restore(&mut world);
             }
-            10 => {
-                let e = postcard::from_bytes::<ExtensionV10>(rest).map_err(bad)?;
-                walk_redo = e.walk_redo;
-                walking = Some(e.v9.restore(&mut world));
-                set_default_forms(&mut world);
+            14 => {
+                let ExtensionV14 {
+                    v13,
+                    classes: c,
+                    walk_lanes,
+                    walk_boxed,
+                } = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
+                walking = Some(v13.v12.restore(&mut world, &mut walk_redo));
+                v13.parking.restore(&mut world);
+                ExtensionV14 {
+                    v13: ExtensionV13::default(),
+                    classes: c,
+                    walk_lanes,
+                    walk_boxed,
+                }
+                .restore_own(&mut world);
+                classes = true;
             }
             _ => {}
         }
@@ -931,6 +968,23 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         .map(|(id, _)| id)
         .collect();
     for id in lost {
+        crate::day::continue_off_screen(&mut world, id);
+    }
+    // Drivers on foot to or from their car whose car trip the file does not
+    // hold (a block older than 13): their walk dropped, timed off screen.
+    let car_walks: Vec<crate::CitizenId> = world
+        .citizens
+        .iter()
+        .filter(|(id, c)| {
+            matches!(c.location, crate::citizens::Location::Travelling(j)
+                if j.mode == crate::citizens::TravelMode::Driving && j.vehicle.is_none() && j.arrive_tick.is_none())
+                && !world.traffic.pending.iter().any(|d| d.citizen == Some(*id))
+                && !crate::parking::on_foot(&world, *id)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in car_walks {
+        world.walking.walkers.remove(&id);
         crate::day::continue_off_screen(&mut world, id);
     }
     // The walkers' pending ways: as saved, or nothing pending when they
@@ -1012,8 +1066,10 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        11..=13 => {
-            let e = if version == 13 {
+        11..=14 => {
+            let e = if version == 14 {
+                postcard::from_bytes::<ExtensionV14>(bytes).map_err(read)?.v13.v12.v11
+            } else if version == 13 {
                 postcard::from_bytes::<ExtensionV13>(bytes).map_err(read)?.v12.v11
             } else if version == 12 {
                 postcard::from_bytes::<ExtensionV12>(bytes).map_err(read)?.v11

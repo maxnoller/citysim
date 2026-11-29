@@ -635,13 +635,22 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Roads coloured by how full they are: green flows, red is jammed.",
                 ),
                 (OverlayMode::Zones, "Zones", "Zoning in strong colours over every lot."),
+                (
+                    OverlayMode::Parking,
+                    "Parking",
+                    "Kerbs and car parks coloured by how full they are: green has room, red is full.",
+                ),
             ] {
                 item(
                     items,
                     fonts,
                     UiAction::Overlay(mode),
                     name,
-                    Tooltip::new(name, desc).key(if mode == OverlayMode::Traffic { "T" } else { "O" }),
+                    Tooltip::new(name, desc).key(match mode {
+                        OverlayMode::Traffic => "T",
+                        OverlayMode::Parking => "K",
+                        _ => "O",
+                    }),
                     None,
                     Text::new(""),
                     |pc| map_pic(pc, mode),
@@ -666,6 +675,38 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         ..default()
                     }),
                     ShowWhen::TrafficMap,
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        layout(Node {
+                            width: px(26),
+                            height: px(7),
+                            ..default()
+                        }),
+                        BackgroundColor(band.color()),
+                    ));
+                    r.spawn((
+                        label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                        Node {
+                            width: px(62),
+                            ..default()
+                        },
+                    ));
+                    r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+                });
+            }
+            l.spawn((
+                caps(fonts, "Spaces taken", t::FONT_CAP, t::TEXT_MUTED),
+                ShowWhen::ParkingMap,
+            ));
+            for (band, name, what) in super::parts::parking_bands() {
+                l.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(9),
+                        ..default()
+                    }),
+                    ShowWhen::ParkingMap,
                 ))
                 .with_children(|r| {
                     r.spawn((

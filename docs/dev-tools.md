@@ -74,7 +74,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle | 5,000 |
+| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -105,7 +105,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |
@@ -140,7 +140,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
   `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
-  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`,
+  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
+  parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
   `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
@@ -257,6 +258,7 @@ about 0.3 s in release: record long flights in pieces of about 400 frames. Join 
 | `CITYSIM_RECORD_LOG` | per-frame CSV of the follow marks and camera focus (below) | - |
 | `CITYSIM_RECORD_FOLLOW_DIST` | camera distance once following (m) | 70 |
 | `CITYSIM_RECORD_SECONDS` | seconds recorded from the start of a follow | 15 |
+| `CITYSIM_RECORD_FRAMES` | `a,b`: write only frames `a..=b` (earlier ones are run without drawing; the camera starts 8 frames before `a`), to record a long video in pieces | all |
 
 A keyframe's seventh value sets the sim speed from there on (index into `SPEEDS`). The log has, per frame, the
 followed car's drawn body, the sim's point for it, the ring, the diamond, the off-map traveller's marker and the camera
@@ -268,7 +270,11 @@ after the scene is ready it looks `CITYSIM_FOLLOW_SECONDS` (15) real seconds ahe
 the world. `car`: on the map the whole time, through a junction, stops and starts at least once. `arrive`: a car
 with an owner that arrives in the second half (the view hands over to them). `walker`: a person under way off the
 map the whole time. `foot`: a person walking on the map with the most way ahead. `CITYSIM_FOLLOW_GOODS=1` keeps `car`
-and `arrive` to lorries and delivery trucks. `CITYSIM_FOLLOW_LOG=f.csv` logs the leader line's dot as laid out. With
+and `arrive` to lorries and delivery trucks. `cartrip`: a person walking to their parked car, followed through
+the drive, the search for a space and the walk to the door (the view stays on their parked car while they set off);
+`CITYSIM_FOLLOW_PERSON=n` takes only the citizen in slot `n`. A follow starts a few frames earlier or later from one
+run to the next, so pieces recorded with `CITYSIM_RECORD_FRAMES` are joined where a frame matches exactly (record a
+short overlap round each join). `CITYSIM_FOLLOW_LOG=f.csv` logs the leader line's dot as laid out. With
 the recorder, the first keyframe is the view until the follow starts; then the player's camera records.
 
 `scripts/follow-check.sh [bin] [dir] [run...]` (default `target/debug/citysim`, `/tmp/follow-check`) records twelve
@@ -430,7 +436,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `/tmp/planbench-<pop>.citysave`.
 - `density [days]`: buildings, lots, homes and jobs per hectare, metres of street per home and homes per 100 m by
   zone, form and level, in the avenue city and the European town after `days` (6).
-- `simint`: traffic diagnostics. `build <hierarchy|streets|single_artery|grid|organic> SEED POP OUT` grows and saves a
+- `simint`: traffic diagnostics. `build <hierarchy|streets|single_artery|grid|organic|european> SEED POP OUT` grows and saves a
   city at the first midnight after POP (`SIMINT_NOW=1`: at once); `day SAVE [hours]` replays it and prints per hour
   trips, cars given up, commutes and where cars spent their time, then the worst junctions (`SIMINT_FROM=h` skips to
   an hour, `SIMINT_RESET_BUSY=1` decides auto control afresh); `node SAVE X Y` (a junction's arms, movements,
