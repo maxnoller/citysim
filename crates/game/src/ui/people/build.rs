@@ -75,7 +75,7 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
             format!(
                 "{how} {} · {} so far",
                 reason_word(t.reason),
-                span(now.saturating_sub(t.departed_tick))
+                travel(now.saturating_sub(t.departed_tick))
             )
         }
         None => match p.until_tick {
@@ -146,13 +146,13 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
             .and_then(|v| world.vehicles.get(v))
             .map_or(done / 10, |car| road_ahead_ticks(world, car));
         (
-            format!("{} late", span(now - t.expected_tick)),
+            format!("{} late", travel(now - t.expected_tick)),
             (done as f32 / (done + ahead).max(1) as f32).clamp(0.0, 0.97),
         )
     } else {
         let total = t.expected_tick.saturating_sub(t.departed_tick).max(1);
         (
-            hours_minutes(t.expected_tick - now),
+            format!("{} to go", travel(t.expected_tick - now)),
             (done as f32 / total as f32).clamp(0.0, 1.0),
         )
     };
@@ -718,11 +718,11 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
     if v.destination_building.is_some() || v.destination == Place::Entry {
         sec.jump("On the map", "Show where it goes");
     }
-    // Game time, like every clock in the panel (a real second at 1x is a
-    // game minute and a half).
+    // Travel time: how long the trip has taken on screen (the clock runs
+    // 90 times faster).
     sec.line(
         "On the way",
-        span(world.time.tick.saturating_sub(v.requested_tick)),
+        travel(world.time.tick.saturating_sub(v.requested_tick)),
         Tone::Normal,
     );
     if truck && v.cargo > 0.0 {

@@ -89,7 +89,10 @@ pub(crate) fn build_route_turns(
         for (pi, &si) in node.segments.iter().enumerate() {
             let Some(a) = j.arm_of(si) else { continue };
             let arm = &j.arms[a];
-            let mut oncoming = arm.opposite.map_or(1.0, |o| j.arms[o as usize].lanes_in as f32);
+            let mut oncoming = arm
+                .opposite
+                .and_then(|o| j.arms.get(o as usize))
+                .map_or(1.0, |o| o.lanes_in as f32);
             // A left turn waiting in a pocket (with its own phase at
             // signals) costs less.
             if j.movements
