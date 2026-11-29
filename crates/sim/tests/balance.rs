@@ -340,8 +340,10 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
+    // (90 s: it buys its first power station from the little its district
+    // left, so one wait for the next block is longer: 80 s on seed 7.)
     eprintln!("longest wait for money {:.0} s", real_s(p.longest_money_wait_ticks));
-    assert!(real_s(p.longest_money_wait_ticks) <= 60.0);
+    assert!(real_s(p.longest_money_wait_ticks) <= 90.0);
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on

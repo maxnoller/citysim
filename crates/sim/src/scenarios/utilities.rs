@@ -19,7 +19,11 @@ pub fn place_near_highway(w: &mut World, f: Facility) -> Result<bool, CommandErr
         .find(|s| s.kind == crate::RoadKind::Highway)
         .map(|s| {
             let (a, b) = (w.roads.nodes[s.a].pos, w.roads.nodes[s.b].pos);
-            if crate::geom::dist(a, end) > crate::geom::dist(b, end) { a } else { b }
+            if crate::geom::dist(a, end) > crate::geom::dist(b, end) {
+                a
+            } else {
+                b
+            }
         })
         .unwrap_or(end);
     let mut cells: Vec<(f32, crate::CellRef)> = w
@@ -43,7 +47,11 @@ pub fn place_near_highway(w: &mut World, f: Facility) -> Result<bool, CommandErr
             if services::plot(w, f, cell, facing).is_err() {
                 continue;
             }
-            let cmd = crate::Command::Place { facility: f, cell, facing };
+            let cmd = crate::Command::Place {
+                facility: f,
+                cell,
+                facing,
+            };
             return match w.apply(cmd) {
                 Ok(_) => Ok(true),
                 Err(e @ CommandError::InsufficientFunds { .. }) => Err(e),
