@@ -482,6 +482,55 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "maps-air",
+            wait: 2.5,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Air;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
+            name: "maps-noise",
+            wait: 2.5,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Noise;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
+            name: "maps-value",
+            wait: 2.5,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::LandValue;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
+            // The panel of the home whose land is worst (and of the best with
+            // `CITYSIM_SHOT_LAND=best`): what its land is worth and why.
+            name: "land-home",
+            wait: 1.5,
+            setup: |w| {
+                reset(w);
+                let best = std::env::var("CITYSIM_SHOT_LAND").as_deref() == Ok("best");
+                let s = sim(w);
+                let id = s
+                    .buildings
+                    .iter()
+                    .filter(|(_, b)| b.has_homes() && b.residents() >= 3)
+                    .map(|(id, b)| (id, citysim_sim::land::value_at(s, citysim_sim::land::spot_of(b))))
+                    .min_by(|a, b| if best { b.1.total_cmp(&a.1) } else { a.1.total_cmp(&b.1) })
+                    .map(|(id, _)| id);
+                let Some(id) = id else { return };
+                w.write_message(UiAction::Place(id));
+                let p = building_pos(w, Some(id)).unwrap_or_default();
+                look(w, p, 160.0);
+            },
+        },
+        Step {
             name: "maps-zones",
             wait: 1.2,
             setup: |w| {

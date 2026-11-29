@@ -274,3 +274,54 @@ pub fn land_parts(world: &World, id: BuildingId) -> Option<LandParts> {
     let b = world.buildings.get(id)?;
     Some(land::parts_at(world, land::spot_of(b)))
 }
+
+/// The city's land at a glance (the maps tray): how many residents live in
+/// bad air or noise, what homes' land is worth, how many are declining.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LandSummary {
+    /// Shares of residents whose home's air is dirty (past the middle of
+    /// the clean..bad range) and whose home is loud (over 60 dB(A)).
+    pub residents_bad_air: f32,
+    pub residents_noisy: f32,
+    /// Mean land value of homes (by residents) and its price per m².
+    pub home_value: f32,
+    pub home_price_m2: u32,
+    /// Homes whose land is declining.
+    pub declining_homes: u32,
+    /// The worst air any home has (index points).
+    pub worst_air: f32,
+}
+
+/// [`LandSummary`] of the city now: one pass over the buildings (call it a
+/// few times a second at most).
+pub fn land_summary(world: &World) -> LandSummary {
+    let mid = 0.5 * (balance::AIR_CLEAN + balance::AIR_BAD);
+    let (mut people, mut dirty, mut loud, mut value) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut s = LandSummary::default();
+    for b in world.buildings.values().filter(|b| b.has_homes()) {
+        let spot = land::spot_of(b);
+        let n = b.residents() as f64;
+        let air = world.fields.at(Layer::AirDay, spot);
+        let noise = world.fields.at(Layer::NoiseDay, spot);
+        let v = land::value_at(world, spot);
+        people += n;
+        if air > mid {
+            dirty += n;
+        }
+        if noise > 60.0 {
+            loud += n;
+        }
+        value += v as f64 * n;
+        s.worst_air = s.worst_air.max(air);
+        if v < world.fields.at(Layer::ValueSlow, spot) - balance::VALUE_DECLINE {
+            s.declining_homes += 1;
+        }
+    }
+    if people > 0.0 {
+        s.residents_bad_air = (dirty / people) as f32;
+        s.residents_noisy = (loud / people) as f32;
+        s.home_value = (value / people) as f32;
+    }
+    s.home_price_m2 = price_m2(s.home_value);
+    s
+}

@@ -211,7 +211,7 @@ fn draw_traffic(
     let target = if on { Visibility::Inherited } else { Visibility::Hidden };
     vis.set_if_neq(target);
     // (The veil is under both maps.)
-    let veiled = if on || *mode == OverlayMode::Parking {
+    let veiled = if on || *mode == OverlayMode::Parking || mode.field().is_some() {
         Visibility::Inherited
     } else {
         Visibility::Hidden

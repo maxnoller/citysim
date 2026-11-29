@@ -12,6 +12,98 @@ pub enum OverlayMode {
     Traffic,
     /// How full the kerbs and car parks are.
     Parking,
+    /// Air pollution (the day's), noise (the day's), land value: the
+    /// simulation's fields (`citysim_sim::fields`), coloured by
+    /// [`field_color`].
+    Air,
+    Noise,
+    LandValue,
+}
+
+impl OverlayMode {
+    /// The field a map shows, if it shows one.
+    pub fn field(self) -> Option<citysim_sim::fields::Layer> {
+        use citysim_sim::fields::Layer;
+        match self {
+            OverlayMode::Air => Some(Layer::AirDay),
+            OverlayMode::Noise => Some(Layer::NoiseDay),
+            OverlayMode::LandValue => Some(Layer::Value),
+            _ => None,
+        }
+    }
+}
+
+/// The colour scale of a field map: values at which the colours (sRGB) and
+/// legend words stand, ascending. gfx paints the map with it, ui draws the
+/// legend from it, so both say the same.
+pub struct FieldScale {
+    pub stops: &'static [(f32, [f32; 3], &'static str, &'static str)],
+    /// Below the first stop the map is clear (nothing to show).
+    pub clear_below: f32,
+}
+
+/// The scale of a field map (`None` for the other maps).
+pub fn field_scale(mode: OverlayMode) -> Option<&'static FieldScale> {
+    use citysim_sim::balance as b;
+    static AIR: FieldScale = FieldScale {
+        stops: &[
+            (b::AIR_CLEAN, [0.80, 0.86, 0.62], "Clean", "fresh country air"),
+            (15.0, [0.93, 0.80, 0.38], "Hazy", "exhaust and some smoke"),
+            (28.0, [0.86, 0.52, 0.22], "Dirty", "homes are less wanted"),
+            (b::AIR_BAD, [0.52, 0.26, 0.18], "Bad", "people fall ill"),
+        ],
+        clear_below: 2.0,
+    };
+    static NOISE: FieldScale = FieldScale {
+        stops: &[
+            (
+                b::NOISE_QUIET_DB,
+                [0.55, 0.72, 0.86],
+                "Quiet",
+                "a courtyard, a back street",
+            ),
+            (58.0, [0.62, 0.56, 0.84], "Lively", "a busy street"),
+            (65.0, [0.84, 0.42, 0.70], "Loud", "an avenue, the works"),
+            (
+                b::NOISE_LOUD_DB,
+                [0.70, 0.16, 0.36],
+                "Very loud",
+                "nobody wants to live here",
+            ),
+        ],
+        clear_below: 47.0,
+    };
+    static VALUE: FieldScale = FieldScale {
+        stops: &[
+            (0.1, [0.66, 0.30, 0.26], "Poor", "beside the works, by the highway"),
+            (0.3, [0.90, 0.72, 0.40], "Middling", "an ordinary street"),
+            (0.45, [0.55, 0.78, 0.45], "Good", "shops near, quiet, clean"),
+            (0.62, [0.16, 0.58, 0.48], "High", "a square, the centre, the river"),
+        ],
+        clear_below: -1.0,
+    };
+    match mode {
+        OverlayMode::Air => Some(&AIR),
+        OverlayMode::Noise => Some(&NOISE),
+        OverlayMode::LandValue => Some(&VALUE),
+        _ => None,
+    }
+}
+
+/// The colour of value `v` on a field map's scale (sRGB, blended between
+/// the stops).
+pub fn field_color(scale: &FieldScale, v: f32) -> [f32; 3] {
+    let s = scale.stops;
+    if v <= s[0].0 {
+        return s[0].1;
+    }
+    for w in s.windows(2) {
+        if v <= w[1].0 {
+            let k = (v - w[0].0) / (w[1].0 - w[0].0);
+            return [0, 1, 2].map(|i| w[0].1[i] + (w[1].1[i] - w[0].1[i]) * k);
+        }
+    }
+    s[s.len() - 1].1
 }
 
 /// Traffic overlay bands for a segment direction's `congestion_in` (load /

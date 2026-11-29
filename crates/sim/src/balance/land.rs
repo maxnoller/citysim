@@ -72,8 +72,8 @@ pub const NOISE_SCREEN_DB: f32 = 13.0;
 /// The town's hum where nothing is near.
 pub const NOISE_FLOOR_DB: f32 = 35.0;
 /// Noise that is quiet / too loud for the homes in it (day-evening level).
-pub const NOISE_QUIET_DB: f32 = 50.0;
-pub const NOISE_LOUD_DB: f32 = 70.0;
+pub const NOISE_QUIET_DB: f32 = 52.0;
+pub const NOISE_LOUD_DB: f32 = 72.0;
 
 // ---------------------------------------------------------------- ground ----
 
@@ -108,18 +108,18 @@ pub const REACH_WORKS_M: f32 = 110.0;
 /// nothing this far in.
 pub const REACH_WATER_M: f32 = 320.0;
 /// Land value (0..1) from its parts: a base, what raises it, what lowers it.
-pub const VALUE_BASE: f32 = 0.30;
+pub const VALUE_BASE: f32 = 0.22;
 pub const VALUE_GREEN: f32 = 0.16;
 pub const VALUE_WATER: f32 = 0.07;
-pub const VALUE_SHOPS: f32 = 0.14;
-pub const VALUE_WORK: f32 = 0.08;
-pub const VALUE_CENTRE: f32 = 0.14;
+pub const VALUE_SHOPS: f32 = 0.18;
+pub const VALUE_WORK: f32 = 0.14;
+pub const VALUE_CENTRE: f32 = 0.16;
 /// What city services, schools and public transport within reach will add
 /// (`land::Hooks`; nothing provides them yet).
 pub const VALUE_SERVICES: f32 = 0.10;
 pub const VALUE_SCHOOLS: f32 = 0.06;
 pub const VALUE_TRANSIT: f32 = 0.08;
-pub const VALUE_NOISE: f32 = 0.26;
+pub const VALUE_NOISE: f32 = 0.24;
 pub const VALUE_AIR: f32 = 0.30;
 pub const VALUE_GROUND: f32 = 0.15;
 pub const VALUE_WORKS: f32 = 0.12;

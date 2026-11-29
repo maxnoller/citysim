@@ -107,6 +107,15 @@ pub(super) fn control_keys(
     if keys.just_pressed(KeyCode::KeyK) {
         out.write(UiAction::MapKey(Some(OverlayMode::Parking)));
     }
+    for (key, map) in [
+        (KeyCode::KeyH, OverlayMode::Air),
+        (KeyCode::KeyN, OverlayMode::Noise),
+        (KeyCode::KeyL, OverlayMode::LandValue),
+    ] {
+        if keys.just_pressed(key) {
+            out.write(UiAction::MapKey(Some(map)));
+        }
+    }
     if keys.just_pressed(KeyCode::KeyO) {
         out.write(UiAction::MapKey(None));
     }
@@ -182,7 +191,10 @@ fn handle_actions(
                         OverlayMode::None => OverlayMode::Zones,
                         OverlayMode::Zones => OverlayMode::Traffic,
                         OverlayMode::Traffic => OverlayMode::Parking,
-                        OverlayMode::Parking => OverlayMode::None,
+                        OverlayMode::Parking => OverlayMode::Air,
+                        OverlayMode::Air => OverlayMode::Noise,
+                        OverlayMode::Noise => OverlayMode::LandValue,
+                        OverlayMode::LandValue => OverlayMode::None,
                     },
                 };
                 overlay.set_if_neq(next);
