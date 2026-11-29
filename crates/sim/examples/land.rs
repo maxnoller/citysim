@@ -170,7 +170,8 @@ fn dump(w: &World, stem: &str) {
 }
 
 fn summary(w: &World) {
-    let groups: [(&str, fn(&citysim_sim::Building) -> bool); 3] = [
+    type Group = (&'static str, fn(&citysim_sim::Building) -> bool);
+    let groups: [Group; 3] = [
         ("homes", |b| b.has_homes()),
         ("shops", |b| b.has_customers()),
         ("works", |b| b.uses.has(Use::Industry)),
