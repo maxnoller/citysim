@@ -410,5 +410,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `people [days] [out_dir] [hierarchy]` (5, `target/people`): a grid city grown, then a day recorded: `days.csv`,
   `activity.csv`, `trips.csv`, `timeline.csv`, `samples.txt`, `week.txt`, `sanity.txt`, `households.csv`. Charts:
   `python3 crates/sim/examples/plot_people.py DIR PREFIX`.
+- `overlap [scenario..] [--days N] [--hour H] [--seeds N]`: vehicle bodies never overlap, measured. Grows `organic`,
+  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis` and `demo` (the rings demo town) side by
+  side, then counts overlapping pairs of bodies (`drive::body_pose`, real sizes) every tick for two in-game hours from
+  07:00, by where they happen (lanes, boxes, rings) and their depth; `OVERLAP_DETAIL=1` prints every pair with both
+  vehicles' movements and classes. `tests/bodies.rs` asserts none in grown cities.
 - `ringjam [jam|rings] [x y] [hour]`: the jam town's junction (20, 128) or a `rings` junction (default 80, 128) at the
   morning rush (from 07:00 on day 3), as it is and as each roundabout size that fits: queues and throughput a minute.

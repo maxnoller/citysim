@@ -85,8 +85,8 @@ half): always re-check ids held across frames.
 | | Street | Avenue | Highway (stub only) |
 |---|---|---|---|
 | Lanes each way (`lane_count`) | 1 | 2, plus a left-turn pocket lane 2 | 2 |
-| Lane centres, m right of the centre line (`lane_offset_m`) | 1.4 | 5.125 (kerb), 2.375; pocket 0.0 | 3.6, 1.3 |
-| Half carriageway width (`half_width_m`) | 2.75 | 6.5 (2 m median, ±1 m) | 5.0 |
+| Lane centres, m right of the centre line (`lane_offset_m`) | 1.4 | 5.125 (kerb), 2.375; pocket 0.0 | 4.35, 1.55 |
+| Half carriageway width (`half_width_m`) | 2.75 | 6.5 (2 m median, ±1 m) | 6.0 (2.8 m lanes: two lorries side by side) |
 | Speed limit | 11.1 m/s (40 km/h) | 16.7 m/s (60 km/h) | 27.8 m/s (100 km/h) |
 | Build, $ per cell (8 m) | 65 (`ROAD_COST_PER_CELL`) | 75 (`AVENUE_COST_PER_CELL`) | - |
 | Upkeep, $ per cell per day | 4 | 6 | 4 |
@@ -147,7 +147,8 @@ half): always re-check ids held across frames.
   Vec<PlannedPiece { curve, kind, change: PieceChange::{New, Upgrade, Downgrade} }>` (the road as it will be, split at
   its nodes), `nodes: Vec<PlannedNode { pos, change: NodeChange::{End, Join, Split, Crossing} }>`, `length_m` (new
   metres), `new_pieces` / `upgraded` / `downgraded` (lengths in cells, rounded), `removed: Vec<Curve>`, `buildings`
-  (demolished, id order), `cells` (world cells), `zone_cells` (zone cells on any lattice).
+  (demolished, id order), `cells` (world cells), `zone_cells` (zone cells on any lattice). `rings`: the roundabouts nearby the edit shrinks
+  or turns back into junctions (see Roundabouts).
 - A road command needs the money; daily costs may push money negative, and while money is below a command's cost the
   command fails (bulldozing and removal excepted).
 
@@ -186,12 +187,23 @@ half): always re-check ids held across frames.
   offsets included. Paths exist from every in-lane; `preferred` marks the lanes drivers use (kerb lane for right
   turns, inner lane for left turns, any lane straight on): draw only those for turn arrows. On multi-lane approaches
   lane `l` turns into lane `l` (double turns). Use `Movement::pose_at(d)` / `points(step)` for drawing.
-- Conflicts: two movements conflict when their paths cross, merge into the same out-lane, or come within
-  `MOVEMENT_CLEARANCE_M` (2.6 m: a car's width plus room) of each other; U-turns conflict with everything. Movements
-  side by side from one arm to another in their own lanes, in the same order, never conflict. Preferred movements
-  from neighbouring lanes of one approach conflict only within `NEIGHBOUR_CLEARANCE_M` (2.2 m). A car on movement `o`
-  blocks `m` only until it is past where their paths meet (`JunctionState::blocks(o, dist, m)`, `clear_after` cache,
-  not saved), so two conflicting cars may share a box, never while both are still in each other's way.
+- Conflicts are swept bodies (`junction::geometry::Sweep`): the body of a vehicle on a movement, as the chord between
+  its front and rear on the path every 0.5 m (`Movement::chord_at`) from the line until its rear leaves the box, with
+  `SWEEP_MARGIN_LEN_M` (0.35 m) and `SWEEP_MARGIN_W_M` (0.15 m) of room. Two movements conflict when those bodies can
+  touch anywhere, merge into one out-lane, or one is a U-turn (a U-turn also conflicts with itself). Movements from
+  one lane share its queue: they conflict only where a car following onto the other movement a body behind could
+  touch the one ahead, and then follow each other in the box (clear distance 0). Tables come per pair of vehicle
+  tiers (`drive::Body::tier`: cars, vans, long vehicles; 9 tables, `ClearTable::pairs`): a lorry's turn sweeps where a
+  car's does not. A car on movement `o`, `dist` along it, blocks `m` until it is a step past the last place their
+  bodies could meet (`JunctionState::blocks(o, dist, m, tier_o, tier_m)`, `conflict_for(a, b, tier_a, tier_b)`;
+  `clear_after` is derived, built on load and with the junction), so two conflicting cars may share a box, never while
+  both are still in each other's way.
+- Set-back stop lines (`JunctionState::lane_hold(arm, lane)`, `build_wait_limits`): where a long vehicle's turn sweeps
+  over the spot where cars wait in another lane, that lane's line is further back (as far as needed, at most
+  `MAX_STOP_SETBACK_M` 6 m), for everyone. Only the movements long vehicles make count (preferred movements, never from
+  a pocket, left from the inner lane where the arm has a pocket); the waiting spot faces along its lane. A lorry that
+  could not reach its lane and drives a movement lorries do not make enters only while no car stands in the lanes it
+  sweeps beyond their lines, and those lanes' cars keep back while it is in the box (`JunctionState::sweep_hold`).
 - `junction::junction_shape(world, node, extra) -> Option<JunctionShape { node, pos, arms: Vec<ArmCut>, outline }>`
   for meshing: `ArmCut { segment, setback, center, dir, left, right, half_width }` is where that arm's road surface
   ends (draw the segment between its two cuts); `outline` is the junction surface, counter-clockwise. `extra` widens
@@ -304,8 +316,8 @@ half): always re-check ids held across frames.
 - `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m }`,
   `cost()`, `upkeep_per_day()` (`balance::ROUNDABOUT_COST`, `ROUNDABOUT_UPKEEP_PER_DAY`; upkeep is part of road
   upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
-  Ring lane speed `sqrt(RING_LATERAL_ACCEL × r)` (2.4 m/s²), at least `RING_MIN_SPEED` (3 m/s); trucks
-  `RING_TRUCK_SPEED` (0.85) of it.
+  Ring lane speed `sqrt(RING_LATERAL_ACCEL × r)` (2.4 m/s²), at least `RING_MIN_SPEED` (3 m/s), times the vehicle
+  class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
   `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway`, `AvenueOnMini` (minis are for streets only),
@@ -320,16 +332,25 @@ half): always re-check ids held across frames.
   `Refund` can give it back), `demolition_cost`, `cost`. A change of size pays the new size; removal refunds nothing
   and is never refused for money.
 - On apply: the buildings on its land go, the junction is rebuilt (`versions.roads`), zone cells under the disc become
-  `Blocked::Road` (zone cleared), cars standing past the new give-way line go back to it one behind another (pocket
-  cars into the inner lane; cars that no longer fit on a short arm are taken off the road). A road edit that leaves a
-  ring no room (a new junction on an arm too near) makes it an ordinary junction again and gives its land back.
+  `Blocked::Road` (zone cleared), cars standing past the new give-way line go back to it one behind another, by their
+  real lengths (pocket cars into the inner lane); cars in the box or ring finish on their out-lanes, which are cleared
+  for them. A short arm moves its cars back onto the road behind it; no car is taken off the road.
+- A road edit that leaves a ring less room (a new junction on an arm too near, a new arm) rebuilds it at the largest
+  size that still fits (`roundabout::size_after`), or makes it an ordinary junction again when none does, and gives
+  the land it no longer needs back. Previews say so: `Preview::rings: Vec<RoundaboutChange>` lists every ring within
+  150 m that the edit would shrink or remove (`after: None`), worked out on a scratch copy of the world
+  (`World::rings_after`); `Outcome::rings` the same after apply.
 - Rules of the ring: an entering front car gives way to every car whose path passes its merge points (on the ring,
   entering upstream, or let in this tick): it goes only when that car reaches the point at least `RING_SAFETY_S`
   (0.8 s) after its own rear has cleared it, from both cars' distance, speed and acceleration (about a 3.5 s critical
   gap from a stand). It needs exit room as at any junction (cars in the ring heading there count), the ring just
   beyond its merge not standing, and the start of its own path free. On the ring cars follow whatever their path runs
   into, tested with car boxes along the path (`RING_FRONT_GAP_M` 1 m ahead, `RING_SIDE_GAP_M` 0.3 m aside), headway
-  `RING_HEADWAY_S` 1.0 s; they stop only behind a car.
+  `RING_HEADWAY_S` 1.0 s; they stop only behind a car. Every car's nose and tail are obstacles (`RingCar::obstacle`),
+  so a long vehicle's body keeps others off it all the way round. Entries from neighbouring lanes of one arm onto
+  crossing ring lanes wait for each other's bodies (`Ring::arm_clear`); only an entry onto the inner ring lane also
+  checks bodies against bodies on the outer lane it crosses, and a standing ring car short of a crossing does not
+  hold it.
 - Lane by exit on two-lane rings: the first exit, and any exit onto a road with one lane out, from the outer lane;
   later exits from an avenue's inner lane use the inner ring lane (straight on from both lanes where the exit has
   two); an avenue exit takes both ring lanes side by side. A car leaving from the inner lane across the outer one
@@ -345,7 +366,7 @@ half): always re-check ids held across frames.
 ### Vehicles and trips
 
 - `Vehicle { pos, heading, segment, progress, forward, speed, route, destination, household, seed, lane, lane_shift,
-  junction: Option<JunctionMove>, braking, go }`. `pos` is on the centre line (inside a box: the exact point on the
+  junction: Option<JunctionMove>, braking, go, class }`. `pos` is on the centre line (inside a box: the exact point on the
   turn path); `progress` is metres from the node it entered by; `lane_shift` is the part of a lane change still to
   cover, in lanes (eases to 0 over `LANE_CHANGE_S` 1.2 s; renderers add it to `lane`); `stopped()` = slower than
   `WAIT_SPEED` (0.5 m/s). `drive::vehicle_pose(world, v)` gives the exact lane pose (`drive::lane_offset` the offset).
@@ -355,9 +376,26 @@ half): always re-check ids held across frames.
   owner, from_building, to_building, party, cargo, .. }`. `TripPurpose::{ToWork, ToHome, MoveIn, MoveOut, Shopping,
   Goods, Leisure}`; `Goods` is a truck. `party` counts people aboard who are no longer citizens (a household leaving
   drives out); citizens aboard: `inspect::occupants`. `Place::{Entry, At(pos)}`.
-- Body sizes the rules keep apart (length × width): car `CAR_BODY_M` 4.4 × 1.9 m, truck `TRUCK_BODY_M` 5.3 × 2.2 m;
-  draw vehicles within them (queues keep `MIN_GAP_M` 5.5 m between centres). `traffic::car_bodies(world)` and
-  `overlapping_bodies(..)` check them.
+- Vehicle classes (`traffic::VehicleClass`, `Vehicle::class`, chosen at departure by `traffic::class_for`): a household
+  keeps its own car (by its seed: `PRIVATE_CAR_SHARES` 40 % compact, 30 % car, 30 % estate), households moving go in a
+  van, goods in town in a lorry or (`DELIVERY_VAN_SHARE` 35 %) a van, goods to or from the highway in a long lorry.
+  The class seed is a hash of the trip (no random draw). Each class has its real body, acceleration and speed through
+  turns (`dims()`, `acceleration()`, `turn_factor()`; `VEHICLE_BODY_M`, `VEHICLE_ACCELERATION`, `VEHICLE_TURN_SPEED`):
+
+  | Class | Length × width | Acceleration | Turn speed |
+  |---|---|---|---|
+  | `Compact` | 4.05 × 1.76 m | 3.5 m/s² | 1.0 |
+  | `Car` | 4.6 × 1.84 m | 3.5 | 1.0 |
+  | `Estate` | 4.8 × 1.86 m | 3.3 | 1.0 |
+  | `Van` | 5.5 × 2.0 m | 3.0 | 0.95 |
+  | `Lorry` | 7.6 × 2.35 m | 2.4 | 0.85 |
+  | `LongLorry` | 12.0 × 2.55 m | 2.0 | 0.8 |
+  | `Bus` (no trips yet) | 12.0 × 2.55 m | 1.6 | 0.75 |
+
+  Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
+  id)`) is what the rules keep apart; `drive::body_pose(world, v)` is where a vehicle's body is: the chord between its
+  front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift).
+  `traffic::car_bodies(world)` and `overlapping_bodies(..)` check them (`examples/overlap`, `tests/bodies.rs`).
 
 ### Routing
 
@@ -369,6 +407,10 @@ half): always re-check ids held across frames.
   (`drive::build_route_turns`): a left turn per oncoming lane it must find gaps in (`ROUTE_LEFT_PER_LANE_S` 8; half
   from a pocket, `ROUTE_POCKET_LEFT_SHARE`), crossing or turning out of a minor road per major lane, a right turn
   `ROUTE_RIGHT_S` 1, a U-turn 30 (only when nothing else works). The heuristic assumes the fastest non-highway road.
+- One search serves every caller (`traffic::search_route`: from the start access, both directions, to the end access
+  over the current tables): departures, re-plans and the route the interface shows for a planned trip
+  (`inspect::planned_route_between(world, from: Place, to: Place)`, `planned_route(world, from, to)` between
+  buildings), highway trips included, so the route shown is the route driven (`tests/routes.rs`).
 - Searches are budgeted (`PATH_EXPANSIONS_PER_TICK` 2,500; re-plans first, departures at least half) and at most
   `DEPARTURES_PER_TICK` (24) waiting departures are tried per tick.
 - Road edits re-anchor cars by position; broken routes are re-planned; cars whose road vanished are removed and their
@@ -376,10 +418,12 @@ half): always re-check ids held across frames.
 
 ### Driving rules
 
-- Car following: allowed speed `(gap - MIN_GAP_M) / headway`, headway `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the
-  highway, `STREET_FOLLOW_HEADWAY_S` (2.2 s) on streets (about 1,350 cars an hour per lane from a queue).
-  Acceleration 3.5 m/s², comfortable braking 4 m/s², turns at `JUNCTION_SPEED` 9 m/s, U-turns 3 m/s, each driver
-  ±8 % of the allowed speed (from its seed).
+- Car following: allowed speed `(bumpers - BUMPER_GAP_M) / headway` (`drive::follow_speed`; the room between the
+  rear of the car ahead and its own front, both at their real lengths; `BUMPER_GAP_M` 1 m standing), headway
+  `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the highway, `STREET_FOLLOW_HEADWAY_S` (2.2 s) on streets. Acceleration by
+  class, comfortable braking 4 m/s², turns at `JUNCTION_SPEED` 9 m/s times the class's turn factor, U-turns 3 m/s,
+  each driver ±8 % of the allowed speed (from its seed). Lorries do not use turn pockets: they turn left from the inner
+  lane.
 - Lane choice is made every other tick: cars move into the lane their next turn needs within `LANE_PREPARE_M`
   (150 m) of the line (twice that for a pocket, and nobody overtakes or keeps right out of the lanes the next turn
   needs within it), otherwise keep right unless a slow queue can be overtaken; straight-on cars avoid a lane whose
@@ -394,9 +438,16 @@ half): always re-check ids held across frames.
   out-lane still has storage for `EXIT_STORAGE_MARGIN_CARS` (1) more. Cars are processed in precedence order and each
   entry counts at once, so two conflicting cars never enter together; a car let in keeps its turn over cars of the
   same class until it is in.
-- Stop lines: a waiting car stands with its front bumper `STOP_LINE_M` (0.5 m) behind the line; its centre is
-  `drive::stop_back_m(truck)` = half its body + 0.5 m before it.
-- Departures: a car pulls out only with no car within `SPAWN_CLEARANCE_M` (6 m) of the spot in that lane and no
+- Stop lines: a waiting car stands with its front bumper `STOP_LINE_M` (0.5 m) behind the line (further at a
+  set-back line); its centre is `drive::stop_back_m(class)` = half its body + 0.5 m before it. A car whose nose is past
+  its line (let go, then held) counts as in the box for the others and goes on as soon as nothing physical is in its
+  way: a car in the box, no room beyond, people on the zebras it is crossing. Cars just out of a box with their rear
+  still in it hold the movements onto their lane. Two lanes merging (a two-arm merge box) take turns, the one that
+  has waited longer first; merge paths are S-curves (`Movement::cubic`).
+- Mid-block zebras: a car stops short of one for people on it, and behind a car standing on or just past it (keep it
+  clear); a moving queue is followed across.
+- Departures: a car pulls out only with no car within `SPAWN_CLEARANCE_M` (6 m, more for longer bodies) of the spot
+  in that lane and no
   standing queue within `SPAWN_QUEUE_M` (25 m) ahead; never with its nose over a stop line, and its driveway is
   checked where it really starts (outside the box). A trip whose car could not start within `MAX_DEPARTURE_WAIT_S`
   (40 s) happens off screen and counts as a hopeless commute.
@@ -415,7 +466,7 @@ half): always re-check ids held across frames.
   the road; above it the share falls linearly to `CAR_SHARE_LARGE` (0.4) at `CAR_SHARE_TO_POP` (5,000). Which
   citizens drive on screen is fixed per citizen (the same person always does). The share is fixed whatever the
   traffic: congestion is not hidden, the layout decides how well the network carries it. Moves in and out follow the
-  same share. Lunch trips are drawn at most at `LUNCH_CAR_SHARE` (0.4) whatever the town's size. Goods trucks are
+  same share. Lunch trips are drawn at most at `LUNCH_CAR_SHARE` (0.4) whatever the town's size. Goods vehicles are
   drawn at `TRUCK_SHARE` (0.5) of the car share (`traffic::truck_share`); an undrawn delivery arrives at once.
 - Delay factor (`traffic::delay_factor(world)`, at least 1): a moving average of commuting car trips' door-to-door
   time over their free-flow estimate (straight-line distance × 1.3 at 10 m/s + 6 s), each weighted by its length,
@@ -766,7 +817,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 7 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 8 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -774,8 +825,10 @@ half): always re-check ids held across frames.
   5. per-day traffic losses, `Economy::advanced_today`;
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
-     made for them. In the body a roundabout's control is written as `Priority`.
-- What loads: format 7 with any block 1-7 (a block older than 6 leaves walks timed off screen); block grids are found
+     made for them. In the body a roundabout's control is written as `Priority`;
+  8. every vehicle's class `(id, VehicleClass)`. Saves with an older block give each vehicle the class its trip would
+     choose (`save::restore_classes`).
+- What loads: format 7 with any block 1-8 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,

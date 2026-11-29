@@ -62,7 +62,7 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
-| views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
+| views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `drive::body_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
 | persistence | `save/` (`mod`: format and extension blocks; `v3`, `v4`: frozen layouts of formats 3 and 4; `frozen`: their grid-era types) | the save format |
 | tooling in the library | `scenarios/` (`rings`), `capacity`, `balance/` (one file per topic, constants addressed as `balance::NAME`) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
 
@@ -133,13 +133,13 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((7, ExtensionV7))  optional; older readers ignore trailing bytes
+                                   | postcard((8, ExtensionV8))  optional; older readers ignore trailing bytes
 
-ExtensionV7 { v6: ExtensionV6 { v5: ExtensionV5 { v4: ... { v1: ExtensionV1 { .. } .. } .. }, walkers .. }, rings .. }
+ExtensionV8 { v7: ExtensionV7 { v6: ExtensionV6 { .. { v1: ExtensionV1 { .. } .. } .. }, rings .. }, classes }
   block 1 budgets, unreachable_since      block 5 per-day traffic losses, advanced_today
   block 2 junction minor-road counters    block 6 walkers, crossing timers, walk stats
   block 3 traffic losses, trip times      block 7 roundabouts and their upkeep
-  block 4 strips of curved roads
+  block 4 strips of curved roads          block 8 vehicle classes
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
@@ -253,7 +253,6 @@ The save bytes are part of the pinned checksum, so field order in serialised typ
 4. **Layering leaks.**
    - `ui/plan.rs::scratch` builds a partial `World` field by field: "the parts commands read". If the sim adds a field that commands read, the copy silently breaks the guarantee that a preview equals the result.
    - `ui/route.rs` re-implements the sim's lane and movement choice from `traffic.junction_states`.
-   - `gfx/vehicles.rs` re-implements `drive::vehicle_pose`, with slightly different clamping.
    - `traffic.trips` is read directly in eight places of ui, gfx and dev.
    - About 3,100 lines of dev tooling live inside gfx:
      - the benchmark's timer is a parameter of four drawing systems;
@@ -435,5 +434,4 @@ Still as described in section 2, for later rounds (`drive::step` has since been 
 - Previews scan the whole city.
 - Destination choice and trip mode are spread over several modules, with differing rules.
 - gfx's per-module caches have no single dependency graph.
-- The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
 - ui decisions match label strings.

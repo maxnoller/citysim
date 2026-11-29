@@ -1,5 +1,5 @@
 //! Car bodies never overlap: measure it. Every tick, every vehicle is an
-//! oriented rectangle at its exact drawing pose (`drive::vehicle_pose`) and
+//! oriented rectangle at its body pose (`drive::body_pose`) and
 //! of its own body size (`traffic::car_bodies`); overlapping pairs are
 //! counted, by where they happen.
 //!

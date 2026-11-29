@@ -196,15 +196,18 @@ and the followed body holds still on screen).
   clock's overstep) at the pace of real time, so bodies move evenly whatever the frame times. After a stall it
   catches up a little faster. Paused, it glides to the newest sample and stops (no jump); resumed, it runs on.
   It starts over with a new world. `gfx/motion.rs` holds what both use (`lerp_angle`).
-- **Placement.** The sim's point is a vehicle's front, so the body is drawn behind it: on a lane along the segment's
-  curve at `progress`, offset to `lane` plus what is left of a lane change (`lane_shift`); in a junction box along the
-  movement's curve (`JunctionMove`), the rear on the approach lane until it is in. A vehicle that moved over 30 m in a
-  tick teleported and is not interpolated.
-- **The model tells the trip** (`vehicles::model_for`): a household's own car by its seed (`car_for`: mostly compact
-  hatchbacks and estates, some saloons, vans and SUVs, few pickups), so a family keeps its car all day; a hired
-  moving van for `MoveIn` / `MoveOut` (car length); goods to or from the highway a long-distance lorry
-  (`vehicle_gen::lorry_model`, 5.2 m); goods in town a delivery truck (4.8 m). ui's vehicle sheet names them the same
-  way. Brake lights come on when the sim says the car brakes or stands.
+- **Placement.** Bodies are where the sim's rules keep them: `drive::body_pose(world, v)` gives the centre and
+  direction of the chord between the vehicle's front and rear on its way (on a lane at `progress`, offset to `lane`
+  plus what is left of a lane change, the nose turned the way it is moving over; in a box along the movement, the
+  rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
+  its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
+- **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback, a car a
+  saloon or SUV, an estate an estate, people carrier or pickup (`car_for(class, seed)`: the household's seed, so a
+  family keeps its car all day); a `Van` a box van (households moving, small deliveries); a `Lorry` a delivery truck (box or flatbed); a
+  `LongLorry` a long-distance lorry of five kinds. Every model is built at its class's body size
+  (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`, `TRUCK_LEN`, `LORRY_LEN`, `MOVING_VAN_SIZE`), so what is drawn
+  is what the rules space. ui's vehicle sheet names them the same way. Brake lights come on when the sim says the car
+  brakes or stands.
 - **People**: one entity per walker (`world.walking.walkers`: a leader and the children with them). The walk cycle
   follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk beside the adult. At a
   door they step in and out, hidden close to it, on the lot's ground along the door path.
