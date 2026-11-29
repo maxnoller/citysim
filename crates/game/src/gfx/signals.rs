@@ -192,6 +192,10 @@ fn furniture(
     let mut m = MeshBuilder::new();
     let mut heads = Vec::new();
     let pole = palette::LAMP;
+    // A priority junction without a major road (equal streets crossing):
+    // nobody has priority, so it is left unsigned, as such a junction is on
+    // a European residential street.
+    let unsigned = control == JunctionControl::Priority && !major.values().any(|&m| m);
     for arm in &node.arms {
         let st = arm.style;
         if st.highway {
@@ -206,6 +210,10 @@ fn furniture(
         let stop = if arm.stop > 0.0 { arm.stop } else { arm.setback };
         let pole_at = (stop - POLE_INSIDE).max(0.5) - arm.setback;
         let base = arm.center + arm.dir * pole_at + right * (st.h + POLE_OUT);
+        // Give-way and priority signs stand just behind the line (clear of a
+        // roundabout's zebra and splitter island).
+        let sign_at = (stop + 0.9).max(arm.setback + 0.4) - arm.setback;
+        let sign_base = arm.center + arm.dir * sign_at + right * (st.h + POLE_OUT);
         let white = lin(palette::MARKING);
         let lane_lo = st.median + 0.15;
         let lane_hi = st.h - 0.25;
@@ -261,8 +269,9 @@ fn furniture(
                 }
             }
             // Every arm of a roundabout gives way to the ring.
+            JunctionControl::Priority if unsigned => {}
             JunctionControl::Priority | JunctionControl::Roundabout => {
-                let foot = Vec3::new(base.x, WALK_Y, base.y);
+                let foot = Vec3::new(sign_base.x, WALK_Y, sign_base.y);
                 if control == JunctionControl::Priority && major.get(&arm.seg).copied().unwrap_or(true) {
                     // The major road: the priority road's yellow diamond.
                     signs::on_pole(&mut m, foot, arm.dir, signs::priority_road);
