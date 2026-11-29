@@ -174,7 +174,9 @@ fn left_turners_use_the_pocket_and_a_full_one_spills_back() {
 fn straight_traffic_and_streets_are_unaffected() {
     // Pockets cost the through lanes nothing; streets have no pockets.
     let ave = run(&Bench::crossing(K::Avenue, K::Avenue, S::Signal), 7, 120, 300);
-    assert!(ave.per_minute > 140.0, "{}", ave.per_minute);
+    // (About 140 a minute since vehicles have their real lengths and keep
+    // bumper gaps; 146 before, with every vehicle a 4.4 m car.)
+    assert!(ave.per_minute > 132.0, "{}", ave.per_minute);
     let (w, _) = capacity::build(&Bench::crossing(K::Street, K::Street, S::Signal));
     assert!(pockets_of(&w).is_empty());
     let st = run(&Bench::crossing(K::Street, K::Street, S::Signal), 7, 120, 300);

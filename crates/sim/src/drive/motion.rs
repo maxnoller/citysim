@@ -109,7 +109,7 @@ pub(super) fn move_lanes(
     while i < cars.len() {
         let key = cars[i].0;
         // The car ahead on the lane once it moved: progress, half its body.
-        let mut leader: Option<(f32, f32)> = None;
+        let mut leader: Option<(f32, f32, f32)> = None;
         while i < cars.len() && cars[i].0 == key {
             let id = cars[i].2;
             let front = fronts.get(front_of[i]).copied();
@@ -152,7 +152,7 @@ pub(super) fn move_lanes(
                         v.progress = stop;
                         let jm = enter_box(j, cache, v, s, &f, over, now);
                         moved.entered.push(id);
-                        leader = Some((stop + jm.distance, half));
+                        leader = Some((stop + jm.distance, half, v.speed));
                     }
                     _ => {
                         if v.progress + adv > stop {
@@ -161,11 +161,11 @@ pub(super) fn move_lanes(
                         }
                         v.progress += adv;
                         traffic::set_pose(roads, v);
-                        leader = Some((v.progress, half));
+                        leader = Some((v.progress, half, v.speed));
                     }
                 }
             } else {
-                leader = Some((v.progress, half));
+                leader = Some((v.progress, half, v.speed));
             }
             if v.lane_shift != 0.0 {
                 let step = DT / balance::LANE_CHANGE_S;
@@ -198,7 +198,7 @@ fn lane_target(
     id: VehicleId,
     key: u32,
     front: Option<Front>,
-    leader: Option<(f32, f32)>,
+    leader: Option<(f32, f32, f32)>,
     queues: &Queues,
     ghosts: &[(u32, f32, f32)],
 ) -> (f32, Option<f32>, Option<Front>) {
@@ -279,7 +279,9 @@ fn lane_target(
     if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress)
         && v.progress + half <= near + 0.05
     {
-        let full = leader.is_some_and(|(lp, lh)| lp - lh < far + 1.0);
+        // (Behind a car that stands with its rear on or just past the
+        // zebra; a moving queue is followed across.)
+        let full = leader.is_some_and(|(lp, lh, ls)| lp - lh < far + 1.0 && ls < balance::WAIT_SPEED * 2.0);
         if held || full {
             target = target.min(stop_speed(near - balance::STOP_LINE_M - half - v.progress));
             cache.walk_holds[if held { 3 } else { 4 }] += 1;
@@ -293,7 +295,7 @@ fn lane_target(
     {
         target = target.min(follow_speed(stop - v.progress + d - h - half, hw));
     }
-    if let Some((lp, lh)) = leader {
+    if let Some((lp, lh, _)) = leader {
         target = target.min(follow_speed(lp - lh - v.progress - half, hw));
         if let Some(a) = arrive_at {
             target = target.min(stop_speed(a - v.progress + 0.3));
