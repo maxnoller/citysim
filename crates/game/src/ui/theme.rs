@@ -297,17 +297,14 @@ pub mod icon {
     pub const MAP_PIN: char = '\u{e111}';
     pub const GAUGE: char = '\u{e1bf}';
     pub const ZAP: char = '\u{e1b4}';
-    pub const ZAP_OFF: char = '\u{e1b5}';
     pub const DROPLET: char = '\u{e0b4}';
     pub const DROPLETS: char = '\u{e0b5}';
-    pub const DROPLET_OFF: char = '\u{e638}';
     pub const WIND: char = '\u{e1b0}';
     pub const FLAME: char = '\u{e0d2}';
     pub const PARKING: char = '\u{e3cb}'; // parking-square
     pub const CYLINDER: char = '\u{e525}';
     pub const RECYCLE: char = '\u{e2e9}';
     pub const CONTAINER: char = '\u{e4d5}';
-    pub const PLUG: char = '\u{e37f}';
 
     /// The icon of a building of the catalogue.
     pub fn facility(f: citysim_sim::Facility) -> char {
@@ -324,16 +321,6 @@ pub mod icon {
             F::Outfall => CONTAINER,
             F::CarPark => PARKING,
             F::Garage => PARKING,
-        }
-    }
-
-    /// The icon of a service.
-    pub fn service(s: citysim_sim::Service) -> char {
-        match s {
-            citysim_sim::Service::Power => ZAP,
-            citysim_sim::Service::Water => DROPLET,
-            citysim_sim::Service::Sewage => RECYCLE,
-            citysim_sim::Service::Parking => PARKING,
         }
     }
 }

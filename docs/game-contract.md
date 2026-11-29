@@ -72,11 +72,14 @@ autoshot counts its delay from it.
 ui writes all of these with `set_if_neq`, only when they change. gfx draws them. Positions are in sim metres.
 Nothing here is game state: it is what the interface is showing right now.
 
-- **`ActiveTool`:** `Inspect`, `Road`, `Zone(Option<Zone>)` (`None` removes zoning) or `Bulldoze`.
+- **`ActiveTool`:** `Inspect`, `Road`, `Zone(Option<Zone>)` (`None` removes zoning), `Bulldoze` or
+  `Place(Facility)` (a building of the services catalogue).
 - **`RoadChoice`:** the road kind being drawn.
 - **`ToolModes { road, zone, bulldoze }`:** `RoadMode::{Straight, Curve, Continuous, Grid, Upgrade, Junction}`,
   `ZoneMode::{Paint, Frontage, Fill, Marquee}`, `BulldozeMode::{Road, Area}`.
-- **`ToolPreview { kind, area, zone_cells, error, cost, roundabout }`:** what a click would do (`roundabout`: the
+- **`ToolPreview { kind, area, zone_cells, error, cost, roundabout, placing }`:** `placing: Option<PlaceGhost {
+  facility, footprint, ok }>` is the placing tool's building under the pointer (gfx draws its lot and its model,
+  washed green or red; what stands in its way is `WorldHighlight::doomed_buildings`). What a click would do (`roundabout`: the
   junction tool's ring at a node, drawn as a ghost).
 - **`SnapFeedback`:**
   - `point`: the snapped point;
@@ -149,8 +152,9 @@ or the car 2.5 m further on), and gfx draws it.
 
 ## Display (`display`)
 
-- **`OverlayMode`:** none, zones, traffic or parking (kerb runs by the share of spaces taken, lot spaces; ui's maps
-  page shows the legend, gfx's `overlay` draws it).
+- **`OverlayMode`:** none, zones, traffic, parking (kerb runs by the share of spaces taken, lot spaces; ui's maps
+  page shows the legend, gfx's `overlay` draws it) or `Service(Service)`: a networked city service (roads by their
+  network's state, buildings served or going without, providers).
   - The traffic bands are below `CONGESTION_BUSY` (0.5) free, below `CONGESTION_JAM` busy, and jammed from it on.
   - `CONGESTION_JAM` is `citysim_sim::balance::JAMMED_CONGESTION` (0.8), the same threshold the statistics use.
 - **`GraphicsQuality`:** low, medium or high.

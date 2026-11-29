@@ -63,6 +63,12 @@ impl Net {
         k < 3 && (self.providers[k].iter().any(|p| p.1 == l.comp) || l.comp == self.entry_comp)
     }
 
+    /// The network road `s` is on.
+    pub(crate) fn segment_network(&self, world: &World, s: SegmentId) -> Option<u32> {
+        let seg = world.roads.segments.get(s)?;
+        self.node_comp.get(key_index(seg.a)).copied().filter(|&c| c != NONE)
+    }
+
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
         self.links.contains_key(&b)
@@ -366,6 +372,7 @@ pub(crate) fn round(world: &mut World) {
             let mut left = if comp == NONE { 0.0 } else { supply + draw_max };
             let mut stat = NetworkStat {
                 service: Some(s),
+                network: comp,
                 supply,
                 providers: sources.iter().filter(|x| x.id.is_some()).count() as u32,
                 connected: comp == net.entry_comp && comp != NONE,

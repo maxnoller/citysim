@@ -245,6 +245,48 @@ pub(super) fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<
 }
 
 pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Option<Card> {
+    if let Some(v) = citysim_sim::services::facility_view(world, id) {
+        let spec = v.spec;
+        let color = spec.provides.map_or(t::ACCENT, |p| t::service_color(p.0));
+        let mut card = Card::new(icon::facility(v.placed.facility), color);
+        card.title = spec.name.into();
+        let (used, of) = if v.placed.facility.is_parking() {
+            (v.spaces.0 as f32, v.spaces.1 as f32)
+        } else if spec.store > 0.0 {
+            (v.stored, spec.store)
+        } else {
+            (v.output.used, v.capacity)
+        };
+        card.bar = Some(((used / of.max(1e-3)).clamp(0.0, 1.0), color));
+        if let Some((s, _)) = spec.provides {
+            let text = if v.placed.facility.is_parking() {
+                format!("{} / {} spaces", v.spaces.0, v.spaces.1)
+            } else if spec.store > 0.0 {
+                format!("{:.0} / {:.0} m³", v.stored, spec.store)
+            } else {
+                format!(
+                    "{} / {}",
+                    readout::amount_text(s, v.output.used),
+                    readout::amount_text(s, v.capacity)
+                )
+            };
+            card.rows.push(Row::new(s.name(), text, Tone::Normal));
+        }
+        card.rows.push(Row::new(
+            "Upkeep",
+            format!("{}/day · {}% funded", format::money(v.upkeep), v.placed.funding),
+            Tone::Muted,
+        ));
+        for sv in v.lack.services() {
+            card.rows.push(Row::line(
+                format!("No {}: it stands idle", sv.name().to_lowercase()),
+                Tone::Bad,
+            ));
+        }
+        card.hint = "Click: its budget".into();
+        return Some(card);
+    }
+    let lack = world.services.lack(id);
     let zone = Some(b.zone);
     let mut card = Card::new(zone_icon(zone), t::zone_color(zone));
     let what = crate::ui::people::uses_title(&b.uses);
@@ -320,6 +362,20 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
             format!("{w} x {h} cells · {deep}, faces {side}"),
             Tone::Muted,
         ));
+    }
+    // What it goes without (city services).
+    for sv in lack.services() {
+        let what = match sv {
+            citysim_sim::Service::Power => "No power",
+            citysim_sim::Service::Water => "No water",
+            citysim_sim::Service::Sewage => "Sewage backing up",
+            citysim_sim::Service::Parking => continue,
+        };
+        card.rows.insert(0, Row::line(what, Tone::Bad));
+    }
+    if lack.dirty_water() {
+        card.rows
+            .push(Row::line("Unsafe water: drawn downstream of sewage", Tone::Warn));
     }
     // At-risk state, from the sim's own bookkeeping (`world.growth`).
     let meta = world.growth.meta.get(id).copied().unwrap_or_default();

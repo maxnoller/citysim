@@ -142,6 +142,9 @@ pub struct Supply {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct NetworkStat {
     pub service: Option<Service>,
+    /// Which network (component of the road graph) it is.
+    #[serde(default)]
+    pub network: u32,
     /// What its providers (and the highway connection) could give now.
     pub supply: f32,
     /// What its consumers want now.
@@ -327,6 +330,22 @@ pub fn totals(world: &World, s: Service) -> NetworkStat {
         t.dirty = t.dirty.max(n.dirty);
     }
     t
+}
+
+/// The network of service `s` road `segment` belongs to, as it was at the last sharing-out (`None`: no provider
+/// nor consumer on it). For the service maps.
+pub fn road_network(world: &World, s: Service, segment: crate::SegmentId) -> Option<&NetworkStat> {
+    let n = world.services.net.segment_network(world, segment)?;
+    world
+        .services
+        .networks
+        .iter()
+        .find(|x| x.service == Some(s) && x.network == n)
+}
+
+/// Does `b` consume `s` (is it on that service's list)?
+pub fn consumes(world: &World, b: BuildingId, s: Service) -> bool {
+    world.buildings.get(b).is_some_and(|x| effects::consumes(x, s))
 }
 
 /// Is `b` served with `s` (in reach of a provider, and not going without)?

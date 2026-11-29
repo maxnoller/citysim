@@ -640,6 +640,21 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Parking",
                     "Kerbs and car parks coloured by how full they are: green has room, red is full.",
                 ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Power),
+                    "Power",
+                    "Which buildings have power and which go without, and where the power stations are.",
+                ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Water),
+                    "Water",
+                    "Which buildings have water and which go without, and where it comes from.",
+                ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Sewage),
+                    "Sewage",
+                    "Which buildings' sewage is taken away and where it backs up.",
+                ),
             ] {
                 item(
                     items,
@@ -716,6 +731,39 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             ..default()
                         }),
                         BackgroundColor(band.color()),
+                    ));
+                    r.spawn((
+                        label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                        Node {
+                            width: px(62),
+                            ..default()
+                        },
+                    ));
+                    r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+                });
+            }
+            l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
+            for (c, name, what) in [
+                (t::POSITIVE, "Served", "has what it needs"),
+                (t::NEGATIVE, "Without", "goes without: furthest first"),
+                (t::WARNING, "Short", "a network that cannot serve all"),
+            ] {
+                l.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(9),
+                        ..default()
+                    }),
+                    ShowWhen::ServiceMap,
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        layout(Node {
+                            width: px(26),
+                            height: px(7),
+                            ..default()
+                        }),
+                        BackgroundColor(c),
                     ));
                     r.spawn((
                         label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),

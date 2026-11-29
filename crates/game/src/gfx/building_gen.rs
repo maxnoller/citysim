@@ -1584,6 +1584,7 @@ mod door_tests {
                             cells,
                             level,
                             variant,
+                            facility: None,
                         })
                     })
                 })

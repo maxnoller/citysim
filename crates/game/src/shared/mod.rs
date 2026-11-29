@@ -36,7 +36,7 @@
 //! | `CameraOverride` | dev (autoshot, stills, control, UI shots) | gfx (camera) |
 //! | `CameraFollow` | ui (panel, each frame while following) | gfx (camera, vehicles, people), dev |
 //! | `CameraGoTo` (message) | ui (route, shots) | gfx (camera) |
-//! | `OverlayMode`, `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
+//! | `OverlayMode` (incl. the service maps), `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
 //! | `PerfProbe` | ui (`detail`), gfx (`render`) | ui (perf panel) |
 //! | `SettingsFile` | dev (at start-up: `None` for windowless and scripted runs) | ui (settings) |
 
