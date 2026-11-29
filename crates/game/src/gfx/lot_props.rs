@@ -276,8 +276,9 @@ pub fn pallets(m: &mut MeshBuilder, rng: &mut Stream, c: Vec2) {
 /// Café tables in front of a shop whose front runs from `x0` to `x1` at
 /// `z` (the wall line; the tables stand towards +z): round tables with
 /// chairs; where the café fronts a pedestrian street or a square (`open`)
-/// two rows of them under square parasols in `color`, a low screen of
-/// planters at the outer edge; elsewhere one row of bistro tables against
+/// two rows of them under square parasols in `color`, within 3.1 m of the
+/// front (a pedestrian street's middle stays clear); elsewhere one row of
+/// bistro tables against
 /// the wall. One draw from `rng` whichever.
 pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: f32, color: Color, open: bool) {
     let mut r = Stream::new(rng.next_u32());
@@ -289,7 +290,9 @@ pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: 
             Color::srgb_u32(0x2F3A35),
             Color::srgb_u32(0x9C9A94),
         ]);
-        let rows: &[f32] = if open { &[1.3, 3.1] } else { &[0.62] };
+        // (Open: two rows within 3.1 m of the front, chairs included, so a
+        // pedestrian street of 4 m to its middle keeps its way through.)
+        let rows: &[f32] = if open { &[0.9, 2.4] } else { &[0.62] };
         let step = if open { 2.3 } else { 1.7 };
         let n = (((x1 - x0) - 0.6) / step).floor().max(1.0) as usize;
         let lead = (x1 - x0 - step * n as f32) * 0.5 + step * 0.5;
@@ -358,22 +361,6 @@ pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: 
                         });
                     }
                 }
-            }
-        }
-        if open && m.fine {
-            // Planters along the outer edge (near).
-            let zp = z + rows[rows.len() - 1] + 1.3;
-            let mut x = x0 + 0.6;
-            while x < x1 - 0.6 {
-                let c = Vec3::new(x, 0.0, zp);
-                m.cuboid2(
-                    c - Vec3::new(0.5, 0.0, 0.2),
-                    c + Vec3::new(0.5, 0.45, 0.2),
-                    Color::srgb_u32(0x8C8F8A),
-                    shade(palette::EARTH, 0.6),
-                );
-                super::props::bush(m, c + Vec3::Y * 0.4, 0.5, palette::HEDGE, x);
-                x += 2.4;
             }
         }
     });
