@@ -129,6 +129,24 @@ fn rich_town_with(block: u32) -> World {
             zone: Some(Zone::Residential),
         })
         .unwrap();
+        if block >= 16 {
+            // Placed buildings of every kind that stands without a milestone.
+            for (f, x, y) in [
+                (services::Facility::WaterPump, 13, 131),
+                (services::Facility::GasPlant, 60, 132),
+                (services::Facility::CarPark, 32, 131),
+                (services::Facility::Well, 20, 125),
+                (services::Facility::Outfall, 14, 125),
+            ] {
+                let (cell, facing) = services::snap(w, f, c(x, y).center(), 0).expect("a road side");
+                w.apply(Command::Place {
+                    facility: f,
+                    cell,
+                    facing,
+                })
+                .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+            }
+        }
     });
     while w.time.tick < DAY + 9 * HOUR {
         w.step();

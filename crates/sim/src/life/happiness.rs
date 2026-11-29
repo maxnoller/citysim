@@ -42,6 +42,8 @@ pub(super) fn happiness(world: &mut World, hid: HouseholdId, income: i64, costs:
     let (shop_d, venue_d) = world.cache.access_at(world.buildings.get(home).map(|b| b.footprint));
     let shop = lin(shop_d, balance::ACCESS_GOOD_M, balance::ACCESS_BAD_M);
     let venue = lin(venue_d, balance::ACCESS_GOOD_M, balance::ACCESS_BAD_M * 1.3);
+    // Power, water and sewers at home.
+    let comfort = crate::services::home_comfort(world, home);
     let mut sum = 0.0;
     let members = h.citizens.clone();
     for &m in &members {
@@ -80,7 +82,7 @@ pub(super) fn happiness(world: &mut World, hid: HouseholdId, income: i64, costs:
             0.3
         } else {
             1.0
-        };
+        } * comfort;
         let hp = &mut world.citizens[m].happiness;
         hp.employment = employment;
         hp.commute = commute;

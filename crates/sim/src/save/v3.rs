@@ -200,6 +200,7 @@ fn budget(b: BudgetV3) -> Budget {
         industrial_tax: b.industrial_tax,
         road_upkeep: b.road_upkeep,
         services: 0,
+        services_income: 0,
     }
 }
 

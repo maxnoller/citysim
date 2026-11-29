@@ -86,8 +86,10 @@ pub fn target(world: &World) -> (Demand, f32) {
     } else {
         0.0
     };
-    let res_fiscal = -balance::SERVICE_DEMAND_WEIGHT * service_gap - debt;
-    let job_fiscal = -0.5 * balance::SERVICE_DEMAND_WEIGHT * service_gap - debt;
+    // Power and water short: nobody wants to move in or set up shop.
+    let shortage = crate::services::demand_penalty(world);
+    let res_fiscal = -balance::SERVICE_DEMAND_WEIGHT * service_gap - debt - shortage;
+    let job_fiscal = -0.5 * balance::SERVICE_DEMAND_WEIGHT * service_gap - debt - shortage;
 
     let free_jobs = (c_jobs + i_jobs - c_filled - i_filled).max(0.0);
     // Damped for tiny towns: one empty new house is not a housing glut.
