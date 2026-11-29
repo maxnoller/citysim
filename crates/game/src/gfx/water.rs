@@ -583,12 +583,15 @@ fn foul_mesh(outfalls: &[(f32, f32)]) -> MeshBuilder {
     m
 }
 
+/// What the plume was last meshed for: the world, and each outfall's place and rounded flow.
+type FoulKey = (u64, Vec<(u32, u32)>);
+
 fn update_foul(
     mut commands: Commands,
     sim: Res<SimWorld>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Visibility), With<Foul>>,
-    mut last: Local<Option<(u64, Vec<(u32, u32)>)>>,
+    mut last: Local<Option<FoulKey>>,
 ) {
     let Ok((e, mut vis)) = q.single_mut() else { return };
     let river = &sim.world.services.river;
