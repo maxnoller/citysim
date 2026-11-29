@@ -400,3 +400,108 @@ fn on_curved_lots_too_what_is_marked_is_what_goes() {
     }
     assert!(on_curves >= 4, "{on_curves} roads from curved streets");
 }
+
+/// #34: a road that crosses only the yard of a deep lot leaves the house
+/// standing on a shorter lot: the preview lists it as shortened (not as
+/// demolished), the residents stay, the land behind is free, and undo
+/// gives the lot back. A road through the house itself still takes it.
+#[test]
+fn a_road_through_a_yard_shortens_the_lot_and_spares_the_house() {
+    // Two streets 14 cells apart, the land between zoned: deep lots.
+    let mut w = World::new(5);
+    scenarios::prebuilt(&mut w, |w| {
+        common::road(w, (11, 128), (60, 128));
+        common::road(w, (20, 128), (20, 100));
+        common::road(w, (50, 128), (50, 100));
+        common::road(w, (20, 100), (50, 100));
+        common::zone(w, (21, 101), (49, 127), Zone::Residential);
+    });
+    while w.time.tick < common::DAY {
+        w.step();
+    }
+    w.economy.money = 1_000_000;
+    let mut tried = 0;
+    let mut done = 0;
+    let ids: Vec<BuildingId> = w
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.zone == Zone::Residential && b.footprint.size[1] >= 3 && b.residents() > 0)
+        .map(|(k, _)| k)
+        .collect();
+    assert!(!ids.is_empty(), "deep lots");
+    for id in ids {
+        let b = &w.buildings[id];
+        let [fl, fr, br, bl] = b.corners();
+        // Along the back of the lot, 2 m inside it: only the last row.
+        let back = [(br[0] + bl[0]) * 0.5, (br[1] + bl[1]) * 0.5];
+        let front = [(fl[0] + fr[0]) * 0.5, (fl[1] + fr[1]) * 0.5];
+        let inward = unit([front[0] - back[0], front[1] - back[1]]);
+        let along = unit([fr[0] - fl[0], fr[1] - fl[1]]);
+        let p = [back[0] + inward[0] * 2.0, back[1] + inward[1] * 2.0];
+        let curve = Curve::straight(
+            [p[0] - along[0] * 20.0, p[1] - along[1] * 20.0],
+            [p[0] + along[0] * 20.0, p[1] + along[1] * 20.0],
+        );
+        let cmd = clearing(curve, RoadKind::Street);
+        let Ok(pre) = w.preview(&cmd) else { continue };
+        tried += 1;
+        if !pre.shortened.iter().any(|s| s.0 == id) {
+            continue;
+        }
+        assert!(!pre.buildings.contains(&id), "a shortened lot is not demolished");
+        let kept = pre.shortened.iter().find(|s| s.0 == id).unwrap().1;
+        assert!(kept.size[1] >= balance::BUILT_DEPTH && kept.size[1] < b.footprint.size[1]);
+        let (b0, people) = (b.clone(), w.people.places.get(id).map(|p| p.households.clone()));
+        let before = w.clone();
+        let out = w.apply(cmd).unwrap();
+        assert_eq!(out, pre);
+        let nb = &w.buildings[id];
+        assert_eq!(nb.footprint, kept);
+        assert_eq!((nb.uses, nb.seed), (b0.uses, b0.seed));
+        assert_eq!(
+            w.people.places.get(id).map(|p| p.households.clone()),
+            people,
+            "the residents stay"
+        );
+        w.check_invariants().unwrap();
+        w.check_sim_invariants().unwrap();
+        // Undo gives the whole lot back.
+        let rec = EditRecord::new(&before, &w, &before);
+        w.apply(Command::Undo(Box::new(rec))).unwrap();
+        assert_eq!(w.buildings[id].footprint, b0.footprint);
+        assert!(w.zoning.lattices == before.zoning.lattices && w.zoning.blocks == before.zoning.blocks);
+        w.check_invariants().unwrap();
+        // It grows on: the lot keeps the house.
+        let mut x = before.clone();
+        x.apply(clearing(curve, RoadKind::Street)).unwrap();
+        for _ in 0..common::HOUR {
+            x.step();
+        }
+        assert!(x.buildings.contains_key(id));
+        x.check_invariants().unwrap();
+        done += 1;
+        if done == 3 {
+            break;
+        }
+    }
+    assert!(done > 0, "no yard road among {tried}");
+    // A road through the front of a house takes it.
+    let id = w
+        .buildings
+        .iter()
+        .find(|(_, b)| b.zone == Zone::Residential && b.footprint.size[1] >= 3)
+        .map(|(k, _)| k)
+        .unwrap();
+    let c = w.buildings[id].center();
+    let [fl, fr, _, _] = w.buildings[id].corners();
+    let along = unit([fr[0] - fl[0], fr[1] - fl[1]]);
+    let fm = [(fl[0] + fr[0]) * 0.5, (fl[1] + fr[1]) * 0.5];
+    let p = [fm[0] + (c[0] - fm[0]) * 0.3, fm[1] + (c[1] - fm[1]) * 0.3];
+    let curve = Curve::straight(
+        [p[0] - along[0] * 20.0, p[1] - along[1] * 20.0],
+        [p[0] + along[0] * 20.0, p[1] + along[1] * 20.0],
+    );
+    if let Ok(pre) = w.preview(&clearing(curve, RoadKind::Street)) {
+        assert!(pre.buildings.contains(&id) && !pre.shortened.iter().any(|s| s.0 == id));
+    }
+}

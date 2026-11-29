@@ -434,3 +434,63 @@ fn zoning_queries_find_strip_cells_from_anywhere() {
         assert_eq!(w.zoning.cell_at(p), Some(c));
     }
 }
+
+/// A ring drawn as four corner curves, each started with a click a little
+/// short of where the one before ended (its end snapped on by the tool's
+/// whole lengths): the new quarter would split a 4 m sliver off the old one
+/// and run back along it ("roads meet at 4°"). It continues from the old
+/// quarter's end instead (#20). A T onto a road near its end that does not
+/// run along it is still a T.
+#[test]
+fn a_quarter_started_short_of_the_last_quarters_end_continues_from_it() {
+    let mut w = world();
+    build(&mut w, Curve::straight([948.0, 1028.0], [948.0, 1060.0]));
+    build(
+        &mut w,
+        Curve::through_corner([948.0, 1060.0], [1000.0121, 1060.0], [1000.0121, 1116.0]),
+    );
+    let end = w.roads.node_at([1000.0121, 1116.0]).expect("first quarter's end");
+    // The click 4 m short of that end, on the quarter.
+    let q2 = Curve::through_corner([1000.0, 1112.0], [1000.0, 1164.0], [948.0, 1164.0]);
+    let out = w
+        .apply(Command::BuildCurve {
+            curve: q2,
+            kind: RoadKind::Street,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        out.nodes.iter().all(|n| n.change != command::NodeChange::Split),
+        "{:?}",
+        out.nodes
+    );
+    assert_eq!(
+        w.roads.nodes[end].segments.len(),
+        2,
+        "the quarters meet at the end node"
+    );
+    build(
+        &mut w,
+        Curve::through_corner([948.0, 1164.0], [896.0, 1164.0], [896.0, 1112.0]),
+    );
+    build(
+        &mut w,
+        Curve::through_corner([896.0, 1112.0], [896.0, 1060.0], [948.0, 1060.0]),
+    );
+    w.check_invariants().unwrap();
+    // Every node of the ring joins two quarters (the stem's node three):
+    // the only dead ends are the highway stub's two and the stem's.
+    let degrees: Vec<usize> = w.roads.nodes.values().map(|n| n.segments.len()).collect();
+    assert_eq!(degrees.iter().filter(|&&d| d == 1).count(), 3, "{degrees:?}");
+    assert_eq!(degrees.iter().filter(|&&d| d == 3).count(), 1, "{degrees:?}");
+
+    // A street meeting a road at right angles 5 m from its end is a T.
+    let mut w = world();
+    build(&mut w, Curve::straight([400.0, 400.0], [480.0, 400.0]));
+    let out = w
+        .apply(Command::BuildCurve {
+            curve: Curve::straight([475.0, 400.0], [475.0, 460.0]),
+            kind: RoadKind::Street,
+        })
+        .unwrap();
+    assert!(out.nodes.iter().any(|n| n.change == command::NodeChange::Split));
+}

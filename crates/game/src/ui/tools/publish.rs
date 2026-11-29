@@ -129,6 +129,7 @@ pub(super) fn publish(
     let error = plan.error().cloned();
     let mut doomed_roads = Vec::new();
     let mut doomed_buildings = Vec::new();
+    let mut shortened_lots = Vec::new();
     let mut stretch_hl: Option<Vec<[f32; 2]>> = None;
     match &plan.pending {
         Pending::None => {}
@@ -139,6 +140,12 @@ pub(super) fn publish(
             // The grown buildings the road takes down, marked as the
             // bulldozer marks them.
             doomed_buildings = plan.eval.buildings();
+            shortened_lots = plan
+                .eval
+                .shortened()
+                .into_iter()
+                .map(|(b, fp)| (b, fp.corners()))
+                .collect();
             if let Pending::Upgrade { stretch, .. } = &plan.pending {
                 stretch_hl = Some(stretch.clone());
             }
@@ -239,6 +246,7 @@ pub(super) fn publish(
         selected: highlight.selected.clone(),
         doomed_buildings,
         doomed_roads,
+        shortened_lots,
     };
     if let Some(points) = stretch_hl.filter(|p| p.len() >= 2) {
         hl.hovered = Some(WorldTarget::Road(RoadStretch {

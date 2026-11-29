@@ -174,3 +174,77 @@ pub(crate) fn reserve_intrusion(world: &World, poly: &[[f32; 2]; 4]) -> (f32, [f
     }
     worst
 }
+
+/// Is the quadrilateral `poly` clear of the reserve `reach` along `c`
+/// (measured as [`buildings_near`] measures it)?
+fn clear_of(c: &Curve, poly: &[[f32; 2]; 4], reach: f32) -> bool {
+    let (lo, hi) = c.bounds();
+    let blo = poly
+        .iter()
+        .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+    let bhi = poly
+        .iter()
+        .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+    if blo[0] > hi[0] + reach || bhi[0] < lo[0] - reach || blo[1] > hi[1] + reach || bhi[1] < lo[1] - reach {
+        return true;
+    }
+    let pts = c.flatten(0.05);
+    for w in pts.windows(2) {
+        let mut d = point_polygon_dist(w[0], poly);
+        for k in 0..4 {
+            d = d.min(seg_seg_dist(w[0], w[1], poly[k], poly[(k + 1) % 4]));
+        }
+        if d < reach {
+            return false;
+        }
+    }
+    true
+}
+
+/// The front `k` rows of a lot (towards its front).
+fn front_rows(fp: &crate::Footprint, facing: crate::Facing, k: i32) -> ([i32; 2], [i32; 2]) {
+    let (mut min, mut max) = (fp.min, fp.max);
+    match facing {
+        crate::Facing::PlusY => min[1] = max[1] - k + 1,
+        crate::Facing::MinusY => max[1] = min[1] + k - 1,
+        crate::Facing::PlusX => min[0] = max[0] - k + 1,
+        crate::Facing::MinusX => max[0] = min[0] + k - 1,
+    }
+    (min, max)
+}
+
+/// The lot building `id` keeps when a road of `kind` along `curves` takes
+/// the back of it: its front rows, as many as stay clear of the road's
+/// reserve, at least the rows the building stands on
+/// (`balance::BUILT_DEPTH`). `None` when the building itself is in the way
+/// (or the lot is no deeper than the building).
+pub(crate) fn shortened(world: &World, id: BuildingId, curves: &[Curve], kind: RoadKind) -> Option<crate::Footprint> {
+    let b = world.buildings.get(id)?;
+    let fp = b.footprint;
+    let l = world.zoning.lattice(fp.lattice)?;
+    let reach = reserve_reach(kind);
+    let built = balance::BUILT_DEPTH as i32;
+    for k in (built..fp.size[1] as i32).rev() {
+        let (min, max) = front_rows(&fp, b.facing, k);
+        let nf = crate::lots::placed(world, crate::Footprint::new(fp.lattice, l, min, max, b.facing));
+        if curves.iter().all(|c| clear_of(c, &nf.corners(), reach)) {
+            return Some(nf);
+        }
+    }
+    None
+}
+
+/// Give building `id` the shorter lot `fp` (cells of its old lot outside
+/// it are free again, their zone kept).
+pub(crate) fn shorten(world: &mut World, id: BuildingId, fp: crate::Footprint) {
+    let Some(b) = world.buildings.get(id) else { return };
+    let old = b.footprint;
+    let freed: Vec<crate::zoning::CellRef> = old.cells().filter(|&c| !fp.contains(c)).collect();
+    crate::lots::claim(world, freed.into_iter(), None);
+    world.buildings[id].footprint = fp;
+    world.cache.buildings_ix.clear();
+    crate::lots::claim(world, fp.cells(), Some(id));
+    crate::lots::refresh_around(world, &[old]);
+    world.versions.buildings += 1;
+    world.versions.grid += 1;
+}

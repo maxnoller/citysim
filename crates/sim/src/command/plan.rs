@@ -53,6 +53,10 @@ pub(crate) enum Plan {
         tick: u64,
         amount: i64,
     },
+    Undo {
+        rec: Box<crate::undo::EditRecord>,
+        plan: crate::undo::UndoPlan,
+    },
 }
 
 pub(super) fn cells_m(m: f32) -> u32 {
@@ -74,6 +78,7 @@ impl Plan {
                 buildings: plan.clears.clone(),
                 demolition_cost: plan.clear_cost,
                 road_cost: plan.cost - plan.clear_cost,
+                shortened: plan.shortens.clone(),
                 ..Preview::default()
             },
             Plan::Kind {
@@ -172,6 +177,11 @@ impl Plan {
             }
             Plan::Refund { amount, .. } => Preview {
                 cost: -amount,
+                ..Preview::default()
+            },
+            Plan::Undo { rec, plan } => Preview {
+                cost: -rec.cost(),
+                buildings: plan.doomed.clone(),
                 ..Preview::default()
             },
         }
@@ -283,7 +293,10 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 cells: Vec::new(),
             })
         }
-        Command::BulldozeArea { quad } => plan_area(world, quad, None),
+        Command::BulldozeArea { quad } => {
+            on_map(quad)?;
+            plan_area(world, quad, None)
+        }
         &Command::Bulldoze { min, max } => {
             let rect = CellRect::from_corners(min, max)
                 .clamp_to_map()
@@ -300,7 +313,10 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 zone,
             ))
         }
-        Command::ZoneArea { quad, zone } => Ok(zone_list(world, crate::zoning::cells_in_quad(world, quad), *zone)),
+        Command::ZoneArea { quad, zone } => {
+            on_map(quad)?;
+            Ok(zone_list(world, crate::zoning::cells_in_quad(world, quad), *zone))
+        }
         Command::ZoneCells { cells, zone } => Ok(zone_list(world, cells.clone(), *zone)),
         &Command::SetTaxRate(r) => {
             if r.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&r) {
@@ -342,12 +358,33 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             } => plan_kind(world, segment, from_m, to_m, kind, true),
             _ => Err(CommandError::NotARoadCommand),
         },
+        Command::Undo(rec) => {
+            let plan = crate::undo::plan(world, rec).map_err(CommandError::CannotUndo)?;
+            Ok(Plan::Undo { rec: rec.clone(), plan })
+        }
         &Command::Refund { tick, amount } => {
             if !world.economy.receipts.holds(tick, amount) {
                 return Err(CommandError::NoSuchReceipt);
             }
             Ok(Plan::Refund { tick, amount })
         }
+    }
+}
+
+/// An area a tool drew: finite, and no further off the map than a map's
+/// width (refused with `OffMap` at the first point that is not).
+pub(super) fn on_map(quad: &[[f32; 2]; 4]) -> Result<(), CommandError> {
+    let m = crate::MAP_SIZE_M;
+    let ok = |x: f32| x.is_finite() && (-m..=2.0 * m).contains(&x);
+    match quad.iter().find(|p| !ok(p[0]) || !ok(p[1])) {
+        Some(p) => Err(CommandError::OffMap {
+            at: if p[0].is_finite() && p[1].is_finite() {
+                *p
+            } else {
+                [0.0, 0.0]
+            },
+        }),
+        None => Ok(()),
     }
 }
 

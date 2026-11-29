@@ -291,7 +291,8 @@ gfx only draws what ui publishes.
 - `guides`: the snap marker (a glyph per `SnapTarget`, softly pulsing) and dashed guide lines. Hovered and selected
   buildings glow (a tinted copy of their own model) with a ground ring; a road stretch gets a bright band; a junction
   a ring coloured by its control. Doomed buildings get a blended red copy (blended, not added, so light roofs read
-  red too) and a red lot outline; doomed roads red bands.
+  red too) and a red lot outline; doomed roads red bands. A lot only shortened by a road being drawn: the part that
+  goes washed and edged in amber, the lot kept outlined, the house untinted.
 - A hovered or selected car or person gets white and accent ground rings that move with the drawn body or figure
   (`guides::walker_drawn` finds a figure); the selected one also a floating diamond that grows with camera distance.
   Both are unlit, so they read at night. gfx's accent is the ui purple, copied as a constant in `guides.rs` and

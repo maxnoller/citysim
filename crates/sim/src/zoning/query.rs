@@ -35,7 +35,7 @@ pub fn cells_in_quad(world: &World, quad: &[[f32; 2]; 4]) -> Vec<CellRef> {
             .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
         let (i0, i1) = (libm::floorf(lo[0]) as i32, libm::ceilf(hi[0]) as i32);
         let (j0, j1) = (libm::floorf(lo[1]) as i32, libm::ceilf(hi[1]) as i32);
-        let area = (i1 - i0 + 1) as i64 * (j1 - j0 + 1) as i64;
+        let area = (i1 as i64 - i0 as i64 + 1) * (j1 as i64 - j0 as i64 + 1);
         if l.is_strip() || area > l.cells.len() as i64 * 4 {
             for &(i, j) in l.cells.keys() {
                 if in_quad(quad, l.cell_center(i, j)) {

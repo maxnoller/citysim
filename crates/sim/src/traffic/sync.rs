@@ -305,6 +305,7 @@ pub(crate) fn sync_junctions(world: &mut World) {
     }
     states.retain_keys(|n| roads.nodes.contains_key(n));
     inputs.retain_keys(|n| roads.nodes.contains_key(n));
+    let mut rebuilt = Vec::new();
     for n in roads.nodes.keys() {
         // Only junctions whose own roads changed are built again; the rest
         // get what a rebuild would give them (`rebuild_unchanged`). A
@@ -319,6 +320,12 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
         let old = states.remove(n);
         let fresh = junction::build_state(roads, states, n, old.as_ref());
+        if old
+            .as_ref()
+            .is_none_or(|o| o.arms != fresh.arms || o.movements != fresh.movements)
+        {
+            rebuilt.push(n);
+        }
         // A road edit left no room for the ring: an ordinary junction again.
         if let Some(size) = old.as_ref().and_then(|o| o.ring)
             && fresh.ring.is_none()
@@ -327,6 +334,26 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
         states.insert(n, fresh);
         inputs.insert(n, junction::JunctionInputs::of(roads, n));
+    }
+    // A junction whose arms or turns came out different (its roads changed:
+    // a curve, a kind, an arm) is part of what the edit changed for the
+    // cars: those in its box, on its arms or routed through it look again
+    // (a change of kind alone leaves the roads' blocks, which note the
+    // edit, as they were). Judged on the junction itself, so a rebuild of
+    // an unchanged one adds nothing.
+    if let Some(ch) = world.cache.road_change.as_mut() {
+        for n in rebuilt {
+            let Some(node) = world.roads.nodes.get(n) else { continue };
+            ch.nodes.insert(n);
+            ch.boxes.push((node.pos, node.pos));
+            for &s in &node.segments {
+                if let Some(seg) = world.roads.segments.get(s) {
+                    ch.segments.insert(s);
+                    ch.boxes.push(seg.curve.bounds());
+                    ch.nodes.extend([seg.a, seg.b]);
+                }
+            }
+        }
     }
     if !gone.is_empty() {
         world.traffic.control_version += 1;

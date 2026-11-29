@@ -86,47 +86,8 @@ pub(super) fn drive_job(state: &mut ToolState, sim: &SimWorld, toasts: &mut Mess
                     }
                 }
             }
-            Job::Undo {
-                rec,
-                ops,
-                mut kept_out,
-                filtered,
-            } => {
-                // Buildings whose lot has changed stay demolished; the rest
-                // of the undo (roads, other buildings) still goes ahead.
-                let refused: Vec<usize> = done
-                    .eval
-                    .steps
-                    .iter()
-                    .filter(|s| {
-                        matches!(
-                            s.result,
-                            Err(CommandError::CannotRestore(_) | CommandError::NoSuchReceipt)
-                        )
-                    })
-                    .map(|s| s.op)
-                    .collect();
-                if !filtered && !refused.is_empty() && refused.len() < ops.len() {
-                    for s in &done.eval.steps {
-                        if let Err(e @ CommandError::CannotRestore(_)) = &s.result {
-                            kept_out.push(crate::ui::context::error_text(e));
-                        }
-                    }
-                    let ops = ops
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(i, _)| !refused.contains(i))
-                        .map(|(_, o)| o)
-                        .collect();
-                    state.job = Some(Job::Undo {
-                        rec,
-                        ops,
-                        kept_out,
-                        filtered: true,
-                    });
-                    continue;
-                }
-                toasts.write(finish_undo(state, sim, &rec, &ops, &kept_out, done));
+            Job::Undo { rec, ops } => {
+                toasts.write(finish_undo(state, &rec, &ops, done));
             }
         }
         return;
@@ -218,7 +179,7 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
             };
             let lost = lost();
             toast = road_toast(&lost, "Road built");
-            push_undo(state, plan::undo_for_roads(base, after, &eval, label, lost));
+            push_undo(state, UndoRecord::new(label, base, after, &sim.world));
         }
         Pending::Upgrade { kind, .. } => {
             let label = if *kind == RoadKind::Avenue {
@@ -228,7 +189,7 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
             };
             let lost = lost();
             toast = road_toast(&lost, "Road changed");
-            push_undo(state, plan::undo_for_roads(base, after, &eval, label.into(), lost));
+            push_undo(state, UndoRecord::new(label.into(), base, after, &sim.world));
         }
         Pending::Bulldoze { .. } => {
             let removed = eval.removed().len();
@@ -242,7 +203,7 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
                 } else {
                     "demolition of buildings"
                 };
-                push_undo(state, plan::undo_for_roads(base, after, &eval, label.into(), buildings));
+                push_undo(state, UndoRecord::new(label.into(), base, after, &sim.world));
             }
             if removed == 0 && n > 0 {
                 let what = if n == 1 {
@@ -271,7 +232,7 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
                 } else {
                     "de-zoning".into()
                 };
-                push_undo(state, plan::undo_for_zones(base, &cells, label));
+                push_undo(state, UndoRecord::new(label, base, after, &sim.world));
             }
         }
         Pending::None => {}
@@ -319,7 +280,8 @@ pub(super) fn road_toast(lost: &[citysim_sim::BuildingRecord], done: &str) -> Op
     ))
 }
 
-pub(super) fn push_undo(state: &mut ToolState, rec: UndoRecord) {
+pub(super) fn push_undo(state: &mut ToolState, rec: Option<UndoRecord>) {
+    let Some(rec) = rec else { return };
     state.undo.push(rec);
     if state.undo.len() > UNDO_DEPTH {
         state.undo.remove(0);
@@ -328,52 +290,23 @@ pub(super) fn push_undo(state: &mut ToolState, rec: UndoRecord) {
 
 /// Ctrl+Z: take the last action back once its plan is checked
 /// ([`drive_job`]). A toast now only when there is nothing to do.
-pub(super) fn undo(state: &mut ToolState, sim: &SimWorld) -> Option<Toast> {
+pub(super) fn undo(state: &mut ToolState) -> Option<Toast> {
     let Some(rec) = state.undo.pop() else {
         return Some(Toast::new(ToastKind::Info, "Nothing to undo"));
     };
-    let label = rec.label().to_string();
-    let ops = plan::undo_ops(&sim.world, &rec);
-    if ops.is_empty() {
-        return Some(Toast::new(ToastKind::Info, format!("The {label} is already gone")));
-    }
-    state.job = Some(Job::Undo {
-        rec,
-        ops,
-        kept_out: Vec::new(),
-        filtered: false,
-    });
+    let ops = plan::undo_ops(&rec);
+    state.job = Some(Job::Undo { rec, ops });
     None
 }
 
 /// Send the undo of `rec` checked as `done` (operations `ops`), or say why
 /// it cannot be done.
-pub(super) fn finish_undo(
-    state: &mut ToolState,
-    sim: &SimWorld,
-    rec: &UndoRecord,
-    ops: &[Op],
-    kept_out: &[String],
-    done: Done,
-) -> Toast {
-    let label = rec.label().to_string();
-    let restores = match rec {
-        UndoRecord::Roads { buildings, .. } | UndoRecord::Junction { buildings, .. } => buildings.len(),
-        UndoRecord::Zones { .. } => 0,
-    };
+pub(super) fn finish_undo(state: &mut ToolState, rec: &UndoRecord, ops: &[Op], done: Done) -> Toast {
+    let label = rec.label();
     let _after = done.after.map(planner::FreeLater::new);
     let eval = done.eval;
     if let Some(e) = eval.first_error() {
-        if let CommandError::BuildingInTheWay { at, building } = e {
-            let b = sim.world.buildings.get(*building);
-            debug!(
-                "undo refused: building {building:?} in the way at {at:?}: {:?} ops {:?}",
-                b.map(|b| (b.center(), b.footprint, b.created_tick)),
-                ops.iter()
-                    .filter(|o| !matches!(o, Op::Cmd(Command::RestoreBuilding(_))))
-                    .collect::<Vec<_>>()
-            );
-        }
+        debug!("undo of {label} refused: {e:?} ({} operations)", ops.len());
         return Toast::new(
             ToastKind::Warning,
             format!("Can't undo the {label}: {}", crate::ui::context::error_text(e)),
@@ -386,26 +319,11 @@ pub(super) fn finish_undo(
         }
     }
     let mut extra = String::new();
-    let back: Vec<&citysim_sim::BuildingRecord> = ops
-        .iter()
-        .filter_map(|o| match o {
-            Op::Cmd(Command::RestoreBuilding(r)) => Some(&**r),
-            _ => None,
-        })
-        .collect();
-    let refunded: i64 = ops
-        .iter()
-        .filter_map(|o| match o {
-            Op::Cmd(Command::Refund { amount, .. }) => Some(*amount),
-            _ => None,
-        })
-        .sum();
-    let road_cost: i64 = eval.cost + back.iter().map(|r| r.building.footprint.area() as i64).sum::<i64>() + refunded;
+    let refunded = rec.edit.cost();
     if refunded > 0 {
         extra = format!(" · {} refunded", crate::ui::format::money(refunded));
-    } else if road_cost > 0 && back.len() < ops.len() {
-        extra = format!(" (the road costs {})", crate::ui::format::money(road_cost));
     }
+    let back: Vec<&citysim_sim::BuildingRecord> = rec.edit.buildings().collect();
     if !back.is_empty() {
         let people: usize = back.iter().map(|r| r.residents()).sum();
         let staff: usize = back.iter().map(|r| r.workers.len()).sum();
@@ -424,18 +342,20 @@ pub(super) fn finish_undo(
             extra.push_str(&format!(", {staff} on the staff"));
         }
     }
-    if !kept_out.is_empty() {
-        let n = kept_out.len();
-        let first = kept_out[0].trim_end_matches('.').to_string();
-        let msg = if n == restores {
-            format!("Undid the {label}{extra}, but the buildings can't come back: {first}")
+    // Buildings grown since on the land the action made go with the undo.
+    let gone: usize = eval
+        .steps
+        .iter()
+        .filter_map(|s| s.result.as_ref().ok())
+        .map(|p| p.buildings.len())
+        .sum();
+    if gone > 0 {
+        let what = if gone == 1 {
+            "a building grown since goes with it".to_string()
         } else {
-            format!(
-                "Undid the {label}{extra}; {n} {} can't come back: {first}",
-                if n == 1 { "building" } else { "buildings" }
-            )
+            format!("{gone} buildings grown since go with it")
         };
-        return Toast::new(ToastKind::Warning, msg);
+        return Toast::new(ToastKind::Warning, format!("Undid the {label}{extra} · {what}"));
     }
     Toast::new(ToastKind::Success, format!("Undid the {label}{extra}"))
 }

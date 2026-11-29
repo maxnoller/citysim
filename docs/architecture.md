@@ -58,7 +58,7 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | group | modules | job |
 |---|---|---|
 | state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
-| commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; undo of demolitions |
+| commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore`, `undo` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; putting buildings back, exact undo of an action (`EditRecord`, `Command::Undo`) |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `lots`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
@@ -134,7 +134,9 @@ ExtensionV10 { v9: ExtensionV9 { v8: ExtensionV8 { v7: ExtensionV7 { v6: .. { v1
 - **Version 6** decodes as the current body; its zoning is made again.
 - **Version 7** is current.
 - **Compatibility rule:** a field added to the state goes into a new extension block, never into the body. That keeps saves loadable both ways.
-- **`World::load` checks the structure** (`check_loaded`) and returns `LoadError` instead of panicking.
+- **`World::load` checks what it trusts** (`save/check.rs`: references, sizes, ranges and numbers before anything is built
+  from them, the world's own invariants once it is made) and returns a typed `LoadError` instead of panicking
+  (`tests/damaged_saves.rs` damages valid saves of every format and block and loads them).
 
 ### The game crate
 
@@ -184,7 +186,7 @@ These are resources and messages, each with one writer:
   2. That becomes a plan of `Op`s (`plan`), checked on a scratch copy of the world on a worker thread (`planner`).
   3. Each frame waits at most 1 ms for the check.
   4. A click sends the plan's commands a few milliseconds a frame, with `SimClock::hold` set.
-- **Undo.** Undo records serials, curves, zone cells and building records.
+- **Undo.** Each action's `EditRecord` (taken from the planner's world before and after it); Ctrl+Z sends `Command::Undo`.
 - **HUD.** The HUD (`bar`, `top`, `tray`, `city`, `panel`, `menu`, `settings`) is built from `theme` and `widgets` and drawn with `plate` materials.
 
 #### dev

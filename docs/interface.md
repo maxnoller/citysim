@@ -116,8 +116,6 @@ What the tools do:
   - `Remove(curve)` and `Kind(curve, kind)` name a part of a road by its centre line. They are resolved to the segment
     there when their turn comes, because an earlier operation may have split or merged segments. Resolving on the
     copy and on the real world gives the same commands.
-  - `RemoveSerials(lo, hi)` is undo of new road, removed 32 segments a command (`Command::RemoveRoads`).
-  - `ZoneAt(centres, zone)`.
 - New roads are `Command::Clearing(BuildCurve)` (`plan::road_op`): they take down the grown buildings in their way.
 - **A plan is sent only when every operation passes**, so a road is never built in part. `plan::evaluate` is the
   reference. `plan::Prefixes` gives the same result, carrying on from the worlds after the operations a plan shares
@@ -138,24 +136,18 @@ What the tools do:
 
 ### Undo
 
-- `ToolState::undo` keeps 16 `plan::UndoRecord`s.
+- `ToolState::undo` keeps 16 `plan::UndoRecord { label, edit: EditRecord }`s.
   - They are session-only: none are saved, and they are dropped when the world is replaced (a new
     `SimWorld::generation`).
-- Kinds of record:
-  - `Roads` holds the serials of the segments built, the parts whose kind changed, the road removed, the buildings
-    taken down (`World::building_record` → `BuildingRecord`, taken before the plan is sent), the zoning the road's
-    land took, and what was paid for road and when.
-  - `Zones` holds each cell's zone before.
-  - `Junction` holds the ring and setting before, with the ring's buildings, zones and cost.
-- `plan::undo_ops` turns a record back into a plan, in this order:
-  1. remove the new road;
-  2. restore the kinds;
-  3. rebuild what was removed;
-  4. put the zoning back (`Op::ZoneAt`; the buildings need their lots zoned);
-  5. `Command::RestoreBuilding` for each building;
-  6. `Command::Refund { tick, amount }` last.
-- What a restore may refuse is in the simulation contract.
-- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`. The cursor card says what
+- `UndoRecord::new(label, before, after, real)` when a plan is sent: `before` and `after` are the planner's scratch
+  worlds around the plan, `real` the world the commands go to (the people of what it takes down). The junction tool
+  makes its record the same way on a scratch copy. An action that changed nothing leaves no record.
+- Ctrl+Z checks and sends one `Command::Undo` (`plan::undo_ops`): the simulation takes the action back exactly
+  (roads with their ids, junction settings and rings, land, buildings and their people, the money to the dollar; see
+  `docs/simulation.md`, "Undo"). The toast says what was refunded and which buildings came back, and warns when
+  buildings grown since on the action's land went with it.
+- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`, and lots it only shortens in
+  `WorldHighlight::shortened_lots` (the card's "Shortens" line). The cursor card says what
   goes (`readout::loss_lines`). A large loss gets a red warning line: over 10 buildings or 100 people
   (`readout::large_loss`). A toast names what went, with "Ctrl+Z puts it back".
 

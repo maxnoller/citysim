@@ -246,7 +246,7 @@ pub fn place_cells(world: &mut World, id: BuildingId) {
 
 /// Recompute the cells around footprints (other lattices' cells under a
 /// building are blocked, and free again when it goes).
-fn refresh_around(world: &mut World, fps: &[Footprint]) {
+pub(crate) fn refresh_around(world: &mut World, fps: &[Footprint]) {
     let boxes: Vec<([f32; 2], [f32; 2])> = fps
         .iter()
         .map(|f| {
@@ -267,8 +267,12 @@ fn refresh_around(world: &mut World, fps: &[Footprint]) {
     // to lattice-0 cells only needs the version bump.
     let multi = world.zoning.lattices().nth(1).is_some();
     if multi {
+        // Nothing stands over a road; should a building be found there
+        // (a damaged save), it goes as any building under a road does.
         let doomed = crate::blocks::refresh_boxes(world, &boxes);
-        debug_assert!(doomed.is_empty(), "a building over a road");
+        if !doomed.is_empty() {
+            crate::growth::remove_buildings(world, &doomed);
+        }
     } else {
         world.versions.grid += 1;
     }

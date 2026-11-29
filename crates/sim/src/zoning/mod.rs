@@ -415,7 +415,7 @@ pub struct Zoning {
 /// Where one band of a block's grid meets the next: an L-shaped block's
 /// grid is two bands of rows, the second starting where the first ends,
 /// column for column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BandLink {
     /// The band before (its last row meets this band's row 0).
     pub prev: Option<LatticeId>,

@@ -47,6 +47,10 @@ pub fn error_text(e: &CommandError) -> String {
         CommandError::Roundabout(p) => ring_problem_text(p),
         CommandError::NotARoadCommand => "Only roads clear their way".into(),
         CommandError::NoSuchReceipt => "There's nothing to refund".into(),
+        CommandError::CannotUndo(p) => match p {
+            citysim_sim::UndoProblem::RoadsChanged => "the roads have changed since".into(),
+            citysim_sim::UndoProblem::Nothing => "there's nothing to take back".into(),
+        },
     }
 }
 
