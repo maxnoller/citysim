@@ -60,6 +60,7 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore`, `undo` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; putting buildings back, exact undo of an action (`EditRecord`, `Command::Undo`) |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `lots`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build |
+| services | `services/` (`catalogue`, `place`, `network`, `effects`) | buildings the player places, the one model of providers and consumers, what going without does |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
 | views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `drive::body_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
@@ -82,6 +83,7 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  3  growth::tick            abandonment; every 10 ticks spawn / upgrade buildings (RNG)
  4  economy::end_of_day     only on a new day: stats, payday, the day's budget, fiscal state (RNG)
  5  economy::hourly         a 24th of yesterday's net each hour
+    services::tick          every ROUND_TICKS: service networks up to date, supply shared out (nearest first)
     parking::ensure         kerb spaces for these roads, lot spaces of changed buildings, occupancy
  6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
                             day::tick (each citizen's next step), inspect::gather (city stats)
@@ -146,6 +148,7 @@ ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
   block 5 per-day traffic losses, advanced_today   block 10 where roads changed since the walkers found their way
   block 11 building forms, the houses zone             block 12 narrow and pedestrian streets, squares
   block 13 household cars, where they stand, car trips   block 14 vehicle classes, the zebras' cars
+  block 16 city services: placed buildings, supply, towers, the day's bill, service budget lines
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.

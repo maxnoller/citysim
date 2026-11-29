@@ -28,6 +28,9 @@ pub const PARK_WALK_OK_M: f32 = 40.0;
 /// walk in real time on a compressed clock, so 80 m is an hour
 /// of the day; see `docs/simulation.md`, "Map, coordinates and time".)
 pub const PARK_WALK_MAX_M: f32 = 80.0;
+/// How far people walk from a car park or garage the player placed (the
+/// kerb's `PARK_WALK_MAX_M` is the limit for kerb spaces).
+pub const PARK_PUBLIC_WALK_M: f32 = 120.0;
 /// ... and beyond it gives up: the car is left out of sight (a garage or a
 /// car park not on the map, not drawn) and the trip goes on. Nobody circles.
 /// A free space across the street from the door counts as this much

@@ -1,12 +1,17 @@
 //! Roundabouts: ring sizes, speeds and rules.
 
-/// Price to build a roundabout by size (mini, small, medium, large), on top
-/// of taking down what stands on its land. A signalled junction costs
-/// nothing to build but `SIGNAL_UPKEEP_PER_DAY` a day.
-pub const ROUNDABOUT_COST: [i64; 4] = [1_200, 3_000, 6_500, 11_000];
+/// Price to build a roundabout by size (mini, small, medium, large,
+/// compact, grand: `RoundaboutSize` in its saved order), on top of taking
+/// down what stands on its land. A signalled junction costs nothing to
+/// build but `SIGNAL_UPKEEP_PER_DAY` a day.
+pub const ROUNDABOUT_COST: [i64; 6] = [1_200, 3_000, 6_500, 11_000, 5_000, 24_000];
 /// Upkeep of a roundabout per day by size (planting, kerbs, lamps), part
 /// of road upkeep.
-pub const ROUNDABOUT_UPKEEP_PER_DAY: [i64; 4] = [15, 25, 40, 60];
+pub const ROUNDABOUT_UPKEEP_PER_DAY: [i64; 6] = [15, 25, 40, 60, 32, 110];
+/// A grand ring's slip lanes: one lane this wide, beyond a splitter island
+/// this wide outside the ring's outer kerb, metres.
+pub const RING_SLIP_LANE_W_M: f32 = 4.5;
+pub const RING_SLIP_SPLITTER_M: f32 = 2.0;
 /// Pavement round a ring, metres.
 pub const RING_PAVEMENT_M: f32 = 2.5;
 /// Verge beyond the pavement that the ring's land includes, metres.

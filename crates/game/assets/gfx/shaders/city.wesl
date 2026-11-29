@@ -655,6 +655,11 @@ fn fragment(
         pbr_input.material.base_color = vec4<f32>(base * (1.0 - 0.6 * city.night), 1.0);
     }
 }
+    // A building without power (`MeshTag` bit 1, `buildings::TAG_DARK`):
+    // its windows, shop fronts, signs and lamps stay dark.
+    if kind == 1u || kind == 2u || kind == 5u || kind == 7u || kind == 9u {
+        glow = glow * (1.0 - f32((get_tag(in.instance_index) >> 1u) & 1u));
+    }
     pbr_input.material.emissive = vec4<f32>(glow, 0.0);
 
     var out: FragmentOutput;

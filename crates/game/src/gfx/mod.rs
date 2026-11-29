@@ -9,6 +9,7 @@ mod building_ind;
 mod building_res;
 mod building_slab;
 mod building_work;
+mod building_svc;
 mod buildings;
 mod camera;
 mod city_material;

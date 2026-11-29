@@ -296,6 +296,7 @@ fn road_blocked_by_building() {
         seed: 7,
         created_tick: 0,
         form: citysim_sim::Form::Detached,
+        placed: None,
     });
     citysim_sim::growth::place_cells(&mut w, id);
     assert_eq!(
@@ -618,6 +619,7 @@ fn bulldoze_removes_buildings_and_keeps_zone() {
         seed: 7,
         created_tick: 0,
         form: citysim_sim::Form::Detached,
+        placed: None,
     });
     citysim_sim::growth::place_cells(&mut w, id);
     let vb = w.versions.buildings;
@@ -887,6 +889,7 @@ fn building_visual_fields_round_trip() {
         seed: 0xDEAD_BEEF,
         created_tick: 1234,
         form: citysim_sim::Form::Detached,
+        placed: None,
     });
     // (A hand-placed building takes its cells: a save whose lots and cells
     // disagree is refused as damaged.)

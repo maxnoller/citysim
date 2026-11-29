@@ -48,6 +48,10 @@ pub struct Stats {
     /// load).
     #[serde(skip)]
     pub buildings_houses: u32,
+    /// Buildings the player placed (`services`; not in `buildings_by_kind`,
+    /// recounted on load).
+    #[serde(skip)]
+    pub buildings_placed: u32,
     /// Moving average of car commute durations, vehicle seconds (at 1x
     /// equal to real seconds).
     #[serde(default)]
@@ -115,6 +119,10 @@ pub(crate) fn update(world: &mut World) {
         ..Stats::default()
     };
     for b in world.buildings.values() {
+        if b.is_placed() {
+            s.buildings_placed += 1;
+            continue;
+        }
         match b.zone {
             Zone::Mixed => s.buildings_mixed += 1,
             Zone::Houses => s.buildings_houses += 1,

@@ -73,8 +73,8 @@ fn sync_parked(
         return;
     }
     st.version = world.parking.version;
-    let now: HashMap<CarKey, (Vec2, f32, u32)> = parking::parked(world)
-        .map(|(k, p, h, seed)| (k, (Vec2::from(p), h, seed)))
+    let now: HashMap<CarKey, (Vec2, f32, u32, f32)> = parking::parked(world)
+        .map(|(k, p, h, seed, up)| (k, (Vec2::from(p), h, seed, up)))
         .collect();
     let st = &mut *st;
     st.cars.retain(|k, s| {
@@ -86,12 +86,12 @@ fn sync_parked(
         }
         keep
     });
-    for (k, (pos, heading, seed)) in now {
+    for (k, (pos, heading, seed, up)) in now {
         // The middle and distant models (plates without characters) are
         // shared by every plate of a body and paint.
         let model = car_for(citysim_sim::traffic::private_car(seed), seed).shared();
-        // Kerb bays are at road level; lots a little above.
-        let y = ROAD_Y + 0.005;
+        // Kerb bays are at road level; lots a little above; a garage's cars on its decks.
+        let y = ROAD_Y + 0.005 + up;
         let tf = Transform::from_xyz(pos.x, y, pos.y).with_rotation(Quat::from_rotation_y(-heading));
         if let Some(s) = st.cars.get_mut(&k) {
             if s.pos == pos && s.heading == heading && s.model == model {

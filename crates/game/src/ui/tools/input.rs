@@ -41,7 +41,7 @@ pub fn next_mode(tool: ActiveTool, modes: ToolModes) -> ToolModes {
                 BulldozeMode::Area => BulldozeMode::Road,
             }
         }
-        ActiveTool::Inspect => {}
+        ActiveTool::Inspect | ActiveTool::Place(_) => {}
     }
     m
 }
@@ -77,8 +77,19 @@ pub(super) fn tool_keys(
 ) {
     if !ui.menu_open && !ctrl(&keys) {
         let drawing = *tool == ActiveTool::Road && modes.road != RoadMode::Junction;
+        let placing = matches!(*tool, ActiveTool::Place(_));
         let new = if keys.just_pressed(KeyCode::KeyI) {
             Some(ActiveTool::Inspect)
+        } else if keys.just_pressed(KeyCode::KeyR) && placing {
+            // Turn the building to the next road side.
+            opts.place_turn = opts.place_turn.wrapping_add(1);
+            None
+        } else if keys.just_pressed(KeyCode::KeyV) {
+            Some(if placing {
+                ActiveTool::Inspect
+            } else {
+                ActiveTool::Place(ui.last_facility)
+            })
         } else if keys.just_pressed(KeyCode::KeyR) {
             if drawing {
                 kind.set_if_neq(match *kind {
@@ -134,6 +145,10 @@ pub(super) fn tool_keys(
         state.reset();
         if let ActiveTool::Zone(z) = *tool {
             ui.last_zone = z;
+        }
+        if let ActiveTool::Place(f) = *tool {
+            ui.last_facility = f;
+            opts.service_group = f.spec().group;
         }
     }
     let block_m = opts.block_m();

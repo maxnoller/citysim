@@ -312,6 +312,28 @@ impl<K: Key, V: Clone> IdMap<K, V> {
         self.len = self.slots.iter().filter(|s| s.value.is_some()).count();
     }
 
+    /// Take back the insert that made `k` (its value goes, and the slot is
+    /// as it was before: vacant at the version before, first on the free
+    /// list again, or gone if the insert made it). Only while `k` is there
+    /// (`None` otherwise).
+    pub(crate) fn take_back(&mut self, k: K) -> Option<V> {
+        let (idx, version) = split_key(k);
+        match self.slots.get(idx) {
+            Some(s) if s.version == version && s.value.is_some() => {}
+            _ => return None,
+        }
+        let v = self.slots[idx].value.take();
+        let before = version.wrapping_sub(1);
+        self.slots[idx].version = before;
+        self.len -= 1;
+        if before == 0 && idx + 1 == self.slots.len() {
+            self.slots.pop();
+        } else {
+            self.free.push(idx as u32);
+        }
+        v
+    }
+
     /// Put a value back under the key `k` it had before it was removed:
     /// only while its slot is vacant and has not been taken since (`false`
     /// otherwise, and `value` is not called).

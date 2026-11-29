@@ -72,6 +72,10 @@ pub(crate) fn destination(
         if !crate::households::connected(world, bb.footprint) {
             continue;
         }
+        // A shop without power is shut.
+        if matches!(from, Pool::Shops) && !crate::services::open_for_customers(world, b) {
+            continue;
+        }
         let Some(c) = cost(world, b, bb) else { continue };
         if best.is_none_or(|x| c < x.0) {
             best = Some((c, b));

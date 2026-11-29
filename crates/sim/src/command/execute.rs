@@ -112,6 +112,14 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
             }
         }
         Plan::Undo { rec, plan } => crate::undo::execute(world, &rec, &plan),
+        Plan::Place(p) => {
+            crate::services::place(world, &p);
+        }
+        Plan::Funding { building, percent } => {
+            if let Some(p) = world.buildings.get_mut(building).and_then(|b| b.placed.as_mut()) {
+                p.funding = percent;
+            }
+        }
         Plan::Junction { change, .. } => {
             crate::traffic::sync_junctions(world);
             if let Some(j) = world.traffic.junction_states.get_mut(change.node) {

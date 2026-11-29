@@ -159,6 +159,22 @@ pub(super) fn publish(
                 stretch_hl = Some(stretch.clone());
             }
         }
+        Pending::Place {
+            facility,
+            ghost,
+            blocking,
+            ..
+        } => {
+            tp.kind = PreviewKind::Place(*facility);
+            tp.cost = plan.eval.cost;
+            tp.error = error.clone();
+            tp.placing = ghost.map(|footprint| crate::shared::PlaceGhost {
+                facility: *facility,
+                footprint,
+                ok: error.is_none(),
+            });
+            doomed_buildings = blocking.clone();
+        }
         Pending::Bulldoze { area, stretch, .. } => {
             tp.kind = PreviewKind::Bulldoze;
             tp.area = *area;

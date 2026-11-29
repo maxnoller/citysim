@@ -36,13 +36,14 @@
 //! | `CameraOverride` | dev (autoshot, stills, control, UI shots) | gfx (camera) |
 //! | `CameraFollow` | ui (panel, each frame while following) | gfx (camera, vehicles, people), dev |
 //! | `CameraGoTo` (message) | ui (route, shots) | gfx (camera) |
-//! | `OverlayMode`, `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
+//! | `OverlayMode` (incl. the service maps), `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
 //! | `PerfProbe` | ui (`detail`), gfx (`render`) | ui (perf panel) |
 //! | `SettingsFile` | dev (at start-up: `None` for windowless and scripted runs) | ui (settings) |
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use citysim_sim::command::{NodeChange, PieceChange};
+use citysim_sim::services::Facility;
 use citysim_sim::{
     BuildingId, Cell, CellRef, CitizenId, Command, CommandError, Curve, NodeId, Outcome, RoadKind, SegmentId,
     TICKS_PER_SECOND, VehicleId, World, Zone,

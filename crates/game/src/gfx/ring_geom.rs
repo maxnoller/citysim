@@ -29,6 +29,9 @@ pub struct RingDraw {
     pub seed: u32,
     /// Street arms that get a splitter island (by arm order).
     pub splitters: Vec<bool>,
+    /// The slip lanes past the ring (a grand ring's right turns): points
+    /// along each, metres apart.
+    pub slips: Vec<Vec<Vec2>>,
 }
 
 impl RingDraw {
@@ -37,12 +40,23 @@ impl RingDraw {
         let c = Vec2::from(ring.center);
         // A seed from the position: the same island after a save and load.
         let seed = (c.x.to_bits().wrapping_mul(0x9E37_79B1) ^ c.y.to_bits().wrapping_mul(0x85EB_CA77)).rotate_left(7);
+        let slips = citysim_sim::junction::junction(world, n)
+            .map(|j| {
+                j.movements
+                    .iter()
+                    .filter_map(|m| m.ring_path())
+                    .filter(|p| ring.dims.is_slip(p.ring_lane))
+                    .map(|p| p.points(1.0).into_iter().map(Vec2::from).collect())
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(RingDraw {
             size: ring.size,
             center: c,
             dims: ring.dims,
             seed,
             splitters: ring.arms.iter().map(|a| a.splitter).collect(),
+            slips,
         })
     }
 }
@@ -117,6 +131,32 @@ fn pavement(r: &RingDraw) -> f32 {
     r.dims.pavement_m
 }
 
+/// How far outside the ring's outer kerb its pavement starts: beyond the
+/// slip lanes where there are any.
+fn pavement_out(r: &RingDraw) -> f32 {
+    r.dims.slip_r.map_or(0.0, |s| {
+        s + citysim_sim::balance::RING_SLIP_LANE_W_M * 0.5 - r.dims.outer_r
+    })
+}
+
+/// A road strip `half` metres either side of the polyline `pts`, at height
+/// `y`.
+fn band(m: &mut MeshBuilder, pts: &[Vec2], half: f32, y: f32, col: [f32; 4]) {
+    for w in pts.windows(2) {
+        let d = (w[1] - w[0]).normalize_or_zero();
+        let n = perp(d) * half;
+        m.quad_up(
+            [
+                lift(w[0] - n, y),
+                lift(w[1] - n, y),
+                lift(w[1] + n, y),
+                lift(w[0] + n, y),
+            ],
+            col,
+        );
+    }
+}
+
 /// Sidewalk between paired kerb and outer points (kerb stone, paving,
 /// faces), as the junctions have.
 fn walk(m: &mut MeshBuilder, kerb: &[Vec2], outer: &[Vec2]) {
@@ -186,16 +226,24 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         outline.extend(&kerb);
         let (wa, wb) = (a.style.side().max(0.5), b.style.side().max(0.5));
         let mid = pavement(r);
-        // Pavement round the outside, the arms' sidewalks blending into it.
-        let outer_a = piece(r, a, b, wa, mid);
-        let outer_b = piece(r, a, b, mid, wb);
-        let n = kerb.len();
+        // Pavement round the outside, the arms' sidewalks blending into it
+        // (outside the slip lanes where there are any).
+        let po = pavement_out(r);
+        let kerb_walk = if po > 0.0 { piece(r, a, b, po, po) } else { kerb.clone() };
+        let outer_a = piece(r, a, b, wa + po, mid + po);
+        let outer_b = piece(r, a, b, mid + po, wb + po);
+        let n = kerb_walk.len();
         let half = n / 2;
         let mut outer: Vec<Vec2> = outer_a[..half].to_vec();
         outer.extend(&outer_b[half..]);
-        walk(m, &kerb, &outer);
+        walk(m, &kerb_walk, &outer);
     }
     surface::box_fan(m, c, &outline, asphalt, false);
+    // Slip lanes: their own carriageway past the ring.
+    let slip_half = citysim_sim::balance::RING_SLIP_LANE_W_M * 0.5;
+    for p in &r.slips {
+        band(m, p, slip_half, ROAD_Y + 0.004, asphalt);
+    }
     let white = lin(palette::MARKING);
     surface::paint(m, |m| ring_marks(m, node, r, white));
     island_and_arms(m, node, r);
@@ -204,6 +252,31 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
 /// The painted lane line, edge line and arrows of a ring.
 fn ring_marks(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw, white: [f32; 4]) {
     let (arms, c, d) = (&node.arms, r.center, &r.dims);
+    // Slip lanes: an edge line either side.
+    let slip_half = citysim_sim::balance::RING_SLIP_LANE_W_M * 0.5;
+    for p in &r.slips {
+        for side in [-1.0f32, 1.0] {
+            let off: Vec<Vec2> = p
+                .windows(2)
+                .map(|w| w[0] + perp((w[1] - w[0]).normalize_or_zero()) * side * (slip_half - 0.3))
+                .collect();
+            band(m, &off, 0.07, MARK_Y, white);
+        }
+    }
+    // Lane lines of a three-lane ring: solid (turbo style: each lane keeps
+    // to its exits, nobody changes lanes on the ring).
+    if d.lanes >= 3 {
+        for k in 1..d.lanes {
+            annulus(
+                m,
+                c,
+                d.outer_r - d.lane_w * k as f32 - 0.08,
+                d.outer_r - d.lane_w * k as f32 + 0.08,
+                MARK_Y,
+                white,
+            );
+        }
+    }
     // Lane line of a two-lane ring: dashes round it.
     if d.lanes == 2 {
         let rl = d.outer_r - d.lane_w;

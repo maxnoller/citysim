@@ -172,6 +172,7 @@ fn tool_demo(
                 error: p.as_ref().err().cloned(),
                 cost: p.as_ref().map_or(0, |p| p.cost),
                 roundabout: None,
+                placing: None,
             });
         }
         _ => {

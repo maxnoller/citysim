@@ -24,6 +24,7 @@ fn mean_tris(kind: Zone, form: Form, level: u8, cells: (u8, u8), lod: Lod) -> us
                     cells,
                     level,
                     variant,
+                    facility: None,
                 },
                 lod,
             )
@@ -93,6 +94,7 @@ fn houses_stay_inside_their_lots() {
                         cells,
                         level,
                         variant,
+                        facility: None,
                     };
                     for lod in Lod::ALL {
                         let m = generate(key, lod);

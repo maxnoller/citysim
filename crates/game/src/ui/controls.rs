@@ -153,15 +153,57 @@ fn handle_actions(
             UiAction::Tool(t) => {
                 // A bar slot clicked again puts the tool away; the zone
                 // pictures in the tray are a choice, not a switch.
-                let new = if *tool == t && !matches!(t, ActiveTool::Inspect | ActiveTool::Zone(_)) {
-                    ActiveTool::Inspect
-                } else {
-                    t
-                };
+                let new =
+                    if *tool == t && !matches!(t, ActiveTool::Inspect | ActiveTool::Zone(_) | ActiveTool::Place(_)) {
+                        ActiveTool::Inspect
+                    } else {
+                        t
+                    };
                 tool.set_if_neq(new);
                 ui.tray = None;
                 if new != ActiveTool::Inspect {
                     ui.window = None;
+                }
+            }
+            UiAction::ServiceTool => {
+                let new = if matches!(*tool, ActiveTool::Place(_)) {
+                    ActiveTool::Inspect
+                } else {
+                    ActiveTool::Place(ui.last_facility)
+                };
+                tool.set_if_neq(new);
+                ui.tray = None;
+                ui.window = None;
+            }
+            UiAction::ServiceGroup(g) => {
+                opts.service_group = g;
+                if let ActiveTool::Place(f) = *tool
+                    && f.spec().group != g
+                {
+                    let pop = sim.world.stats.population;
+                    let pick = citysim_sim::services::CATALOGUE
+                        .iter()
+                        .filter(|s| s.group == g)
+                        .find(|s| s.unlock <= pop)
+                        .or_else(|| citysim_sim::services::CATALOGUE.iter().find(|s| s.group == g));
+                    if let Some(s) = pick {
+                        tool.set_if_neq(ActiveTool::Place(s.facility));
+                    }
+                }
+            }
+            UiAction::Rotate => opts.place_turn = opts.place_turn.wrapping_add(1),
+            UiAction::Funding(b, step) => {
+                if let Some(p) = sim.world.buildings.get(b).and_then(|x| x.placed) {
+                    let to = (p.funding as i32 + step).clamp(
+                        citysim_sim::services::FUNDING_MIN as i32,
+                        citysim_sim::services::FUNDING_MAX as i32,
+                    ) as u8;
+                    if to != p.funding {
+                        cmds.write(SimCommand(citysim_sim::Command::SetFunding {
+                            building: b,
+                            percent: to,
+                        }));
+                    }
                 }
             }
             UiAction::ZoneTool => {
@@ -182,7 +224,14 @@ fn handle_actions(
                         OverlayMode::None => OverlayMode::Zones,
                         OverlayMode::Zones => OverlayMode::Traffic,
                         OverlayMode::Traffic => OverlayMode::Parking,
-                        OverlayMode::Parking => OverlayMode::None,
+                        OverlayMode::Parking => OverlayMode::Service(citysim_sim::Service::Power),
+                        OverlayMode::Service(citysim_sim::Service::Power) => {
+                            OverlayMode::Service(citysim_sim::Service::Water)
+                        }
+                        OverlayMode::Service(citysim_sim::Service::Water) => {
+                            OverlayMode::Service(citysim_sim::Service::Sewage)
+                        }
+                        OverlayMode::Service(_) => OverlayMode::None,
                     },
                 };
                 overlay.set_if_neq(next);

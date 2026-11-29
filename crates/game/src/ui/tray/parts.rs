@@ -493,6 +493,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     let (h, v) = match mode {
         OverlayMode::Traffic => (t::POSITIVE, t::NEGATIVE),
         OverlayMode::Parking => (t::WARNING, t::POSITIVE),
+        OverlayMode::Service(s) => (t::service_color(s), t::alpha(t::service_color(s), 0.55)),
         _ => (t::PIC_ASPHALT, t::PIC_ASPHALT),
     };
     road(
@@ -576,3 +577,85 @@ pub fn traffic_bands() -> [(Band, &'static str, String); 3] {
         ),
     ]
 }
+
+/// A building of the catalogue: its lot beside a street, to scale, with the service's icon on it; hatched while
+/// the town is too small for it (`TrayLock`).
+pub(super) fn facility_pic(p: &mut ChildSpawnerCommands, fonts: &UiFonts, f: citysim_sim::Facility) {
+    let spec = f.spec();
+    p.spawn((
+        layout(Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            bottom: px(0),
+            height: px(10),
+            ..default()
+        }),
+        BackgroundColor(t::PIC_ASPHALT),
+    ));
+    let color = spec.provides.map_or(t::ACCENT, |x| t::service_color(x.0));
+    let cell = 8.0;
+    let (w, d) = (spec.size[0] as f32 * cell, spec.size[1] as f32 * cell);
+    p.spawn((
+        layout(Node {
+            position_type: PositionType::Absolute,
+            left: px((116.0 - w) / 2.0),
+            bottom: px(12),
+            width: px(w),
+            height: px(d),
+            border: UiRect::all(px(1)),
+            ..default()
+        }),
+        BackgroundColor(t::alpha(color, 0.35)),
+        BorderColor::all(t::alpha(color, 0.9)),
+    ));
+    // The service's sign over it.
+    p.spawn(layout(Node {
+        position_type: PositionType::Absolute,
+        left: px(0),
+        right: px(0),
+        top: px(4),
+        height: px(32),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }))
+    .with_children(|c| {
+        c.spawn((
+            layout(Node {
+                width: px(30),
+                height: px(30),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(15)),
+                ..default()
+            }),
+            BackgroundColor(t::alpha(Color::BLACK, 0.45)),
+        ))
+        .with_children(|b| {
+            b.spawn(crate::ui::widgets::icon(fonts, icon::facility(f), 18.0, color));
+        });
+    });
+    p.spawn((
+        layout(Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            display: Display::None,
+            ..default()
+        }),
+        BackgroundColor(t::alpha(Color::BLACK, 0.55)),
+        TrayLock(f),
+    ))
+    .with_children(|l| {
+        l.spawn(crate::ui::widgets::icon(fonts, icon::LOCK, 16.0, t::TEXT_MUTED));
+    });
+}
+
+/// The lock over a catalogue picture, shown while the town is too small for it.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TrayLock(pub citysim_sim::Facility);
