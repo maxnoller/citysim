@@ -20,7 +20,7 @@
 //! (facing the road) towards `+z`. Lot width `w` along x, depth `d` along z.
 
 use bevy::prelude::*;
-use citysim_sim::Zone;
+use citysim_sim::{Form, Zone};
 
 use super::building_com as com;
 use super::building_ind as ind;
@@ -36,10 +36,25 @@ pub const VARIANTS: u32 = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ModelKey {
     pub kind: Zone,
+    /// How it meets the street and its neighbours (`citysim_sim::Form`).
+    pub form: Form,
     /// Lot size in cells in the local frame (across, deep).
     pub cells: (u8, u8),
     pub level: u8,
     pub variant: u8,
+}
+
+impl ModelKey {
+    /// The key of a building of `kind` with the form its level implies.
+    pub fn of(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> ModelKey {
+        ModelKey {
+            kind,
+            form: Form::default_for(kind, level),
+            cells,
+            level,
+            variant,
+        }
+    }
 }
 
 /// Level of detail of a model.
@@ -1137,6 +1152,8 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Commercial => 2,
         Zone::Industrial => 3,
         Zone::Mixed => 4,
+        // Houses share housing's models (their detached houses).
+        Zone::Houses => 1,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1152,16 +1169,39 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     //   more on a big lot, ~11-17 m), so even a 5,000-resident city keeps a
     //   modest skyline. Levels 4-5 (unused) step up from there.
     let tall = |base: u32, rng: &mut Stream| (base + rng.below(2) + u32::from(big)).min(8);
+    let corner = key.form == Form::Corner;
     match key.kind {
-        Zone::Residential => match key.level {
-            0 | 1 if big => res::terrace(&mut m, &mut rng, lot, 1),
-            0 | 1 => res::detached(&mut m, &mut rng, lot),
-            2 => res::terrace(&mut m, &mut rng, lot, 2),
-            3 => {
+        // Houses: detached or semi-detached at every level, each better
+        // than the last (a second storey, a wider lot), never flats.
+        Zone::Houses => {
+            // The house of the lot whatever its level (a better house is a
+            // wider lot and a second storey on the pair, not a new model).
+            let mut rng = Stream::new(key.variant as u32 * 7919 + 131 + 1_000_003 + key.cells.0 as u32 * 17);
+            match (key.form, key.level) {
+                (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
+                (Form::Semi, _) => res::terrace(&mut m, &mut rng, lot, 2),
+                _ => res::detached(&mut m, &mut rng, lot),
+            }
+        }
+        // Housing by form: free-standing at the edge of town (a block of
+        // flats in green space at the top level), semi-detached pairs,
+        // terraces joined along the street, rows of a perimeter block.
+        Zone::Residential => match (key.form, key.level) {
+            (Form::Row | Form::Corner, _) => {
+                let n = tall(4, &mut rng).min(5);
+                com::block_row(&mut m, &mut rng, lot, n, corner)
+            }
+            (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2),
+            (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3),
+            (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
+            (Form::Semi, 2) => res::terrace(&mut m, &mut rng, lot, 2),
+            (_, 0 | 1) => res::detached(&mut m, &mut rng, lot),
+            (_, 2) => res::detached(&mut m, &mut rng, lot),
+            (_, 3) => {
                 let n = tall(3, &mut rng);
                 res::apartments(&mut m, &mut rng, lot, n)
             }
-            4 => {
+            (_, 4) => {
                 let n = tall(5, &mut rng);
                 res::apartments(&mut m, &mut rng, lot, n)
             }
@@ -1172,7 +1212,9 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         },
         Zone::Commercial => match key.level {
             0 | 1 if big => com::supermarket(&mut m, &mut rng, lot),
+            0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner),
             0 | 1 => com::shop(&mut m, &mut rng, lot, 1),
+            2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner),
             2 => com::shop(&mut m, &mut rng, lot, 2),
             3 => {
                 let n = tall(3, &mut rng);
@@ -1197,7 +1239,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
                 2 => 3,
                 _ => tall(4, &mut rng),
             };
-            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0)
+            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0, corner)
         }
     }
     m
@@ -1493,20 +1535,22 @@ mod tests {
             for level in 1..=5u8 {
                 for cells in [(1, 1), (2, 2), (1, 2), (2, 1), (3, 3)] {
                     for variant in 0..VARIANTS as u8 {
-                        let m = generate(
+                        // Every form on a few variants, the zone's own on all.
+                        let form = Form::ALL[variant as usize % Form::ALL.len()];
+                        let key = if variant < 10 {
                             ModelKey {
-                                kind,
-                                cells,
-                                level,
-                                variant,
-                            },
-                            [Lod::Near, Lod::Mid, Lod::Far][variant as usize % 3],
-                        );
+                                form,
+                                ..ModelKey::of(kind, cells, level, variant)
+                            }
+                        } else {
+                            ModelKey::of(kind, cells, level, variant)
+                        };
+                        let m = generate(key, [Lod::Near, Lod::Mid, Lod::Far][variant as usize % 3]);
                         assert!(m.triangle_count() > 20, "{kind:?} {level} {cells:?}");
                         let half = cells.0.max(cells.1) as f32 * 4.0 + 1.0;
                         for p in &m.pos {
                             assert!(p.iter().all(|v| v.is_finite()));
-                            assert!(p[0].abs() <= half && p[2].abs() <= half, "outside lot: {p:?} {kind:?}");
+                            assert!(p[0].abs() <= half && p[2].abs() <= half, "outside lot: {p:?} {key:?}");
                             assert!(p[1] >= -0.01 && p[1] < 60.0, "height {p:?}");
                         }
                     }
@@ -1523,13 +1567,16 @@ mod door_tests {
     /// Every model key that grows (kind, built cells, level, variant).
     fn keys() -> impl Iterator<Item = ModelKey> {
         Zone::ALL.into_iter().flat_map(|kind| {
-            (1..=3u8).flat_map(move |level| {
-                [(1, 1), (1, 2), (2, 1), (2, 2)].into_iter().flat_map(move |cells| {
-                    (0..VARIANTS as u8).map(move |variant| ModelKey {
-                        kind,
-                        cells,
-                        level,
-                        variant,
+            Form::ALL.into_iter().flat_map(move |form| {
+                (1..=3u8).flat_map(move |level| {
+                    [(1, 1), (1, 2), (2, 1), (2, 2)].into_iter().flat_map(move |cells| {
+                        (0..VARIANTS as u8).map(move |variant| ModelKey {
+                            kind,
+                            form,
+                            cells,
+                            level,
+                            variant,
+                        })
                     })
                 })
             })
@@ -1542,12 +1589,7 @@ mod door_tests {
             for level in 1..=3u8 {
                 for cells in [(1, 1), (1, 2), (2, 2)] {
                     for variant in 0..VARIANTS as u8 {
-                        let key = ModelKey {
-                            kind,
-                            cells,
-                            level,
-                            variant,
-                        };
+                        let key = ModelKey::of(kind, cells, level, variant);
                         let doors: Vec<Vec<Vec3>> = Lod::ALL.iter().map(|&l| generate(key, l).doors).collect();
                         assert!(!doors[1].is_empty(), "{key:?} has no door");
                         assert!(doors.iter().all(|d| d == &doors[1]), "{key:?}: levels disagree");
@@ -1570,7 +1612,7 @@ mod door_tests {
         assert_eq!(VARIANTS, citysim_sim::walk::DOOR_VARIANTS);
         for key in keys() {
             let drawn: Vec<Vec3> = generate(key, Lod::Mid).doors;
-            let sim = citysim_sim::walk::model_doors(key.kind, key.cells, key.level, key.variant);
+            let sim = citysim_sim::walk::model_doors(key.kind, key.form, key.cells, key.level, key.variant);
             assert_eq!(drawn.len(), sim.len(), "{key:?}: run write_door_table");
             for (d, s) in drawn.iter().zip(&sim) {
                 assert!(
@@ -1599,9 +1641,12 @@ mod door_tests {
              //! game's test `the_simulation_knows_where_every_model_has_its_doors` checks\n\
              //! they agree). Do not edit by hand.\n\n\
              /// Index of each model's first door in [`DOORS`] (the next entry ends it), by\n\
-             /// kind, level, width, built rows and variant (see `model_doors`).\n",
+             /// kind, form, level, width, built rows and variant (see `model_doors`).\n",
         );
-        out += &format!("#[rustfmt::skip]\npub(super) const START: [u16; {}] = [\n", start.len());
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) static START: [u16; {}] = [\n",
+            start.len()
+        );
         for c in start.chunks(16) {
             out += "    ";
             out += &c.iter().map(|x| format!("{x},")).collect::<Vec<_>>().join(" ");
@@ -1609,7 +1654,7 @@ mod door_tests {
         }
         out += "];\n\n/// Doors: model x and z in centimetres (the model's front is +z; its built\n/// part is centred on the origin).\n";
         out += &format!(
-            "#[rustfmt::skip]\npub(super) const DOORS: [[i16; 2]; {}] = [\n",
+            "#[rustfmt::skip]\npub(super) static DOORS: [[i16; 2]; {}] = [\n",
             doors.len()
         );
         for c in doors.chunks(8) {
@@ -1635,15 +1680,7 @@ mod height_tests {
     fn heights(kind: Zone, level: u8, cells: (u8, u8)) -> (f32, f32, f32) {
         let hs: Vec<f32> = (0..VARIANTS as u8)
             .map(|variant| {
-                let m = generate(
-                    ModelKey {
-                        kind,
-                        cells,
-                        level,
-                        variant,
-                    },
-                    Lod::Far,
-                );
+                let m = generate(ModelKey::of(kind, cells, level, variant), Lod::Far);
                 m.pos.iter().map(|p| p[1]).fold(0.0, f32::max)
             })
             .collect();
@@ -1666,6 +1703,11 @@ mod height_tests {
                         h.2
                     );
                 }
+                // Houses get better, not taller.
+                if kind == Zone::Houses {
+                    assert!(per.iter().all(|h| h.2 < 11.0), "{kind:?} {cells:?}: houses stay low");
+                    continue;
+                }
                 for w in per.windows(2) {
                     assert!(
                         w[1].1 > w[0].1 + 0.8,
@@ -1674,7 +1716,12 @@ mod height_tests {
                 }
                 // Level 1 is low-rise: houses, small shops, sheds; a town
                 // centre's shop has a floor of flats over it.
-                let low = if kind == Zone::Mixed { 13.0 } else { 8.0 };
+                // Town terraces are two storeys under a steep roof.
+                let low = match kind {
+                    Zone::Mixed => 14.5,
+                    Zone::Residential => 12.5,
+                    _ => 8.0,
+                };
                 assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).
@@ -1704,18 +1751,7 @@ mod tri_report {
                     for lod in Lod::ALL {
                         let t = std::time::Instant::now();
                         let total: usize = (0..VARIANTS as u8)
-                            .map(|variant| {
-                                generate(
-                                    ModelKey {
-                                        kind,
-                                        cells,
-                                        level,
-                                        variant,
-                                    },
-                                    lod,
-                                )
-                                .triangle_count()
-                            })
+                            .map(|variant| generate(ModelKey::of(kind, cells, level, variant), lod).triangle_count())
                             .sum();
                         let ms = t.elapsed().as_secs_f64() * 1000.0 / VARIANTS as f64;
                         total_ms += ms;
@@ -1726,5 +1762,50 @@ mod tri_report {
             }
         }
         println!("all three levels of one model of each key: {total_ms:.1} ms");
+    }
+}
+
+#[cfg(test)]
+mod setback_report {
+    use super::*;
+
+    /// Distance from the lot's front edge to the front door (the front
+    /// wall), by form, over many variants: `cargo test -p citysim
+    /// setback_report -- --ignored --nocapture`. The kerb is a pavement
+    /// (1.25 m on a street) in front of the lot.
+    #[test]
+    #[ignore]
+    fn report_setbacks() {
+        let cases = [
+            (Zone::Residential, Form::Detached, 1, (1, 2)),
+            (Zone::Residential, Form::Semi, 1, (1, 2)),
+            (Zone::Residential, Form::Terrace, 1, (1, 2)),
+            (Zone::Residential, Form::Terrace, 2, (1, 2)),
+            (Zone::Residential, Form::Row, 3, (1, 2)),
+            (Zone::Mixed, Form::Row, 1, (1, 2)),
+            (Zone::Commercial, Form::Row, 1, (1, 2)),
+        ];
+        for (kind, form, level, cells) in cases {
+            let mut s = Vec::new();
+            for variant in 0..32u8 {
+                let key = ModelKey {
+                    kind,
+                    form,
+                    cells,
+                    level,
+                    variant,
+                };
+                let m = generate(key, Lod::Near);
+                let front = cells.1 as f32 * citysim_sim::CELL_SIZE * 0.5;
+                if let Some(d) = m.doors.iter().map(|d| front - d.z).reduce(f32::min) {
+                    s.push(d);
+                }
+            }
+            let mean = s.iter().sum::<f32>() / s.len().max(1) as f32;
+            println!(
+                "{kind:?} {form:?} l{level}: front wall {mean:.2} m behind the lot's front ({} models)",
+                s.len()
+            );
+        }
     }
 }

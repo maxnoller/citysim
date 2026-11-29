@@ -25,8 +25,8 @@ fn debt_cuts_services_then_residents_leave_and_it_recovers() {
     let pop0 = w.stats.population;
     assert!(pop0 > 500, "{pop0}");
     let attract0 = demand::target(&w).1;
-    // Deep in debt.
-    w.economy.money = -60_000;
+    // Deep in debt: more than the town earns back in the days watched.
+    w.economy.money = -200_000;
     for _ in 0..DAY + 10 {
         w.step();
     }

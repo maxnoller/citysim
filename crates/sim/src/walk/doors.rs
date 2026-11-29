@@ -11,11 +11,12 @@ mod door_table;
 /// picks the model the game draws; the game checks it uses the same count).
 pub const DOOR_VARIANTS: u32 = 32;
 
-/// The doors of the model drawn for a building of `kind`, `cells` (width,
-/// built rows: at most 2 each), `level` and `variant`, in the model's frame:
-/// metres `[x, z]`, the front is `+z`, the built part centred on the origin.
-pub fn model_doors(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<[f32; 2]> {
-    let k = crate::derived::zone_index(kind);
+/// The doors of the model drawn for a building of `kind`, `form`, `cells`
+/// (width, built rows: at most 2 each), `level` and `variant`, in the model's
+/// frame: metres `[x, z]`, the front is `+z`, the built part centred on the
+/// origin.
+pub fn model_doors(kind: Zone, form: crate::Form, cells: (u8, u8), level: u8, variant: u8) -> Vec<[f32; 2]> {
+    let k = crate::derived::zone_index(kind) * crate::Form::ALL.len() + form.index();
     let (w, d) = (cells.0.clamp(1, 2) as usize, cells.1.clamp(1, 2) as usize);
     let l = level.clamp(1, 3) as usize;
     let i = (((k * 3 + l - 1) * 2 + w - 1) * 2 + d - 1) * DOOR_VARIANTS as usize
@@ -56,7 +57,7 @@ pub fn doors(b: &crate::Building) -> Vec<[f32; 2]> {
     let (w, _) = b.size();
     let cells = (w.clamp(1, 2) as u8, built_rows(b) as u8);
     let v = (b.seed % DOOR_VARIANTS) as u8;
-    let out: Vec<[f32; 2]> = model_doors(b.zone, cells, b.level.max(1), v)
+    let out: Vec<[f32; 2]> = model_doors(b.zone, b.form, cells, b.level.max(1), v)
         .into_iter()
         .map(|m| model_to_sim(b, m))
         .collect();

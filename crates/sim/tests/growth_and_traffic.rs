@@ -165,9 +165,21 @@ fn no_jobs_means_unemployment_and_people_leave() {
             }
         }
     }
+    // Those who retired on the way draw a pension and may stay.
+    let stayed: Vec<_> = people
+        .iter()
+        .filter_map(|c| w.citizens.get(*c))
+        .filter(|c| {
+            !w.households[c.household]
+                .citizens
+                .iter()
+                .any(|&m| w.citizens[m].retired)
+        })
+        .map(|c| (c.household, c.stage, c.job.is_some(), w.households[c.household].money))
+        .collect();
     assert!(
-        people.iter().all(|c| !w.citizens.contains_key(*c)),
-        "jobless households left within four midnights"
+        stayed.is_empty(),
+        "jobless households left within four midnights: {stayed:?}"
     );
     assert!(left.len() * 2 >= workers.len(), "{} of {}", left.len(), workers.len());
     for h in &left {
@@ -267,9 +279,9 @@ fn bad_layout_jams_and_a_second_connection_fixes_it() {
     // about twice the people (it grows into the new capacity until
     // traffic holds it back again), and although it then carries several
     // times the cars, commutes are no longer and no further from free flow.
-    // (About twice: the run is chaotic, and six-row zoning blocks give
-    // the district's rectangle a few more cells than two-row ones did.)
-    assert!(fix_pop * 10 > 19 * bad_pop, "{fix_pop} vs {bad_pop}");
+    // (About half as many again or more: the run is chaotic, and with
+    // terraces the jammed town already houses more people on its land.)
+    assert!(fix_pop * 10 > 14 * bad_pop, "{fix_pop} vs {bad_pop}");
     assert!(fix_commute < bad_commute, "{fix_commute} vs {bad_commute}");
     assert!(fix_delay <= bad_delay, "x{fix_delay} vs x{bad_delay}");
 }

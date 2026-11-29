@@ -617,11 +617,12 @@ half): always re-check ids held across frames.
   boundary), `lot_quad(&footprint)` (front-left, front-right, back-right, back-left; on a strip it narrows or
   widens), `block_corners` (four corners only).
 - World cells: `World::grid_view() -> GridView` (build once a frame): `get(Cell) -> Option<CellData { zone, occupant:
-  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed}` (`citysim_sim::Zone`): the palette of a
-  European town, kept small: housing (houses, terraces, small blocks of flats), the town centre (`Mixed`: shops,
-  cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is the first three
-  (the scripted `GridPlayer` zones those). In the save's body `Mixed` is written as `Residential`; block 9 keeps the
-  town centre.
+  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed, Houses}` (`citysim_sim::Zone`): the palette of a
+  European town, five zones: houses (low density), town housing (`Residential`, dense), the town centre (`Mixed`:
+  shops, cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is housing,
+  shops and industry (the scripted `GridPlayer` zones those; its outermost housing row is houses, a dense core with
+  houses round it). In the save's body `Mixed` and `Houses` are written as `Residential`; the extension blocks keep
+  them.
 
 ## Buildings and growth (`growth`)
 
@@ -648,12 +649,27 @@ half): always re-check ids held across frames.
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+- Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
+  semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
+  district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`
+  (town housing, dense) grows terraces at levels 1 and 2 and rows of flats of a perimeter block at level 3 (a corner
+  building on a corner lot), joined, at the front of one-cell lots. Both follow the one housing demand (residential):
+  each housing growth event goes to town housing or houses in proportion to the growth candidates each has
+  (`growth::housing_pick`). The single housing zone of older saves is town housing (its homes keep their capacity).
+- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, `growth::form_for`): chosen within the
+  zone's density from the lot and the neighbours, as above; town centre and shops stand in rows (a corner building on
+  a corner lot, its front cell fronting two roads); industry is free-standing. Housing capacity follows the form
+  (`HOMES_PER_CELL` per built cell by level: detached [3, 4, 5], semi-detached [4, 5, 6], terraces [5, 9, 12], rows and
+  corners [5, 9, 18]). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
+  front of the lot, joined to their neighbours, the garden or courtyard behind. `Form::default_for(zone, level)` is
+  the form of a building from an older save.
 - Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
   it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
-  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand; it grows at 16 an hour at demand 1, up to
+  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
+  residential demand); it grows at 16 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
   hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
@@ -896,7 +912,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 10 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 11 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -913,7 +929,9 @@ half): always re-check ids held across frames.
      (`GrowthState::acc_mixed`), and the day's trips by mode;
   10. `Walking::redo`, where the roads changed since the walkers found their way (a block 1-9 save gets `Some([])`
      when its walkers were routed for its roads, else `None`).
-- What loads: format 7 with any block 1-10 (a block older than 6 leaves walks timed off screen); block grids are found
+  11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
+      growth; written as town housing in the body).
+- What loads: format 7 with any block 1-11 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,

@@ -7,6 +7,10 @@ use crate::shared::{ActiveTool, GraphicsQuality, OverlayMode, SimWorld};
 type Line = ((i32, i32), (i32, i32));
 
 fn world(seed: u64, roads: &[Line], zone: (Cell, Cell), days: u32) -> World {
+    zoned(seed, roads, &[(zone.0, zone.1, Zone::Residential)], days)
+}
+
+fn zoned(seed: u64, roads: &[Line], zones: &[(Cell, Cell, Zone)], days: u32) -> World {
     let mut w = World::new(seed);
     w.economy.money = 1_000_000;
     for &(a, b) in roads {
@@ -17,12 +21,14 @@ fn world(seed: u64, roads: &[Line], zone: (Cell, Cell), days: u32) -> World {
         })
         .expect("road");
     }
-    w.apply(Command::SetZone {
-        min: zone.0,
-        max: zone.1,
-        zone: Some(Zone::Residential),
-    })
-    .expect("zone");
+    for &(min, max, zone) in zones {
+        w.apply(Command::SetZone {
+            min,
+            max,
+            zone: Some(zone),
+        })
+        .expect("zone");
+    }
     for _ in 0..citysim_sim::balance::TICKS_PER_DAY * days {
         w.step();
     }
@@ -150,6 +156,11 @@ fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
     use std::hash::{Hash, Hasher};
     let w = app.world_mut();
     let mut q = w.query::<(&Name, &Mesh3d, &Transform, Option<&Visibility>)>();
+    let mut bq = w.query_filtered::<(&Transform, Option<&Children>), (
+        With<super::buildings::BuildingVisual>,
+        Without<super::buildings::Shrinking>,
+    )>();
+    let mut mq = w.query::<&Mesh3d>();
     let meshes = w.resource::<Assets<Mesh>>();
     let mut chunks = Vec::new();
     for (name, mesh, tf, vis) in q.iter(w) {
@@ -175,31 +186,58 @@ fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
         chunks.push((n.to_string(), h.finish()));
     }
     chunks.sort();
-    let mut bq = w.query_filtered::<&Transform, (
-        With<super::buildings::BuildingVisual>,
-        Without<super::buildings::Shrinking>,
-    )>();
-    let mut places: Vec<[u32; 4]> = bq
-        .iter(w)
-        .map(|t| [t.translation.x, t.translation.z, t.rotation.y, t.rotation.w].map(f32::to_bits))
-        .collect();
+    // Each building's place and a hash of its models (its form and level).
+    let mut places: Vec<[u32; 4]> = Vec::new();
+    for (t, children) in bq.iter(w) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for c in children.into_iter().flatten() {
+            if let Ok(mesh) = mq.get(w, *c)
+                && let Some(m) = meshes.get(&mesh.0)
+                && let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+            {
+                for p in ps {
+                    p.map(f32::to_bits).hash(&mut h);
+                }
+            }
+        }
+        let [x, z] = [t.translation.x, t.translation.z].map(f32::to_bits);
+        let r = t.rotation.y.to_bits() ^ t.rotation.w.to_bits().rotate_left(16);
+        places.push([x, z, r, h.finish() as u32]);
+    }
     places.sort();
     (chunks, places)
 }
 
 #[test]
 fn caches_that_follow_edits_end_where_a_fresh_start_does() {
-    let w = world(
+    // Every zone, so every form stands in the series: town housing in rows,
+    // houses detached or in pairs, the town centre and shops.
+    let w = zoned(
         3,
         &[((11, 128), (70, 128)), ((30, 110), (30, 150)), ((50, 110), (50, 150))],
-        (Cell::new(31, 113), Cell::new(49, 145)),
-        2,
+        &[
+            (Cell::new(31, 113), Cell::new(49, 127), Zone::Residential),
+            (Cell::new(31, 129), Cell::new(49, 145), Zone::Houses),
+            (Cell::new(51, 113), Cell::new(59, 127), Zone::Mixed),
+            (Cell::new(61, 113), Cell::new(69, 127), Zone::Commercial),
+            (Cell::new(12, 129), Cell::new(29, 140), Zone::Residential),
+        ],
+        3,
     );
+    let forms: Vec<citysim_sim::Form> = w.buildings.values().map(|b| b.form).collect();
+    for f in [
+        citysim_sim::Form::Detached,
+        citysim_sim::Form::Terrace,
+        citysim_sim::Form::Row,
+    ] {
+        assert!(forms.contains(&f), "no {f:?} in {forms:?}");
+    }
     let mut followed = app(w);
     settle(&mut followed);
-    // A street across the zoned land, a small grid beside the town, and a
-    // corner of the town bulldozed, a few frames apart (each spread over
-    // frames by the rebuild budget).
+    // A street across the gardens of the houses, a small grid beside the
+    // town, a corner bulldozed, town housing rezoned as houses and a piece
+    // of the town centre cleared, a few frames apart (each spread over frames
+    // by the rebuild budget).
     let edits = [
         Command::Clearing(Box::new(Command::BuildRoad {
             from: Cell::new(40, 128),
@@ -219,6 +257,15 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
         Command::Bulldoze {
             min: Cell::new(31, 129),
             max: Cell::new(38, 136),
+        },
+        Command::SetZone {
+            min: Cell::new(12, 129),
+            max: Cell::new(20, 140),
+            zone: Some(Zone::Houses),
+        },
+        Command::Bulldoze {
+            min: Cell::new(51, 120),
+            max: Cell::new(55, 127),
         },
     ];
     for cmd in edits {
@@ -240,6 +287,8 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
         a.0.len(),
         a.1.len()
     );
+    let models: std::collections::BTreeSet<u32> = a.1.iter().map(|p| p[3]).collect();
+    assert!(models.len() > 3, "buildings drawn without models: {models:?}");
     let only_a: Vec<_> = a.0.iter().filter(|x| !b.0.contains(x)).collect();
     let only_b: Vec<_> = b.0.iter().filter(|x| !a.0.contains(x)).collect();
     assert!(

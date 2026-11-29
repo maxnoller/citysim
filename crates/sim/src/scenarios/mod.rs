@@ -235,7 +235,18 @@ struct Block {
 }
 
 impl Block {
+    /// Housing far from the trunk (six rows or more) is houses: a dense
+    /// core of town housing with low-density housing round it.
+    fn zone_for(&self, z: Zone) -> Zone {
+        if z == Zone::Residential && (self.y0 <= 93 || self.y0 >= 158) {
+            Zone::Houses
+        } else {
+            z
+        }
+    }
+
     fn build(&self, w: &mut World, z: Zone, layout: Layout) -> bool {
+        let z = self.zone_for(z);
         let (x0, y0, x1, y1) = (self.x0, self.y0, self.x0 + 10, self.y0 + 5);
         // A block away from the trunk is reached along the first column's
         // spine (x = 20) even before the blocks in between are built.
@@ -276,9 +287,9 @@ impl Block {
 /// column by column, then outwards.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GridPlayer {
-    /// Next block index per zone `[R, C, I, town centre]`.
-    next: [usize; 4],
-    lists: [Vec<Block>; 4],
+    /// Next block index per zone (`derived::zone_index` order).
+    next: [usize; 5],
+    lists: [Vec<Block>; 5],
     /// Zone types this player uses.
     pub zones: Vec<Zone>,
     /// Road layout.
@@ -313,7 +324,7 @@ impl GridPlayer {
         };
         // Mixed neighbourhoods: every housing row is next to a row of jobs.
         GridPlayer {
-            next: [0; 4],
+            next: [0; 5],
             lists: [
                 order_mixed(&[
                     (0, true),
@@ -327,6 +338,7 @@ impl GridPlayer {
                 ]),
                 order_mixed(&[(1, false), (4, true), (7, false)]),
                 order_mixed(&[(1, true), (3, false), (4, false), (6, false), (7, true)]),
+                Vec::new(),
                 Vec::new(),
             ],
             zones: zones.to_vec(),
@@ -357,7 +369,7 @@ impl GridPlayer {
         use Zone::{Commercial as C, Industrial as I, Residential as R};
         const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
         const SOUTH: [Zone; 8] = [R, C, R, I, I, R, I, C];
-        let mut lists: [Vec<(i64, Block)>; 4] = Default::default();
+        let mut lists: [Vec<(i64, Block)>; 5] = Default::default();
         for j in 0..23 {
             for row in 0..24 {
                 for north in [true, false] {
@@ -406,8 +418,8 @@ impl GridPlayer {
     }
 
     /// Free zoned, empty cells per zone.
-    fn free_cells(w: &World) -> [u32; 4] {
-        let mut n = [0; 4];
+    fn free_cells(w: &World) -> [u32; 5] {
+        let mut n = [0; 5];
         for (_, cd) in w.zoning.cells() {
             if cd.free()
                 && let Some(z) = cd.zone
@@ -424,8 +436,11 @@ impl GridPlayer {
             return;
         }
         self.link(w);
-        let free = Self::free_cells(w);
+        let mut free = Self::free_cells(w);
+        // Houses are the outer rows of the same housing.
+        free[0] += free[crate::derived::zone_index(Zone::Houses)];
         let d = Zone::ALL.map(|z| w.demand.of(z));
+        debug_assert_eq!(d.len(), self.lists.len());
         let mut short_of_money = false;
         for z in self.zones.clone() {
             let zi = crate::derived::zone_index(z);
@@ -470,7 +485,7 @@ impl GridPlayer {
         for round in 0..blocks.into_iter().max().unwrap_or(0) {
             for z in self.zones.clone() {
                 let zi = crate::derived::zone_index(z);
-                if round >= blocks[zi] {
+                if round >= blocks.get(zi).copied().unwrap_or(0) {
                     continue;
                 }
                 let Some(b) = self.lists[zi].get(self.next[zi]).copied() else {
@@ -529,14 +544,15 @@ pub fn town_centre(w: &mut World, mixed: bool) {
 
 /// A European town (pre-built) on the grid of [`town_centre`]: a town
 /// centre (shops below, flats above) in the middle, along the main road,
-/// housing round it, one block of shops and offices, workshops at the east
-/// end. The demo `CITYSIM_DEMO=european` and the headless scenario
-/// `european`.
+/// town housing round it, houses on the west and south edges, one block of
+/// shops and offices, workshops at the east end. The demo
+/// `CITYSIM_DEMO=european` and the headless scenario `european`.
 pub fn european(w: &mut World) {
     grid_town(w, |col, row| match (col, row) {
         (5, _) => Zone::Industrial,
         (1..=3, 1..=4) => Zone::Mixed,
         (4, 1) => Zone::Commercial,
+        (0, _) | (_, 5) => Zone::Houses,
         _ => Zone::Residential,
     });
 }
