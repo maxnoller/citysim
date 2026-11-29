@@ -668,16 +668,23 @@ fn car_park_spots(world: &World, bb: &crate::Building, decks: u8) -> Vec<([f32; 
     out
 }
 
-/// Is space `s` inside a building (the decks of a garage), where cars are not drawn?
-pub fn indoors(world: &World, s: SpotKey) -> bool {
-    match s {
-        SpotKey::Lot { building, .. } => world
-            .buildings
-            .get(building)
-            .and_then(|b| b.placed)
-            .is_some_and(|p| p.facility.is_parking() && p.spec().storeys > 1),
-        SpotKey::Kerb { .. } => false,
+/// Height of a garage's decks above each other, metres.
+pub const DECK_M: f32 = 3.0;
+
+/// How high space `s` is: the deck of a garage it is on (its spaces are laid out deck by deck), else the ground.
+pub fn spot_height(world: &World, s: SpotKey) -> f32 {
+    let SpotKey::Lot { building, k } = s else {
+        return 0.0;
+    };
+    let Some(p) = world.buildings.get(building).and_then(|b| b.placed) else {
+        return 0.0;
+    };
+    let decks = p.spec().storeys.max(1) as usize;
+    if !p.facility.is_parking() || decks == 1 {
+        return 0.0;
     }
+    let per_deck = (lot_len(world, building) / decks).max(1);
+    (k as usize / per_deck) as f32 * DECK_M
 }
 
 /// A space: a car's centre and heading.
@@ -1193,13 +1200,14 @@ pub fn lot_use(world: &World, b: BuildingId) -> (u32, u32) {
     (used as u32, n as u32)
 }
 
-/// Every parked car: its key, where it stands (centre, heading) and its looks seed. For renderers (re-read when
+/// Every parked car: its key, where it stands (centre, heading), its looks seed and its height (a garage's deck).
+/// For renderers (re-read when
 /// `world.parking.version` changes).
-pub fn parked(world: &World) -> impl Iterator<Item = (CarKey, [f32; 2], f32, u32)> + '_ {
+pub fn parked(world: &World) -> impl Iterator<Item = (CarKey, [f32; 2], f32, u32, f32)> + '_ {
     world.parking.cars.iter().filter_map(|(&k, c)| {
         let CarAt::Spot(s) = c.at else { return None };
         let (p, h) = spot_pose(world, s)?;
-        Some((k, p, h, c.seed))
+        Some((k, p, h, c.seed, spot_height(world, s)))
     })
 }
 

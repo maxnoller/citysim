@@ -28,6 +28,8 @@ pub enum PlaceProblem {
     NotPlaced,
     /// Funding outside `FUNDING_MIN..=FUNDING_MAX`.
     BadFunding,
+    /// A square is laid out there (de-zone it first).
+    OnSquare { at: [f32; 2] },
 }
 
 impl PlaceProblem {
@@ -37,7 +39,8 @@ impl PlaceProblem {
             PlaceProblem::NoLand { at }
             | PlaceProblem::NotFacingRoad { at }
             | PlaceProblem::InTheWay { at, .. }
-            | PlaceProblem::AwayFromRiver { at } => Some(at),
+            | PlaceProblem::AwayFromRiver { at }
+            | PlaceProblem::OnSquare { at } => Some(at),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl fmt::Display for PlaceProblem {
             PlaceProblem::AwayFromRiver { .. } => write!(f, "it must stand by the river (the west edge)"),
             PlaceProblem::NotPlaced => write!(f, "not a placed building"),
             PlaceProblem::BadFunding => write!(f, "funding out of range"),
+            PlaceProblem::OnSquare { .. } => write!(f, "a square is laid out there"),
         }
     }
 }
@@ -124,6 +128,9 @@ pub fn plot(world: &World, facility: Facility, cell: CellRef, facing: Facing) ->
         };
         if !x.usable() {
             return Err(PlaceProblem::NoLand { at: at(c) });
+        }
+        if x.zone == Some(Zone::Square) {
+            return Err(PlaceProblem::OnSquare { at: at(c) });
         }
         if let Some(b) = x.building {
             return Err(PlaceProblem::InTheWay { at: at(c), building: b });

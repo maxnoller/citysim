@@ -66,6 +66,7 @@ pub fn place_problem_text(p: &citysim_sim::services::PlaceProblem) -> String {
         P::AwayFromRiver { .. } => "It must stand by the river, along the west edge".into(),
         P::NotPlaced => "Only buildings you placed have a budget".into(),
         P::BadFunding => "Funding goes from 50% to 150%".into(),
+        P::OnSquare { .. } => "A square is laid out here: de-zone it first".into(),
     }
 }
 

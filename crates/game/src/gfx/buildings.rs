@@ -715,7 +715,11 @@ fn sync_buildings(
         let (tf, model_tf) = placement(b, inset);
         let start = sp.rebuilt.get(&id).copied().unwrap_or(b.created_tick);
         let age = world.time.tick.saturating_sub(start);
-        if !fresh && let Some(stage) = site_stage(age) {
+        // (A placed building stands at once: the player's own, working from the click.)
+        if !fresh
+            && !b.is_placed()
+            && let Some(stage) = site_stage(age)
+        {
             let mesh = models.site(mk, stage, &mut meshes);
             let mut ec = commands.spawn((
                 BuildingVisual,
