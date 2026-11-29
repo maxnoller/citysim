@@ -84,3 +84,6 @@ pub const CAR_SWEEP_TICKS: u64 = 400;
 /// ... a part of the households at a time (by slot), so no one step looks
 /// after all of them.
 pub const CAR_SWEEP_PARTS: usize = 16;
+/// At most this many cars left out of sight a part looks for a space near
+/// home for (a city full of them does not stall the step).
+pub const CAR_SWEEP_REPARK: usize = 64;

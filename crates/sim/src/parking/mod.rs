@@ -1116,6 +1116,7 @@ fn sweep(world: &mut World, part: usize) {
             };
             free.then_some((k, home))
         })
+        .take(balance::CAR_SWEEP_REPARK)
         .collect();
     for (k, home) in unseen {
         if let Some(b) = world.buildings.get(home)
