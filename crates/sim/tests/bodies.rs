@@ -92,7 +92,9 @@ fn vehicle_bodies_never_overlap_in_grown_cities() {
         // a van turning into a pedestrian street past a car at its exit, a
         // car entering a compact ring beside one queued in it. Rarer than one
         // pair in 50,000 car-ticks and shallower than 0.2 m; anything more is
-        // a rule broken.)
+        // a rule broken. Rarer still and deeper, not seen here: the moment a
+        // ring is built on an avenue that loses its turn pocket, and a U-turn
+        // at a two-road node over a car just out of it.)
         assert!(
             pairs * 50_000 <= cars && deepest <= 0.2,
             "{name}: bodies overlap ({pairs} pair-ticks, deepest {deepest:.2} m), first {first}"

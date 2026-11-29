@@ -744,16 +744,23 @@ pub(crate) fn build_wait_limits(movements: &[Movement], arms: &[Arm]) -> (Vec<(u
     // The long vehicle at its real width (the margin is lengthwise only: a
     // lorry passing a car waiting in a neighbouring turn pocket clears it
     // by a hand's breadth, as on real roads), and a waiting vehicle's front
-    // part as wide as a van and 10 cm (the sweep is sampled along the way;
-    // the rest is further from the box).
+    // part as wide as a van (the rest is further from the box); 10 cm wider
+    // for a movement long vehicles do not make (the vehicle that drives one
+    // after all waits for the lanes it sweeps, `JunctionState::sweep_hold`,
+    // and its sweep is sampled along the way).
     let body = crate::drive::Body::LONG_TABLE.grown(SWEEP_MARGIN_LEN_M, 0.0);
-    let (wl, ww) = (3.0, 1.1);
+    let makes: Vec<bool> = movements
+        .iter()
+        .map(|m| m.ring_path().is_none() && long_makes(m))
+        .collect();
+    let wl = 3.0;
     let mut limits = vec![0.0f32; movements.len() * lanes.len()];
     for (mi, m) in movements.iter().enumerate() {
         if m.ring_path().is_some() {
             continue;
         }
         let sweep = Sweep::of(m, body);
+        let ww = if makes[mi] { 1.0 } else { 1.1 };
         for (li, &(arm, lane, p, d, _)) in lanes.iter().enumerate() {
             if (arm, lane) == (m.from_arm, m.from_lane) || arm == m.from_arm && m.turn == Turn::UTurn {
                 continue;
@@ -787,10 +794,6 @@ pub(crate) fn build_wait_limits(movements: &[Movement], arms: &[Arm]) -> (Vec<(u
             limits[mi * lanes.len() + li] = x;
         }
     }
-    let makes = movements
-        .iter()
-        .map(|m| m.ring_path().is_none() && long_makes(m))
-        .collect();
     (lanes.iter().map(|l| (l.0, l.1)).collect(), limits, makes)
 }
 
