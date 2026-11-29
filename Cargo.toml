@@ -45,3 +45,9 @@ debug = false
 # debug assertions and overflow checks still on.
 [profile.dev.package.citysim_sim]
 opt-level = 3
+
+# Release code with line tables, for profilers (`valgrind --tool=callgrind`,
+# `perf`): `cargo build --profile profiling --example step_cost`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
