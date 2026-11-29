@@ -30,7 +30,7 @@ use crate::derived::zone_index;
 use crate::lots;
 pub use crate::lots::{front_cells, has_frontage, place_cells};
 use crate::side::SideTable;
-use crate::{Building, BuildingId, Use, UseSlot, Uses, World, Zone, balance, households};
+use crate::{Building, BuildingId, Form, Use, UseSlot, Uses, World, Zone, balance, households};
 
 /// Per-building bookkeeping not needed by renderers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -58,6 +58,10 @@ pub struct GrowthState {
     /// the extension block).
     #[serde(skip)]
     pub acc_mixed: f32,
+    /// Pending growth events of houses (`Zone::Houses`; saved in the
+    /// extension block).
+    #[serde(skip)]
+    pub acc_houses: f32,
     /// Pending move-ins (used by `households`).
     pub move_in_acc: f32,
     pub meta: SideTable<BuildingId, BuildingMeta>,
@@ -80,6 +84,7 @@ fn demand_of(world: &World, z: Zone) -> f32 {
 fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
     match z {
         Zone::Mixed => &mut g.acc_mixed,
+        Zone::Houses => &mut g.acc_houses,
         _ => &mut g.acc[zone_index(z)],
     }
 }
@@ -99,11 +104,20 @@ pub(crate) fn tick(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
-    for z in Zone::ALL {
+    // Houses grow from the housing stream (one housing demand for both
+    // densities): see `housing_pick`.
+    world.growth.acc_houses = 0.0;
+    for z in Zone::ALL.into_iter().filter(|&z| z != Zone::Houses) {
         let zi = zone_index(z);
-        // A town without a town centre zoned or built does not draw for it.
-        if z == Zone::Mixed && world.stats.buildings_mixed == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
-            world.growth.acc_mixed = 0.0;
+        // A town without land of a newer zone zoned or built does not draw
+        // for it.
+        let built = match z {
+            Zone::Mixed => world.stats.buildings_mixed,
+            Zone::Houses => world.stats.buildings_houses,
+            _ => 1,
+        };
+        if built == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
+            *acc_mut(&mut world.growth, z) = 0.0;
             continue;
         }
         let d = demand_of(world, z).max(0.0);
@@ -116,12 +130,19 @@ pub(crate) fn tick(world: &mut World) {
         while *acc_mut(&mut world.growth, z) >= 1.0 {
             *acc_mut(&mut world.growth, z) -= 1.0;
             let upgrade_first = world.rng.next_f32() < balance::UPGRADE_SHARE;
+            // Housing: town housing or houses, by the land each has.
+            let (z, other) = if z == Zone::Residential {
+                housing_pick(world)
+            } else {
+                (z, None)
+            };
             let ok = if upgrade_first {
                 upgrade(world, z) || spawn(world, z)
             } else {
                 let built = spawn(world, z);
                 built || upgrade(world, z)
-            };
+            } || other.is_some_and(|o| spawn(world, o) || upgrade(world, o));
+            let z = if z == Zone::Houses { Zone::Residential } else { z };
             if !ok {
                 let a = acc_mut(&mut world.growth, z);
                 *a = a.min(0.0);
@@ -143,6 +164,10 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
     let one = |u: Use, z: Zone| UseSlot::new(u, per_cell(z) * area);
     match z {
         Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
+        Zone::Houses => Uses::of(&[UseSlot::new(
+            Use::Homes,
+            balance::HOMES_PER_CELL[Form::Detached.index()][l] * area,
+        )]),
         Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
         Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
         Zone::Mixed => {
@@ -163,6 +188,87 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
             Uses::of(&v)
         }
     }
+}
+
+/// Which housing zone a housing growth event goes to: town housing or
+/// houses in proportion to their growth candidates (a draw only when both
+/// have land), and the other one to try if it cannot grow.
+fn housing_pick(world: &mut World) -> (Zone, Option<Zone>) {
+    let h = world.cache.candidates(&world.zoning, Zone::Houses).len();
+    if h == 0 && world.stats.buildings_houses == 0 {
+        return (Zone::Residential, None);
+    }
+    let r = world.cache.candidates(&world.zoning, Zone::Residential).len();
+    if r == 0 {
+        return (Zone::Houses, Some(Zone::Residential));
+    }
+    if world.rng.below((r + h) as u32) < h as u32 {
+        (Zone::Houses, Some(Zone::Residential))
+    } else {
+        (Zone::Residential, Some(Zone::Houses))
+    }
+}
+
+/// The form of a building of zone `z` at `level` on `fp` (fronting
+/// `facing`), `was` its form before an upgrade. The zone decides the
+/// density; within it the form follows the lot and the neighbours:
+/// * houses: detached, or semi-detached beside a detached or semi-detached
+///   house; they stay so at every level (better houses, not taller ones);
+/// * town housing: terraces at levels 1 and 2, a row of flats at level 3
+///   (a corner block on a corner lot);
+/// * town centre and shops: a row of the perimeter block, a corner
+///   building on a corner lot;
+/// * industry: free-standing works.
+pub fn form_for(
+    world: &World,
+    z: Zone,
+    level: u8,
+    fp: &crate::Footprint,
+    facing: crate::Facing,
+    was: Option<Form>,
+) -> Form {
+    let corner = lots::front_cells(fp, facing)
+        .first()
+        .and_then(|&c| world.zoning.cell(c))
+        .is_some_and(|x| x.fronts.count_ones() >= 2);
+    let row = if corner { Form::Corner } else { Form::Row };
+    match z {
+        Zone::Industrial => Form::Detached,
+        Zone::Commercial | Zone::Mixed => row,
+        Zone::Residential if level >= 3 => row,
+        Zone::Residential => Form::Terrace,
+        Zone::Houses => match was {
+            Some(f @ (Form::Detached | Form::Semi)) => f,
+            _ if beside_detached(world, fp, facing) => Form::Semi,
+            _ => Form::Detached,
+        },
+    }
+}
+
+/// Is a detached house the next lot along the front of `fp`?
+fn beside_detached(world: &World, fp: &crate::Footprint, facing: crate::Facing) -> bool {
+    let front = lots::front_cells(fp, facing);
+    front.iter().any(|&c| {
+        crate::Facing::ALL
+            .into_iter()
+            .filter(|&f| f != facing && f != crate::blocks::opposite(facing))
+            .filter_map(|f| world.zoning.cell(c.step(f))?.building)
+            .any(|id| {
+                let b = &world.buildings[id];
+                b.zone == Zone::Houses && matches!(b.form, Form::Detached | Form::Semi)
+            })
+    })
+}
+
+/// What grows on land of zone `z` in `form` at `level` on `area` built
+/// cells: housing by form (`balance::HOMES_PER_CELL`), everything else as
+/// [`uses_for`].
+pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Uses {
+    if !z.housing() {
+        return uses_for(z, level, area, seed);
+    }
+    let l = (level.clamp(1, 3) - 1) as usize;
+    Uses::one(Use::Homes, balance::HOMES_PER_CELL[form.index()][l] * area)
 }
 
 /// A free cell of zone `z`.
@@ -197,6 +303,7 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         return false;
     };
     let (footprint, facing) = (lot.footprint, lot.facing);
+    let form = form_for(world, z, 1, &footprint, facing, None);
     let b = Building {
         zone: z,
         footprint,
@@ -205,13 +312,14 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         facing,
         seed: world.rng.next_u64() as u32,
         created_tick: world.time.tick,
+        form,
     };
     debug_assert!(
         has_frontage(world, &footprint, facing),
         "{footprint:?} {facing:?} has no frontage"
     );
     let mut b = b;
-    b.uses = uses_for(z, 1, footprint.built_area(), b.seed);
+    b.uses = uses_for_form(z, form, 1, footprint.built_area(), b.seed);
     world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
     world.growth.meta.insert(id, BuildingMeta::default());
@@ -246,10 +354,19 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     }
     let id = eligible[world.rng.below(eligible.len() as u32) as usize];
     world.buildings[id].level += 1;
-    lots::widen(world, id);
+    let (level, fp, facing, old) = {
+        let b = &world.buildings[id];
+        (b.level, b.footprint, b.facing, b.form)
+    };
+    let form = form_for(world, z, level, &fp, facing, Some(old));
+    world.buildings[id].form = form;
+    // Joined buildings keep their narrow frontage.
+    if !form.joined() {
+        lots::widen(world, id);
+    }
     let b = &mut world.buildings[id];
     // Each use grows (never shrinks); a use the new level adds starts empty.
-    let grown = uses_for(z, b.level, b.footprint.built_area(), b.seed);
+    let grown = uses_for_form(z, form, b.level, b.footprint.built_area(), b.seed);
     let mut slots: Vec<UseSlot> = Vec::new();
     for g in grown.iter() {
         let old = b.uses.get(g.kind).copied().unwrap_or(UseSlot::new(g.kind, 0));

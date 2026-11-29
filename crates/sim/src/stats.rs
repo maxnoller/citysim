@@ -44,6 +44,10 @@ pub struct Stats {
     /// whose layout the save keeps; recounted on load).
     #[serde(skip)]
     pub buildings_mixed: u32,
+    /// Houses (`Zone::Houses`; not in `buildings_by_kind`, recounted on
+    /// load).
+    #[serde(skip)]
+    pub buildings_houses: u32,
     /// Moving average of car commute durations, vehicle seconds (at 1x
     /// equal to real seconds).
     #[serde(default)]
@@ -113,6 +117,7 @@ pub(crate) fn update(world: &mut World) {
     for b in world.buildings.values() {
         match b.zone {
             Zone::Mixed => s.buildings_mixed += 1,
+            Zone::Houses => s.buildings_houses += 1,
             z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
         }
         for u in b.uses.iter() {

@@ -77,9 +77,10 @@ fn base(kind: usize) -> World {
             })
             .unwrap();
             zone(w, (12, 129), (39, 145), Zone::Residential);
-            zone(w, (41, 120), (69, 127), Zone::Commercial);
+            zone(w, (41, 120), (54, 127), Zone::Mixed);
+            zone(w, (55, 120), (69, 127), Zone::Commercial);
             zone(w, (41, 129), (54, 145), Zone::Industrial);
-            zone(w, (56, 129), (69, 140), Zone::Residential);
+            zone(w, (56, 129), (69, 140), Zone::Houses);
             let cells = zoning::cells_in_quad(w, &[[560.0, 900.0], [760.0, 900.0], [760.0, 1100.0], [560.0, 1100.0]]);
             w.apply(Command::ZoneCells {
                 cells,
@@ -270,7 +271,9 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
         Some(Zone::Residential),
         Some(Zone::Commercial),
         Some(Zone::Industrial),
-    ][r.below(4)];
+        Some(Zone::Mixed),
+        Some(Zone::Houses),
+    ][r.below(6)];
     Some(Command::ZoneArea {
         quad: quad_around(p, r),
         zone,

@@ -54,13 +54,17 @@ pub use query::*;
 pub use shape::*;
 pub use strip::*;
 
-/// Zone type of a cell: the palette of a European town. `Residential` is
-/// housing (houses, terraces, small blocks of flats), `Mixed` the town
-/// centre (shops, cafés and offices on the ground floor, flats above),
-/// `Commercial` shops and offices, `Industrial` workshops and industry.
-/// Variants are only ever appended. In the save's body `Mixed` is written
-/// as `Residential` (an older build reads a town centre as housing); the
-/// extension block keeps which cells and buildings are town centre.
+/// Zone type of a cell: the palette of a European town, five zones the
+/// player paints. `Houses` is low-density housing (detached and
+/// semi-detached houses with gardens; it stays so however full it gets),
+/// `Residential` town housing (terraces, then perimeter-block rows of flats,
+/// built to the pavement), `Mixed` the town centre (shops, cafés and
+/// offices on the ground floor, flats above), `Commercial` shops and
+/// offices, `Industrial` workshops and industry. Variants are only ever
+/// appended. In the save's body `Mixed` and `Houses` are written as
+/// `Residential` (an older build reads them as housing); the extension
+/// block keeps which cells and buildings they are. The single housing zone
+/// of older saves is town housing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(from = "ZoneBody", into = "ZoneBody")]
 pub enum Zone {
@@ -68,10 +72,23 @@ pub enum Zone {
     Commercial,
     Industrial,
     Mixed,
+    /// Low-density housing: detached and semi-detached houses.
+    Houses,
 }
 
 impl Zone {
-    pub const ALL: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
+    pub const ALL: [Zone; 5] = [
+        Zone::Residential,
+        Zone::Commercial,
+        Zone::Industrial,
+        Zone::Mixed,
+        Zone::Houses,
+    ];
+
+    /// Housing of either density.
+    pub fn housing(self) -> bool {
+        matches!(self, Zone::Residential | Zone::Houses)
+    }
     /// The three zones of the first saves (residential, commercial,
     /// industrial apart).
     pub const APART: [Zone; 3] = [Zone::Residential, Zone::Commercial, Zone::Industrial];
@@ -98,7 +115,7 @@ impl From<ZoneBody> for Zone {
 impl From<Zone> for ZoneBody {
     fn from(z: Zone) -> ZoneBody {
         match z {
-            Zone::Residential | Zone::Mixed => ZoneBody::Residential,
+            Zone::Residential | Zone::Mixed | Zone::Houses => ZoneBody::Residential,
             Zone::Commercial => ZoneBody::Commercial,
             Zone::Industrial => ZoneBody::Industrial,
         }

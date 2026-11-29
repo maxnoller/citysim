@@ -77,6 +77,18 @@ struct Source {
 /// curves (strips), a block grid, a roundabout, zoning, buildings,
 /// households, cars and people on foot, a booked day.
 fn rich_town() -> World {
+    rich_town_with(true)
+}
+
+/// [`rich_town`], with the zones of the latest blocks (houses, the town
+/// centre) or only those every block can carry (`newer` false: a save
+/// written with an older block, as an older build writes it).
+fn rich_town_with(newer: bool) -> World {
+    let (houses, centre) = if newer {
+        (Zone::Houses, Zone::Mixed)
+    } else {
+        (Zone::Residential, Zone::Commercial)
+    };
     let mut w = World::new(11);
     scenarios::prebuilt(&mut w, |w| {
         road(w, (11, 128), (40, 128));
@@ -101,8 +113,9 @@ fn rich_town() -> World {
         })
         .unwrap();
         zone(w, (12, 129), (39, 140), Zone::Residential);
-        zone(w, (25, 129), (39, 145), Zone::Residential);
-        zone(w, (41, 120), (69, 127), Zone::Commercial);
+        zone(w, (25, 129), (39, 145), houses);
+        zone(w, (41, 120), (54, 127), centre);
+        zone(w, (55, 120), (69, 127), Zone::Commercial);
         zone(w, (41, 129), (69, 135), Zone::Industrial);
         let cells = zoning::cells_in_quad(w, &[[560.0, 900.0], [760.0, 900.0], [760.0, 1100.0], [560.0, 1100.0]]);
         w.apply(Command::ZoneCells {
@@ -137,6 +150,8 @@ fn grid_town() -> World {
 }
 
 fn sources(rich: &World) -> Vec<Source> {
+    // Blocks before 11 cannot hold houses, before 9 the town centre.
+    let plain = rich_town_with(false);
     let mut out = Vec::new();
     let mut add = |name: String, bytes: Vec<u8>| {
         let v = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
@@ -156,10 +171,14 @@ fn sources(rich: &World) -> Vec<Source> {
     add("v3 town".into(), save::v3::save_as_v3(&grid));
     add("v4 town".into(), save::v4::save_as_v4(&grid));
     for ext in 0..=6 {
-        add(format!("v6 town, block {ext}"), save::save_with_extension(rich, 6, ext));
+        add(
+            format!("v6 town, block {ext}"),
+            save::save_with_extension(&plain, 6, ext),
+        );
     }
     for ext in 0..=save::EXTENSION_VERSION {
-        add(format!("v7 town, block {ext}"), save::save_with_extension(rich, 7, ext));
+        let town = if ext >= 11 { rich } else { &plain };
+        add(format!("v7 town, block {ext}"), save::save_with_extension(town, 7, ext));
     }
     out
 }

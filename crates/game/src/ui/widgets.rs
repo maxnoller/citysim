@@ -1080,17 +1080,19 @@ fn button_visuals(
 /// Icon for a zone type (None = de-zone).
 pub fn zone_icon(zone: Option<Zone>) -> char {
     match zone {
-        Some(Zone::Residential) => t::icon::HOUSE,
+        Some(Zone::Residential) => t::icon::FLATS,
         Some(Zone::Commercial) => t::icon::STORE,
         Some(Zone::Industrial) => t::icon::FACTORY,
         Some(Zone::Mixed) => t::icon::TOWN,
+        Some(Zone::Houses) => t::icon::HOUSE,
         None => t::icon::ERASER,
     }
 }
 
 pub fn zone_name(zone: Option<Zone>) -> &'static str {
     match zone {
-        Some(Zone::Residential) => "Housing",
+        Some(Zone::Residential) => "Town housing",
+        Some(Zone::Houses) => "Houses",
         Some(Zone::Commercial) => "Shops & offices",
         Some(Zone::Industrial) => "Industry",
         Some(Zone::Mixed) => "Town centre",

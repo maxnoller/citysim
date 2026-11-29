@@ -221,12 +221,7 @@ fn showcase_sites(
         (Zone::Industrial, (2, 2), 2),
     ];
     for (k, &(kind, cells, level)) in keys.iter().enumerate() {
-        let key = ModelKey {
-            kind,
-            cells,
-            level,
-            variant: 3,
-        };
+        let key = ModelKey::of(kind, cells, level, 3);
         for (row, stage) in [(0, Some(0u8)), (1, Some(1)), (2, None)] {
             let mesh = match stage {
                 Some(s) => models.site(key, s, &mut meshes),

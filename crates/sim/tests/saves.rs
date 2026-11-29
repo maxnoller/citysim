@@ -15,15 +15,16 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     for _ in 0..DAY / 2 {
         w.step();
     }
-    let front = c(25, 127);
-    let back = c(25, 126);
-    for cell in [front, back] {
-        assert_eq!(
-            w.grid_view().get(cell).unwrap().occupant,
-            Occupant::Empty,
-            "{cell:?} free"
-        );
-    }
+    // A front cell and the one behind it, both still free.
+    let x = (12..30)
+        .rev()
+        .find(|&x| {
+            [c(x, 127), c(x, 126)]
+                .iter()
+                .all(|&cell| w.grid_view().get(cell).unwrap().occupant == Occupant::Empty)
+        })
+        .expect("a free front lot");
+    let (front, back) = (c(x, 127), c(x, 126));
     let mk = |cell: Cell, w: &mut World| {
         let id = w.buildings.insert(Building {
             zone: Zone::Residential,
@@ -37,6 +38,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
             facing: Facing::PlusY,
             seed: 1,
             created_tick: 0,
+            form: citysim_sim::Form::Detached,
         });
         citysim_sim::growth::place_cells(w, id);
         w.growth.meta.insert(id, Default::default());

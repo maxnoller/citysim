@@ -428,6 +428,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `planbench [pop] [nu] [nv]`: the cost of checking a street grid (default 8 x 13 blocks of 40 m) beside the
   hierarchy city (default 13,800 residents) as the road tool checks it. The city is kept in
   `/tmp/planbench-<pop>.citysave`.
+- `density [days]`: buildings, lots, homes and jobs per hectare, metres of street per home and homes per 100 m by
+  zone, form and level, in the avenue city and the European town after `days` (6).
 - `simint`: traffic diagnostics. `build <hierarchy|streets|single_artery|grid|organic> SEED POP OUT` grows and saves a
   city at the first midnight after POP (`SIMINT_NOW=1`: at once); `day SAVE [hours]` replays it and prints per hour
   trips, cars given up, commutes and where cars spent their time, then the worst junctions (`SIMINT_FROM=h` skips to

@@ -480,6 +480,7 @@ impl GrowthStateFrozen {
         GrowthState {
             acc: self.acc,
             acc_mixed: 0.0,
+            acc_houses: 0.0,
             move_in_acc: self.move_in_acc,
             meta: self.meta,
             abandoned_total: self.abandoned_total,

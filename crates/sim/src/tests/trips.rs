@@ -77,7 +77,8 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
                     && if walks {
                         walk_draw(w, c) < 0.5
                     } else {
-                        walk_draw(w, c) >= balance::WALK_SHARE_NEAR
+                        // Someone whose car trips are drawn on the road.
+                        walk_draw(w, c) >= balance::WALK_SHARE_NEAR && traffic::drawn_driver(w, c)
                     }
             })?;
             let hp = centre(w, h.home);
@@ -115,8 +116,8 @@ fn short_trips_are_walked_longer_ones_driven() {
     let mut w = town(31);
     // Whether a trip of this length is walked is each person's daily
     // draw: someone who walks short ways today, someone who drives.
-    let (walker, near, _) = driver_at_home_where(&mut w, true);
-    let (driver, _, far) = driver_at_home_where(&mut w, false);
+    let (walker, near, far) = driver_at_home_where(&mut w, true);
+    let (driver, _, _) = driver_at_home_where(&mut w, false);
     let id = walker;
     let home = w.households[w.citizens[id].household].home;
     let d_near = geom::dist(centre(&w, home), centre(&w, near));
@@ -177,13 +178,25 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
     assert!(journey(&w, id).arrive_tick.is_none());
 }
 
-/// Start a car trip of `id` to `to` and step until the car is on the road.
+/// Start a car trip of `id` to `to` and step until the car is on the road
+/// (a start the busy street did not let through within
+/// `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
-    day::go(w, id, to, TripPurpose::Shopping, &[]);
-    for _ in 0..2000 {
-        w.step();
-        if let Some(v) = w.citizens[id].location.journey().and_then(|j| j.vehicle) {
-            return v;
+    let home = w.households[w.citizens[id].household].home;
+    for _ in 0..5 {
+        let now = w.time.tick;
+        w.citizens[id].has_car = false;
+        people::set_place(w, id, Activity::Home, Location::In(home), now + DAY);
+        day::go(w, id, to, TripPurpose::Shopping, &[]);
+        for _ in 0..2000 {
+            w.step();
+            let j = w.citizens[id].location.journey();
+            if let Some(v) = j.and_then(|j| j.vehicle) {
+                return v;
+            }
+            if j.is_none_or(|j| j.arrive_tick.is_some()) {
+                break;
+            }
         }
     }
     panic!("the car never started");
