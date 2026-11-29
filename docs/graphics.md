@@ -53,7 +53,9 @@ z-fight. Tests live in files of their own:
   nothing else. Following it: buildings (64 m, which buildings to check, refit, spawn; their doors and driveway
   mouths), yards (256 m; redrawn when their yards' hash changed or a road change reached the chunk, since they are
   fitted to the road edges beside them), trees (their land hashes only for the marked chunks; greens by the areas
-  of greens made or gone), roads (chunk hashes from the layout), squares (128 m), and the land fits (`FitCache` drops only the cells of
+  of greens made or gone), roads (chunk hashes from the layout: each segment's curve, cuts, kind and whole
+  cross-section, kerb bays, turn pockets, zebras, dropped kerbs and driveways; each node's arms with their kinds),
+  squares (128 m), and the land fits (`FitCache` drops only the cells of
   the road-edge buckets that changed).
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
   caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
@@ -64,6 +66,8 @@ z-fight. Tests live in files of their own:
   apart and compares every drawn chunk and building (place and models) with a fresh start on the same world. Its town
   has every zone (so every form) and a square; its edits include a road through the gardens of houses, rezoning,
   a square laid out, a pedestrian street and a street made narrow.
+  `a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays` makes a street narrow whose cuts the avenues
+  at its ends hold in place (#108: its chunk kept a street's drawing and bays until something else redrew it).
 - The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
   version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
