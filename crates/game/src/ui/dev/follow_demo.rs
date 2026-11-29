@@ -34,6 +34,8 @@ enum Kind {
     Arrive,
     Walker,
     Foot,
+    /// Someone setting off on a car trip drawn on the map (walk, drive, park, walk).
+    CarTrip,
 }
 
 #[derive(Resource)]
@@ -60,6 +62,7 @@ impl Plugin for FollowDemoPlugin {
             Ok("arrive") => Kind::Arrive,
             Ok("walker") => Kind::Walker,
             Ok("foot") => Kind::Foot,
+            Ok("cartrip") => Kind::CarTrip,
             _ => Kind::Car,
         };
         let num = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
@@ -226,6 +229,44 @@ fn pick(
                 }
                 None => {
                     warn!("follow demo: no car fits");
+                    return;
+                }
+            }
+        }
+        Kind::CarTrip => {
+            // Someone just out of their door on the way to their car, who
+            // will park at the kerb a walk away from where they go.
+            use citysim_sim::parking::{self, CarStage, SpotKey};
+            let best = w
+                .walking
+                .walkers
+                .iter()
+                .filter(|(id, x)| {
+                    // `CITYSIM_FOLLOW_PERSON=n`: only the citizen in slot n.
+                    let only = std::env::var("CITYSIM_FOLLOW_PERSON")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok());
+                    only.is_none_or(|n| format!("{:?}", **id).starts_with(&format!("CitizenId({n}v")))
+                        && parking::stage(w, **id) == Some(CarStage::WalkingToCar)
+                        && x.done_m() < 12.0
+                        && (25.0..70.0).contains(&x.left_m())
+                        && matches!(parking::held_space(w, **id), Some(s @ SpotKey::Kerb { .. })
+                        if parking::kerb_spot(w, s).zip(w.buildings.get(x.to)).is_some_and(|(k, b)| {
+                            dist(k.walk, citysim_sim::walk::door(b)) > 35.0
+                        }))
+                })
+                .min_by(|a, b| near(a.1.pos).total_cmp(&near(b.1.pos)));
+            match best {
+                Some((id, x)) => {
+                    info!(
+                        "follow demo: person {id:?} walking to their car, {:.0} m to it",
+                        x.left_m()
+                    );
+                    actions.write(UiAction::Person(*id));
+                }
+                None => {
+                    // Look again next frame.
+                    demo.done = false;
                     return;
                 }
             }

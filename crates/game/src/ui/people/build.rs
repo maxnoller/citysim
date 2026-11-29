@@ -10,6 +10,12 @@ pub fn person_position(world: &World, id: CitizenId) -> Option<[f32; 2]> {
     if let Some((_, w)) = citysim_sim::walk::walker_of(world, id) {
         return Some(w.pos);
     }
+    // At their parked car, about to pull out.
+    if let Some(p) = citysim_sim::parking::car_position(world, id)
+        && citysim_sim::inspect::citizen(world, id).is_some_and(|v| v.trip.is_some_and(|t| t.vehicle.is_none()))
+    {
+        return Some(p);
+    }
     let v = inspect::citizen(world, id)?;
     if let Some(t) = v.trip {
         return match t.vehicle.and_then(|c| world.vehicles.get(c)) {
@@ -331,7 +337,11 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         sec.line("", next, Tone::Muted);
     }
     if let Some(t) = v.trip {
-        if trip_unseen(world, &t) {
+        // (On foot to or from their car, or about to pull out: on the map.)
+        let car_steps = citysim_sim::parking::stage(world, id)
+            .is_some_and(|s| s != citysim_sim::parking::CarStage::Driving)
+            || citysim_sim::walk::walker_of(world, id).is_some();
+        if trip_unseen(world, &t) && !car_steps {
             sec.line("", unseen_words(&t), Tone::Muted);
         }
         if let Some(car) = t.vehicle.filter(|c| world.vehicles.contains_key(*c)) {

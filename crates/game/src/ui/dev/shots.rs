@@ -1288,6 +1288,29 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            // Someone walking from their door to their parked car (`parking`).
+            name: "people-to-car",
+            wait: 1.5,
+            setup: |w| {
+                use citysim_sim::parking::{self, CarStage};
+                reset(w);
+                let s = sim(w);
+                let f = town_focus(w);
+                let who = s
+                    .walking
+                    .walkers
+                    .iter()
+                    .filter(|(id, x)| parking::stage(s, **id) == Some(CarStage::WalkingToCar) && x.left_m() > 15.0)
+                    .map(|(id, x)| (*id, x.pos))
+                    .min_by(|a, b| dist(a.1, f).total_cmp(&dist(b.1, f)));
+                w.resource_mut::<SimClock>().paused = true;
+                if let Some((id, at)) = who {
+                    w.write_message(UiAction::Person(id));
+                    look(w, add(at, [1.0, 0.0], 12.0), 45.0);
+                }
+            },
+        },
+        Step {
             name: "people-city",
             wait: 1.5,
             setup: |w| {

@@ -999,6 +999,21 @@ pub fn totals(world: &World) -> ParkingTotals {
     }
 }
 
+/// Where the car of someone on a car trip stands while it is parked (walking to it, about to pull out, just
+/// parked).
+pub fn car_position(world: &World, id: CitizenId) -> Option<[f32; 2]> {
+    let t = world.parking.trips.get(&id)?;
+    let CarAt::Spot(s) = world.parking.cars.get(&t.car)?.at else {
+        return None;
+    };
+    spot_pose(world, s).map(|p| p.0)
+}
+
+/// The space held for `id`'s car trip (where they will park), if any.
+pub fn held_space(world: &World, id: CitizenId) -> Option<SpotKey> {
+    world.parking.trips.get(&id)?.held()
+}
+
 /// Is space `s` taken (a car on it or on its way to it)?
 pub fn taken(world: &World, s: SpotKey) -> bool {
     world.parking.occ.contains_key(&s)
