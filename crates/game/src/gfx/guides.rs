@@ -46,7 +46,7 @@ struct VehicleMarker;
 
 /// Tinted copies of highlighted buildings.
 #[derive(Component)]
-struct HighlightCopy;
+pub(super) struct HighlightCopy;
 
 #[derive(Resource)]
 struct GuideMaterials {
@@ -63,7 +63,14 @@ impl Plugin for GuidesPlugin {
         app.add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (draw_snap, pulse_marker, draw_highlight).in_set(GameSet::Render),
+                (
+                    draw_snap,
+                    pulse_marker,
+                    // On this frame's building entities: a rebuilt building's
+                    // glow goes on the new entity, not the one shrinking out.
+                    draw_highlight.after(super::buildings::BuildingsSync),
+                )
+                    .in_set(GameSet::Render),
             )
             // On the cars as they are drawn this frame.
             .add_systems(

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use citysim_sim::faces::{self, Leftover};
 
-use super::mesh_util::MeshBuilder;
+use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL, SOIL_WORN};
 use super::noise::{self, Stream};
 use super::palette::{self, lin, mix, shade};
 use super::props;
@@ -205,6 +205,26 @@ fn region(m: &mut MeshBuilder, l: &Leftover, f: &[f32], t: f32, y: f32, color: C
     }
 }
 
+/// A path worn into the grass from `a` to `b`, `w` wide: the shader wears
+/// the middle to soil and frays its edges into the lawn (`grass`).
+fn worn_path(m: &mut MeshBuilder, a: Vec2, b: Vec2, w: f32, y: f32, grass: [f32; 4]) {
+    let d = (b - a).normalize_or(Vec2::X);
+    let n = Vec2::new(-d.y, d.x) * (w * 0.5);
+    // Split along so the frayed edge has room to wander.
+    let len = a.distance(b);
+    let steps = (len / 4.0).ceil().max(1.0) as usize;
+    m.glow(Glow::Soil, SOIL_WORN, |m| {
+        for k in 0..steps {
+            let (p, q) = (
+                a + d * (len * k as f32 / steps as f32),
+                a + d * (len * (k + 1) as f32 / steps as f32),
+            );
+            let v = |p: Vec2, side: f32| (Vec3::new(p.x, y, p.y), grass, [SOIL_WORN, side]);
+            m.quad_surf_up([v(p - n, -1.0), v(q - n, -1.0), v(q + n, 1.0), v(p + n, 1.0)]);
+        }
+    });
+}
+
 /// The park on one leftover, local to its centre.
 fn park_mesh(l: &Leftover) -> Option<(Mesh, Vec3)> {
     let f = distance_field(l);
@@ -218,19 +238,42 @@ fn park_mesh(l: &Leftover) -> Option<(Mesh, Vec3)> {
     let mut rng = Stream::new(seed);
     let mut m = MeshBuilder::new();
     let lawn = mix(palette::GRASS_LIGHT, Color::srgb_u32(0x9CCB6A), 0.5);
-    region(&mut m, l, &f, s * 0.5, Y_LAWN, lawn);
-    // A path loop a little in from the edge where there is room, the inner
-    // lawn mown a shade lighter.
+    m.glow(Glow::Ground, GROUND_MOWN, |m| region(m, l, &f, s * 0.5, Y_LAWN, lawn));
+    // A gravel path loop a little in from the edge where there is room, the
+    // inner lawn mown a shade lighter.
     let path = max >= 7.0;
     let (p0, p1) = (2.6, 4.2);
     if path {
-        region(&mut m, l, &f, p0, Y_PATH, palette::PATH);
-        region(&mut m, l, &f, p1, Y_INNER, shade(lawn, 1.04));
+        m.glow(Glow::Soil, SOIL_GRAVEL, |m| region(m, l, &f, p0, Y_PATH, palette::PATH));
+        m.glow(Glow::Ground, GROUND_MOWN, |m| {
+            region(m, l, &f, p1, Y_INNER, shade(lawn, 1.04))
+        });
     }
     let pos = |i: usize| {
         let (x, y) = ((i % w) as f32, (i / w) as f32);
         Vec2::new(l.origin[0] + x * s, l.origin[1] + y * s)
     };
+    // A path worn across the lawn where people cut through: between the
+    // two edge points furthest apart (on a large enough green).
+    let edge: Vec<Vec2> = f
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| (s * 0.5..=s * 1.5).contains(*v))
+        .map(|(i, _)| pos(i))
+        .collect();
+    let worn = edge
+        .iter()
+        .min_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))
+        .and_then(|&a| {
+            let b = edge
+                .iter()
+                .copied()
+                .max_by(|p, q| p.distance_squared(a).total_cmp(&q.distance_squared(a)))?;
+            (a.distance(b) > 18.0 && max >= 5.0).then_some((a, b))
+        });
+    if let Some((a, b)) = worn {
+        worn_path(&mut m, a, b, 1.3, Y_INNER + 0.004, lin(shade(lawn, 0.96)));
+    }
     // The middle: a fountain or a pavilion.
     let (centre_i, _) = f
         .iter()
@@ -288,6 +331,11 @@ fn park_mesh(l: &Leftover) -> Option<(Mesh, Vec3)> {
             continue;
         }
         if trees.iter().any(|t| t.distance(q) < 6.5) {
+            continue;
+        }
+        if let Some((a, b)) = worn
+            && super::land::point_seg(q, a, b) < 2.0
+        {
             continue;
         }
         if !rng.chance(0.35) {
