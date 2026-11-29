@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Business, World, balance};
+use crate::{Business, World, Zone, balance};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stats {
@@ -40,6 +40,10 @@ pub struct Stats {
     /// industrial]`.
     #[serde(default)]
     pub buildings_by_kind: [u32; 3],
+    /// Town-centre buildings (`Zone::Mixed`; not in `buildings_by_kind`,
+    /// whose layout the save keeps; recounted on load).
+    #[serde(skip)]
+    pub buildings_mixed: u32,
     /// Moving average of car commute durations, vehicle seconds (at 1x
     /// equal to real seconds).
     #[serde(default)]
@@ -107,7 +111,10 @@ pub(crate) fn update(world: &mut World) {
         ..Stats::default()
     };
     for b in world.buildings.values() {
-        s.buildings_by_kind[crate::derived::zone_index(b.zone)] += 1;
+        match b.zone {
+            Zone::Mixed => s.buildings_mixed += 1,
+            z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
+        }
         for u in b.uses.iter() {
             match u.kind.business() {
                 None => s.residential_capacity += u.capacity,

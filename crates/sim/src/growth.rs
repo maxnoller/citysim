@@ -52,6 +52,10 @@ pub struct BuildingMeta {
 pub struct GrowthState {
     /// Pending growth events per zone `[R, C, I]`.
     pub acc: [f32; 3],
+    /// Pending growth events of the town centre (`Zone::Mixed`; saved in
+    /// the extension block).
+    #[serde(skip)]
+    pub acc_mixed: f32,
     /// Pending move-ins (used by `households`).
     pub move_in_acc: f32,
     pub meta: SideTable<BuildingId, BuildingMeta>,
@@ -66,10 +70,15 @@ pub struct GrowthState {
 }
 
 fn demand_of(world: &World, z: Zone) -> f32 {
+    world.demand.of(z)
+}
+
+/// Pending growth events of zone `z` (the town centre's travels in the
+/// save's extension block).
+fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
     match z {
-        Zone::Residential => world.demand.residential,
-        Zone::Commercial => world.demand.commercial,
-        Zone::Industrial => world.demand.industrial,
+        Zone::Mixed => &mut g.acc_mixed,
+        _ => &mut g.acc[zone_index(z)],
     }
 }
 
@@ -90,15 +99,20 @@ pub(crate) fn tick(world: &mut World) {
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
     for z in Zone::ALL {
         let zi = zone_index(z);
+        // A town without a town centre zoned or built does not draw for it.
+        if z == Zone::Mixed && world.stats.buildings_mixed == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
+            world.growth.acc_mixed = 0.0;
+            continue;
+        }
         let d = demand_of(world, z).max(0.0);
-        let acc = &mut world.growth.acc[zi];
+        let acc = acc_mut(&mut world.growth, z);
         *acc = if d > 0.0 {
             (*acc + d * balance::GROWTH_PER_HOUR[zi] * per_tick).min(3.0)
         } else {
             0.0
         };
-        while world.growth.acc[zi] >= 1.0 {
-            world.growth.acc[zi] -= 1.0;
+        while *acc_mut(&mut world.growth, z) >= 1.0 {
+            *acc_mut(&mut world.growth, z) -= 1.0;
             let upgrade_first = world.rng.next_f32() < balance::UPGRADE_SHARE;
             let ok = if upgrade_first {
                 upgrade(world, z) || spawn(world, z)
@@ -107,7 +121,8 @@ pub(crate) fn tick(world: &mut World) {
                 built || upgrade(world, z)
             };
             if !ok {
-                world.growth.acc[zi] = world.growth.acc[zi].min(0.0);
+                let a = acc_mut(&mut world.growth, z);
+                *a = a.min(0.0);
                 break;
             }
         }
@@ -116,14 +131,35 @@ pub(crate) fn tick(world: &mut World) {
 
 /// What grows on land of zone `z`, from the street up: the uses of a
 /// building of `level` with `area` built cells, each with its capacity
-/// (`balance::CAPACITY_PER_CELL`).
-pub fn uses_for(z: Zone, level: u8, area: u32) -> Uses {
-    let per_cell = |z: Zone| balance::CAPACITY_PER_CELL[zone_index(z)][(level.clamp(1, 3) - 1) as usize];
+/// (`balance::CAPACITY_PER_CELL`; the town centre's
+/// `MIXED_*_PER_CELL`: a shop floor, or offices for
+/// `MIXED_OFFICE_GROUND_PERCENT` of buildings by `seed`, offices above it
+/// at level 3, flats above).
+pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
+    let l = (level.clamp(1, 3) - 1) as usize;
+    let per_cell = |z: Zone| balance::CAPACITY_PER_CELL[zone_index(z)][l];
     let one = |u: Use, z: Zone| UseSlot::new(u, per_cell(z) * area);
     match z {
         Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
         Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
         Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
+        Zone::Mixed => {
+            let offices_below = seed % 100 < balance::MIXED_OFFICE_GROUND_PERCENT;
+            let shops = UseSlot::new(Use::Shops, balance::MIXED_SHOPS_PER_CELL[l] * area);
+            let offices = UseSlot::new(Use::Offices, balance::MIXED_OFFICES_PER_CELL[l] * area);
+            let homes = UseSlot::new(Use::Homes, balance::MIXED_HOMES_PER_CELL[l] * area);
+            let mut v = Vec::with_capacity(3);
+            if offices_below {
+                v.push(UseSlot::new(Use::Offices, (shops.capacity + offices.capacity).max(1)));
+            } else {
+                v.push(shops);
+                if offices.capacity > 0 {
+                    v.push(offices);
+                }
+            }
+            v.push(homes);
+            Uses::of(&v)
+        }
     }
 }
 
@@ -163,7 +199,7 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         zone: z,
         footprint,
         level: 1,
-        uses: uses_for(z, 1, footprint.built_area()),
+        uses: Uses::default(),
         facing,
         seed: world.rng.next_u64() as u32,
         created_tick: world.time.tick,
@@ -172,6 +208,8 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         has_frontage(world, &footprint, facing),
         "{footprint:?} {facing:?} has no frontage"
     );
+    let mut b = b;
+    b.uses = uses_for(z, 1, footprint.built_area(), b.seed);
     let id = world.buildings.insert(b);
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
@@ -203,7 +241,7 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     lots::widen(world, id);
     let b = &mut world.buildings[id];
     // Each use grows (never shrinks); a use the new level adds starts empty.
-    let grown = uses_for(z, b.level, b.footprint.built_area());
+    let grown = uses_for(z, b.level, b.footprint.built_area(), b.seed);
     let mut slots: Vec<UseSlot> = Vec::new();
     for g in grown.iter() {
         let old = b.uses.get(g.kind).copied().unwrap_or(UseSlot::new(g.kind, 0));

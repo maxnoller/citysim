@@ -292,8 +292,8 @@ fn spawn_vitals(bar: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             },
             info_tip(
                 "Demand",
-                "How much the city wants more homes (R), shops and offices (C) and industry (I). \
-                 A red foot: too many already.",
+                "How much the city wants more homes (R), shops and offices (C), industry (I) and town \
+                 centre (T: flats over shops, wanted as homes and shops are). A red foot: too many already.",
             ),
         ))
         .with_children(|d| {
@@ -301,6 +301,7 @@ fn spawn_vitals(bar: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 (Zone::Residential, "R"),
                 (Zone::Commercial, "C"),
                 (Zone::Industrial, "I"),
+                (Zone::Mixed, "T"),
             ] {
                 d.spawn(layout(Node {
                     flex_direction: FlexDirection::Column,
@@ -1049,14 +1050,7 @@ fn update_demand(
     mut surplus: Query<(&DemandSurplus, &mut Visibility)>,
 ) {
     let d = &sim.world.demand;
-    let value = |z: Zone| {
-        match z {
-            Zone::Residential => d.residential,
-            Zone::Commercial => d.commercial,
-            Zone::Industrial => d.industrial,
-        }
-        .clamp(-1.0, 1.0)
-    };
+    let value = |z: Zone| d.of(z).clamp(-1.0, 1.0);
     let k = approach(time.delta_secs(), 0.35);
     for (mut fill, mut node) in &mut fills {
         let target = value(fill.zone).max(0.0);

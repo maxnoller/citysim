@@ -539,3 +539,14 @@ fn a_trip_off_the_map_arrives_by_one_rule() {
     let walk_jam = day::offmap_s(&w, TravelMode::Walking, day::free_s(TravelMode::Walking, a, b, pace));
     assert_eq!(walk, walk_jam);
 }
+
+#[test]
+fn no_road_is_looked_for_far_off_the_map() {
+    // A damaged save can hold such a position; the search must not overflow.
+    let mut w = town(43);
+    w.cache.ensure_roads(&w.roads, w.versions.roads);
+    for p in [[1.0e30, 5.0], [5.0, -3.0e9], [f32::NAN, 0.0], [f32::INFINITY, 1.0]] {
+        assert!(w.cache.access_near(&w.roads, p).is_none());
+    }
+    assert!(w.cache.access_near(&w.roads, [100.0, 1028.0]).is_some());
+}

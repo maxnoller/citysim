@@ -214,6 +214,14 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
     let hid = c.household;
     let at_home = a.from == Some(world.households[hid].home);
     let car_with_them = c.has_car && c.drives();
+    // Downstairs: the shop under the flat, the office below it.
+    if a.from == Some(a.to) {
+        return Choice {
+            mode: TravelMode::Walking,
+            walk: None,
+            free_s: balance::DOWNSTAIRS_S,
+        };
+    }
     // On foot when the way is short enough; a worker's lunch may be walked
     // though the car is at work.
     let lunch_break = a.purpose == TripPurpose::Leisure && on_shift(world, a.id).is_some();

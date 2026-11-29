@@ -207,7 +207,7 @@ fn grace_clock_is_saved() {
 #[test]
 fn budget_by_category_and_unemployment_for_the_hud() {
     let mut w = World::new(44);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     while w.time.tick < 2 * DAY + 2 * HOUR {
         p.act(&mut w);
         w.step();
@@ -285,7 +285,7 @@ fn play(w: &mut World, p: &mut GridPlayer) -> (i64, i64, u64) {
 fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
     let mut w = World::new(7);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     let (most, lowest, reached) = play(&mut w, &mut p);
     let minutes = real_s(reached) / 60.0;
     eprintln!("5,000 after {minutes:.1} min, most ${most}, lowest ${lowest}");
@@ -323,7 +323,7 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
 #[test]
 fn building_a_district_up_front_is_viable() {
     let mut w = World::new(7);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     assert_eq!(p.build_ahead(&mut w, [8, 3, 3]), 14);
     assert!(w.economy.money < balance::STARTING_MONEY / 2, "${}", w.economy.money);
     let (most, lowest, reached) = play(&mut w, &mut p);
