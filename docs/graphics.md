@@ -94,9 +94,10 @@ z-fight. Tests live in files of their own:
   street is paved (`Style::paved`: granite setts (`Glow::Setts`) with a darker gutter band along each kerb, no
   markings, no asphalt patches; a junction of pedestrian streets only is paved too, `surface::setts_fan`). Squares are
   drawn by `squares.rs` in 128 m chunks that follow the zoning and road changes (48 m reach): setts in world
-  coordinates, trees in grates, benches with bins, lanterns, cycle stands, bollards along the cell edges that front a
-  road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross from six
-  cells, a fountain from 24.
+  coordinates, trees in grates, benches with bins, lanterns, cycle stands, bollards every 2 m along the cell edges
+  that front a road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along
+  an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross
+  from six cells, a fountain from 24. Squares are drawn at every quality.
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
   big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
   render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
@@ -216,15 +217,19 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   - `junction_mesh.rs`: junction boxes with rounded kerb corners (quadratic fillets) and pavements, a zebra square
     to each arm just inside its cut, round caps on dead ends, straight-through nodes; the highway entry continues
     off the map.
-  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light pools,
-  sign gantries (blue boards), guardrails; along pavements benches, bins, cycle stands, advertising columns,
-  bollards, avenue trees in square cast-iron grates; a pedestrian street's benches, bins, cycle stands and small trees;
-  a parking sign at the start of each run of kerb bays; bus stops (`bus_stop`: about one street or avenue of 50 m
-  or more in four, by the segment's seed: a glass shelter with a bench and a lit poster, and the green and yellow "H" sign, kept
-  for public transport to come). Signs are drawn at every quality, the rest follows `furniture` (the quality).
+  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light
+    pools, sign gantries (blue boards), guardrails; along pavements benches, bins, cycle stands, advertising columns,
+    bollards, avenue trees in square cast-iron grates; a pedestrian street's benches, bins, cycle stands and small
+    trees; a parking sign at the start of each run of kerb bays; bus stops (`bus_stop`: about one street or avenue
+    of 50 m or more in four, by the segment's seed: a glass `shelter` with a bench and a lit poster, and the green
+    and yellow "H" sign, kept for public transport to come).
   - Lamps by road kind (`lamp_style`): 8.5 m masts with arms over the road on avenues (double-armed on the median,
-    else on the pavement), 5.6 m arm lamps on streets, 3.3 m post-top lanterns (`lantern`) on narrow and pedestrian
-    streets (and on squares).
+    else on the pavement), 5.6 m arm lamps on streets (`lamp_mast`, `lamp_arm`), 3.3 m post-top lanterns
+    (`lantern`) on narrow and pedestrian streets (and on squares).
+  - What the quality (`furniture`) thins: Low keeps only markings, manholes, gratings, lamps, signs and bus stops;
+    Medium adds about half the benches, bins, cycle stands, advertising columns and bollards; High all of them and
+    the trees (avenue trees in grates every 14 m, a pedestrian street's small trees). All of it is part of the road
+    chunk's one mesh: no sign or lamp is a draw call of its own.
   - `signs.rs`: continental signs as flat vertex-coloured polygons on a grey pole (`on_pole`, a `Plate` per sign,
     lettering from `glyphs`): give way, priority road, the 30 zone, the pedestrian zone, parking, the bus stop. The
     sim has no stop signs and no one-way streets, so neither is drawn.
@@ -259,12 +264,17 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   drawn by `signals`.
 - `signals`: static furniture (poles, mast arms over avenues, signs, shark teeth) is one mesh per junction, rebuilt
   when its control, its arms' kinds or its geometry changes; each signal head has one lens entity that swaps mesh and
-  material handle when the aspect changes. Signal heads stand on the near side, on a pole at each approach's stop
-  line on the right (European practice), with a second head on a mast arm over an avenue's lanes. At a priority
-  junction the yielding arms get the give-way line, shark teeth and sign, the major arms the priority road's
-  diamond; every arm of a roundabout gives way. Where a junction has an arm outside the zone, the way into a narrow
-  street gets the 30 zone sign and the way into a pedestrian street the pedestrian zone sign and a bollard either
-  side of the way the delivery vans use (`zone_entries`).
+  material handle when the aspect changes. Signal heads stand on the near side (European practice), never on spans
+  over the far side: a pole on the right of each approach just inside its stop line, between the line and the zebra,
+  with the head about 2.9 m up; on an avenue a mast arm from the same pole carries a second head over the left-turn
+  lanes (it shows the left-turn aspect), elsewhere a repeater on a short pole stands across the junction on the right
+  of the way straight on (none where no arm leads straight on). At a priority junction the yielding arms get the
+  give-way line, shark teeth and sign, the major arms the priority road's diamond, both signs just behind the line; a
+  junction of equal streets (no major road: the sim lets them in first come, first served) is left unsigned, as on a
+  European residential street. Every arm of a roundabout gives way. Where a junction has an arm outside the zone,
+  the way into a narrow street gets the 30 zone sign and the way into a pedestrian street the pedestrian zone sign and
+  a bollard either side of the way the delivery vans use (`zone_entries`). `signals::tests` checks where the heads
+  stand.
 - `overlay`, parking map (`OverlayMode::Parking`): the same veil, each run of kerb bays as a strip beside the
   kerb coloured by the share of its spaces taken (`parking::segment_use`, the bands of the ui legend), and each lot
   space as a small patch, taken or free. Redrawn when `world.parking.version` or the roads change.
