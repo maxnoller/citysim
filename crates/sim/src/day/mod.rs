@@ -41,6 +41,8 @@ mod estimate;
 mod schedule;
 mod trip;
 pub(crate) use arrive::*;
+#[cfg(test)]
+pub(crate) use car::arrived as car_arrived;
 pub(crate) use car::{abandon as drop_car_trip, boarded, parking_tick};
 pub(crate) use choose::*;
 pub(crate) use decide::*;

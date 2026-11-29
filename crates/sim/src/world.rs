@@ -481,6 +481,7 @@ impl World {
                 }
             }
         }
+        crate::parking::check_claims(self)?;
         Ok(())
     }
 
