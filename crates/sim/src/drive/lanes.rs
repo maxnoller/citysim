@@ -120,7 +120,11 @@ pub(super) fn lane_changes(world: &mut World) {
             && let Some(st) = next_step(roads, s, v.forward, &v.route)
             && let Some(j) = traffic.junction_states.get(st.node)
             && let (Some(_), Some(b)) = (j.arm_of(s), j.arm_of(st.to))
-            && let Some((_, ok)) = next_turn(roads, traffic, pockets, v).filter(|_| j.arm_of(st.to) == Some(b))
+            && let Some((_, ok)) = if v.class.is_lorry() {
+                next_turn(roads, traffic, pockets, v)
+            } else {
+                turn_lanes(j, j.arm_of(s).unwrap_or(0), b, pocket_from.is_some())
+            }
             && ok != u8::MAX
             && (d_line < balance::LANE_PREPARE_M || ok & !all != 0)
         {

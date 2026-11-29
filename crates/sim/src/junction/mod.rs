@@ -172,6 +172,18 @@ pub struct JunctionState {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RingCache(pub Option<std::sync::Arc<crate::roundabout::Ring>>);
 
+/// The set-back of each in-lane's stop line: the furthest any movement's
+/// wait limit asks (`build_wait_limits`), at most `MAX_STOP_SETBACK_M`.
+pub(crate) fn lane_holds(lanes: &[(u8, u8)], limits: &[f32], movements: usize) -> Vec<f32> {
+    (0..lanes.len())
+        .map(|li| {
+            (0..movements)
+                .filter_map(|m| limits.get(m * lanes.len() + li))
+                .fold(balance::STOP_LINE_M, |a, &b| a.max(b.min(balance::MAX_STOP_SETBACK_M)))
+        })
+        .collect()
+}
+
 /// [`JunctionState::clear_after`]: a cache of the movements' geometry
 /// (always equal for comparisons; empty until first used after a load):
 /// for conflicting movements `i`, `j` (index `i * n + j`) how far along `i`
@@ -187,6 +199,9 @@ pub struct ClearTable {
     /// vehicles keep while a long vehicle is on each movement.
     pub(crate) wait_lanes: Vec<(u8, u8)>,
     pub(crate) wait_limits: Vec<f32>,
+    /// Per in-lane of `wait_lanes`: the furthest any movement's limit asks
+    /// (`lane_hold`).
+    pub(crate) lane_holds: Vec<f32>,
 }
 
 impl PartialEq for ClearTable {
@@ -201,13 +216,22 @@ impl JunctionState {
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.pairs.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
             let pairs = build_tables(&self.movements);
-            let (wait_lanes, wait_limits) = build_wait_limits(&self.movements);
             self.conflicts = pairs[0].0.clone();
-            self.clear_after = ClearTable {
-                pairs,
-                wait_lanes,
-                wait_limits,
-            };
+            self.clear_after.pairs = pairs;
+        }
+        self.ensure_waits();
+    }
+
+    /// Fill the set-back stop lines of [`JunctionState::clear_after`] if
+    /// they are not there (cheap beside the pair tables; read for every
+    /// lane's front car).
+    pub(crate) fn ensure_waits(&mut self) {
+        let t = &mut self.clear_after;
+        if t.lane_holds.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
+            let (wait_lanes, wait_limits) = build_wait_limits(&self.movements);
+            t.lane_holds = lane_holds(&wait_lanes, &wait_limits, self.movements.len());
+            t.wait_lanes = wait_lanes;
+            t.wait_limits = wait_limits;
         }
     }
 
@@ -243,13 +267,11 @@ impl JunctionState {
     /// vehicle's turn sweeps across the usual spot (a set-back stop line).
     pub fn lane_hold(&self, arm: u8, lane: u8) -> f32 {
         let t = &self.clear_after;
-        let Some(li) = t.wait_lanes.iter().position(|&l| l == (arm, lane)) else {
-            return balance::STOP_LINE_M;
-        };
-        let k = t.wait_lanes.len();
-        (0..self.movements.len())
-            .filter_map(|m| t.wait_limits.get(m * k + li))
-            .fold(balance::STOP_LINE_M, |a, &b| a.max(b.min(balance::MAX_STOP_SETBACK_M)))
+        t.wait_lanes
+            .iter()
+            .position(|&l| l == (arm, lane))
+            .and_then(|li| t.lane_holds.get(li).copied())
+            .unwrap_or(balance::STOP_LINE_M)
     }
 
     /// How far behind its stop line the front of a vehicle waiting in lane

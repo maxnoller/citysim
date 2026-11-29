@@ -177,12 +177,14 @@ pub(crate) fn build_state(
     } else {
         let pairs = build_tables(&movements);
         let (wait_lanes, wait_limits) = build_wait_limits(&movements);
+        let lane_holds = lane_holds(&wait_lanes, &wait_limits, movements.len());
         (
             pairs[0].0.clone(),
             ClearTable {
                 pairs,
                 wait_lanes,
                 wait_limits,
+                lane_holds,
             },
         )
     };

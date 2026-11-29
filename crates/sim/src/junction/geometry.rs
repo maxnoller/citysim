@@ -710,6 +710,17 @@ pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f
             if (arm, lane) == (m.from_arm, m.from_lane) || arm == m.from_arm && m.turn == Turn::UTurn {
                 continue;
             }
+            // The waiting body anywhere from the line to 12 m back: clear of
+            // the whole sweep's box, nothing to check.
+            let (far, near) = ([p[0] - d[0] * (12.0 + 2.0 * wl), p[1] - d[1] * (12.0 + 2.0 * wl)], p);
+            let r = wl + ww;
+            if far[0].max(near[0]) + r < sweep.min[0]
+                || far[0].min(near[0]) - r > sweep.max[0]
+                || far[1].max(near[1]) + r < sweep.min[1]
+                || far[1].min(near[1]) - r > sweep.max[1]
+            {
+                continue;
+            }
             let meets = |x: f32| {
                 let c = [p[0] - d[0] * (x + wl), p[1] - d[1] * (x + wl)];
                 let reach = (body.half_len + wl) * (body.half_len + wl) + 16.0;
