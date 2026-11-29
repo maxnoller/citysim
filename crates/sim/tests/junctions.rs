@@ -479,3 +479,24 @@ fn deadlock_breaker_almost_never_fires_in_a_scripted_city() {
 // ---------------------------------------------------------------- money ----
 
 // ---------------------------------------------------------------- saves ----
+
+/// Where a pedestrian street meets an avenue its cars wait at the stop
+/// line: no lorry turns into or out of a pedestrian street (deliveries
+/// there come by van), so no set-back line is kept for one (#114: its cars
+/// waited 6 m back, gave way from there and gave up).
+#[test]
+fn a_pedestrian_street_at_an_avenue_keeps_its_stop_line() {
+    let mut w = World::new(5);
+    build(&mut w, (20, 128), (60, 128), RoadKind::Avenue).unwrap();
+    build(&mut w, (40, 108), (40, 128), RoadKind::Street).unwrap();
+    build(&mut w, (40, 128), (40, 148), RoadKind::Pedestrian).unwrap();
+    w.step();
+    let n = junction::junction_at(&w, c(40, 128)).expect("a junction");
+    let j = junction::junction(&w, n).expect("its state");
+    let kind = |a: usize| w.roads.segments[j.arms[a].segment].kind;
+    assert_eq!(j.arms.len(), 4);
+    let ped = (0..4)
+        .find(|&a| kind(a) == RoadKind::Pedestrian)
+        .expect("the pedestrian arm");
+    assert_eq!(j.lane_hold(ped as u8, 0), balance::STOP_LINE_M);
+}

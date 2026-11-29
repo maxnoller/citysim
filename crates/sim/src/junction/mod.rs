@@ -306,8 +306,7 @@ impl JunctionState {
     pub(crate) fn ensure_waits(&mut self) {
         let t = &mut self.clear_after;
         if t.lane_holds.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let lanes_in: Vec<u8> = self.arms.iter().map(|a| a.lanes_in).collect();
-            let (wait_lanes, wait_limits, makes) = build_wait_limits(&self.movements, &lanes_in);
+            let (wait_lanes, wait_limits, makes) = build_wait_limits(&self.movements, &self.arms);
             t.lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
             t.sweep_holds = sweeps_beyond(&wait_lanes, &wait_limits, &t.lane_holds, &makes);
             t.long_makes = makes;

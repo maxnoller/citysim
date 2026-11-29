@@ -176,8 +176,7 @@ pub(crate) fn build_state(
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
         let pairs = build_tables(&movements);
-        let lanes_in: Vec<u8> = arms.iter().map(|a| a.lanes_in).collect();
-        let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &lanes_in);
+        let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
         let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);
         (

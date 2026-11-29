@@ -233,7 +233,8 @@ half): always re-check ids held across frames.
 - Set-back stop lines (`JunctionState::lane_hold(arm, lane)`, `build_wait_limits`): where a long vehicle's turn sweeps
   over the spot where cars wait in another lane, that lane's line is further back (as far as needed, at most
   `MAX_STOP_SETBACK_M` 6 m), for everyone. Only the movements long vehicles make count (preferred movements, never from
-  a pocket, left from the inner lane where the arm has a pocket); the waiting spot faces along its lane. A lorry that
+  a pocket, left from the inner lane where the arm has a pocket, never to or from a pedestrian street: deliveries there
+  come by van); the waiting spot faces along its lane. A lorry that
   could not reach its lane and drives a movement lorries do not make enters only while no car stands in the lanes it
   sweeps beyond their lines, and those lanes' cars keep back while it is in the box (`JunctionState::sweep_hold`).
 - `junction::junction_shape(world, node, extra) -> Option<JunctionShape { node, pos, arms: Vec<ArmCut>, outline }>`

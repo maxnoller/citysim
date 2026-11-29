@@ -705,8 +705,11 @@ type WaitSpot = (u8, u8, [f32; 2], [f32; 2], bool);
 /// `drive::rules::next_turn` chooses); the set-back stop lines are laid out
 /// for those (`lane_holds`), the rest (a lorry that could not reach its
 /// lane) wait for the lanes they sweep (`JunctionState::sweep_hold`).
-pub(crate) fn build_wait_limits(movements: &[Movement], lanes_in: &[u8]) -> (Vec<(u8, u8)>, Vec<f32>, Vec<bool>) {
-    let lanes_of = |arm: u8| lanes_in.get(arm as usize).copied().unwrap_or(u8::MAX);
+/// Long vehicles make no movement to or from a pedestrian street (deliveries
+/// there come by van: `traffic::class`).
+pub(crate) fn build_wait_limits(movements: &[Movement], arms: &[Arm]) -> (Vec<(u8, u8)>, Vec<f32>, Vec<bool>) {
+    let lanes_of = |arm: u8| arms.get(arm as usize).map_or(u8::MAX, |a| a.lanes_in);
+    let lorries = |arm: u8| arms.get(arm as usize).is_none_or(|a| !a.kind.pedestrian());
     let pocket = |arm: u8| {
         movements
             .iter()
@@ -714,7 +717,7 @@ pub(crate) fn build_wait_limits(movements: &[Movement], lanes_in: &[u8]) -> (Vec
     };
     let long_makes = |m: &Movement| {
         let n = lanes_of(m.from_arm);
-        if m.from_lane >= n {
+        if m.from_lane >= n || !lorries(m.from_arm) || !lorries(m.to_arm) {
             return false;
         }
         let any_preferred = movements
