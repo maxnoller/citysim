@@ -297,16 +297,17 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // wait for people inside the junction, not at the line holding the
     // cars behind them).
     assert!(
-        (24.0..=34.0).contains(&minutes),
+        (23.0..=34.0).contains(&minutes),
         "5,000 residents after {minutes:.1} min"
     );
     assert!(
         (20_000..=40_000).contains(&most),
         "most cash before 5,000 residents: ${most}"
     );
-    // (Paying a block late in the day, before the night's takings, can dip
-    // it a little below.)
-    assert!(lowest >= hundred_cells * 9 / 10, "lowest cash ${lowest}");
+    // (Paying a block or a power station late in the day, before the night's
+    // takings, can dip it a little below: power stations come out of the
+    // same purse, $6,000 kept.)
+    assert!(lowest >= hundred_cells * 8 / 10, "lowest cash ${lowest}");
     // Money is a constraint: the longest wait is a few real minutes at most.
     let waited = real_s(p.longest_money_wait_ticks);
     assert!(waited <= 240.0, "waited {waited:.0} s for money");
@@ -340,10 +341,10 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
-    // (90 s: it buys its first power station from the little its district
-    // left, so one wait for the next block is longer: 80 s on seed 7.)
+    // (Up to two and a half minutes: it saves for its first power station from the
+    // little its district left, and builds no block meanwhile.)
     eprintln!("longest wait for money {:.0} s", real_s(p.longest_money_wait_ticks));
-    assert!(real_s(p.longest_money_wait_ticks) <= 90.0);
+    assert!(real_s(p.longest_money_wait_ticks) <= 150.0);
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on

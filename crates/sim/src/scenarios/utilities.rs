@@ -88,22 +88,31 @@ fn power_peak(w: &World) -> f32 {
     mw * 1.15
 }
 
-/// Every in-game hour: a power station more when the evening peak would come near what the stations make, as
-/// long as `reserve` dollars stay (planning ahead), or half of it once buildings go without (a shortage now).
-/// Gas first, coal (cheaper to run) once the town is big enough for it. Returns how many were placed.
+/// Is a power station wanted (the evening peak near what the stations make)?
+fn power_planned(w: &World) -> bool {
+    power_peak(w) > firm_power(w) * 0.8
+}
+
+/// Is one needed soon (what the town draws now near what the stations make)? A player saving for it builds
+/// nothing else meanwhile.
+pub fn power_wanted(w: &World) -> bool {
+    services::totals(w, Service::Power).demand > firm_power(w) * 0.8
+}
+
+/// Every in-game hour, before anything else is built: a power station more when the evening peak would come near
+/// what the stations make, as long as `reserve` dollars stay. Gas first, coal (cheaper to run) once the town is
+/// big enough for it and can afford it. Returns how many were placed.
 pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
     if !w.time.tick.is_multiple_of(crate::balance::TICKS_PER_HOUR as u64) {
         return 0;
     }
-    let short = services::totals(w, Service::Power).short > 0;
-    let reserve = if short { reserve / 2 } else { reserve };
     let mut placed = 0;
     for _ in 0..3 {
-        if power_peak(w) <= firm_power(w) * 0.75 {
+        if !power_planned(w) {
             break;
         }
         let coal = w.stats.population >= Facility::CoalPlant.spec().unlock
-            && w.economy.money >= Facility::CoalPlant.spec().price + reserve;
+            && w.economy.money >= Facility::CoalPlant.spec().price + 3 * reserve;
         let f = if coal { Facility::CoalPlant } else { Facility::GasPlant };
         if w.economy.money < f.spec().price + reserve {
             break;

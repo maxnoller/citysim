@@ -7,7 +7,7 @@
 mod rings;
 mod utilities;
 pub use rings::rings;
-pub use utilities::{keep_services, place_near_highway, supply_for_layout};
+pub use utilities::{keep_services, place_near_highway, power_wanted, supply_for_layout};
 
 use crate::{Cell, Command, RoadKind, World, Zone};
 
@@ -445,9 +445,12 @@ impl GridPlayer {
         if !w.time.tick.is_multiple_of(crate::balance::TICKS_PER_HOUR as u64) {
             return;
         }
-        if !self.no_services {
-            keep_services(w, 3 * PLAYER_RESERVE - PLAYER_RESERVE / 5);
-        }
+        // Power before new blocks: while a power station is wanted and cannot
+        // be paid for yet, the money is saved for it.
+        let saving = !self.no_services && {
+            keep_services(w, PLAYER_RESERVE + PLAYER_RESERVE / 5);
+            power_wanted(w)
+        };
         self.link(w);
         let mut free = Self::free_cells(w);
         // Houses are the outer rows of the same housing.
@@ -465,7 +468,7 @@ impl GridPlayer {
             if !want || free[zi] >= 24 {
                 continue;
             }
-            if w.economy.money <= Block::max_cost(self.layout) + PLAYER_RESERVE {
+            if saving || w.economy.money <= Block::max_cost(self.layout) + PLAYER_RESERVE {
                 short_of_money = true;
             } else if b.build(w, z, self.layout) {
                 self.next[zi] += 1;

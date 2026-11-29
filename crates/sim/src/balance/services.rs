@@ -8,12 +8,12 @@
 /// hour.
 pub const IMPORT_CAPACITY: [f32; 3] = [3.0, 14.0, 14.0];
 /// What a unit-hour bought through it costs, dollars `[MWh, m³, m³]`
-/// (dearer than making it: gas burns at 30 a megawatt-hour, on top of the
+/// (dearer than making it: gas burns at 35 a megawatt-hour, on top of the
 /// station's upkeep).
-pub const IMPORT_PRICE: [f32; 3] = [40.0, 2.6, 2.2];
+pub const IMPORT_PRICE: [f32; 3] = [55.0, 2.6, 2.2];
 /// What a megawatt-hour of spare power sells for at the highway, and the
 /// most the line takes.
-pub const POWER_EXPORT_PRICE: f32 = 18.0;
+pub const POWER_EXPORT_PRICE: f32 = 32.0;
 pub const POWER_EXPORT_MAX: f32 = 20.0;
 /// How fast a water tower fills or empties, m³/h.
 pub const TOWER_RATE_M3H: f32 = 120.0;
