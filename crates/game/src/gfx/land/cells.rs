@@ -51,6 +51,9 @@ pub struct FitCache {
     pub(super) shape_of: HashMap<CellRef, Option<Vec<Vec2>>>,
     /// Cells still to fit for this key (`None`: not listed yet).
     pub(super) pending: Option<Vec<CellRef>>,
+    /// The fitted cells by the road-edge buckets (`RoadEdges`) near them:
+    /// what a change of those buckets drops.
+    pub(super) by_bucket: HashMap<IVec2, Vec<CellRef>>,
 }
 
 /// How far from a cell road edges can change its fit, metres.
@@ -66,17 +69,22 @@ impl FitCache {
             self.key = edges.key;
             // A cell's fit changes only with the road edges near it (and
             // its lattice: a lattice made again for a changed road lies
-            // there too): the rest stay.
-            let keep = |c: &CellRef| {
-                world.zoning.lattice(c.lattice).is_some_and(|l| {
-                    let q = l.cell_corners(c.i, c.j).map(Vec2::from);
-                    let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - Vec2::splat(FIT_PAD_M);
-                    let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + Vec2::splat(FIT_PAD_M);
-                    edges.unchanged_in(lo, hi)
-                })
-            };
-            self.quads.retain(|c, _| keep(c));
-            self.shape_of.retain(|c, _| keep(c));
+            // there too): only the cells of changed buckets go.
+            match &edges.changed {
+                Some(changed) => {
+                    for b in changed {
+                        for c in self.by_bucket.remove(b).unwrap_or_default() {
+                            self.quads.remove(&c);
+                            self.shape_of.remove(&c);
+                        }
+                    }
+                }
+                None => {
+                    self.quads.clear();
+                    self.shape_of.clear();
+                    self.by_bucket.clear();
+                }
+            }
             self.shapes = None;
             self.pending = None;
         }
@@ -88,6 +96,17 @@ impl FitCache {
     /// The cell's quad fitted clear of the roads (`None`: a road runs
     /// through it, or only a sliver is left).
     pub(super) fn quad(&mut self, l: &Lattice, cell: CellRef, edges: &RoadEdges) -> Option<[Vec2; 4]> {
+        if !self.quads.contains_key(&cell) {
+            let q = l.cell_corners(cell.i, cell.j).map(Vec2::from);
+            let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - Vec2::splat(FIT_PAD_M);
+            let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + Vec2::splat(FIT_PAD_M);
+            let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
+            for y in b0.y..=b1.y {
+                for x in b0.x..=b1.x {
+                    self.by_bucket.entry(IVec2::new(x, y)).or_default().push(cell);
+                }
+            }
+        }
         *self.quads.entry(cell).or_insert_with(|| {
             let lot = cell_lot(l, cell.i, cell.j);
             let (inset, ok) = fit_checked(lot, edges);
@@ -146,7 +165,7 @@ pub(super) fn warm_fits(
     // Its own share, and none of what the frame's edits need.
     let share = rebuild.share();
     let mut n = 0;
-    while n == 0 || !(budget.spent() || share.spent()) {
+    while share.may_start(n) && (n == 0 || !budget.spent()) {
         n += 1;
         let Some(cell) = pending.pop() else { break };
         let Some(l) = world.zoning.lattice(cell.lattice) else {

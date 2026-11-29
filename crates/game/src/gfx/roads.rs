@@ -89,6 +89,7 @@ impl Plugin for RoadsPlugin {
                 Update,
                 rebuild_roads
                     .in_set(GameSet::Render)
+                    .in_set(super::follow::Rebuild::Roads)
                     .after(super::buildings::BuildingsSync),
             );
     }
@@ -219,7 +220,7 @@ fn rebuild_roads(
         // A quality change or a road edit: a few chunks a frame (the rest
         // next frame; a plan built in parts appears piece by piece anyway).
         // A new world (no chunks yet, or another one loaded): all at once.
-        if !whole && rebuilt > 0 && (budget.spent() || share.spent()) {
+        if !whole && ((rebuilt > 0 && budget.spent()) || !share.may_start(rebuilt)) {
             // The rest next frame.
             state.quality = None;
             break;

@@ -194,6 +194,7 @@ impl Plugin for YardsPlugin {
             Update,
             rebuild_yards
                 .in_set(GameSet::Render)
+                .in_set(super::follow::Rebuild::Yards)
                 .after(super::land::LandUpdate)
                 .after(super::buildings::BuildingsSync),
         );
@@ -267,8 +268,8 @@ fn rebuild_yards(
     let st = &mut *state;
     let mut done = 0;
     for c in keys {
-        // At least one chunk a frame; the rest as the budget allows.
-        if done > 0 && share.spent() {
+        // As the frame's budget allows (the frame's first piece always).
+        if !share.may_start(done) {
             break;
         }
         st.dirty.clear(c);

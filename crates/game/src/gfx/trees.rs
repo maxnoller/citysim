@@ -103,7 +103,7 @@ impl Plugin for TreesPlugin {
         crate::gfx::follow::needed(app);
         app.init_resource::<TreeCount>().add_systems(
             Update,
-            (rebuild_trees, rebuild_outside)
+            (rebuild_trees.in_set(super::follow::Rebuild::Trees), rebuild_outside)
                 .in_set(GameSet::Render)
                 .after(super::land::LandUpdate)
                 .after(GreensUpdate),
@@ -557,11 +557,11 @@ fn rebuild_trees(
         if quality_work {
             budget.spent()
         } else {
-            share.spent() && !whole
+            !whole && share.spent()
         }
     };
     for (i, (c, hash)) in todo.into_iter().enumerate() {
-        if i >= 1 && spent(&budget) {
+        if (i >= 1 && spent(&budget)) || (!quality_work && !whole && !share.may_start(i)) {
             state.stale = true;
             break;
         }

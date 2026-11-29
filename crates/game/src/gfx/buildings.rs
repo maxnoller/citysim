@@ -521,7 +521,9 @@ impl Plugin for BuildingsPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_buildings.in_set(BuildingsSync),
+                    sync_buildings
+                        .in_set(BuildingsSync)
+                        .in_set(super::follow::Rebuild::Buildings),
                     advance_sites,
                     animate_buildings,
                     swap_near,

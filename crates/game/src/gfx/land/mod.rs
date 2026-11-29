@@ -37,7 +37,13 @@ impl Plugin for LandPlugin {
         app.init_resource::<RoadEdges>()
             .configure_sets(Update, LandUpdate.in_set(GameSet::Render))
             .init_resource::<FitCache>()
-            .add_systems(Update, (update_edges, warm_fits).chain().in_set(LandUpdate));
+            .add_systems(Update, update_edges.in_set(LandUpdate))
+            // Last of what follows an edit: the frame's budget goes to what
+            // shows first.
+            .add_systems(
+                Update,
+                warm_fits.after(LandUpdate).in_set(crate::gfx::follow::Rebuild::Fits),
+            );
     }
 }
 

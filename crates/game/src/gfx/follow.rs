@@ -47,13 +47,6 @@ impl Default for WorldChanges {
     }
 }
 
-impl WorldChanges {
-    /// Did anything of these kinds change (or a new world arrive)?
-    pub fn any(&self, kinds: &[Kind]) -> bool {
-        self.new_world || kinds.iter().any(|&k| self.dirty[k as usize] != Dirty::Clean)
-    }
-}
-
 /// The chunks of one cache that must be redone (see the module docs).
 #[derive(Debug, Default)]
 pub struct DirtyChunks {
@@ -179,9 +172,11 @@ impl Share<'_> {
         !self.budget.unlimited && self.budget.used_ms() + self.start.elapsed().as_secs_f64() * 1000.0 > REBUILD_MS
     }
 
-    /// No limit this frame.
-    pub fn unlimited(&self) -> bool {
-        self.budget.unlimited
+    /// May a cache that has done `done` pieces of work this frame start
+    /// another? While the budget lasts; the first piece of the frame always
+    /// (so everything finishes), however long.
+    pub fn may_start(&self, done: usize) -> bool {
+        self.budget.unlimited || !self.spent() || (done == 0 && self.budget.used_us.load(Ordering::Relaxed) == 0)
     }
 }
 
@@ -197,6 +192,17 @@ impl Drop for Share<'_> {
 
 pub struct FollowPlugin;
 
+/// The caches that redo what edits changed, in the order they take the
+/// frame's budget (each sees what those before it spent).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rebuild {
+    Buildings,
+    Roads,
+    Yards,
+    Trees,
+    Fits,
+}
+
 /// Add [`FollowPlugin`] unless it is there (every cache that follows the
 /// world needs it; tests build apps of a few caches).
 pub fn needed(app: &mut App) {
@@ -209,6 +215,18 @@ impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldChanges>()
             .init_resource::<RebuildBudget>()
+            .configure_sets(
+                Update,
+                (
+                    Rebuild::Buildings,
+                    Rebuild::Roads,
+                    Rebuild::Yards,
+                    Rebuild::Trees,
+                    Rebuild::Fits,
+                )
+                    .chain()
+                    .in_set(GameSet::Render),
+            )
             .add_systems(Update, read_changes.after(GameSet::Sim).before(GameSet::Render));
     }
 }
