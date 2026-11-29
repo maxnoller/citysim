@@ -330,21 +330,28 @@ impl Derived {
         let c = Cell::from_pos(pos);
         let r = balance::ACCESS_SEARCH_CELLS;
         // A segment is listed in every cell it passes: each one once (the
-        // nearest point on a curve is the costly part).
-        let mut segs: Vec<SegmentId> = Vec::new();
+        // nearest point on a curve is the costly part). Sorted as plain
+        // integers (`as_ffi`): the ranking below is a total order, so the
+        // order of the list does not matter.
+        let mut segs: Vec<u64> = Vec::new();
         for y in c.y - r..=c.y + r {
             for x in c.x - r..=c.x + r {
-                segs.extend_from_slice(self.segments_in(Cell::new(x, y)));
+                segs.extend(
+                    self.segments_in(Cell::new(x, y))
+                        .iter()
+                        .map(|s| slotmap::Key::data(s).as_ffi()),
+                );
             }
         }
         segs.sort_unstable();
         segs.dedup();
+        let reach = (r as f32 + 0.5) * CELL_SIZE;
         let mut best: Option<(u8, f32, usize, Access)> = None;
         for s in segs {
+            let s = SegmentId::from(slotmap::KeyData::from_ffi(s));
             let Some(seg) = roads.segments.get(s) else { continue };
             // Too far by its bounding box: skip the exact search.
             let (lo, hi) = seg.curve.bounds();
-            let reach = (r as f32 + 0.5) * CELL_SIZE;
             if pos[0] < lo[0] - reach || pos[0] > hi[0] + reach || pos[1] < lo[1] - reach || pos[1] > hi[1] + reach {
                 continue;
             }
