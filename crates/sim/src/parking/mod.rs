@@ -496,19 +496,66 @@ pub fn lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
     }
 }
 
-/// The number of spaces on building `b`'s lot, and space `k`'s pose (cached).
-fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
-    match world.parking.lots.get(&b) {
-        Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.get(k).copied(),
-        _ => compute_lot_spots(world, b).get(k).copied(),
+/// Does building `b` have a courtyard with bays: a row or corner of a perimeter block at level 3, a town-centre
+/// building from level 2.
+fn courtyard(b: &crate::Building) -> bool {
+    match b.zone {
+        Zone::Residential => matches!(b.form, crate::Form::Row | crate::Form::Corner) && b.level >= 3,
+        Zone::Mixed => b.level >= 2,
+        _ => false,
     }
 }
 
-fn lot_len(world: &World, b: BuildingId) -> usize {
+/// The spaces of the underground garage that comes with building `b` (`balance::GARAGE_PER_CELL` by form and
+/// level). The place for car parks and multi-storey garages the player builds: a placed car park is a building
+/// whose garage holds its spaces.
+pub fn garage_spaces(b: &crate::Building) -> usize {
+    let row = match (b.zone, b.form) {
+        (Zone::Residential, crate::Form::Row | crate::Form::Corner) => 0,
+        (Zone::Mixed, _) => 1,
+        (Zone::Commercial, _) => 2,
+        (Zone::Industrial, _) => 3,
+        (Zone::Houses, _) => 4,
+        _ => return 0,
+    };
+    let per = balance::GARAGE_PER_CELL[row][(b.level.clamp(1, 3) - 1) as usize];
+    libm::floorf(per * b.footprint.built_area() as f32) as usize
+}
+
+/// Space `k` of building `b`'s lot: those on the lot first, then its garage's (cached).
+fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
+    let n = visible_len(world, b);
+    if k < n {
+        return match world.parking.lots.get(&b) {
+            Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.get(k).copied(),
+            _ => compute_lot_spots(world, b).get(k).copied(),
+        };
+    }
+    let bb = world.buildings.get(b)?;
+    (k < n + garage_spaces(bb)).then(|| {
+        (
+            crate::walk::door(bb),
+            libm::atan2f(bb.front_dir()[1], bb.front_dir()[0]),
+        )
+    })
+}
+
+/// Spaces on building `b`'s lot one can see (drawn by its model or in its yard).
+fn visible_len(world: &World, b: BuildingId) -> usize {
     match world.parking.lots.get(&b) {
         Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.len(),
         _ => compute_lot_spots(world, b).len(),
     }
+}
+
+/// All spaces of building `b`: on its lot and in its garage.
+fn lot_len(world: &World, b: BuildingId) -> usize {
+    visible_len(world, b) + world.buildings.get(b).map_or(0, garage_spaces)
+}
+
+/// Is space `s` in a garage (out of sight: not drawn)?
+pub fn in_garage(world: &World, s: SpotKey) -> bool {
+    matches!(s, SpotKey::Lot { building, k } if k as usize >= visible_len(world, building))
 }
 
 fn compute_lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
@@ -545,7 +592,8 @@ fn compute_lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
     }
     let rows = match bb.zone {
         Zone::Commercial => balance::WORK_YARD_ROWS,
-        Zone::Industrial => 1.0,
+        Zone::Industrial => balance::WORKS_YARD_ROWS,
+        _ if courtyard(bb) => balance::COURTYARD_ROWS,
         _ => 0.0,
     };
     let fp = &bb.footprint;
@@ -914,6 +962,29 @@ fn sweep(world: &mut World) {
     for k in lost {
         put(world, k, CarAt::Away);
     }
+    // Cars left out of sight while nobody has them out (no space was free
+    // when they came home): back to a space near home once one is free.
+    let unseen: Vec<(CarKey, BuildingId)> = world
+        .parking
+        .cars
+        .iter()
+        .filter(|(_, c)| c.at == CarAt::Away)
+        .filter_map(|(&k, c)| {
+            let home = world.households.get(k.0)?.home;
+            let free = match c.holder.and_then(|h| world.citizens.get(h)) {
+                None => true,
+                Some(x) => x.location == Location::In(home),
+            };
+            free.then_some((k, home))
+        })
+        .collect();
+    for (k, home) in unseen {
+        if let Some(b) = world.buildings.get(home)
+            && let Some((s, _)) = choose(world, home, crate::walk::door(b))
+        {
+            put(world, k, CarAt::Spot(s));
+        }
+    }
 }
 
 /// Per tick, after the cars moved: spaces up to date, cars looked after now and then.
@@ -985,6 +1056,8 @@ pub struct ParkingTotals {
     /// Kerb and lot spaces: taken, all.
     pub kerb: (u32, u32),
     pub lot: (u32, u32),
+    /// Garage spaces (part of `lot`): taken, all.
+    pub garage: (u32, u32),
     /// Household cars: all of them, out of sight (no space, or a trip off the map), on the road.
     pub cars: u32,
     pub away: u32,
@@ -1004,6 +1077,8 @@ pub fn totals(world: &World) -> ParkingTotals {
         .keys()
         .filter(|k| matches!(k, SpotKey::Lot { .. }))
         .count() as u32;
+    let garage_all: u32 = world.buildings.values().map(|b| garage_spaces(b) as u32).sum();
+    let garage_taken = world.parking.occ.keys().filter(|&&k| in_garage(world, k)).count() as u32;
     let (mut away, mut driving) = (0, 0);
     for c in world.parking.cars.values() {
         match c.at {
@@ -1021,6 +1096,7 @@ pub fn totals(world: &World) -> ParkingTotals {
     ParkingTotals {
         kerb: (kerb_taken, ix.spots.len() as u32),
         lot: (lot_taken, lot_all),
+        garage: (garage_taken, garage_all),
         cars: world.parking.cars.len() as u32,
         away,
         driving,
@@ -1070,11 +1146,14 @@ pub fn lot_use(world: &World, b: BuildingId) -> (u32, u32) {
     (used as u32, n as u32)
 }
 
-/// Every parked car: its key, where it stands (centre, heading) and its looks seed. For renderers (re-read when
+/// Every parked car on a space one can see (not those in garages): its key, where it stands (centre, heading) and its looks seed. For renderers (re-read when
 /// `world.parking.version` changes).
 pub fn parked(world: &World) -> impl Iterator<Item = (CarKey, [f32; 2], f32, u32)> + '_ {
     world.parking.cars.iter().filter_map(|(&k, c)| {
         let CarAt::Spot(s) = c.at else { return None };
+        if in_garage(world, s) {
+            return None;
+        }
         let (p, h) = spot_pose(world, s)?;
         Some((k, p, h, c.seed))
     })

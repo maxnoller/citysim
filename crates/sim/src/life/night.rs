@@ -387,7 +387,7 @@ pub(crate) fn events(world: &mut World, hid: HouseholdId) {
         };
         let seed = world.rng.next_u64() as u32;
         let mut nh = households::Household::empty(new_home, seed, 0, day);
-        nh.cars = 1;
+        nh.cars = households::cars_for(world, seed, 1, new_home);
         nh.goods = balance::ARRIVAL_GOODS_DAYS;
         let nid = households::insert(world, nh);
         transfer(world, m, nid);

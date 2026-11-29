@@ -632,7 +632,18 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   model has (a house's driveway, the marked bays of a supermarket or a block of flats: `walk::model_spots`, written
   from the game's generators like the doors), then a car park in the yard of a shop or office (rows of
   `LOT_BAY_W_M` bays `LOT_ROW_M` deep, an aisle between two rows, up to `WORK_YARD_ROWS` rows) or of a works (its first
-  yard row). Used by trips to that building (residents, staff, customers).
+  yard row; `WORKS_YARD_ROWS` 2), or a courtyard row (`COURTYARD_ROWS` 1) behind a level-3 row or corner of a
+  perimeter block and a town-centre building from level 2. Used by trips to that building (residents, staff,
+  customers).
+- **Garages** (#107): spaces out of sight that come with a building, `parking::garage_spaces(b)`
+  (`GARAGE_PER_CELL` per built cell by level): rows and corners of a perimeter block [0, 0, 1.5] (underground), the
+  town centre [0, 0.5, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
+  garage or carport beside the house); terraces none (their cars stand at the kerb). They are lot spaces after those one can
+  see (`SpotKey::Lot { building, k }`, `k` from `lot_spots(..).len()`; `parking::in_garage(world, space)`), stand at
+  the building's door (a car there is reached at once) and are not drawn (`parking::parked` leaves them out).
+  `ParkingTotals::garage` counts them (they are part of `lot`). Car parks and multi-storey garages the player places
+  (the placed-building framework) belong here: such a building's spaces are its garage. An older build reads a car
+  in a garage as standing on a space that is gone and parks it again near the building.
 - **Choosing a space** (`parking::choose`): a free space on the destination's lot, else the nearest free kerb space
   within `PARK_WALK_OK_M` (40 m) of the door (one across the street counts `PARK_ACROSS_M` 30 m further: people
   park on their own side), else within `PARK_WALK_MAX_M` (80 m: "further away when full"), else none: the car goes
@@ -651,7 +662,19 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
   stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
   draw, if the way is within how far they ever walk (`parking::car_walk`). A household's cars are made, parked near home,
-  as it gets them, and go with it (every `CAR_SWEEP_TICKS`).
+  as it gets them, and go with it (every `CAR_SWEEP_TICKS`); a car left out of sight while nobody has it out comes
+  back to a free space near home at the next sweep. How many cars a household owns follows where it lives
+  (`CAR_SHARES`, "Citizens and households"): about 0.6 a household in the town centre, 0.75 in flats, 1.1-1.4 in
+  houses. In the scripted cities at 20,000-22,000 residents about 5 % of cars stand out of sight at the busiest hour
+  (55-75 % before), most of them at work.
+- **What a full district costs**: drivers park further away (up to `PARK_WALK_MAX_M`) and walk; the walk is part of
+  the door-to-door commute (happiness, lateness, the hours a business is paid for); a car that finds nothing is out
+  of sight (`ParkingStats::gave_up`), which the parking map's "Cars out of sight" shows. The answer is denser
+  building with garages (perimeter blocks, the town centre), and, when it comes, car parks and public transport.
+  Money: the time a driver spends on the way to the space held for them and the 3 s kerb stop count as traffic loss
+  like any time on the road beyond `TRAFFIC_FREE_FACTOR` times free flow (a business loses the output whatever kept
+  its staff on the road, and the budget page then shows a jammed or full district as lost tax); the walks between car
+  and door do not (they are part of the free-flow estimate, `CarTrip::walk_s`: walking is not lost in traffic).
 - **Read**: `parking::stage(world, citizen) -> Option<CarStage::{WalkingToCar, Driving, LookingForParking,
   WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 120 m to the door), `parked(world)` (every
   parked car: key, centre, heading, looks seed; re-read when `world.parking.version` changes),
@@ -836,7 +859,9 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   departed_tick, arrive_tick, due_tick }`. People in a car stay in it from departure to arrival however long the
   drive takes (`arrive_tick: None`); off-screen trips have `arrive_tick: Some`. `due_tick` is the expected arrival for
   display.
-- Households: members, money, rent, goods, one or two cars (`TWO_CAR_SHARE` 0.3), a ledger. Arrival mix by type
+- Households: members, money, rent, goods, no car, one or two by where they live (`CAR_SHARES` `[no car, two cars]`:
+  town centre [0.4, 0.05], flats [0.35, 0.1], terraces [0.15, 0.2], houses [0.05, 0.45]; `households::car_district`),
+  a ledger. Arrival mix by type
   `ARRIVAL_WEIGHTS` [single 30, couple 24, family 38, seniors 8] before the city's pull; newcomers arrive between
   06:00 and 21:00 (`MOVE_IN_DAY_H`), at `MOVE_IN_NIGHT_SHARE` (0.2) of the mean rate at night, while attractiveness is
   above `MOVE_IN_MIN_DEMAND`. They drive in from the highway (a car at the car share, else off screen).

@@ -160,7 +160,12 @@ fn cutting_a_road_just_before_midnight_and_rebuilding_it_abandons_nothing() {
 fn buildings_cut_off_for_good_are_abandoned_after_the_grace_period() {
     for hour in [24, 9] {
         let mut w = small_town(42, hour);
-        let ids = cut(&mut w);
+        // (Buildings nobody lives or works in yet may go first the usual
+        // way, empty at two midnights.)
+        let ids: Vec<BuildingId> = cut(&mut w)
+            .into_iter()
+            .filter(|&id| w.buildings[id].uses.occupants() > 0)
+            .collect();
         let n = ids.len();
         let grace = balance::ABANDON_UNREACHABLE_GRACE_TICKS;
         for _ in 0..grace - HOUR {

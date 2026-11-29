@@ -177,7 +177,7 @@ pub(crate) fn arrive(world: &mut World, home: BuildingId, ages: &[(u32, Househol
     }
     crate::life::settle_household(world, hid);
     let adults = ids.iter().filter(|&&id| world.citizens[id].drives()).count();
-    world.households[hid].cars = cars_for(world, seed, adults);
+    world.households[hid].cars = cars_for(world, seed, adults, home);
     let e = &mut world.people.events_today;
     e.households_arrived += 1;
     e.citizens_arrived += n;
@@ -191,12 +191,28 @@ pub(crate) fn arrive(world: &mut World, home: BuildingId, ages: &[(u32, Househol
     hid
 }
 
-/// Cars of a household with `adults` drivers.
-pub(crate) fn cars_for(_world: &World, seed: u32, adults: usize) -> u8 {
+/// Cars of a household with `adults` drivers living in `home`: fewer where
+/// shops and work are a walk away (the town centre, flats in town), more in
+/// houses at the edge (`balance::CAR_SHARES`).
+pub(crate) fn cars_for(world: &World, seed: u32, adults: usize, home: BuildingId) -> u8 {
+    let [none, two] = balance::CAR_SHARES[car_district(world, home)];
     match adults {
         0 => 0,
+        _ if habit(seed, 0xCA26) < none => 0,
         1 => 1,
-        _ if habit(seed, 0xCA25) < balance::TWO_CAR_SHARE => 2,
+        _ if habit(seed, 0xCA25) < two => 2,
         _ => 1,
+    }
+}
+
+/// Which row of `balance::CAR_SHARES` a home is in: 0 the town centre, 1
+/// flats (rows and corners of a perimeter block), 2 terraces, 3 houses.
+pub fn car_district(world: &World, home: BuildingId) -> usize {
+    let Some(b) = world.buildings.get(home) else { return 2 };
+    match (b.zone, b.form) {
+        (crate::Zone::Mixed, _) => 0,
+        (_, crate::Form::Row | crate::Form::Corner) => 1,
+        (_, crate::Form::Terrace) => 2,
+        _ => 3,
     }
 }

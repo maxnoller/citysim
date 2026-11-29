@@ -53,8 +53,13 @@ pub const SINGLE_PARENT_SHARE: f32 = 0.15;
 pub const FAMILY_CHILDREN_WEIGHTS: [f32; 3] = [30.0, 40.0, 30.0];
 /// Senior households that are couples.
 pub const SENIOR_COUPLE_SHARE: f32 = 0.5;
-/// Households with two drivers owning two cars (the rest share one).
-pub const TWO_CAR_SHARE: f32 = 0.3;
+/// Car ownership by where a household lives `[no car, two cars]` (two only
+/// with two drivers; the rest own one): the town centre, flats of a
+/// perimeter block, terraces, houses (`households::car_district`). About
+/// 0.7 cars a household in town and 1.4 at the edge, as in a German town
+/// (0.35-0.45 cars a resident in its middle, 0.6 in its suburbs): fewer
+/// where shops and work are a walk away.
+pub const CAR_SHARES: [[f32; 2]; 4] = [[0.4, 0.05], [0.35, 0.1], [0.15, 0.2], [0.05, 0.45]];
 /// Families with young children (under 13) where one parent stays at home
 /// (out of the workforce, does the shopping) until the youngest is 13 ...
 pub const HOMEMAKER_SHARE: f32 = 0.35;

@@ -101,7 +101,28 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
     for _ in 0..13 * HOUR {
         let before: Vec<(CitizenId, parking::CarKey, Leg)> =
             w.parking.trips.iter().map(|(&c, t)| (c, t.car, t.leg)).collect();
+        let had: std::collections::BTreeSet<CitizenId> = before.iter().map(|b| b.0).collect();
         w.step();
+        // Setting off again (walking to the car, or driving off from the
+        // door at once): the same car, from that space.
+        for (&c, t) in &w.parking.trips {
+            if had.contains(&c) {
+                continue;
+            }
+            if let Some(&(car, s, roads)) = parked.get(&c)
+                && roads == w.versions.roads
+            {
+                assert_eq!(t.car, car, "{c:?} takes their own car");
+                let at = w.parking.cars[&car].at;
+                assert!(
+                    at == CarAt::Spot(s) || matches!(at, CarAt::Road(_)) && t.leg != Leg::ToCar,
+                    "{c:?}: where they left it, {s:?}, not {at:?}"
+                );
+                assert_eq!(w.parking.cars[&car].holder, Some(c));
+                confirmed += 1;
+                parked.remove(&c);
+            }
+        }
         for (c, car, leg) in before {
             // Parked this tick (walking on, or arrived).
             if matches!(leg, Leg::Searching(_))
@@ -114,20 +135,6 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
         // (A car someone else of the household took in the meantime, on the
         // map or off it, is not where they left it.)
         parked.retain(|_, (car, s, _)| w.parking.cars.get(car).map(|x| x.at) == Some(CarAt::Spot(*s)));
-        // Setting off again: the same car, from that space.
-        for (&c, t) in &w.parking.trips {
-            if let Some(&(car, s, roads)) = parked.get(&c)
-                && t.leg == Leg::ToCar
-                && roads == w.versions.roads
-            {
-                assert_eq!(t.car, car, "{c:?} takes their own car");
-                assert_eq!(w.parking.cars[&car].at, CarAt::Spot(s), "where they left it");
-                assert_eq!(w.parking.cars[&car].holder, Some(c));
-                confirmed += 1;
-                parked.remove(&c);
-                break;
-            }
-        }
     }
     assert!(confirmed >= 3, "{confirmed} drivers went back to their car");
 }
@@ -320,7 +327,7 @@ fn an_old_save_gets_its_cars_parked_near_home() {
 
 #[test]
 fn car_trips_under_way_survive_save_and_load_in_lockstep() {
-    let mut w = grid_town(28, 2 * DAY + 8 * HOUR + HOUR / 3);
+    let mut w = grid_town(28, 2 * DAY + 8 * HOUR);
     let legs = |w: &World| {
         let mut l = [0; 4];
         for t in w.parking.trips.values() {
@@ -333,7 +340,16 @@ fn car_trips_under_way_survive_save_and_load_in_lockstep() {
         }
         l
     };
-    let l = legs(&w);
+    // (A moment with a trip in every leg: most cars stand at the door, in a
+    // garage or a courtyard, so walks to a car are fewer than they were.)
+    let mut l = legs(&w);
+    for _ in 0..2 * HOUR {
+        if l[0] > 0 && l[1] > 0 && l[2] > 0 {
+            break;
+        }
+        w.step();
+        l = legs(&w);
+    }
     assert!(l[0] > 0 && l[1] > 0 && l[2] > 0, "trips in every leg: {l:?}");
     let mut loaded = World::load(&w.save()).unwrap();
     assert!(loaded == w);
@@ -344,7 +360,7 @@ fn car_trips_under_way_survive_save_and_load_in_lockstep() {
     assert!(loaded == w, "the loaded city went its own way");
     parking::check(&loaded).unwrap();
     // The same town grown twice is the same.
-    let twice = grid_town(28, 2 * DAY + 8 * HOUR + HOUR / 3);
+    let twice = grid_town(28, 2 * DAY + 8 * HOUR);
     let mut a = twice.clone();
     let mut b = twice;
     for _ in 0..HOUR / 4 {
@@ -406,9 +422,100 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
         }
     }
     eprintln!("{near} of {trips}");
-    assert!(trips > 15, "{trips} walks to a car");
+    // (Most cars stand in a garage or on the lot at the door: fewer walks
+    // to a car than there were.)
+    assert!(trips > 8, "{trips} walks to a car");
     assert!(
         (near as f32) < 0.15 * trips as f32,
         "{near} of {trips} drove about as far as their car stood"
     );
+}
+
+/// Where cars stand in a European town (#107): households own fewer cars in town than at its edge; perimeter
+/// blocks, the town centre, shops, works and houses come with garage spaces, out of sight but parked (not drawn,
+/// reached at the door); nearly every car has a space, at night and by day.
+#[test]
+fn cars_follow_where_people_live_and_garages_hold_the_rest() {
+    // Cars per household by where it lives, in the European town.
+    let mut e = World::new(31);
+    scenarios::prebuilt(&mut e, scenarios::european);
+    while e.time.tick < 3 * DAY {
+        e.step();
+    }
+    let mut by = [(0u32, 0u32); 4];
+    for h in e.households.values() {
+        let d = crate::households::car_district(&e, h.home);
+        by[d].0 += h.cars as u32;
+        by[d].1 += 1;
+    }
+    let per = |d: usize| by[d].0 as f32 / by[d].1.max(1) as f32;
+    eprintln!(
+        "cars per household by district: {:?} {by:?}",
+        (0..4).map(per).collect::<Vec<_>>()
+    );
+    assert!(by[0].1 > 50 && by[3].1 > 50, "{by:?}");
+    assert!(
+        per(0) < 0.75 && per(3) > per(0) + 0.3,
+        "town centre {} houses {}",
+        per(0),
+        per(3)
+    );
+    let mut w = World::new(31);
+    let mut p = GridPlayer::hierarchy();
+    while w.time.tick < 3 * DAY {
+        p.act(&mut w);
+        w.step();
+    }
+    // Garages: every level-3 row of a perimeter block has spaces in one.
+    let rows: Vec<_> = w
+        .buildings
+        .values()
+        .filter(|b| b.zone == Zone::Residential && b.form == crate::Form::Row && b.level == 3)
+        .collect();
+    assert!(
+        !rows.is_empty()
+            && rows
+                .iter()
+                .all(|b| parking::garage_spaces(b) >= b.footprint.built_area() as usize)
+    );
+    let t = parking::totals(&w);
+    assert!(t.garage.0 > 100, "{t:?}");
+    // Cars in garages are parked but not drawn.
+    let drawn = parking::parked(&w).count();
+    let on_spaces = w
+        .parking
+        .cars
+        .values()
+        .filter(|c| matches!(c.at, CarAt::Spot(_)))
+        .count();
+    let in_garages = w
+        .parking
+        .cars
+        .values()
+        .filter(|c| matches!(c.at, CarAt::Spot(s) if parking::in_garage(&w, s)))
+        .count();
+    assert_eq!(drawn + in_garages, on_spaces);
+    // Through a day hardly any car is left out of sight for want of a space.
+    let mut worst = 0.0f32;
+    for _ in 0..24 {
+        for _ in 0..HOUR {
+            p.act(&mut w);
+            w.step();
+        }
+        let unseen = w
+            .parking
+            .cars
+            .values()
+            .filter(|c| {
+                c.at == CarAt::Away
+                    && c.holder
+                        .and_then(|h| w.citizens.get(h))
+                        .is_none_or(|x| x.location.journey().is_none())
+            })
+            .count();
+        worst = worst.max(unseen as f32 / w.parking.cars.len().max(1) as f32);
+    }
+    eprintln!("at most {:.1} % of cars out of sight", worst * 100.0);
+    assert!(worst < 0.10, "{worst}");
+    parking::check(&w).unwrap();
 }
