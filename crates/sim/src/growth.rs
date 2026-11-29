@@ -56,6 +56,10 @@ pub struct GrowthState {
     /// the extension block).
     #[serde(skip)]
     pub acc_mixed: f32,
+    /// Pending growth events of houses (`Zone::Houses`; saved in the
+    /// extension block).
+    #[serde(skip)]
+    pub acc_houses: f32,
     /// Pending move-ins (used by `households`).
     pub move_in_acc: f32,
     pub meta: SideTable<BuildingId, BuildingMeta>,
@@ -78,6 +82,7 @@ fn demand_of(world: &World, z: Zone) -> f32 {
 fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
     match z {
         Zone::Mixed => &mut g.acc_mixed,
+        Zone::Houses => &mut g.acc_houses,
         _ => &mut g.acc[zone_index(z)],
     }
 }
@@ -97,11 +102,20 @@ pub(crate) fn tick(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
-    for z in Zone::ALL {
+    // Houses grow from the housing stream (one housing demand for both
+    // densities): see `housing_pick`.
+    world.growth.acc_houses = 0.0;
+    for z in Zone::ALL.into_iter().filter(|&z| z != Zone::Houses) {
         let zi = zone_index(z);
-        // A town without a town centre zoned or built does not draw for it.
-        if z == Zone::Mixed && world.stats.buildings_mixed == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
-            world.growth.acc_mixed = 0.0;
+        // A town without land of a newer zone zoned or built does not draw
+        // for it.
+        let built = match z {
+            Zone::Mixed => world.stats.buildings_mixed,
+            Zone::Houses => world.stats.buildings_houses,
+            _ => 1,
+        };
+        if built == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
+            *acc_mut(&mut world.growth, z) = 0.0;
             continue;
         }
         let d = demand_of(world, z).max(0.0);
@@ -114,12 +128,19 @@ pub(crate) fn tick(world: &mut World) {
         while *acc_mut(&mut world.growth, z) >= 1.0 {
             *acc_mut(&mut world.growth, z) -= 1.0;
             let upgrade_first = world.rng.next_f32() < balance::UPGRADE_SHARE;
+            // Housing: town housing or houses, by the land each has.
+            let (z, other) = if z == Zone::Residential {
+                housing_pick(world)
+            } else {
+                (z, None)
+            };
             let ok = if upgrade_first {
                 upgrade(world, z) || spawn(world, z)
             } else {
                 let built = spawn(world, z);
                 built || upgrade(world, z)
-            };
+            } || other.is_some_and(|o| spawn(world, o) || upgrade(world, o));
+            let z = if z == Zone::Houses { Zone::Residential } else { z };
             if !ok {
                 let a = acc_mut(&mut world.growth, z);
                 *a = a.min(0.0);
@@ -141,6 +162,10 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
     let one = |u: Use, z: Zone| UseSlot::new(u, per_cell(z) * area);
     match z {
         Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
+        Zone::Houses => Uses::of(&[UseSlot::new(
+            Use::Homes,
+            balance::HOMES_PER_CELL[Form::Detached.index()][l] * area,
+        )]),
         Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
         Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
         Zone::Mixed => {
@@ -163,16 +188,34 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
     }
 }
 
+/// Which housing zone a housing growth event goes to: town housing or
+/// houses in proportion to their growth candidates (a draw only when both
+/// have land), and the other one to try if it cannot grow.
+fn housing_pick(world: &mut World) -> (Zone, Option<Zone>) {
+    let h = world.cache.candidates(&world.zoning, Zone::Houses).len();
+    if h == 0 && world.stats.buildings_houses == 0 {
+        return (Zone::Residential, None);
+    }
+    let r = world.cache.candidates(&world.zoning, Zone::Residential).len();
+    if r == 0 {
+        return (Zone::Houses, Some(Zone::Residential));
+    }
+    if world.rng.below((r + h) as u32) < h as u32 {
+        (Zone::Houses, Some(Zone::Residential))
+    } else {
+        (Zone::Residential, Some(Zone::Houses))
+    }
+}
+
 /// The form of a building of zone `z` at `level` on `fp` (fronting
-/// `facing`), `was` its form before an upgrade:
+/// `facing`), `was` its form before an upgrade. The zone decides the
+/// density; within it the form follows the lot and the neighbours:
+/// * houses: detached, or semi-detached beside a detached or semi-detached
+///   house; they stay so at every level (better houses, not taller ones);
+/// * town housing: terraces at levels 1 and 2, a row of flats at level 3
+///   (a corner block on a corner lot);
 /// * town centre and shops: a row of the perimeter block, a corner
 ///   building on a corner lot;
-/// * housing: in town (at least `balance::TOWN_NEIGHBOURS` buildings within
-///   `TOWN_RADIUS_M`, and not on the edge: within `TOWN_EDGE_FACTOR` times
-///   the buildings' mean distance from their centre) a terrace, at level 3 a row of flats (a corner block
-///   on a corner); at the edge of town detached, or semi-detached beside a
-///   detached house, the top level a block of flats in green space; a
-///   detached house in town is rebuilt as a terrace at level 2;
 /// * industry: free-standing works.
 pub fn form_for(
     world: &World,
@@ -190,55 +233,14 @@ pub fn form_for(
     match z {
         Zone::Industrial => Form::Detached,
         Zone::Commercial | Zone::Mixed => row,
-        Zone::Residential => {
-            let in_town =
-                || town_neighbours(world, fp.center) >= balance::TOWN_NEIGHBOURS && !edge_of_town(world, fp.center);
-            match was {
-                Some(Form::Terrace | Form::Row | Form::Corner) if level >= 3 => row,
-                Some(f @ (Form::Terrace | Form::Row | Form::Corner)) => f,
-                Some(Form::Detached) if level == 2 && in_town() => Form::Terrace,
-                Some(f) => f,
-                None if in_town() => Form::Terrace,
-                None if beside_detached(world, fp, facing) => Form::Semi,
-                None => Form::Detached,
-            }
-        }
+        Zone::Residential if level >= 3 => row,
+        Zone::Residential => Form::Terrace,
+        Zone::Houses => match was {
+            Some(f @ (Form::Detached | Form::Semi)) => f,
+            _ if beside_detached(world, fp, facing) => Form::Semi,
+            _ => Form::Detached,
+        },
     }
-}
-
-/// Is `p` on the edge of town: farther from the buildings' centre than
-/// `balance::TOWN_EDGE_FACTOR` times their mean distance from it?
-fn edge_of_town(world: &World, p: [f32; 2]) -> bool {
-    let n = world.buildings.len();
-    if n == 0 {
-        return true;
-    }
-    let mut c = [0.0f64; 2];
-    for b in world.buildings.values() {
-        c[0] += b.footprint.center[0] as f64;
-        c[1] += b.footprint.center[1] as f64;
-    }
-    let c = [(c[0] / n as f64) as f32, (c[1] / n as f64) as f32];
-    let mean = world
-        .buildings
-        .values()
-        .map(|b| crate::geom::dist(b.footprint.center, c) as f64)
-        .sum::<f64>()
-        / n as f64;
-    crate::geom::dist(p, c) > balance::TOWN_EDGE_FACTOR * mean as f32
-}
-
-/// Buildings standing within `balance::TOWN_RADIUS_M` of `p`.
-fn town_neighbours(world: &World, p: [f32; 2]) -> usize {
-    let r2 = balance::TOWN_RADIUS_M * balance::TOWN_RADIUS_M;
-    world
-        .buildings
-        .values()
-        .filter(|b| {
-            let d = [b.footprint.center[0] - p[0], b.footprint.center[1] - p[1]];
-            d[0] * d[0] + d[1] * d[1] <= r2
-        })
-        .count()
 }
 
 /// Is a detached house the next lot along the front of `fp`?
@@ -249,7 +251,10 @@ fn beside_detached(world: &World, fp: &crate::Footprint, facing: crate::Facing) 
             .into_iter()
             .filter(|&f| f != facing && f != crate::blocks::opposite(facing))
             .filter_map(|f| world.zoning.cell(c.step(f))?.building)
-            .any(|id| world.buildings[id].zone == Zone::Residential && world.buildings[id].form == Form::Detached)
+            .any(|id| {
+                let b = &world.buildings[id];
+                b.zone == Zone::Houses && matches!(b.form, Form::Detached | Form::Semi)
+            })
     })
 }
 
@@ -257,7 +262,7 @@ fn beside_detached(world: &World, fp: &crate::Footprint, facing: crate::Facing) 
 /// cells: housing by form (`balance::HOMES_PER_CELL`), everything else as
 /// [`uses_for`].
 pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Uses {
-    if z != Zone::Residential {
+    if !z.housing() {
         return uses_for(z, level, area, seed);
     }
     let l = (level.clamp(1, 3) - 1) as usize;

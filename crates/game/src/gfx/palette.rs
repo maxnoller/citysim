@@ -208,6 +208,9 @@ pub const ZONE_COM: Color = c(0x4DA3F0);
 pub const ZONE_IND: Color = c(0xF0C24D);
 /// The town centre (shops below, flats above).
 pub const ZONE_MIX: Color = c(0xD86FB4);
+/// Houses (low-density housing): a lighter, yellower green than town
+/// housing's.
+pub const ZONE_HOUSES: Color = c(0xB4DC5A);
 pub const TOOL_OK: Color = c(0xBFE3FF);
 pub const TOOL_BAD: Color = c(0xF04A3C);
 pub const TOOL_BULLDOZE: Color = c(0xF08A3C);

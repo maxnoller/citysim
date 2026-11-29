@@ -113,14 +113,14 @@ impl Form {
 }
 
 /// The form a building of `zone` at `level` has when nothing says
-/// otherwise (buildings from saves before forms: as they were drawn).
+/// otherwise (buildings from saves before forms: their housing is town
+/// housing, terraces and rows of flats).
 pub fn default_form(zone: Zone, level: u8) -> Form {
     match (zone, level) {
-        (Zone::Residential, 0 | 1) => Form::Detached,
-        (Zone::Residential, 2) => Form::Terrace,
+        (Zone::Residential, 0..=2) => Form::Terrace,
         (Zone::Residential, _) => Form::Row,
         (Zone::Commercial | Zone::Mixed, _) => Form::Row,
-        (Zone::Industrial, _) => Form::Detached,
+        (Zone::Industrial | Zone::Houses, _) => Form::Detached,
     }
 }
 
@@ -338,7 +338,7 @@ pub(crate) struct BuildingBody {
 /// The use a building of zone `z` has when the body alone describes it.
 pub(crate) fn body_use(z: Zone) -> Use {
     match z {
-        Zone::Residential | Zone::Mixed => Use::Homes,
+        Zone::Residential | Zone::Mixed | Zone::Houses => Use::Homes,
         Zone::Commercial => Use::Shops,
         Zone::Industrial => Use::Industry,
     }

@@ -427,11 +427,16 @@ impl ExtensionV9 {
 
 /// Extension block, version 10: version 9 plus the forms of buildings
 /// (detached, semi-detached, terrace, row, corner) that differ from what
-/// their zone and level imply.
+/// their zone and level imply, and the houses zone (low-density housing).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ExtensionV10 {
     v9: ExtensionV9,
     forms: Vec<(BuildingId, crate::Form)>,
+    /// Houses (low-density housing): cells and buildings the body writes as
+    /// town housing, and their pending growth.
+    houses_cells: Vec<crate::zoning::CellRef>,
+    houses_buildings: Vec<BuildingId>,
+    acc_houses: f32,
 }
 
 impl ExtensionV10 {
@@ -444,11 +449,35 @@ impl ExtensionV10 {
                 .filter(|(_, b)| b.form != crate::buildings::default_form(b.zone, b.level))
                 .map(|(id, b)| (id, b.form))
                 .collect(),
+            houses_cells: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Houses))
+                .map(|(c, _)| c)
+                .collect(),
+            houses_buildings: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.zone == crate::Zone::Houses)
+                .map(|(id, _)| id)
+                .collect(),
+            acc_houses: w.growth.acc_houses,
         }
     }
 
     pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
         let walking = self.v9.restore(w);
+        for c in self.houses_cells {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Houses);
+            }
+        }
+        for id in self.houses_buildings {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.zone = crate::Zone::Houses;
+            }
+        }
+        w.growth.acc_houses = self.acc_houses;
         set_default_forms(w);
         for (id, f) in self.forms {
             if let Some(b) = w.buildings.get_mut(id) {
@@ -503,8 +532,10 @@ fn restore_last_day_traffic(w: &mut World) {
 fn restore_derived(w: &mut World) {
     let (_, _, workforce) = crate::stats::labour(w);
     let mixed = w.buildings.values().filter(|b| b.zone == crate::Zone::Mixed).count() as u32;
+    let houses = w.buildings.values().filter(|b| b.zone == crate::Zone::Houses).count() as u32;
     let s = &mut w.stats;
     s.buildings_mixed = mixed;
+    s.buildings_houses = houses;
     s.workforce = workforce;
     s.vacant_jobs = s.jobs.saturating_sub(s.employed);
 }

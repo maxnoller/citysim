@@ -572,11 +572,12 @@ half): always re-check ids held across frames.
   boundary), `lot_quad(&footprint)` (front-left, front-right, back-right, back-left; on a strip it narrows or
   widens), `block_corners` (four corners only).
 - World cells: `World::grid_view() -> GridView` (build once a frame): `get(Cell) -> Option<CellData { zone, occupant:
-  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed}` (`citysim_sim::Zone`): the palette of a
-  European town, kept small: housing (houses, terraces, small blocks of flats), the town centre (`Mixed`: shops,
-  cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is the first three
-  (the scripted `GridPlayer` zones those). In the save's body `Mixed` is written as `Residential`; block 9 keeps the
-  town centre.
+  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed, Houses}` (`citysim_sim::Zone`): the palette of a
+  European town, five zones: houses (low density), town housing (`Residential`, dense), the town centre (`Mixed`:
+  shops, cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is housing,
+  shops and industry (the scripted `GridPlayer` zones those; its outermost housing row is houses, a dense core with
+  houses round it). In the save's body `Mixed` and `Houses` are written as `Residential`; the extension blocks keep
+  them.
 
 ## Buildings and growth (`growth`)
 
@@ -603,22 +604,27 @@ half): always re-check ids held across frames.
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
-- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, chosen as a building grows or levels up,
-  `growth::form_for`): town centre and shops stand in rows, a corner building on a corner lot (its front cell fronts
-  two roads); housing is a terrace in town (at least `TOWN_NEIGHBOURS` (4) buildings within `TOWN_RADIUS_M` (48 m)
-  and no farther from the buildings' centre than `TOWN_EDGE_FACTOR` (1.45) times their mean distance), a row of flats
-  (a corner block on a corner) at level 3; at the edge of town detached, or semi-detached beside a detached house, a
-  block of flats in green space at level 3; a detached house in town is rebuilt as a terrace at level 2; industry is
-  free-standing. Housing capacity follows the form (`HOMES_PER_CELL` per built cell: detached [3, 6, 14],
-  semi-detached [4, 7, 14], terraces and rows [5, 9, 18]). Joined forms (`Form::joined`: terrace, row, corner) keep
-  their one-cell frontage (never widened) and are drawn at the front of the lot, joined to their neighbours, the
-  garden or courtyard behind. `Form::default_for(zone, level)` is the form of a building from an older save.
+- Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
+  semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
+  district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`
+  (town housing, dense) grows terraces at levels 1 and 2 and rows of flats of a perimeter block at level 3 (a corner
+  building on a corner lot), joined, at the front of one-cell lots. Both follow the one housing demand (residential):
+  each housing growth event goes to town housing or houses in proportion to the growth candidates each has
+  (`growth::housing_pick`). The single housing zone of older saves is town housing (its homes keep their capacity).
+- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, `growth::form_for`): chosen within the
+  zone's density from the lot and the neighbours, as above; town centre and shops stand in rows (a corner building on
+  a corner lot, its front cell fronting two roads); industry is free-standing. Housing capacity follows the form
+  (`HOMES_PER_CELL` per built cell by level: detached [3, 4, 5], semi-detached [4, 5, 6], terraces [5, 9, 12], rows and
+  corners [5, 9, 18]). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
+  front of the lot, joined to their neighbours, the garden or courtyard behind. `Form::default_for(zone, level)` is
+  the form of a building from an older save.
 - Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
   it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
-  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand; it grows at 16 an hour at demand 1, up to
+  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
+  residential demand); it grows at 16 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
   hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when

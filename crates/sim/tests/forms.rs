@@ -1,49 +1,65 @@
-//! Building forms: terraces and rows in town, joined and at the front of
-//! narrow lots; detached and semi-detached houses at the edge of town.
+//! Building forms within the density the player chose: houses stay
+//! detached or semi-detached however full their district gets; town
+//! housing is terraces, then rows of flats and corner buildings, joined at
+//! the front of narrow lots; the town centre and shops stand in rows.
 
 mod common;
 
-use citysim_sim::scenarios::GridPlayer;
 use citysim_sim::*;
 use common::*;
 
 #[test]
-fn town_houses_are_terraces_and_the_edge_of_town_is_detached() {
+fn each_housing_zone_keeps_its_density_and_the_forms_follow_the_lot() {
     let mut w = World::new(11);
-    let mut p = GridPlayer::new(&Zone::APART);
-    for _ in 0..2 * DAY {
-        p.act(&mut w);
+    scenarios::prebuilt(&mut w, scenarios::european);
+    for _ in 0..5 * DAY {
         w.step();
     }
     w.check_invariants().unwrap();
-    let houses: Vec<&Building> = w.buildings.values().filter(|b| b.zone == Zone::Residential).collect();
-    let count = |f: Form| houses.iter().filter(|b| b.form == f).count();
-    let (det, semi, ter, row) = (
-        count(Form::Detached),
-        count(Form::Semi),
-        count(Form::Terrace),
-        count(Form::Row),
+    let of = |z: Zone| w.buildings.values().filter(move |b| b.zone == z);
+    let houses: Vec<&Building> = of(Zone::Houses).collect();
+    let town: Vec<&Building> = of(Zone::Residential).collect();
+    let count = |v: &[&Building], f: Form| v.iter().filter(|b| b.form == f).count();
+    eprintln!(
+        "houses: detached {}, semi {}; town housing: terrace {}, row {}, corner {}",
+        count(&houses, Form::Detached),
+        count(&houses, Form::Semi),
+        count(&town, Form::Terrace),
+        count(&town, Form::Row),
+        count(&town, Form::Corner)
     );
-    eprintln!("detached {det}, semi {semi}, terrace {ter}, row {row}");
-    assert!(ter + row > det + semi, "town houses are mostly joined");
-    assert!(det + semi > 0, "the edge of town has free-standing houses");
-    // Joined houses keep their narrow frontage (one cell, 8 m).
-    for b in houses.iter().filter(|b| b.form.joined()) {
-        assert_eq!(b.size().0, 1, "{b:?}");
+    assert!(houses.len() > 20 && town.len() > 20);
+    // Houses: never joined, never flats, at any level, however full.
+    for b in &houses {
+        assert!(matches!(b.form, Form::Detached | Form::Semi), "{b:?}");
     }
-    // More homes on a metre of street in a terrace than in a detached house
-    // of the same level.
+    assert!(count(&houses, Form::Semi) > 0, "pairs beside each other");
+    assert!(houses.iter().any(|b| b.level >= 2), "houses level up too");
+    // Town housing: terraces, rows of flats at the top level, corners on
+    // corner lots; narrow frontages.
+    for b in &town {
+        assert!(b.form.joined(), "{b:?}");
+        assert_eq!(b.size().0, 1, "{b:?}");
+        if b.level >= 3 {
+            assert!(matches!(b.form, Form::Row | Form::Corner), "{b:?}");
+        }
+    }
+    // More homes on a metre of street in town than in houses, at each level.
     for l in 0..3 {
-        let [d, _, t, ..] = balance::HOMES_PER_CELL;
-        assert!(t[l] > d[l]);
+        let [d, s, t, r, _] = balance::HOMES_PER_CELL;
+        assert!(t[l].max(r[l]) > d[l].max(s[l]));
     }
     // Shops and the town centre stand in rows, corner lots turning the
     // corner.
-    for b in w.buildings.values().filter(|b| b.zone == Zone::Commercial) {
+    for b in w
+        .buildings
+        .values()
+        .filter(|b| matches!(b.zone, Zone::Commercial | Zone::Mixed))
+    {
         assert!(matches!(b.form, Form::Row | Form::Corner), "{b:?}");
     }
     assert!(w.buildings.values().any(|b| b.form == Form::Corner));
-    // Forms are saved.
+    // Zones and forms are saved; an older build reads houses as housing.
     let loaded = World::load(&w.save()).unwrap();
     assert!(loaded == w);
 }

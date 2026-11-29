@@ -48,7 +48,7 @@ pub(crate) struct Derived {
     cand_key: Option<(u64, (u64, RoadsKey))>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
-    candidates: [Vec<CellRef>; 4],
+    candidates: [Vec<CellRef>; 5],
     road_cells_key: Option<RoadsKey>,
     road_cells: u32,
     avenue_key: Option<RoadsKey>,
@@ -147,6 +147,7 @@ pub(crate) fn zone_index(z: Zone) -> usize {
         Zone::Commercial => 1,
         Zone::Industrial => 2,
         Zone::Mixed => 3,
+        Zone::Houses => 4,
     }
 }
 

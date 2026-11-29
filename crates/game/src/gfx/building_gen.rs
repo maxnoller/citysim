@@ -1152,6 +1152,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Commercial => 2,
         Zone::Industrial => 3,
         Zone::Mixed => 4,
+        Zone::Houses => 5,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1169,6 +1170,13 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     let tall = |base: u32, rng: &mut Stream| (base + rng.below(2) + u32::from(big)).min(8);
     let corner = key.form == Form::Corner;
     match key.kind {
+        // Houses: detached or semi-detached at every level, each better
+        // than the last (a second storey, a wider lot), never flats.
+        Zone::Houses => match (key.form, key.level) {
+            (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
+            (Form::Semi, _) => res::terrace(&mut m, &mut rng, lot, 2),
+            _ => res::detached(&mut m, &mut rng, lot),
+        },
         // Housing by form: free-standing at the edge of town (a block of
         // flats in green space at the top level), semi-detached pairs,
         // terraces joined along the street, rows of a perimeter block.
