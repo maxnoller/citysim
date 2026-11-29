@@ -406,6 +406,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:
   `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
   `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
+- `million memory SAVE... | density SAVE... | flows [N] | routes [KM]`: the measurements behind `docs/scale.md`:
+  memory per resident, building and road piece (RSS before and after loading, record sizes); residents per hectare of
+  a grown city; the prototype of citizens as counts in flows (12 bytes each, a day of N stepped by the minute); A* on a
+  street grid KM wide against routing by 1 km districts.
 - `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
   `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
