@@ -23,8 +23,11 @@ use bevy::prelude::*;
 use citysim_sim::{Form, Zone};
 
 use super::building_com as com;
+use super::building_house as house;
 use super::building_ind as ind;
 use super::building_res as res;
+use super::building_slab as slab;
+use super::building_work as work;
 use super::lot_props;
 use super::mesh_util::{Glow, MeshBuilder};
 use super::noise::Stream;
@@ -42,6 +45,8 @@ pub struct ModelKey {
     pub cells: (u8, u8),
     pub level: u8,
     pub variant: u8,
+    /// A building the player placed (`citysim_sim::services`): its model is the facility's.
+    pub facility: Option<citysim_sim::Facility>,
 }
 
 impl ModelKey {
@@ -53,6 +58,7 @@ impl ModelKey {
             cells,
             level,
             variant,
+            facility: None,
         }
     }
 }
@@ -109,14 +115,6 @@ impl Rect {
     }
     pub fn overlaps(&self, o: &Rect) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
-    }
-    pub fn union(&self, o: &Rect) -> Rect {
-        Rect {
-            x0: self.x0.min(o.x0),
-            x1: self.x1.max(o.x1),
-            z0: self.z0.min(o.z0),
-            z1: self.z1.max(o.z1),
-        }
     }
 }
 
@@ -683,62 +681,6 @@ pub(super) fn pitched(m: &mut MeshBuilder, r: Rect, eave: f32, rise: f32, s: &Ro
     });
 }
 
-/// A dormer in a pitched roof (ridge along x, over `r`, eave `eave`, rise
-/// `rise`) on the front (`front`) or back slope, centred at `x`: a small
-/// gabled box with a window, set into the slope.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn dormer(
-    m: &mut MeshBuilder,
-    r: Rect,
-    eave: f32,
-    rise: f32,
-    x: f32,
-    w: f32,
-    front: bool,
-    roof: Color,
-    wall: Color,
-    win: &Win,
-) {
-    let half = r.d() * 0.5;
-    // The dormer's face stands 40 % of the way up the slope.
-    let k = 0.38;
-    let yf = eave + rise * k;
-    let h = (rise * 0.5).clamp(0.9, 1.5);
-    let y1 = yf + h;
-    // Its own ridge must stay under the main ridge.
-    let drise = (w * 0.45).min(eave + rise - y1 - 0.12);
-    if drise < 0.2 {
-        return;
-    }
-    let sgn = if front { 1.0 } else { -1.0 };
-    let zf = r.cz() + sgn * half * (1.0 - k);
-    let rect = if front {
-        Rect {
-            x0: x - w * 0.5,
-            x1: x + w * 0.5,
-            z0: r.cz(),
-            z1: zf,
-        }
-    } else {
-        Rect {
-            x0: x - w * 0.5,
-            x1: x + w * 0.5,
-            z0: zf,
-            z1: r.cz(),
-        }
-    };
-    m.cuboid2(
-        Vec3::new(rect.x0, yf - 0.3, rect.z0),
-        Vec3::new(rect.x1, y1, rect.z1),
-        wall,
-        wall,
-    );
-    pitched_roof(m, rect, y1, drise, false, false, 0.12, roof, wall);
-    let f = Face::of(rect, yf)[if front { 0 } else { 2 }];
-    let ww = (w - 0.5).max(0.5);
-    f.window_s(m, f.width * 0.5, 0.12, ww, h - 0.32, win);
-}
-
 /// Flat roof with a parapet and its coping.
 pub(super) fn flat_roof(m: &mut MeshBuilder, r: Rect, top: f32, wall: Color, roof: Color, parapet: f32) {
     let t = 0.25;
@@ -1147,6 +1089,11 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         z0: -d * 0.5,
         z1: d * 0.5,
     };
+    if let Some(f) = key.facility {
+        let mut rng = Stream::new(key.variant as u32 * 7919 + f.index() as u32 * 1_000_033 + 77);
+        super::building_svc::model(&mut m, &mut rng, lot, f);
+        return m;
+    }
     let kind_salt = match key.kind {
         Zone::Residential => 1,
         Zone::Commercial => 2,
@@ -1179,16 +1126,10 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     match key.kind {
         // Houses: detached or semi-detached at every level, each better
         // than the last (a second storey, a wider lot), never flats.
-        Zone::Houses | Zone::Square => {
-            // The house of the lot whatever its level (a better house is a
-            // wider lot and a second storey on the pair, not a new model).
-            let mut rng = Stream::new(key.variant as u32 * 7919 + 131 + 1_000_003 + key.cells.0 as u32 * 17);
-            match (key.form, key.level) {
-                (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
-                (Form::Semi, _) => res::terrace(&mut m, &mut rng, lot, 2),
-                _ => res::detached(&mut m, &mut rng, lot),
-            }
-        }
+        Zone::Houses | Zone::Square => match key.form {
+            Form::Semi => house::semi(&mut m, &mut rng, lot, key.level),
+            _ => house::detached(&mut m, &mut rng, lot, key.level),
+        },
         // Housing by form: free-standing at the edge of town (a block of
         // flats in green space at the top level), semi-detached pairs,
         // terraces joined along the street, rows of a perimeter block.
@@ -1201,40 +1142,38 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             }
             (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2),
             (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3),
-            (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
-            (Form::Semi, 2) => res::terrace(&mut m, &mut rng, lot, 2),
-            (_, 0 | 1) => res::detached(&mut m, &mut rng, lot),
-            (_, 2) => res::detached(&mut m, &mut rng, lot),
+            (Form::Semi, 0..=2) => house::semi(&mut m, &mut rng, lot, key.level),
+            (_, 0..=2) => house::detached(&mut m, &mut rng, lot, key.level),
             (_, 3) => {
                 let n = tall(3, &mut rng);
-                res::apartments(&mut m, &mut rng, lot, n)
+                slab::slab(&mut m, &mut rng, lot, n)
             }
             (_, 4) => {
                 let n = tall(5, &mut rng);
-                res::apartments(&mut m, &mut rng, lot, n)
+                slab::slab(&mut m, &mut rng, lot, n)
             }
             _ => {
                 let n = tall(6, &mut rng) + u32::from(big);
-                res::apartments(&mut m, &mut rng, lot, n.min(8))
+                slab::slab(&mut m, &mut rng, lot, n.min(8))
             }
         },
         Zone::Commercial => match key.level {
-            0 | 1 if big => com::supermarket(&mut m, &mut rng, lot),
+            0 | 1 if big => work::market(&mut m, &mut rng, lot),
             0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner, key.variant),
             0 | 1 => com::shop(&mut m, &mut rng, lot, 1),
             2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner, key.variant),
             2 => com::shop(&mut m, &mut rng, lot, 2),
             3 => {
                 let n = tall(3, &mut rng);
-                com::office(&mut m, &mut rng, lot, n)
+                work::office(&mut m, &mut rng, lot, n)
             }
             4 => {
                 let n = tall(5, &mut rng);
-                com::office(&mut m, &mut rng, lot, n)
+                work::office(&mut m, &mut rng, lot, n)
             }
             _ => {
                 let n = tall(6, &mut rng) + u32::from(big);
-                com::office(&mut m, &mut rng, lot, n.min(8))
+                work::office(&mut m, &mut rng, lot, n.min(8))
             }
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
@@ -1591,6 +1530,7 @@ mod door_tests {
                             cells,
                             level,
                             variant,
+                            facility: None,
                         })
                     })
                 })
@@ -1855,6 +1795,7 @@ mod setback_report {
                     cells,
                     level,
                     variant,
+                    facility: None,
                 };
                 let m = generate(key, Lod::Near);
                 let front = cells.1 as f32 * citysim_sim::CELL_SIZE * 0.5;

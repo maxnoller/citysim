@@ -74,7 +74,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
+| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway (street view: down the pedestrian street to the square) | 5,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -123,9 +123,11 @@ cursor, so nothing is hovered: states with hover or tools need `CITYSIM_UI_SHOTS
 
 `dev/sheet.rs` lays it out and names the views; `gfx/dev/model_sheet.rs` draws it. On an empty map with a small
 signalled junction (avenues and a street, so lamps, signals and road furniture show): every building kind, level and
-lot size in 8 seeds, once per level of detail; every vehicle (near, mid and far, half of them braking); trees and
-bushes; props; building sites. Models skip `VisibilityRange`, so every level shows at any distance. The world is held
-paused so nothing moves between shots.
+lot size in 8 seeds, once per level of detail, and the forms the zones' defaults do not show (houses, pairs, the
+slab block); every vehicle (near, mid and far, half of them braking); trees and bushes; props; building sites; the
+street furniture on a strip of pavement (the continental signs, a near-side signal, the lamps by road kind, bollards,
+cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross). Models skip
+`VisibilityRange`, so every level shows at any distance. The world is held paused so nothing moves between shots.
 
 Town streets west of the others (`sheet::TOWN_STREETS`) show the town fabric as it stands in a town: five streets,
 each two sides of joined buildings facing each other (town terraces L1-L3, block rows, town centre houses L1-L3, shop
@@ -133,9 +135,14 @@ rows L1-L2), rows ending in a corner building at both ends; town centre and shop
 (cafés' tables out).
 
 Named still views: `sheet`, `res`, `com`, `ind`, `town`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w m1 m1w m2
-m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t5` (the town streets, from the street; from
-above at `-mid`/`-far`), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`. A `-mid` or `-far`
-suffix on a building view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
+m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t5` (the town streets, from the street;
+from above at `-mid`/`-far`), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`, `furniture` (the
+furniture row) and `fur-NAME`, a close view of one piece (`give-way priority zone-30 pedestrian-zone parking signal
+mast arm-lamp lantern bollards bike-stands bench tree-grate bus-stop fountain market-cross`). The edge of town's
+forms have a block of their own south of the kinds' (`sheet::EDGE_ROWS`, the levels of detail side by side): `edge`
+(the block), the houses zone's detached houses `h1s h1 h2 h2w h3 h3w h3s` and pairs `s1 s1w s2 s2w s3 s3w` (the digit
+is the level; `s` after it a one-cell lot) and the slab block `slab slabw`. A `-mid` or `-far` suffix on a building
+view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
 
 ## UI captures: `CITYSIM_UI_SHOTS`
 
@@ -144,7 +151,10 @@ and forced tool state, saves `dir/NN-name.png` for each and exits. Best on `CITY
 wants `rings`); with the demo cached a run of a few states takes about 10 s.
 
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
-  `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
+  `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
+  district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
+  `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
+  `power-budget`, `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
@@ -405,7 +415,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   in `target/headless/<scenario>.csv` (`CITYSIM_HEADLESS_OUT`). Scenarios: `hierarchy rings street_rings minis
   street_minis streets rescue bypass single_artery grid upfront res_only two_grid artery artery_fixed european mixed_town
   apart_town short_industry
-  short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
+  short_industry_fixed organic overbuilt hierarchy_unserved` (the avenue city building no power station). The
+  static towns keep their services up through `scenarios::keep_services`. A seed run's summary line ends with the
+  delay factor, cars given up as a share of trips, the placed buildings, buildings short of power now and at the
+  worst, the power bought in, and yesterday's power and per-resident services costs and net. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
   sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
   (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
@@ -455,7 +468,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   (the zoning test bed, 6 days), `video out.mp4 [s]` (the avenue at the morning rush; `CITYSIM_TOPDOWN_POP`, 6,000),
   `day out.mp4 [s]` (a town through a day; `CITYSIM_TOPDOWN_POP` 5,000, `CITYSIM_TOPDOWN_LAYOUT=hierarchy`,
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
-  `organic [days]`, `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
+  and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
@@ -465,13 +479,15 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `rebuildprobe [days] [seed]` (4, 7): grows `organic`, checks overlapping buildings, and that every road can be
   built again right after it is removed.
 - `jbench [csv] [only=NAME]`: cars a minute through one junction of each kind, saturated from every approach.
-  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares,
+  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares
+  (`JBENCH_ONLY=compact,grand` picks controls by name),
   with the mean wait at moderate demand; `JBENCH_WALKERS=n` people a minute walking past.
 - `people [days] [out_dir] [hierarchy]` (5, `target/people`): a grid city grown, then a day recorded: `days.csv`,
   `activity.csv`, `trips.csv`, `timeline.csv`, `samples.txt`, `week.txt`, `sanity.txt`, `households.csv`. Charts:
   `python3 crates/sim/examples/plot_people.py DIR PREFIX`.
 - `overlap [scenario..] [--days N] [--hour H] [--seeds N]`: vehicle bodies never overlap, measured. Grows `organic`,
-  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis` and `demo` (the rings demo town) side by
+  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis`, `demo` (the rings demo town), `european`,
+  `grand` (grand and compact rings, funded) and `compacts` (compact rings in the streets city) side by
   side, then counts overlapping pairs of bodies (`drive::body_pose`, real sizes) every tick for two in-game hours from
   07:00, by where they happen (lanes, boxes, rings) and their depth; `OVERLAP_DETAIL=1` prints every pair with both
   vehicles' movements and classes. `tests/bodies.rs` asserts none in grown cities.

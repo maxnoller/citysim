@@ -122,7 +122,7 @@ impl Yard {
 /// The yard of a building's lot, if it has one.
 fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
     let fp = &b.footprint;
-    if fp.yard_depth() == 0 {
+    if fp.yard_depth() == 0 || b.is_placed() {
         return None;
     }
     let q = world.zoning.lot_quad(fp)?.map(Vec2::from);

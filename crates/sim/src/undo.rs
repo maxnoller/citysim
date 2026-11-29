@@ -130,6 +130,8 @@ pub struct EditRecord {
     buildings: Vec<BuildingBack>,
     /// Lots the action changed (shortened): before, after.
     lots: Vec<(BuildingId, Footprint, Footprint)>,
+    /// Buildings the action placed (`Command::Place`), in the order made.
+    added: Vec<(BuildingId, crate::Building)>,
     /// What the action cost.
     cost: i64,
     /// Receipts the action's road payments left (redeemed by the undo).
@@ -196,8 +198,28 @@ impl EditRecord {
         }
         let mut buildings = Vec::new();
         let mut lots = Vec::new();
+        let mut added = Vec::new();
         let changed = crate::IdMap::changes(&before.buildings, &after.buildings, same_building);
-        for (id, b, a, _) in changed.entries::<BuildingId>() {
+        for (id, b, a, id_after) in changed.entries::<BuildingId>() {
+            // One action may take a building down and place another under
+            // its slot: the one went, the other came.
+            if let (Some(b), Some(a)) = (b, a)
+                && id != id_after
+            {
+                let record = people
+                    .building_record(id)
+                    .or_else(|| before.building_record(id))
+                    .unwrap_or_else(|| BuildingRecord::bare(b.clone()));
+                buildings.push(BuildingBack {
+                    id,
+                    meta: before.growth.meta.get(id).cloned(),
+                    record,
+                });
+                if a.placed.is_some() {
+                    added.push((id_after, a.clone()));
+                }
+                continue;
+            }
             match (b, a) {
                 (Some(b), None) => {
                     let record = people
@@ -211,6 +233,7 @@ impl EditRecord {
                     });
                 }
                 (Some(b), Some(a)) if b.footprint != a.footprint => lots.push((id, b.footprint, a.footprint)),
+                (None, Some(a)) if a.placed.is_some() => added.push((id, a.clone())),
                 _ => {}
             }
         }
@@ -224,6 +247,7 @@ impl EditRecord {
             zoning: zoning_changes(&before.zoning, &after.zoning),
             buildings,
             lots,
+            added,
             cost: before.economy.money - after.economy.money,
             receipts: after.economy.receipts.issued_since(&before.economy.receipts),
         }
@@ -237,6 +261,7 @@ impl EditRecord {
             && self.zoning.is_empty()
             && self.buildings.is_empty()
             && self.lots.is_empty()
+            && self.added.is_empty()
             && self.cost == 0
     }
 
@@ -257,7 +282,12 @@ impl EditRecord {
 
     /// Does the record change land (roads, junctions, buildings), not just zones?
     fn land(&self) -> bool {
-        self.changes_roads() || !self.buildings.is_empty() || !self.lots.is_empty()
+        self.changes_roads() || !self.buildings.is_empty() || !self.lots.is_empty() || !self.added.is_empty()
+    }
+
+    /// The buildings the action placed.
+    pub fn placed(&self) -> impl Iterator<Item = BuildingId> + '_ {
+        self.added.iter().map(|a| a.0)
     }
 }
 
@@ -442,6 +472,28 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     }
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
+    // Buildings the action placed go again, last first, under the ids they
+    // had never been given.
+    for (id, b) in rec.added.iter().rev() {
+        if world
+            .buildings
+            .get(*id)
+            .is_some_and(|x| x.placed == b.placed && x.footprint == b.footprint)
+        {
+            world.cache.buildings_ix.clear();
+            let gone = world.buildings.take_back(*id).or_else(|| world.buildings.remove(*id));
+            world.growth.meta.remove(*id);
+            world.services.forget(*id);
+            if let Some(g) = gone {
+                world.versions.buildings += 1;
+                crate::changes::note(
+                    world,
+                    crate::changes::Kind::Buildings,
+                    crate::changes::footprint_area(&g.footprint),
+                );
+            }
+        }
+    }
     for &(id, before, _) in &rec.lots {
         if let Some(b) = world.buildings.get_mut(id) {
             b.footprint = before;

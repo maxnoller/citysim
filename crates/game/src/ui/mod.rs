@@ -107,6 +107,8 @@ pub struct UiState {
     pub hint_visible: bool,
     /// Zone type the Zones slot selects.
     pub last_zone: Option<Zone>,
+    /// The building the Services slot places.
+    pub last_facility: citysim_sim::Facility,
     /// Settings open (inside the pause menu).
     pub settings_open: bool,
     /// Key reference open (inside the pause menu).
@@ -148,6 +150,7 @@ impl Default for UiState {
             paused_before_menu: false,
             hint_visible: false,
             last_zone: Some(Zone::Residential),
+            last_facility: citysim_sim::Facility::GasPlant,
             settings_open: false,
             keys_open: false,
             ui_scale: 1,

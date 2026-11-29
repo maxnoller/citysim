@@ -14,7 +14,9 @@
 //! `street_rings` (the streets city with small rings, mini where small
 //! does not fit), `street_minis` (the streets city with mini rings), `demo`
 //! (the rings demo town: every size), `european` (narrow and pedestrian
-//! streets, `scenarios::european`). Each is grown to its day (`--days N`
+//! streets, `scenarios::european`), `grand` (the avenue city with grand
+//! rings where avenues cross, compact ones where that does not fit),
+//! `compacts` (the streets city with compact two-lane rings). Each is grown to its day (`--days N`
 //! overrides), then two in-game hours from `--hour H` (default 7) are
 //! measured, with seed 11 (`--seeds N`: seeds 1..=N, one run per core at a
 //! time). `OVERLAP_DETAIL=1` prints every pair.
@@ -34,6 +36,8 @@ const ALL: &[&str] = &[
     "street_minis",
     "demo",
     "european",
+    "grand",
+    "compacts",
 ];
 
 struct Report {
@@ -119,16 +123,18 @@ fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
     let mut p = None;
     let default_days = match name {
         "organic" | "demo" | "european" => 6,
-        "streets" | "street_rings" | "street_minis" => 10,
+        "streets" | "street_rings" | "street_minis" | "compacts" => 10,
         _ => 9,
     };
     match name {
-        "hierarchy" | "rings" | "minis" => p = Some(GridPlayer::hierarchy()),
-        "streets" | "street_rings" | "street_minis" => p = Some(GridPlayer::new(&Zone::ALL)),
+        "hierarchy" | "rings" | "minis" | "grand" => p = Some(GridPlayer::hierarchy()),
+        "streets" | "street_rings" | "street_minis" | "compacts" => p = Some(GridPlayer::new(&Zone::ALL)),
         "demo" => scenarios::prebuilt(&mut w, |w| {
             scenarios::rings(w);
         }),
-        "european" => scenarios::prebuilt(&mut w, scenarios::european),
+        "european" => scenarios::prebuilt(&mut w, |w| {
+            scenarios::european(w);
+        }),
         _ => scenarios::prebuilt(&mut w, |w| {
             scenarios::organic(w);
         }),
@@ -142,8 +148,14 @@ fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
                 "rings" => (&[R::Large, R::Medium], &[]),
                 "minis" | "street_minis" => (&[], &[R::Mini]),
                 "street_rings" => (&[], &[R::Small, R::Mini]),
+                "grand" => (&[R::Grand, R::Compact], &[]),
+                "compacts" => (&[], &[R::Compact, R::Small]),
                 _ => return,
             };
+            // (The new forms are what is measured: their price is no object.)
+            if matches!(name, "grand" | "compacts") {
+                w.economy.money = w.economy.money.max(200_000);
+            }
             scenarios::add_roundabouts_of(w, avenue, street, 20_000);
         }
     };

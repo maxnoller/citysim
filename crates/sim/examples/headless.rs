@@ -48,6 +48,11 @@ const SCENARIOS: &[Scenario] = &[
         days: 15,
     },
     Scenario {
+        name: "hierarchy_unserved",
+        about: "the avenue city building no power station: what going without does",
+        days: 15,
+    },
+    Scenario {
         name: "rings",
         about: "the avenue city, every junction on an avenue a roundabout (the biggest that fits) as it is built",
         days: 15,
@@ -302,6 +307,11 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
     match sc.name {
         "grid" | "streets" | "rescue" | "bypass" => Some(GridPlayer::new(&Zone::APART)),
         "hierarchy" | "rings" | "minis" => Some(GridPlayer::hierarchy()),
+        "hierarchy_unserved" => {
+            let mut p = GridPlayer::hierarchy();
+            p.no_services = true;
+            Some(p)
+        }
         "street_rings" | "street_minis" => Some(GridPlayer::new(&Zone::APART)),
         "single_artery" => Some(GridPlayer::single_artery()),
         "upfront" => {
@@ -327,7 +337,10 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
             None
         }
         "european" => {
-            scenarios::prebuilt(w, scenarios::european);
+            scenarios::prebuilt(w, |w| {
+                let refused = scenarios::european(w);
+                assert!(refused.is_empty(), "european layout refused: {refused:?}");
+            });
             None
         }
         "mixed_town" | "apart_town" => {
@@ -362,9 +375,16 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let mut extra: Vec<DayExtra> = Vec::new();
     let (mut given_up_before, mut day_ns_before) = (0u32, 0u128);
     let mut ring_spend = 0i64;
+    let mut worst_short = 0u32;
     while w.time.tick < total {
         if let Some(p) = player.as_mut() {
             p.act(&mut w);
+        } else {
+            // The static towns' player keeps their services up as they grow.
+            scenarios::keep_services(&mut w, 15_000);
+        }
+        if w.time.tick.is_multiple_of(citysim_sim::services::ROUND_TICKS) {
+            worst_short = worst_short.max(citysim_sim::services::totals(&w, citysim_sim::Service::Power).short);
         }
         if sc.name == "artery_fixed" && w.time.day == 2 && w.time.tick_of_day == 0 {
             scenarios::add_connections(&mut w);
@@ -535,8 +555,22 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
             minutes(p.longest_money_wait_ticks) * 60.0
         )
     });
+    let trips: u64 = extra.iter().map(|e| e.trips as u64).sum();
+    let last = w.economy.history.last().map(|d| d.budget).unwrap_or_default();
+    let lines = w.economy.last_day_costs.lines;
+    let placed = w.buildings.values().filter(|b| b.is_placed()).count();
+    let svc = format!(
+        "; delay {:.2}, given up {:.2} % of trips; placed {placed}, power short now {} worst {worst_short}, import {:.1} MW, power ${}/day, other services ${}/day, net ${}/day",
+        w.traffic.delay_factor,
+        100.0 * w.traffic.stuck_removed as f64 / trips.max(1) as f64,
+        citysim_sim::services::totals(&w, citysim_sim::Service::Power).short,
+        citysim_sim::services::totals(&w, citysim_sim::Service::Power).import,
+        lines.of(citysim_sim::Service::Power),
+        w.economy.last_day_costs.services_per_resident(),
+        last.net(),
+    );
     format!(
-        "{:<14} seed {seed:>2}: pop {:>6} on day {}, 5k day {} 10k day {} 20k day {}, money final ${} max ${money_max}, given up {}{wait}; step mean {:.0} us max {:.1} ms",
+        "{:<14} seed {seed:>2}: pop {:>6} on day {}, 5k day {} 10k day {} 20k day {}, money final ${} max ${money_max}, given up {}{wait}; step mean {:.0} us max {:.1} ms{svc}",
         sc.name,
         w.stats.population,
         w.time.day,

@@ -3,13 +3,14 @@
 //! lamps, signals and road furniture show) and, drawn by gfx
 //! (`gfx/dev/model_sheet.rs`), every generated model lined up on the grass:
 //! each building kind at each level and lot size in several seeds (three
-//! blocks of rows, one per level of detail), every vehicle, trees, props
-//! and building sites.
+//! blocks of rows, one per level of detail), every vehicle, trees, props,
+//! building sites and the street furniture.
 //!
 //! This module is the layout both sides follow (pure data) and the named
 //! camera views `CITYSIM_STILLS_LIST` accepts (`sheet`, `res`, `com`, `ind`,
-//! `r1`..`i2`, `cars`, `green`, `props`, `sites`, `junction`, the `-far` /
-//! `-mid` variants of the building views, ...): see [`view`].
+//! `r1`..`i2`, `cars`, `green`, `props`, `sites`, `junction`, `furniture`
+//! and `fur-NAME` for each piece of street furniture, the `-far` / `-mid`
+//! variants of the building views, ...): see [`view`].
 
 // The layout is read by gfx: a ui-only build uses only the views.
 #![cfg_attr(not(feature = "gfx"), allow(dead_code))]
@@ -184,12 +185,86 @@ pub const PROPS: Vec2 = Vec2::new(1400.0, 560.0);
 /// Building sites (stage 0 and 1 of a few lots).
 pub const SITES: Vec2 = Vec2::new(1400.0, 650.0);
 
+/// Street furniture: one row on a strip of pavement, each piece facing `+z`.
+pub const FURNITURE: Vec2 = Vec2::new(1400.0, 740.0);
+/// The pieces of street furniture in their row, the width each takes and its height (metres): signs, a near-side signal,
+/// lamps by road kind, small furniture, a tree in a grate, the bus stop, a square's fountain and market cross.
+pub const FURNITURE_ITEMS: [(&str, f32, f32); 16] = [
+    ("give-way", 4.0, 2.8),
+    ("priority", 4.0, 2.8),
+    ("zone-30", 4.0, 2.8),
+    ("pedestrian-zone", 4.0, 2.8),
+    ("parking", 4.0, 2.8),
+    ("signal", 4.0, 3.8),
+    ("mast", 7.0, 9.0),
+    ("arm-lamp", 6.0, 6.0),
+    ("lantern", 4.0, 3.9),
+    ("bollards", 4.0, 1.2),
+    ("bike-stands", 5.0, 1.2),
+    ("bench", 5.0, 1.2),
+    ("tree-grate", 5.0, 4.5),
+    ("bus-stop", 8.0, 2.8),
+    ("fountain", 8.0, 3.0),
+    ("market-cross", 6.0, 5.6),
+];
+
+/// Where a piece of street furniture stands (sim metres).
+pub fn furniture_slot(name: &str) -> Option<Vec2> {
+    let mut x = 0.0;
+    for (n, w, _) in FURNITURE_ITEMS {
+        if n == name {
+            return Some(FURNITURE + Vec2::new(x + w * 0.5, 0.0));
+        }
+        x += w;
+    }
+    None
+}
+
+/// Length of the furniture row.
+pub fn furniture_len() -> f32 {
+    FURNITURE_ITEMS.iter().map(|i| i.1).sum()
+}
+
 /// The junction's centre (sim metres): avenues along row 30 and column 70,
 /// a street crossing the row-30 avenue at column 55.
 pub const JUNCTION: Vec2 = Vec2::new(70.5 * 8.0, 30.5 * 8.0);
 
 /// Area the sheet covers (gfx keeps scattered trees out of it).
-pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1720.0, 1150.0));
+pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1720.0, 1680.0));
+
+/// A row of the edge block: (view name, zone, form, level, lot cells).
+pub type EdgeRow = (&'static str, Zone, Form, u8, (u8, u8));
+
+/// The edge of town's models by form (houses detached and in pairs at
+/// every level, the slab block in green space), in a block of their own
+/// south of the kinds' blocks, the levels of detail side by side: (view
+/// name, zone, form, level, lot cells).
+pub const EDGE_ROWS: [EdgeRow; 15] = [
+    ("h1s", Zone::Houses, Form::Detached, 1, (1, 1)),
+    ("h1", Zone::Houses, Form::Detached, 1, (1, 2)),
+    ("h2", Zone::Houses, Form::Detached, 2, (1, 2)),
+    ("h2w", Zone::Houses, Form::Detached, 2, (2, 2)),
+    ("h3", Zone::Houses, Form::Detached, 3, (1, 2)),
+    ("h3w", Zone::Houses, Form::Detached, 3, (2, 2)),
+    ("s1", Zone::Houses, Form::Semi, 1, (1, 2)),
+    ("s1w", Zone::Houses, Form::Semi, 1, (2, 2)),
+    ("s2", Zone::Houses, Form::Semi, 2, (1, 2)),
+    ("s2w", Zone::Houses, Form::Semi, 2, (2, 2)),
+    ("s3", Zone::Houses, Form::Semi, 3, (1, 2)),
+    ("s3w", Zone::Houses, Form::Semi, 3, (2, 2)),
+    ("slab", Zone::Residential, Form::Detached, 3, (1, 2)),
+    ("slabw", Zone::Residential, Form::Detached, 3, (2, 2)),
+    ("h3s", Zone::Houses, Form::Detached, 3, (1, 1)),
+];
+/// Centre of the first slot of the edge block.
+pub const EDGE: Vec2 = Vec2::new(420.0, 1220.0);
+/// The edge block's levels of detail side by side (x offset per level).
+pub const EDGE_LOD_DX: f32 = 250.0;
+
+/// Centre of a slot of the edge block.
+pub fn edge_slot(row: usize, seed: u8, lod: usize) -> Vec2 {
+    EDGE + Vec2::new(lod as f32 * EDGE_LOD_DX + seed as f32 * COL, row as f32 * ROW)
+}
 
 /// The sheet's world: empty land and the road junction, money as a new game.
 pub fn world(seed: u64) -> World {
@@ -259,6 +334,10 @@ pub fn view(name: &str) -> Option<CameraPose> {
             pose(c.x, c.y, 1.0, 0.6, 180.0)
         }
     };
+    if let Some(r) = EDGE_ROWS.iter().position(|e| e.0 == base) {
+        let (a, b) = (edge_slot(r, 0, lod), edge_slot(r, 3, lod));
+        return Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0));
+    }
     Some(match base {
         "sheet" => pose(830.0, 640.0, 0.2, 0.95, 820.0),
         "town" => {
@@ -279,6 +358,10 @@ pub fn view(name: &str) -> Option<CameraPose> {
         "res" => block(Zone::Residential),
         "com" => block(Zone::Commercial),
         "ind" => block(Zone::Industrial),
+        "edge" => {
+            let c = (edge_slot(0, 0, lod) + edge_slot(EDGE_ROWS.len() - 1, SEEDS - 1, lod)) * 0.5;
+            pose(c.x, c.y + 10.0, 0.32, 0.62, 330.0)
+        }
         "r1" => row(Zone::Residential, 1, (1, 2))?,
         "r1w" => row(Zone::Residential, 1, (2, 2))?,
         "r2" => row(Zone::Residential, 2, (1, 2))?,
@@ -315,7 +398,20 @@ pub fn view(name: &str) -> Option<CameraPose> {
         "sites" => pose(SITES.x + 40.0, SITES.y + 10.0, 0.35, 0.6, 110.0),
         "junction" => pose(JUNCTION.x - 10.0, JUNCTION.y + 6.0, 0.6, 0.42, 60.0),
         "street" => pose(JUNCTION.x - 120.0, JUNCTION.y, 0.9, 0.3, 50.0),
-        _ => return None,
+        "furniture" => pose(FURNITURE.x + furniture_len() * 0.5, FURNITURE.y, 0.0, 0.3, 75.0),
+        _ => {
+            // `fur-NAME`: a close view of one piece of street furniture, straight at its face, near enough for
+            // its height to fill most of the picture, the focus behind it so the line of sight meets the piece
+            // high up (the view looks down a little).
+            let name = base.strip_prefix("fur-")?;
+            let p = furniture_slot(name)?;
+            let (_, _, h) = FURNITURE_ITEMS.iter().find(|i| i.0 == name)?;
+            let (yaw, pitch) = (0.0f32, 0.15f32);
+            let near = 1.3 * h + 1.5;
+            let dist = (h * 0.6 + near * pitch.tan()) / pitch.sin();
+            let back = dist * pitch.cos() - near;
+            pose(p.x - yaw.sin() * back, p.y - yaw.cos() * back, yaw, pitch, dist)
+        }
     })
 }
 
@@ -326,11 +422,26 @@ mod tests {
     #[test]
     fn every_named_view_resolves_and_slots_stay_in_the_sheet() {
         for v in [
-            "sheet", "res", "com-mid", "ind-far", "r1", "c3w-far", "i2", "cars", "junction",
+            "sheet",
+            "res",
+            "com-mid",
+            "ind-far",
+            "r1",
+            "c3w-far",
+            "i2",
+            "cars",
+            "junction",
+            "furniture",
         ] {
             assert!(view(v).is_some(), "{v}");
         }
         assert!(view("nope").is_none());
+        for (name, _, _) in FURNITURE_ITEMS {
+            assert!(view(&format!("fur-{name}")).is_some(), "{name}");
+        }
+        assert!(view("fur-nope").is_none());
+        let end = FURNITURE + Vec2::new(furniture_len(), 0.0);
+        assert!(end.cmple(AREA.1).all() && FURNITURE.cmpge(AREA.0).all());
         for kind in crate::dev::sheet::KINDS {
             for r in 0..rows(kind).len() {
                 for lod in 0..LODS {
@@ -356,6 +467,13 @@ mod tests {
             }
         }
         assert!(view("t5-far").is_some() && view("town").is_some() && view("m3w").is_some());
+        for r in 0..EDGE_ROWS.len() {
+            for lod in 0..LODS {
+                let p = edge_slot(r, SEEDS - 1, lod);
+                assert!(p.cmpge(AREA.0).all() && p.cmple(AREA.1).all(), "edge {r} {lod} {p}");
+            }
+        }
+        assert!(view("h3w-mid").is_some() && view("edge-far").is_some());
         let w = world(1);
         assert!(w.roads.segments.len() >= 5, "{}", w.roads.segments.len());
     }

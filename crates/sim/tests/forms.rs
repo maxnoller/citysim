@@ -11,7 +11,10 @@ use common::*;
 #[test]
 fn each_housing_zone_keeps_its_density_and_the_forms_follow_the_lot() {
     let mut w = World::new(11);
-    scenarios::prebuilt(&mut w, scenarios::european);
+    scenarios::prebuilt(&mut w, |w| {
+        let refused = scenarios::european(w);
+        assert!(refused.is_empty(), "european layout refused: {refused:?}");
+    });
     for _ in 0..5 * DAY {
         w.step();
     }

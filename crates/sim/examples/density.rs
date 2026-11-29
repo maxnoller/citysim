@@ -60,7 +60,9 @@ fn main() {
     }
     report("avenue city", &w);
     let mut e = World::new(1);
-    scenarios::prebuilt(&mut e, scenarios::european);
+    scenarios::prebuilt(&mut e, |w| {
+        scenarios::european(w);
+    });
     while e.time.tick < days * day {
         e.step();
     }

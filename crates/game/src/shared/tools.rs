@@ -13,6 +13,8 @@ pub enum ActiveTool {
     /// `None` removes zoning.
     Zone(Option<Zone>),
     Bulldoze,
+    /// Place a building of the catalogue (`citysim_sim::services`).
+    Place(Facility),
 }
 
 /// What kind of change a [`ToolPreview`] shows.
@@ -25,6 +27,17 @@ pub enum PreviewKind {
     /// Zoning (`None` = removing zoning).
     Zone(Option<Zone>),
     Bulldoze,
+    Place(Facility),
+}
+
+/// The placing tool's ghost: the building it would place and where (`ok`:
+/// it may stand there; otherwise `ToolPreview::error` says why, and what
+/// stands in the way is `WorldHighlight::doomed_buildings`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaceGhost {
+    pub facility: Facility,
+    pub footprint: citysim_sim::Footprint,
+    pub ok: bool,
 }
 
 /// What the current tool would do right now (from `World::preview`).
@@ -51,6 +64,9 @@ pub struct ToolPreview {
     /// red with `error`; the buildings it takes are
     /// `WorldHighlight::doomed_buildings`).
     pub roundabout: Option<(citysim_sim::NodeId, citysim_sim::RoundaboutSize)>,
+    /// The placing tool: the building under the cursor (gfx draws its model
+    /// and lot, green or red).
+    pub placing: Option<PlaceGhost>,
 }
 
 impl ToolPreview {

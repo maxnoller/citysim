@@ -11,7 +11,8 @@
 //!   ~3,800 residents.
 //! * `shapes` — gfx's road-shape test town (`shapes`) until ~3,000.
 //! * `rings` — roundabouts of every size (`scenarios::rings`) until ~3,000.
-//! * `european` — a European town (`scenarios::european`) until ~5,000.
+//! * `european` — a German-style town (`scenarios::european`): an old core
+//!   in a ring road, a market square, a pedestrian street, until ~5,000.
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.
 //!
@@ -46,7 +47,9 @@ pub fn focus(kind: DemoKind) -> (Cell, f32) {
         DemoKind::Shapes => (Cell::new(80, 125), 1000.0),
         DemoKind::Rings => (Cell::new(62, 128), 820.0),
         DemoKind::Models => (Cell::new(100, 70), 1000.0),
-        DemoKind::European => (Cell::new(48, 128), 640.0),
+        // The old town's middle (`scenarios::OLD_TOWN`), the whole town in
+        // view.
+        DemoKind::European => (Cell::new(56, 128), 760.0),
         _ => (Cell::new(45, 128), 560.0),
     }
 }
@@ -59,7 +62,9 @@ pub fn street(kind: DemoKind) -> Cell {
         DemoKind::Shapes => Cell::new(52, 115),
         DemoKind::Rings => Cell::new(86, 116),
         DemoKind::Models => Cell::new(60, 30),
-        DemoKind::European => Cell::new(44, 126),
+        // The market square: the street view looks down the pedestrian
+        // street to it.
+        DemoKind::European => Cell::new(53, 130),
         _ => Cell::new(30, 128),
     }
 }
@@ -98,7 +103,11 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
         }
         DemoKind::European => {
             let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(5_000);
-            scenarios::prebuilt(&mut w, scenarios::european);
+            let mut refused = Vec::new();
+            scenarios::prebuilt(&mut w, |w| refused = scenarios::european(w));
+            for (c, e) in refused {
+                warn!("European demo: refused {e}: {c:?}");
+            }
             while w.stats.population < target && w.time.day <= MAX_DAYS {
                 w.step();
             }

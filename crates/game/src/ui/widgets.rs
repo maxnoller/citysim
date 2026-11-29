@@ -28,6 +28,14 @@ pub enum UiAction {
     Tool(ActiveTool),
     /// The Zones slot: opens zoning with the last zone type.
     ZoneTool,
+    /// The Services slot: places the last building of the catalogue.
+    ServiceTool,
+    /// The services drawer's group.
+    ServiceGroup(citysim_sim::services::Group),
+    /// Turn the building being placed to the next road side (R).
+    Rotate,
+    /// Step a placed building's funding by this many percent.
+    Funding(citysim_sim::BuildingId, i32),
     /// Pick an overlay (the maps tray).
     Overlay(OverlayMode),
     /// An overlay key: `Some(map)` toggles that map (T), `None` steps
@@ -706,6 +714,8 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         }
         UiAction::Tool(tool) => *cx.tool == tool,
         UiAction::ZoneTool => matches!(cx.tool, ActiveTool::Zone(_)),
+        UiAction::ServiceTool => matches!(cx.tool, ActiveTool::Place(_)),
+        UiAction::ServiceGroup(g) => cx.opts.service_group == g,
         UiAction::Overlay(o) => *cx.overlay == o,
         UiAction::TogglePause => cx.clock.paused,
         UiAction::Speed(i) => !cx.clock.paused && cx.clock.speed == i,

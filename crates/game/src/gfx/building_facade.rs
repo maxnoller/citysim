@@ -2027,11 +2027,8 @@ mod tests {
         for cells in [(1, 2), (2, 2)] {
             for variant in 0..VARIANTS as u8 {
                 let key = ModelKey {
-                    kind,
                     form,
-                    cells,
-                    level,
-                    variant: variant | flags,
+                    ..ModelKey::of(kind, cells, level, variant | flags)
                 };
                 for (i, l) in Lod::ALL.into_iter().enumerate() {
                     t[i] += generate(key, l).triangle_count();

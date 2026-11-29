@@ -52,6 +52,21 @@ pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
 /// Motorway direction signs.
 pub const SIGN_BLUE: Color = c(0x1F4F9C);
+/// Road signs (continental): the white face, red rims, the priority road's
+/// yellow, black lettering, the grey poles and backs, the bus stop's green.
+pub const SIGN_WHITE: Color = c(0xF1EFE8);
+pub const SIGN_RED: Color = c(0xC8322B);
+pub const SIGN_YELLOW: Color = c(0xF2BE2C);
+pub const SIGN_BLACK: Color = c(0x202225);
+pub const SIGN_POLE: Color = c(0xA9AEB2);
+pub const SIGN_BACK: Color = c(0x8E9396);
+pub const BUS_GREEN: Color = c(0x1F7A4A);
+/// Old-style street lanterns and their posts (dark green-grey cast iron).
+pub const LANTERN: Color = c(0x2F3A36);
+/// Tree grates and bollards: cast iron.
+pub const CAST_IRON: Color = c(0x3A3D40);
+/// Bus shelter glass (opaque in this look: a pale blue-grey).
+pub const SHELTER_GLASS: Color = c(0xA9C3CF);
 /// Red surfacing of cycle tracks.
 pub const CYCLE_TRACK: Color = c(0xA5503F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);
@@ -67,23 +82,6 @@ pub const REED: Color = c(0x7D8A45);
 pub const QUAY_BRICK: Color = c(0x8E5A46);
 
 // ------------------------------------------------------------ houses
-pub const HOUSE_WALLS: [Color; 6] = [
-    c(0xF2E6CF), // cream
-    c(0xF7F1E5), // warm white
-    c(0xEBD9A0), // pale yellow
-    c(0xC9D6B8), // sage
-    c(0xB8CAD6), // dusty blue
-    c(0xE7C4B5), // blush
-];
-/// Clay tiles, red and brown (the town's look; a dark tile for variety).
-pub const HOUSE_ROOFS: [Color; 6] = [
-    c(0xB5553C), // terracotta
-    c(0xA8452F), // red tile
-    c(0x7A5540), // brown
-    c(0x8E3B34), // dark red
-    c(0x5A4A44), // dark brown tile
-    c(0x9C6A48), // clay
-];
 /// Rendered fronts of the town's houses and blocks (the look: German in
 /// its bones): pastel ochre, cream, pink, white, a pale green and a pale
 /// grey-blue for variety. Trim and window surrounds are `STONE`.
@@ -203,6 +201,52 @@ pub const BRICK: Color = c(0x8E3B34);
 pub const TANK: Color = c(0xAEB6BB);
 pub const CRATE: Color = c(0xA47B4F);
 pub const YARD_CONCRETE: Color = c(0xA8A397);
+
+// ------------------------------------------------------------ the edge of town
+// Houses, slab blocks, offices, the discount market and the works.
+/// White and off-white render: most houses at the edge of town.
+pub const EDGE_WHITES: [Color; 4] = [c(0xF5F2EB), c(0xEFEBE2), c(0xF8F6F1), c(0xE8E4DA)];
+/// Pale pastel render for some houses: pale yellow, sand, apricot, sage,
+/// grey, rose.
+pub const EDGE_PASTELS: [Color; 6] = [
+    c(0xF2E4B9),
+    c(0xEBDDC4),
+    c(0xF0D5C0),
+    c(0xDCE3CF),
+    c(0xDCDFDF),
+    c(0xEDD8D3),
+];
+/// Facing brick for a few houses and the works: red-brown, red, dark
+/// red, buff, yellow clinker.
+pub const EDGE_BRICKS: [Color; 5] = [c(0x9A5442), c(0xA4513C), c(0x7E4134), c(0xC4A27E), c(0xD6BE8E)];
+/// Clay and concrete tiles of the houses: red and brown.
+pub const EDGE_ROOFS: [Color; 6] = [
+    c(0xB04A33),
+    c(0xA0402E),
+    c(0x8C3A2B),
+    c(0xB85C3E),
+    c(0x7A4A36),
+    c(0x5F3E33),
+];
+/// Anthracite: modern window frames, garage doors, roof window frames.
+pub const ANTHRACITE: Color = c(0x45494C);
+/// Grey of a plinth (the rendered base of a house).
+pub const PLINTH: Color = c(0x9C9890);
+/// Concrete paving stones of paths and drives.
+pub const PAVERS: Color = c(0xB3ADA2);
+/// Prefabricated panels of a slab block: pale render and concrete tones.
+pub const SLAB_PANELS: [Color; 5] = [c(0xEDE8DC), c(0xE4E0D6), c(0xF1E9D2), c(0xDDE1DC), c(0xE9DCCB)];
+/// Accent bands and loggia backs of a refurbished slab: muted colours.
+pub const SLAB_ACCENTS: [Color; 6] = [
+    c(0x4F86B8),
+    c(0xC8553D),
+    c(0x5E9C6A),
+    c(0xE0A93B),
+    c(0x8A6FA8),
+    c(0x3F8E9A),
+];
+/// Signs of firms: dark blue, dark green, oxblood, anthracite, teal.
+pub const FIRM_SIGNS: [Color; 5] = [c(0x1F3F6E), c(0x23533E), c(0x6E2626), c(0x33373A), c(0x1D5C63)];
 
 // ------------------------------------------------------------ trees
 pub const CANOPIES: [Color; 3] = [c(0x4E8B4A), c(0x5E9C52), c(0x3F7A46)];

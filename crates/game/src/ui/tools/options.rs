@@ -36,6 +36,11 @@ pub struct ToolOptions {
     pub junction_brush: Option<JunctionSetting>,
     /// The junction tool builds roundabouts of this size instead.
     pub ring_brush: Option<citysim_sim::RoundaboutSize>,
+    /// The placing tool: which of the road sides near the pointer the
+    /// building faces (R turns it).
+    pub place_turn: u8,
+    /// The services drawer's group.
+    pub service_group: citysim_sim::services::Group,
 }
 
 impl Default for ToolOptions {
@@ -47,6 +52,8 @@ impl Default for ToolOptions {
             zone_depth: balance::BLOCK_DEPTH,
             junction_brush: None,
             ring_brush: None,
+            place_turn: 0,
+            service_group: citysim_sim::services::Group::Power,
         }
     }
 }

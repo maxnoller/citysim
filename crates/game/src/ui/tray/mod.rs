@@ -63,6 +63,7 @@ impl Plugin for TrayPlugin {
                     update_conditions,
                     update_junction,
                     update_maps,
+                    update_locks,
                 )
                     .in_set(GameSet::Render),
             )
@@ -86,6 +87,8 @@ pub enum Page {
     Zone,
     Junction,
     Maps,
+    /// The catalogue of buildings to place: power, water and sewage, parking.
+    Services,
 }
 
 /// The page the tray should show now.
@@ -100,6 +103,7 @@ pub fn current_page(tool: ActiveTool, modes: ToolModes, ui: &UiState) -> Option<
         // The bulldozer has no drawer: its two modes sit on its switch in
         // the bar, what a click does is at the cursor.
         ActiveTool::Bulldoze => None,
+        ActiveTool::Place(_) => Some(Page::Services),
         ActiveTool::Inspect => ui.tray.map(|t| match t {
             InfoTray::Maps => Page::Maps,
         }),
@@ -131,6 +135,8 @@ enum ShowWhen {
     NoMap,
     JunctionHovered,
     NoJunctionHovered,
+    ServiceGroup(citysim_sim::services::Group),
+    ServiceMap,
 }
 
 /// Disabled while a condition does not hold.
@@ -154,6 +160,8 @@ enum TrayLabel {
     JunctionHint,
     MapFigure(usize, bool),
     ZoneCount(Zone),
+    /// A catalogue card's price, or the residents it waits for.
+    FacilityPrice(citysim_sim::Facility),
 }
 
 #[derive(Component, Clone, Copy)]
@@ -212,6 +220,7 @@ fn spawn_tray(
                 road_page(tray, fonts, &hatch);
                 zone_page(tray, fonts, &hatch);
                 junction_page(tray, fonts);
+                services_page(tray, fonts);
                 maps_page(tray, fonts);
             });
         });

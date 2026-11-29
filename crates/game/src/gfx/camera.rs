@@ -20,9 +20,11 @@
 //!   then locked to it exactly up to 3x, so the followed thing holds still
 //!   on screen whatever the frame times. At 6x and 12x the focus follows a
 //!   smoothed path of the target instead (the mean of its way round it,
-//!   `follow_way`, through a spring that also takes on its velocity, kept
-//!   within a box round it): the view turns before a car does and after it,
-//!   and eases through its stops, while the body stays near the centre.
+//!   `follow_way`, through a spring that also takes on its velocity, over
+//!   three frames so that a figure's one-frame hop does not kick it, kept
+//!   within a box round it): the view turns before a car does and after
+//!   it, and eases through its stops, while the body stays near the
+//!   centre.
 //!   `CameraGoTo` moves the focus (and zoom) once.
 
 use bevy::camera::PerspectiveProjection;
@@ -379,12 +381,13 @@ struct FollowState {
     /// The target's way behind and ahead (`follow_way`), when it was last
     /// read from the simulation (real seconds), the half window used on it
     /// (eases to `look_half`), the point on it the smoothing follows last
-    /// frame, and the seam left by a new reading of the way (dying away)
-    /// and its velocity.
+    /// frame and its velocities over the last two frames (oldest first), and
+    /// the seam left by a new reading of the way (dying away) and its
+    /// velocity.
     way: super::follow_way::Way,
     way_at: Option<f32>,
     look: f32,
-    rounded: Option<Vec3>,
+    rounded: Option<(Vec3, [Vec3; 2])>,
     seam: (Vec3, Vec3),
     /// The shown focus last frame and its velocity (following or not).
     focus: Option<Vec3>,
@@ -444,6 +447,19 @@ fn smooth_step(s: (Vec3, Vec3), (p, vel): (Vec3, Vec3), body: Vec3, box_m: f32, 
         f = body + d.normalize() * box_m;
     }
     (f, u)
+}
+
+/// The velocity the smoothing takes on from the rounded way's velocities
+/// over three frames: their median, axis by axis. A drawn figure can jump
+/// a metre in a frame (stepping back from the kerb when it stops there and
+/// up to it again when it crosses, its sideways place turned on a corner's
+/// short legs); taken on, the velocity of that one frame would kick the
+/// view (the spring takes on velocity at once). The median passes a change
+/// of speed that lasts a frame late and drops a one-frame jump, which the
+/// spring then takes in like any lag.
+fn median_vel(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let m = |a: f32, b: f32, c: f32| a.max(b).min(a.min(b).max(c));
+    Vec3::new(m(a.x, b.x, c.x), m(a.y, b.y, c.y), m(a.z, b.z, c.z))
 }
 
 /// The way ahead of what is followed, as the simulation has it (sim
@@ -557,11 +573,17 @@ fn follow_drawn(
             state.seam = spring(state.seam.0, state.seam.1, SEAM_W, dt);
             let look = state.look;
             let c = state.way.rounded(p, look) + state.seam.0;
-            let c_vel = match state.rounded {
-                Some(r) if dt > 1e-5 => (c - r) / dt,
-                _ => target_vel,
+            // The velocity the smoothing takes on: the median of the
+            // rounded point's last three frames (`median_vel`).
+            let (c_vel, seen) = match state.rounded {
+                Some((r, [v0, v1])) if dt > 1e-5 => {
+                    let v = (c - r) / dt;
+                    (median_vel(v0, v1, v), [v1, v])
+                }
+                Some((_, seen)) => (seen[1], seen),
+                None => (target_vel, [target_vel; 2]),
             };
-            state.rounded = Some(c);
+            state.rounded = Some((c, seen));
             let s = state.smooth.unwrap_or((p, target_vel));
             let s = smooth_step(s, (c, c_vel), p, smooth_box(distance), dt);
             state.smooth = Some(s);
@@ -619,6 +641,20 @@ mod tests {
         assert_eq!(edge_pan(Vec2::new(2.0, 360.0), size), Vec2::new(-1.0, 0.0));
         assert_eq!(edge_pan(Vec2::new(1279.0, 1.0), size), Vec2::new(1.0, 1.0));
         assert_eq!(edge_pan(Vec2::new(640.0, 719.0), size), Vec2::new(0.0, -1.0));
+    }
+
+    #[test]
+    fn a_one_frame_hop_is_dropped_and_a_change_of_speed_kept() {
+        let (still, run) = (Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0));
+        let hop = Vec3::new(5.0, 0.0, 80.0);
+        // Standing, a hop of one frame, standing again: still throughout.
+        assert_eq!(median_vel(still, still, hop), still);
+        assert_eq!(median_vel(still, hop, still), still);
+        // Standing, then walking: walking a frame late.
+        assert_eq!(median_vel(still, still, run), still);
+        assert_eq!(median_vel(still, run, run), run);
+        // A hop as the walk starts: the walk.
+        assert_eq!(median_vel(still, hop, run), run);
     }
 
     #[test]
