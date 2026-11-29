@@ -184,7 +184,9 @@ What the tools do:
 - **Words**: names, portraits and building names are made up from seeds (`people/names.rs`; the sim knows only
   numbers).
   - Every trip is named by its reason (`people::reason_word`). Vehicles are named by their trip, as gfx draws them.
-  - Every duration shows in game time (`people::span`, `bar::commute_text`: 40 s of driving reads "1 h").
+  - Trips show travel time, the real time they take on screen (`people::travel`, `bar::commute_text`: 100 s of
+    driving reads "1 min 40 s"); times of day and waits at home show on the compressed clock (`people::tick_clock`,
+    `people::span`). Why: `docs/simulation.md`, "Map, coordinates and time".
 
 ## The look
 
