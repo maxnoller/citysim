@@ -81,6 +81,7 @@ pub struct RoadsPlugin;
 
 impl Plugin for RoadsPlugin {
     fn build(&self, app: &mut App) {
+        crate::gfx::follow::needed(app);
         app.init_resource::<SharedLayout>()
             .add_systems(PreStartup, init_pools)
             .add_systems(Update, update_layout.after(GameSet::Sim).before(GameSet::Render))
@@ -134,6 +135,7 @@ fn rebuild_roads(
     (requested, applied): (Res<GraphicsQuality>, Option<Res<QualityApplied>>),
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
+    rebuild: Res<super::follow::RebuildBudget>,
 ) {
     let _t = crate::gfx::dev::systimes::time("roads::rebuild_roads");
     let quality = drawn_quality(applied.as_deref(), *requested);
@@ -204,6 +206,9 @@ fn rebuild_roads(
         }
     }
     let budget = FrameBudget::start(QUALITY_REMESH_MS);
+    // An edit's chunks share the frame's rebuild budget with the other
+    // caches.
+    let share = rebuild.share();
     // In a fixed order, so a quality change spread over frames finishes.
     let mut order: Vec<(IVec2, u64)> = hashes.iter().map(|(c, h)| (*c, *h)).collect();
     order.sort_by_key(|(c, _)| (c.y, c.x));
@@ -214,7 +219,7 @@ fn rebuild_roads(
         // A quality change or a road edit: a few chunks a frame (the rest
         // next frame; a plan built in parts appears piece by piece anyway).
         // A new world (no chunks yet, or another one loaded): all at once.
-        if !whole && rebuilt > 0 && budget.spent() {
+        if !whole && rebuilt > 0 && (budget.spent() || share.spent()) {
             // The rest next frame.
             state.quality = None;
             break;

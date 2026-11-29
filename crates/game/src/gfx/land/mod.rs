@@ -33,6 +33,7 @@ pub struct LandPlugin;
 
 impl Plugin for LandPlugin {
     fn build(&self, app: &mut App) {
+        crate::gfx::follow::needed(app);
         app.init_resource::<RoadEdges>()
             .configure_sets(Update, LandUpdate.in_set(GameSet::Render))
             .init_resource::<FitCache>()

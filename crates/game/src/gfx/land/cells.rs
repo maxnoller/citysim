@@ -98,7 +98,12 @@ impl FitCache {
 }
 
 /// Fill the [`FitCache`] for every usable cell, [`WARM_MS`] a frame.
-pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: ResMut<FitCache>) {
+pub(super) fn warm_fits(
+    sim: Res<SimWorld>,
+    edges: Res<RoadEdges>,
+    mut cache: ResMut<FitCache>,
+    rebuild: Res<crate::gfx::follow::RebuildBudget>,
+) {
     let _t = crate::gfx::dev::systimes::time("cells::warm_fits");
     let world = &sim.world;
     if cache.key == edges.key && cache.pending.as_ref().is_some_and(Vec::is_empty) {
@@ -121,7 +126,11 @@ pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: Re
         v.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
         v
     });
-    while !budget.spent() {
+    // Its own share, and none of what the frame's edits need.
+    let share = rebuild.share();
+    let mut n = 0;
+    while n == 0 || !(budget.spent() || share.spent()) {
+        n += 1;
         let Some(cell) = pending.pop() else { break };
         let Some(l) = world.zoning.lattice(cell.lattice) else {
             continue;
