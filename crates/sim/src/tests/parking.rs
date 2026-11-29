@@ -3,7 +3,7 @@
 //! further away and in the end out of sight (nobody circles); cars of a save from before parking are parked near
 //! home; trips under way survive save and load in lockstep; the same town twice is the same.
 
-use crate::citizens::{CitizenId, Location};
+use crate::citizens::{CitizenId, Location, TravelMode};
 use crate::parking::{self, CarAt, CarStage, Leg, SpotKey};
 use crate::scenarios::GridPlayer;
 use crate::{Cell, Command, RoadKind, World, Zone, balance, geom, scenarios};
@@ -91,34 +91,67 @@ fn drivers_walk_to_their_car_and_from_it_to_the_door() {
 #[test]
 fn the_car_a_driver_takes_is_the_one_they_parked() {
     let mut w = grid_town(23, DAY + 6 * HOUR);
-    // Drivers who just parked: where their car stands.
-    let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey)> = Default::default();
+    // Drivers who parked: their car, the space, and the tick (their next trip sets off after it).
+    let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey, u64)> = Default::default();
     let mut confirmed = 0;
     // (06:00 to 19:00: parked at work in the morning, home in the evening.)
     for _ in 0..13 * HOUR {
-        let before: Vec<(CitizenId, parking::CarKey, Leg)> =
-            w.parking.trips.iter().map(|(&c, t)| (c, t.car, t.leg)).collect();
+        let t0 = w.time.tick;
+        let before: Vec<(CitizenId, parking::CarKey, Leg, Option<CarAt>)> = w
+            .parking
+            .trips
+            .iter()
+            .map(|(&c, t)| (c, t.car, t.leg, w.parking.cars.get(&t.car).map(|x| x.at)))
+            .collect();
+        // Where their cars stood before this tick (a car reached at once may pull out on the tick they set off).
+        let stood: std::collections::BTreeMap<CitizenId, Option<CarAt>> = parked
+            .iter()
+            .map(|(&c, &(car, _, _))| (c, w.parking.cars.get(&car).map(|x| x.at)))
+            .collect();
         w.step();
-        for (c, car, leg) in before {
-            // Parked this tick (walking on, or arrived).
+        for (c, car, leg, at) in before {
+            // Parked this tick (walking on, or arrived): off the road onto a space. (A trip that ends while the car
+            // still stands where it was, a departure not made in time, did not park.)
             if matches!(leg, Leg::Searching(_))
+                && matches!(at, Some(CarAt::Road(_)))
                 && !matches!(w.parking.trips.get(&c).map(|t| t.leg), Some(Leg::Searching(_)))
                 && let Some(CarAt::Spot(s)) = w.parking.cars.get(&car).map(|x| x.at)
             {
-                parked.insert(c, (car, s));
+                parked.insert(c, (car, s, t0));
             }
         }
-        // Setting off again: the same car, from that space.
-        for (&c, t) in &w.parking.trips {
-            if let Some(&(car, s)) = parked.get(&c)
-                && t.leg == Leg::ToCar
-            {
-                assert_eq!(t.car, car, "{c:?} takes their own car");
-                assert_eq!(w.parking.cars[&car].at, CarAt::Spot(s), "where they left it");
-                assert_eq!(w.parking.cars[&car].holder, Some(c));
-                confirmed += 1;
-                parked.remove(&c);
-                break;
+        // The next trip they set off on.
+        let set_off: Vec<(CitizenId, TravelMode, u64)> = parked
+            .iter()
+            .filter_map(|(&c, &(_, _, since))| match w.citizens.get(c).map(|x| x.location) {
+                Some(Location::Travelling(j)) if j.departed_tick >= since => Some((c, j.mode, j.departed_tick)),
+                _ => None,
+            })
+            .collect();
+        for (c, mode, departed) in set_off {
+            let (car, s, _) = parked[&c];
+            match (mode, w.parking.trips.get(&c)) {
+                // By car on the map: the same car, from that space (walking to it first, or reached at once).
+                (TravelMode::Driving, Some(t)) => {
+                    assert_eq!(t.car, car, "{c:?} takes their own car");
+                    assert_eq!(stood[&c], Some(CarAt::Spot(s)), "where they left it");
+                    if t.leg == Leg::ToCar {
+                        assert_eq!(w.parking.cars[&car].at, CarAt::Spot(s), "where they left it");
+                    }
+                    assert_eq!(w.parking.cars[&car].holder, Some(c));
+                    confirmed += 1;
+                    parked.remove(&c);
+                }
+                // By car off the map: the car goes with them (`day::car::leave_offmap`), and stands near where they
+                // arrive. Once a trip on the map is under way it may still finish off it (a departure not made in
+                // time, a car taken off the road): that is the trip checked above.
+                (TravelMode::Driving, None) => {
+                    parked.remove(&c);
+                }
+                // On foot or riding along: the car stays; their next trip is checked.
+                _ => {
+                    parked.insert(c, (car, s, departed + 1));
+                }
             }
         }
     }
