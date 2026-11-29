@@ -607,12 +607,17 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
     }
     let built = marks[0] as f32 / 255.0;
     let arriving = best - balance::NOISE_SCREEN_DB * built;
-    let made = if src.noise[i] > 1.0 {
-        10.0 * libm::log10f(src.noise[i])
+    // (What is made here is sound energy: one logarithm for both.)
+    let noise = if src.noise[i] > 1.0 {
+        let e = if arriving > 0.0 {
+            src.noise[i] + libm::powf(10.0, arriving / 10.0)
+        } else {
+            src.noise[i]
+        };
+        10.0 * libm::log10f(e)
     } else {
-        0.0
+        arriving.max(0.0)
     };
-    let noise = db_add(made, arriving).max(0.0);
     let noise = if noise < 1.0 { 0.0 } else { noise };
     // The day's levels.
     let k = balance::FIELD_DAY_SHARE;

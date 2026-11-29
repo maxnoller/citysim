@@ -5,9 +5,9 @@
 //! what they come from (a car on the road, a works on shift), like
 //! everything that moves; the fields respond within a few real minutes.
 
-/// Every field cell is updated once in this many ticks (10 real seconds at
-/// 1x, a quarter of an in-game hour).
-pub const FIELD_CYCLE_TICKS: u64 = 200;
+/// Every field cell is updated once in this many ticks (15 real seconds at
+/// 1x, three eighths of an in-game hour).
+pub const FIELD_CYCLE_TICKS: u64 = 300;
 /// Cars on the road are counted into the fields every this many ticks.
 pub const FIELD_TRAFFIC_SAMPLE_TICKS: u64 = 20;
 
@@ -30,9 +30,9 @@ pub const WIND_SPEED_MPS: [f32; 2] = [4.0, 1.6];
 /// country air): emitted per real second, carried by the wind, spread a
 /// little to the neighbours, and settling out at this share per cycle
 /// (with the wind's 40 m a cycle, a plume fades over about 500 m).
-pub const AIR_SETTLE_PER_CYCLE: f32 = 0.08;
+pub const AIR_SETTLE_PER_CYCLE: f32 = 0.118;
 /// Share of a cell's air mixed with its neighbours' each cycle.
-pub const AIR_SPREAD: f32 = 0.18;
+pub const AIR_SPREAD: f32 = 0.25;
 /// Emission per car on the road (index points a real second per cell),
 /// moving; a car standing in a queue emits [`AIR_IDLE_FACTOR`] times as much
 /// (idling, stop and go).
@@ -49,17 +49,17 @@ pub const AIR_BAD: f32 = 45.0;
 /// what it puts into the ground each cycle, and its noise (dB(A) in its
 /// cell), all in proportion to how hard it runs (`services::emitters`).
 pub const AIR_PER_PLANT: f32 = 24.0;
-pub const GROUND_PER_PLANT: f32 = 0.12;
+pub const GROUND_PER_PLANT: f32 = 0.18;
 pub const NOISE_PLANT_DB: f32 = 66.0;
 
 // ----------------------------------------------------------------- noise ----
 
 /// A car passing at [`NOISE_REF_SPEED_MPS`], dB(A) in its 16 m cell; louder
-/// with speed (+[`NOISE_PER_SPEED_DOUBLING_DB`] per doubling), quieter
+/// with speed (its sound energy with the square of the speed: +6 dB per
+/// doubling), quieter
 /// standing (counted at [`NOISE_MIN_SPEED_MPS`]).
 pub const NOISE_CAR_DB: f32 = 66.0;
 pub const NOISE_REF_SPEED_MPS: f32 = 13.9;
-pub const NOISE_PER_SPEED_DOUBLING_DB: f32 = 6.0;
 pub const NOISE_MIN_SPEED_MPS: f32 = 4.0;
 /// A works with ten workers on shift; more workers, louder (energy).
 pub const NOISE_WORKS_DB: f32 = 63.0;
@@ -86,8 +86,8 @@ pub const NOISE_LOUD_DB: f32 = 72.0;
 /// (points), and the share of it that goes each cycle: it builds up over
 /// days and stays for weeks after the works has gone (half-life about 20
 /// in-game days).
-pub const GROUND_PER_WORKER: f32 = 0.0045;
-pub const GROUND_DECAY_PER_CYCLE: f32 = 0.00036;
+pub const GROUND_PER_WORKER: f32 = 0.00675;
+pub const GROUND_DECAY_PER_CYCLE: f32 = 0.00054;
 /// Ground that is fine / spoilt for homes on it (points).
 pub const GROUND_OK: f32 = 3.0;
 pub const GROUND_BAD: f32 = 30.0;
@@ -96,7 +96,7 @@ pub const GROUND_BAD: f32 = 30.0;
 
 /// The day's levels the rules read (air, noise) follow the live ones by
 /// this share each cycle (about half an in-game day to settle).
-pub const FIELD_DAY_SHARE: f32 = 0.02;
+pub const FIELD_DAY_SHARE: f32 = 0.03;
 
 // ------------------------------------------------------------ land value ----
 
@@ -131,8 +131,8 @@ pub const VALUE_WORKS: f32 = 0.12;
 /// Land value follows its parts by this share every other cycle (when it
 /// is worked out), and its slow mean (to tell a district that is
 /// declining) by [`VALUE_SLOW_SHARE`].
-pub const VALUE_SHARE: f32 = 0.12;
-pub const VALUE_SLOW_SHARE: f32 = 0.016;
+pub const VALUE_SHARE: f32 = 0.175;
+pub const VALUE_SLOW_SHARE: f32 = 0.024;
 /// Land whose value is this far below its slow mean is declining.
 pub const VALUE_DECLINE: f32 = 0.04;
 /// Land value of a new world (before the fields have run): the base.

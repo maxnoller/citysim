@@ -32,28 +32,35 @@ fn samples() -> f32 {
 }
 
 /// A car of class `c` at `speed` m/s: air it emits (index points a real
-/// second) and its sound energy.
-pub(crate) fn car(c: VehicleClass, speed: f32) -> (f32, f32) {
+/// second) and its sound energy, from the energy of its class at the
+/// reference speed (`energy`, `class_energy`): it grows with the square of
+/// the speed (+6 dB a doubling).
+pub(crate) fn car(c: VehicleClass, speed: f32, energy: f32) -> (f32, f32) {
     let e = class_emission(c);
     // Standing and crawling in a queue: idling, stop and go.
     let idle = (1.0 - speed / 5.0).clamp(0.0, 1.0);
     let air = balance::AIR_PER_CAR * e.air * (1.0 + (balance::AIR_IDLE_FACTOR - 1.0) * idle);
-    let v = speed.max(balance::NOISE_MIN_SPEED_MPS);
-    let db = balance::NOISE_CAR_DB
-        + e.noise_db
-        + balance::NOISE_PER_SPEED_DOUBLING_DB * libm::log2f(v / balance::NOISE_REF_SPEED_MPS);
-    (air, libm::powf(10.0, db / 10.0))
+    let k = speed.max(balance::NOISE_MIN_SPEED_MPS) / balance::NOISE_REF_SPEED_MPS;
+    (air, energy * k * k)
+}
+
+/// Sound energy of each class at the reference speed (`VehicleClass::ALL`
+/// order).
+fn class_energy() -> [f32; 7] {
+    VehicleClass::ALL.map(|c| libm::powf(10.0, (balance::NOISE_CAR_DB + class_emission(c).noise_db) / 10.0))
 }
 
 /// The cars on the road now, into the next cycle's sources.
 pub(super) fn traffic(world: &mut World) {
     let n = samples();
+    let energy = class_energy();
     let World { vehicles, fields, .. } = world;
     for v in vehicles.values() {
         if v.segment.is_none() {
             continue;
         }
-        let (air, energy) = car(v.class, v.speed);
+        let at = VehicleClass::ALL.iter().position(|&c| c == v.class).unwrap_or(1);
+        let (air, energy) = car(v.class, v.speed, energy[at]);
         if let Some((p, i)) = fields.piece_at(v.pos) {
             p.src_next.air[i] += air / n;
             p.src_next.noise[i] += energy / n;
