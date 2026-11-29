@@ -146,17 +146,15 @@ pub fn loss_lines(world: &World, ids: &[citysim_sim::BuildingId], cost: Option<i
     let mut kinds = [0u32; 3];
     let (mut residents, mut jobs) = (0u32, 0u32);
     for b in ids.iter().filter_map(|b| world.buildings.get(*b)) {
-        let i = match b.kind {
-            Zone::Residential => 0,
+        // A town-centre building counts as a home and a shop.
+        let i = match b.zone {
+            Zone::Residential | Zone::Mixed => 0,
             Zone::Commercial => 1,
             Zone::Industrial => 2,
         };
         kinds[i] += 1;
-        if b.kind == Zone::Residential {
-            residents += b.occupied;
-        } else {
-            jobs += b.occupied;
-        }
+        residents += b.residents();
+        jobs += b.uses.workers();
     }
     let words: Vec<String> = [("home", "homes"), ("shop", "shops"), ("works", "works")]
         .iter()

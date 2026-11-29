@@ -103,6 +103,7 @@ pub const SHADOW: Color = rgba(0x000000, 0.42);
 pub const ZONE_RESIDENTIAL: Color = rgb(0x48c78e);
 pub const ZONE_COMMERCIAL: Color = rgb(0x4c9bf0);
 pub const ZONE_INDUSTRIAL: Color = rgb(0xf0a73c);
+pub const ZONE_MIXED: Color = rgb(0xd86fb4);
 /// De-zone has no zone colour; a neutral grey.
 pub const ZONE_NONE: Color = rgb(0x8e97a5);
 
@@ -130,6 +131,7 @@ pub fn zone_color(zone: Option<Zone>) -> Color {
         Some(Zone::Residential) => ZONE_RESIDENTIAL,
         Some(Zone::Commercial) => ZONE_COMMERCIAL,
         Some(Zone::Industrial) => ZONE_INDUSTRIAL,
+        Some(Zone::Mixed) => ZONE_MIXED,
         None => ZONE_NONE,
     }
 }
@@ -227,6 +229,7 @@ pub mod icon {
     pub const HOUSE: char = '\u{e0f5}';
     pub const STORE: char = '\u{e3e4}';
     pub const FACTORY: char = '\u{e29f}';
+    pub const TOWN: char = '\u{e1cc}'; // building
     pub const ERASER: char = '\u{e28f}';
     pub const PAUSE: char = '\u{e12e}';
     pub const PLAY: char = '\u{e13c}';

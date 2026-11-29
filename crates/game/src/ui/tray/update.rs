@@ -120,11 +120,7 @@ pub(super) fn update_figures(
             TrayLabel::Parallel => (format!("{} m", opts.parallel_m() as i64), t::TEXT),
             TrayLabel::RoadPrice(k) => (format::money(road_price(*k)), t::POSITIVE),
             TrayLabel::ZoneDemand(z) => {
-                let d = match z {
-                    Zone::Residential => w.demand.residential,
-                    Zone::Commercial => w.demand.commercial,
-                    Zone::Industrial => w.demand.industrial,
-                };
+                let d = w.demand.of(*z);
                 let (word, c) = demand_word(d);
                 (word.to_uppercase(), c)
             }
@@ -250,7 +246,7 @@ pub(super) fn update_junction(
     }
 }
 
-pub(super) type MapsKey = (OverlayMode, u32, u32, [u32; 3], u32, u32);
+pub(super) type MapsKey = (OverlayMode, u32, u32, [u32; 3], u32, u32, u32);
 
 /// Figures beside the maps legend.
 pub(super) const MAP_FIGS: usize = 4;
@@ -275,6 +271,7 @@ pub(super) fn update_maps(
         (s.avg_speed * 10.0) as u32,
         (s.congestion_share * 1000.0) as u32,
         s.buildings_by_kind,
+        s.buildings_mixed,
         (smooth.0 * 100.0) as u32,
         (citysim_sim::traffic::delay_factor(&sim.world) * 100.0) as u32,
     );
@@ -309,7 +306,15 @@ pub(super) fn update_maps(
                 let (c, v) = &figs[*i];
                 if *cap { c.to_uppercase() } else { v.clone() }
             }
-            TrayLabel::ZoneCount(i) => format!("{} buildings", format::group(s.buildings_by_kind[*i] as u64)),
+            TrayLabel::ZoneCount(z) => {
+                let n = match z {
+                    Zone::Mixed => s.buildings_mixed,
+                    Zone::Residential => s.buildings_by_kind[0],
+                    Zone::Commercial => s.buildings_by_kind[1],
+                    Zone::Industrial => s.buildings_by_kind[2],
+                };
+                format!("{} buildings", format::group(n as u64))
+            }
             _ => continue,
         };
         if text.0 != v {

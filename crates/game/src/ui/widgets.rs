@@ -1083,15 +1083,17 @@ pub fn zone_icon(zone: Option<Zone>) -> char {
         Some(Zone::Residential) => t::icon::HOUSE,
         Some(Zone::Commercial) => t::icon::STORE,
         Some(Zone::Industrial) => t::icon::FACTORY,
+        Some(Zone::Mixed) => t::icon::TOWN,
         None => t::icon::ERASER,
     }
 }
 
 pub fn zone_name(zone: Option<Zone>) -> &'static str {
     match zone {
-        Some(Zone::Residential) => "Residential",
-        Some(Zone::Commercial) => "Commercial",
-        Some(Zone::Industrial) => "Industrial",
+        Some(Zone::Residential) => "Housing",
+        Some(Zone::Commercial) => "Shops & offices",
+        Some(Zone::Industrial) => "Industry",
+        Some(Zone::Mixed) => "Town centre",
         None => "De-zone",
     }
 }

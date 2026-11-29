@@ -27,11 +27,8 @@ fn takes(w: &World, curve: Curve, kind: RoadKind) -> Option<Takes> {
     let (mut res, mut jobs) = (0, 0);
     for b in &p.buildings {
         let b = &w.buildings[*b];
-        if b.kind == Zone::Residential {
-            res += b.occupied;
-        } else {
-            jobs += b.occupied;
-        }
+        res += b.residents();
+        jobs += b.uses.workers();
     }
     Some((p.buildings.len(), res, jobs, p.cost))
 }
@@ -61,11 +58,11 @@ fn main() {
                     let b = &w.buildings[id];
                     println!(
                         "{id:?} {:?} level {} at {:?} size {:?} occupied {} built {} (now {})",
-                        b.kind,
+                        b.uses,
                         b.level,
                         b.center(),
                         b.size(),
-                        b.occupied,
+                        b.uses.occupants(),
                         b.created_tick,
                         w.time.tick
                     );
@@ -77,11 +74,7 @@ fn main() {
     }
     let mut across = Vec::new();
     let mut curves = Vec::new();
-    for b in w
-        .buildings
-        .values()
-        .filter(|b| b.kind == Zone::Residential && b.occupied > 0)
-    {
+    for b in w.buildings.values().filter(|b| b.residents() > 0) {
         let c = b.center();
         let Some((s, d, _)) = w.roads.nearest_segment(c, 30.0) else {
             continue;

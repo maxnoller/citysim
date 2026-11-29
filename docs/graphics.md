@@ -57,7 +57,9 @@ and the followed body holds still on screen).
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
-  big-box stores; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
+  big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
+  render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
+  floor is `building_gen::OFFICE_GROUND` in the key's variant); `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a
@@ -185,8 +187,9 @@ and the followed body holds still on screen).
 - Lots are fitted clear of the drawn roads (`land::fit`); after a road edit only buildings near the changed buckets
   are refitted.
 - `buildings::BuildingDoors { version, doors }`: each finished building's front doors in sim metres, from the models
-  (every level of detail records the same), for walkers one day (issue 51). Nothing reads them yet: the sim uses the
-  middle of the lot's front edge.
+  (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
+  `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table
+  -- --ignored`, which `door_tests` checks).
 - `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low.
 
 ## What moves

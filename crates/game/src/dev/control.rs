@@ -257,6 +257,7 @@ fn tool_name(t: ActiveTool) -> &'static str {
         ActiveTool::Zone(Some(Zone::Residential)) => "zone-r",
         ActiveTool::Zone(Some(Zone::Commercial)) => "zone-c",
         ActiveTool::Zone(Some(Zone::Industrial)) => "zone-i",
+        ActiveTool::Zone(Some(Zone::Mixed)) => "zone-m",
         ActiveTool::Zone(None) => "dezone",
     }
 }
@@ -602,7 +603,7 @@ fn run(
             let best = w
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0 && worker_at_home(*id))
+                .filter(|(id, b)| b.residents() > 0 && worker_at_home(*id))
                 .map(|(_, b)| b.center())
                 .min_by(|a, b| {
                     let d = |p: [f32; 2]| (p[0] - focus[0]).powi(2) + (p[1] - focus[1]).powi(2);
@@ -689,7 +690,7 @@ fn run(
             let best = w
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0)
+                .filter(|(_, b)| b.residents() > 0)
                 .filter_map(|(id, b)| {
                     let c = citysim_sim::inspect::residents(w, id).next()?;
                     let (walk, s) = left(c)?;
@@ -710,13 +711,13 @@ fn run(
             let hit = w
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0)
+                .filter(|(_, b)| b.residents() > 0)
                 .filter_map(|(_, b)| {
                     let p = cam
                         .world_to_viewport(tf, crate::shared::sim_to_world(b.center(), 2.0))
                         .ok()?;
                     let inside = p.x > 120.0 && p.x < size.x - 460.0 && p.y > 110.0 && p.y < size.y - 170.0;
-                    inside.then_some((p, b.occupied))
+                    inside.then_some((p, b.residents()))
                 })
                 .max_by_key(|(_, n)| *n)
                 .ok_or("no lived-in home on screen")?;

@@ -33,6 +33,7 @@ pub fn zone_color(zone: Zone) -> Color {
         Zone::Residential => palette::ZONE_RES,
         Zone::Commercial => palette::ZONE_COM,
         Zone::Industrial => palette::ZONE_IND,
+        Zone::Mixed => palette::ZONE_MIX,
     }
 }
 

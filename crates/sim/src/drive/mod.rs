@@ -499,8 +499,14 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
             }
             // People on the zebras it would cross (`walk`).
             if ok
-                && let Some(ci) =
-                    crate::walk::blocks_entry(walking, roads, node, f.arm, j.arm_of(f.to).map(|b| b as u8))
+                && let Some(ci) = crate::walk::blocks_entry(
+                    walking,
+                    roads,
+                    node,
+                    f.arm,
+                    j.arm_of(f.to).map(|b| b as u8),
+                    j.control == JunctionControl::Signal,
+                )
             {
                 ok = false;
                 if f.speed < balance::WAIT_SPEED && f.d_line < f.back + 2.0 {

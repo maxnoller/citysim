@@ -151,7 +151,7 @@ enum TrayLabel {
     JunctionValue(usize),
     JunctionHint,
     MapFigure(usize, bool),
-    ZoneCount(usize),
+    ZoneCount(Zone),
 }
 
 #[derive(Component, Clone, Copy)]

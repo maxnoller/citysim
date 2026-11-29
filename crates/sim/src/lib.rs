@@ -53,6 +53,7 @@ mod idmap;
 pub mod inspect;
 pub mod junction;
 pub mod life;
+pub mod lots;
 mod path;
 pub mod people;
 mod restore;
@@ -72,7 +73,7 @@ pub mod zoning;
 #[cfg(test)]
 mod tests;
 
-pub use buildings::{Building, BuildingId, Facing, Footprint};
+pub use buildings::{Building, BuildingId, Business, Facing, Footprint, MAX_USES, Use, UseSlot, Uses};
 pub use citizens::{
     Activity, Citizen, CitizenId, Education, Happiness, HappinessPart, HouseholdRole, Job, JobTier, JournalEntry,
     Journey, LifeEvent, LifeStage, Location, Shift, TravelMode,

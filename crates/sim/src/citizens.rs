@@ -157,8 +157,13 @@ impl Shift {
 /// A citizen's job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Job {
-    /// Commercial or industrial building they work in.
+    /// The building they work in.
     pub workplace: BuildingId,
+    /// Which of its uses they work for (shop floor, offices, workshop).
+    /// Saved in the extension block; a save without it means the
+    /// workplace's first workplace use.
+    #[serde(skip)]
+    pub work: crate::Use,
     pub tier: JobTier,
     /// Gross wage per day worked or not (salaried), dollars. The city's
     /// residential tax is taken from it.

@@ -152,6 +152,7 @@ pub(super) fn zone_slot(z: Zone) -> usize {
         Zone::Residential => 0,
         Zone::Commercial => 1,
         Zone::Industrial => 2,
+        Zone::Mixed => 3,
     }
 }
 
@@ -234,64 +235,64 @@ pub(super) fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<
 }
 
 pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Option<Card> {
-    let zone = Some(b.kind);
+    let zone = Some(b.zone);
     let mut card = Card::new(zone_icon(zone), t::zone_color(zone));
-    let what = match b.kind {
-        Zone::Residential => "Homes",
-        Zone::Commercial => "Shops & offices",
-        Zone::Industrial => "Industry",
-    };
-    let max_level = balance::MAX_LEVEL[zone_slot(b.kind)];
+    let what = crate::ui::people::uses_title(&b.uses);
+    let max_level = balance::MAX_LEVEL[zone_slot(b.zone)];
     card.title = format!("{what} · level {} of {max_level}", b.level);
     let of = |a: u32, b: u32| format!("{} / {}", format::group(a as u64), format::group(b as u64));
-    let fill = if b.capacity > 0 {
-        b.occupied as f32 / b.capacity as f32
+    let capacity: u32 = b.uses.iter().map(|u| u.capacity).sum();
+    let fill = if capacity > 0 {
+        b.uses.occupants() as f32 / capacity as f32
     } else {
         0.0
     };
     card.bar = Some((fill, card.color));
-    match b.kind {
-        Zone::Residential => {
-            card.rows
-                .push(Row::new("Residents", of(b.occupied, b.capacity), Tone::Normal));
-            let (mut homes, mut jobless) = (0usize, 0usize);
-            for h in world.households.values().filter(|h| h.home == id) {
-                homes += 1;
-                jobless += h.job.is_none() as usize;
-            }
-            if homes > 0 {
-                // One worker per household (the sim's workforce).
-                card.rows.push(Row::new(
-                    "Households",
-                    match jobless {
-                        0 => format!("{} · all employed", format::group(homes as u64)),
-                        n if n == homes => format!("{} · none employed", format::group(homes as u64)),
-                        n => format!(
-                            "{} · {} employed",
-                            format::group(homes as u64),
-                            format::group((homes - n) as u64)
-                        ),
-                    },
-                    if jobless > 0 { Tone::Warn } else { Tone::Normal },
-                ));
-            }
-            card.hint = "Residents drive to work and to the shops".into();
+    if b.has_homes() {
+        card.rows.push(Row::new(
+            "Residents",
+            of(b.residents(), b.home_capacity()),
+            Tone::Normal,
+        ));
+        let (mut homes, mut jobless) = (0usize, 0usize);
+        for h in world.households.values().filter(|h| h.home == id) {
+            homes += 1;
+            jobless += h.job.is_none() as usize;
         }
-        _ => {
-            card.rows
-                .push(Row::new("Workers", of(b.occupied, b.capacity), Tone::Normal));
-            let open = b.capacity.saturating_sub(b.occupied);
+        if homes > 0 {
+            // One worker per household (the sim's workforce).
             card.rows.push(Row::new(
-                "Open jobs",
-                format::group(open as u64),
-                if open > 0 { Tone::Normal } else { Tone::Muted },
+                "Households",
+                match jobless {
+                    0 => format!("{} · all employed", format::group(homes as u64)),
+                    n if n == homes => format!("{} · none employed", format::group(homes as u64)),
+                    n => format!(
+                        "{} · {} employed",
+                        format::group(homes as u64),
+                        format::group((homes - n) as u64)
+                    ),
+                },
+                if jobless > 0 { Tone::Warn } else { Tone::Normal },
             ));
-            card.hint = if b.kind == Zone::Industrial {
-                "Workers drive in; trucks deliver goods to shops".into()
-            } else {
-                "Workers drive in; residents come to shop".into()
-            };
         }
+        card.hint = "Residents drive to work and to the shops".into();
+    }
+    if b.has_jobs() {
+        card.rows
+            .push(Row::new("Workers", of(b.uses.workers(), b.uses.jobs()), Tone::Normal));
+        let open = b.uses.jobs().saturating_sub(b.uses.workers());
+        card.rows.push(Row::new(
+            "Open jobs",
+            format::group(open as u64),
+            if open > 0 { Tone::Normal } else { Tone::Muted },
+        ));
+        card.hint = if b.makes_goods() {
+            "Workers come in; trucks deliver goods to shops".into()
+        } else if b.has_homes() {
+            "Shops below, flats above: residents shop downstairs".into()
+        } else {
+            "Workers come in; residents come to shop".into()
+        };
     }
     // Deep lots: the sim folds the second row into the lot of the building
     // that fronts the road.
@@ -323,12 +324,8 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
             Tone::Bad,
         ));
     }
-    if b.occupied == 0 {
-        let who = if b.kind == Zone::Residential {
-            "residents"
-        } else {
-            "workers"
-        };
+    if b.uses.empty() {
+        let who = if b.has_homes() { "residents" } else { "workers" };
         let young = now.saturating_sub(b.created_tick) < balance::TICKS_PER_DAY as u64;
         if young {
             card.rows
