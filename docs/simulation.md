@@ -1103,9 +1103,12 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
   `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
   `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `town_centre(w, mixed)` (a compact grid town zoned as a town centre or
-  apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle,
-  housing round it, workshops along the east edge and the north row, narrow streets in the housing and five avenues:
-  the one from the highway, two beside it and two across), `rings` (roundabouts of every size), helpers `road`,
+  apart, the pair that measures living above the shop), `european` (a German-style town on curves,
+  returning refused roads like `organic`: an old core in a ring avenue on its wall's line (`OLD_TOWN`), all town
+  centre, a curved main street, a market where five streets meet with a square beside it, a pedestrian street to it;
+  19th-century blocks of town housing outside the ring to the north and east, houses on curving narrow streets to
+  the south and beyond an outer avenue; the road from the highway straight to the west gate, avenues branching
+  north and south at the town's edge, workshops between them and in the east), `rings` (roundabouts of every size), helpers `road`,
   `avenue`, `zone`, `curve_road`, `zone_quad`, `first_hit`. Static layouts cost more than a new game's money: build them
   inside `scenarios::prebuilt(w, f)`.
 - Junction bench (`capacity`): `Bench::crossing(main, cross, setting)`, `.turning(left, right)`, `.tee()`,
