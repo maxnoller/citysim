@@ -25,16 +25,21 @@ pub const SHAPES: u32 = 6;
 /// Number of truck body types.
 pub const TRUCK_KINDS: u32 = 3;
 
-/// Length and width of a car shape, metres. Lengths fit the sim's 5.5 m
-/// queue spacing (with lane compression) and `balance::CAR_BODY_M`.
+/// Length and width of a car shape, metres: its class's body
+/// (`VehicleClass::dims`, the size the simulation spaces it by). Hatchbacks
+/// are compacts; saloons and SUVs cars; vans, pickups and estates estates.
 pub fn car_size(shape: u32) -> (f32, f32) {
+    let [l, w] = shape_class(shape).dims();
+    (l, w)
+}
+
+/// The vehicle class a car shape is drawn for.
+pub fn shape_class(shape: u32) -> citysim_sim::VehicleClass {
+    use citysim_sim::VehicleClass as C;
     match shape {
-        1 => (3.75, 1.74),
-        2 => (4.35, 1.86),
-        3 => (4.4, 1.86),
-        4 => (4.35, 1.8),
-        5 => (4.3, 1.88),
-        _ => (4.2, 1.78),
+        1 => C::Compact,
+        2..=4 => C::Estate,
+        _ => C::Car,
     }
 }
 
@@ -55,13 +60,12 @@ pub fn paint(h: u32) -> usize {
     0
 }
 
-/// Width of the delivery truck, metres.
-pub const TRUCK_WIDTH: f32 = 1.94;
+/// Width of the delivery lorry, metres (`VehicleClass::Lorry`).
+pub const TRUCK_WIDTH: f32 = citysim_sim::balance::VEHICLE_BODY_M[4][1];
 
-/// Length of the delivery truck, metres. The sim queues vehicles 5.5 m
-/// centre to centre; `vehicles` keeps lanes from compressing that below
-/// what a truck behind a truck needs.
-pub const TRUCK_LEN: f32 = 4.8;
+/// Length of the delivery lorry, metres (`VehicleClass::Lorry`, the body the
+/// simulation spaces it by).
+pub const TRUCK_LEN: f32 = citysim_sim::balance::VEHICLE_BODY_M[4][0];
 
 /// Side profile of a body type: (x, y) points of the belt line from the
 /// front bumper to the back, the glasshouse (windscreen base, roof front,
@@ -865,10 +869,10 @@ pub fn lorry_model(cab: Color, cargo: Color, stripe: Color, kind: u32, lod: Lod)
     )
 }
 
-/// Length and width of the long-distance lorry, metres (within
-/// `balance::TRUCK_BODY_M`, the length the sim spaces goods vehicles by).
-pub const LORRY_LEN: f32 = 5.2;
-pub const LORRY_WIDTH: f32 = 2.1;
+/// Length and width of the long-distance lorry, metres
+/// (`VehicleClass::LongLorry`).
+pub const LORRY_LEN: f32 = citysim_sim::balance::VEHICLE_BODY_M[5][0];
+pub const LORRY_WIDTH: f32 = citysim_sim::balance::VEHICLE_BODY_M[5][1];
 /// Number of lorry body types.
 pub const LORRY_KINDS: u32 = 5;
 
@@ -1435,9 +1439,12 @@ pub const LORRY_LIVERIES: [(Color, Color, Color); 5] = [
     ),
 ];
 
-/// Length and width of the moving van, metres (car length: the sim spaces
-/// moving trips as cars).
-pub const MOVING_VAN_SIZE: (f32, f32) = (4.36, 1.86);
+/// Length and width of the box van (households moving, small deliveries),
+/// metres (`VehicleClass::Van`).
+pub const MOVING_VAN_SIZE: (f32, f32) = (
+    citysim_sim::balance::VEHICLE_BODY_M[3][0],
+    citysim_sim::balance::VEHICLE_BODY_M[3][1],
+);
 
 /// Hire liveries of the moving vans: (cab, box, band).
 pub const MOVING_LIVERIES: [(Color, Color, Color); 3] = [
@@ -1796,8 +1803,9 @@ mod tests {
                 let m = car_model(Color::WHITE, shape, lod);
                 let (min, max) = bounds(&m);
                 assert!(min.y >= -0.001 && min.y < 0.4, "{shape} {lod:?} {min}");
+                let (len, wid) = car_size(shape);
                 assert!(
-                    max.z - min.z <= 2.12 && max.x - min.x <= 4.42,
+                    max.z - min.z <= wid + 0.3 && max.x - min.x <= len + 0.02,
                     "{shape} {lod:?} {min} {max}"
                 );
                 assert!((max.x + min.x).abs() < 0.2, "{shape} {lod:?} off centre {min} {max}");
@@ -1831,31 +1839,23 @@ mod tests {
     }
 
     #[test]
-    fn moving_vans_fit_a_car_and_lorries_the_truck_length() {
+    fn vans_and_lorries_are_drawn_at_their_class_length() {
+        use citysim_sim::VehicleClass as C;
         for lod in Lod::ALL {
             for i in 0..MOVING_LIVERIES.len() {
                 let (min, max) = bounds(&moving_van(i, lod));
-                assert!(
-                    max.x - min.x <= citysim_sim::balance::CAR_BODY_M[0] + 0.02,
-                    "{min} {max}"
-                );
-                assert!(
-                    max.z - min.z <= citysim_sim::balance::CAR_BODY_M[1] + 0.3,
-                    "{min} {max}"
-                );
+                assert!((max.x - min.x - C::Van.dims()[0]).abs() <= 0.15, "{min} {max}");
+                assert!(max.z - min.z <= C::Van.dims()[1] + 0.3, "{min} {max}");
                 assert!(min.y >= -0.001 && (max.x + min.x).abs() < 0.2);
             }
             for k in 0..LORRY_KINDS {
                 let (a, b, c) = LORRY_LIVERIES[0];
                 let (min, max) = bounds(&lorry_model(a, b, c, k, lod));
                 assert!(
-                    max.x - min.x <= citysim_sim::balance::TRUCK_BODY_M[0] + 0.02,
+                    (max.x - min.x - C::LongLorry.dims()[0]).abs() <= 0.15,
                     "{k} {min} {max}"
                 );
-                assert!(
-                    max.z - min.z <= citysim_sim::balance::TRUCK_BODY_M[1] + 0.4,
-                    "{k} {min} {max}"
-                );
+                assert!(max.z - min.z <= C::LongLorry.dims()[1] + 0.4, "{k} {min} {max}");
                 assert!(min.y >= -0.001 && (max.x + min.x).abs() < 0.25, "{k} {min} {max}");
             }
         }
@@ -1870,7 +1870,7 @@ mod tests {
                 let (min, max) = bounds(&m);
                 assert!(min.y >= -0.001, "{min}");
                 assert!(max.x - min.x <= TRUCK_LEN + 0.2, "{min} {max}");
-                assert!(max.z - min.z < 2.5, "{min} {max}");
+                assert!(max.z - min.z < TRUCK_WIDTH + 0.4, "{min} {max}");
                 // Origin near the middle (LOD cross-fade and queue spacing).
                 assert!((max.x + min.x).abs() < 0.2);
             }

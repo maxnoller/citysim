@@ -44,7 +44,9 @@ pub(super) fn gather(
         let mv = &j.movements[m];
         let to_len = roads.segments[st.to].length;
         let (exit_start, exit_stop) = lane_range(setbacks, st.to, st.to_forward, to_len);
-        let reach = (v.speed + balance::ACCELERATION * DT) * DT + 0.02;
+        let class = v.class;
+        let reach = (v.speed + class.acceleration() * DT) * DT + 0.02;
+        let len = class.dims()[0];
         fronts.push(Front {
             idx: i,
             node: st.node,
@@ -52,10 +54,14 @@ pub(super) fn gather(
             movement: m,
             turn: mv.turn,
             d_line,
-            back: stop_back_m(is_truck(trip)),
-            long: body_of(trip).long(),
+            back: stop_back_m(class),
+            long: body_of(class).long(),
+            tier: body_of(class).tier(),
+            class,
+            room_m: len * 0.5 + balance::BUMPER_GAP_M,
+            len_m: len + balance::BUMPER_GAP_M,
             speed: v.speed,
-            eta: arrival_s(d_line, v.speed, seg.speed_limit),
+            eta: arrival_s(d_line, v.speed, seg.speed_limit, class.acceleration()),
             wait: trip.map_or(0, |t| t.wait_ticks),
             go_before: v.go,
             to: st.to,
@@ -96,6 +102,7 @@ pub(super) fn call_signals(
     walk_calls: &[(usize, u8)],
 ) {
     let (rear, rear_speed, cars) = (&queues.rear, &queues.rear_speed, &queues.cars);
+    let _ = &queues.rear_half;
     // A car whose exit lane is jammed (its last car standing with no room
     // behind it) does not call for green: the light serves those who can go
     // instead of showing green to a queue that cannot move.
@@ -105,7 +112,7 @@ pub(super) fn call_signals(
             let r = rear[f.exit_key];
             !(r.is_finite()
                 && rear_speed[f.exit_key] < balance::WAIT_SPEED
-                && r - f.exit_start < balance::MIN_GAP_M + balance::VEHICLE_SPACING_M)
+                && r - f.exit_start - queues.rear_half[f.exit_key] < f.room_m + balance::VEHICLE_SPACING_M)
         })
         .collect();
     // Cars within detection of the line in each front's lane (a platoon

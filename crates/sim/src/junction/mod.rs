@@ -182,6 +182,12 @@ pub struct ClearTable {
     pub(crate) car: Vec<f32>,
     pub(crate) long_conflicts: Vec<u128>,
     pub(crate) long: Vec<f32>,
+    pub(crate) van_conflicts: Vec<u128>,
+    pub(crate) van: Vec<f32>,
+    /// `build_wait_limits`: the in-lanes and how far back their waiting
+    /// vehicles keep while a long vehicle is on each movement.
+    pub(crate) wait_lanes: Vec<(u8, u8)>,
+    pub(crate) wait_limits: Vec<f32>,
 }
 
 impl PartialEq for ClearTable {
@@ -195,30 +201,37 @@ impl JunctionState {
     /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.car.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let (conflicts, car) = build_tables(&self.movements, table_body(false));
-            let (long_conflicts, long) = build_tables(&self.movements, table_body(true));
+            let (conflicts, car) = build_tables(&self.movements, table_body(0));
+            let (long_conflicts, long) = build_tables(&self.movements, table_body(2));
+            let (van_conflicts, van) = build_tables(&self.movements, table_body(1));
+            let (wait_lanes, wait_limits) = build_wait_limits(&self.movements);
             self.conflicts = conflicts;
             self.clear_after = ClearTable {
                 car,
                 long_conflicts,
                 long,
+                van_conflicts,
+                van,
+                wait_lanes,
+                wait_limits,
             };
         }
     }
 
     /// Does a car on movement `o`, `dist` metres along it, block a car
     /// that wants to enter on movement `m`? (They conflict and it has not
-    /// passed where their bodies could meet.) `long`: either is a long
-    /// vehicle (its own tables).
-    pub fn blocks(&self, o: usize, dist: f32, m: usize, long: bool) -> bool {
-        if !self.conflict_for(o, m, long) {
+    /// passed where their bodies could meet.) `tier`: the higher of the two
+    /// vehicles' table tiers (`drive::Body::tier`).
+    pub fn blocks(&self, o: usize, dist: f32, m: usize, tier: u8) -> bool {
+        if !self.conflict_for(o, m, tier) {
             return false;
         }
         let n = self.movements.len().min(128);
-        let table = if long && !self.clear_after.long.is_empty() {
-            &self.clear_after.long
-        } else {
-            &self.clear_after.car
+        let t = &self.clear_after;
+        let table = match tier {
+            2 if !t.long.is_empty() => &t.long,
+            1 if !t.van.is_empty() => &t.van,
+            _ => &t.car,
         };
         match table.get(o * n + m) {
             Some(&c) => dist < c,
@@ -226,13 +239,27 @@ impl JunctionState {
         }
     }
 
-    /// Do movements `a` and `b` conflict for these vehicles (`long`: either
-    /// is a long vehicle)?
-    pub fn conflict_for(&self, a: usize, b: usize, long: bool) -> bool {
-        if long && !self.clear_after.long_conflicts.is_empty() {
-            return a < 128 && b < 128 && self.clear_after.long_conflicts.get(a).is_some_and(|c| c >> b & 1 == 1);
-        }
-        self.conflict(a, b)
+    /// Do movements `a` and `b` conflict for these vehicles (`tier`: the
+    /// higher of their table tiers)?
+    pub fn conflict_for(&self, a: usize, b: usize, tier: u8) -> bool {
+        let t = &self.clear_after;
+        let table = match tier {
+            2 if !t.long_conflicts.is_empty() => &t.long_conflicts,
+            1 if !t.van_conflicts.is_empty() => &t.van_conflicts,
+            _ => return self.conflict(a, b),
+        };
+        a < 128 && b < 128 && table.get(a).is_some_and(|c| c >> b & 1 == 1)
+    }
+
+    /// How far behind its stop line the front of a vehicle waiting in lane
+    /// `lane` of arm `arm` must stay while a long vehicle is on movement `m`
+    /// (0: as usual).
+    pub fn wait_limit(&self, m: usize, arm: u8, lane: u8) -> f32 {
+        let t = &self.clear_after;
+        let Some(li) = t.wait_lanes.iter().position(|&l| l == (arm, lane)) else {
+            return 0.0;
+        };
+        t.wait_limits.get(m * t.wait_lanes.len() + li).copied().unwrap_or(0.0)
     }
 
     /// Index of the arm for segment `s`.

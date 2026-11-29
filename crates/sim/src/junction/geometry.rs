@@ -513,6 +513,9 @@ impl Sweep {
 
     /// The poses up to `end` metres along.
     pub(crate) fn of_range(m: &Movement, body: crate::drive::Body, end: f32) -> Sweep {
+        // (A movement of no sane length, as a damaged save may hold: no
+        // poses.)
+        let end = if end.is_finite() { end.clamp(0.0, 1_000.0) } else { 0.0 };
         let n = (end / SWEEP_STEP_M).ceil().max(1.0) as usize;
         let poses: Vec<(f32, [f32; 2], [f32; 2])> = (0..=n)
             .map(|k| {
@@ -566,11 +569,11 @@ impl Sweep {
 
 /// The body the tables of `long` vehicles are laid out for, margins
 /// included.
-pub(crate) fn table_body(long: bool) -> crate::drive::Body {
-    let b = if long {
-        crate::drive::Body::LONG_TABLE
-    } else {
-        crate::drive::Body::CAR_TABLE
+pub(crate) fn table_body(tier: u8) -> crate::drive::Body {
+    let b = match tier {
+        0 => crate::drive::Body::CAR_TABLE,
+        1 => crate::drive::Body::VAN_TABLE,
+        _ => crate::drive::Body::LONG_TABLE,
     };
     b.grown(SWEEP_MARGIN_LEN_M, SWEEP_MARGIN_W_M)
 }
@@ -627,6 +630,55 @@ pub(crate) fn build_tables(movements: &[Movement], body: crate::drive::Body) -> 
         }
     }
     (conflicts, clear)
+}
+
+/// The in-lanes of a junction (arm, lane) as its movements start from
+/// them, and for each movement and in-lane how far behind its stop line a
+/// waiting vehicle's front must stay while a long vehicle on that movement
+/// is in the box (0: no further than usual): `limits[m * lanes.len() + l]`.
+/// A lorry turning sweeps further across than a car; cars waiting at other
+/// arms keep out of its way.
+pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f32>) {
+    let mut lanes: Vec<(u8, u8, [f32; 2], [f32; 2])> = Vec::new();
+    for m in movements {
+        if m.ring_path().is_some() || lanes.iter().any(|l| (l.0, l.1) == (m.from_arm, m.from_lane)) {
+            continue;
+        }
+        let (p, d) = m.pose_at(0.0);
+        lanes.push((m.from_arm, m.from_lane, p, d));
+    }
+    let body = table_body(2);
+    // A waiting vehicle's front part (the rest is further from the box).
+    let (wl, ww) = (3.5, 1.2);
+    let mut limits = vec![0.0f32; movements.len() * lanes.len()];
+    for (mi, m) in movements.iter().enumerate() {
+        if m.ring_path().is_some() {
+            continue;
+        }
+        let sweep = Sweep::of(m, body);
+        for (li, &(arm, lane, p, d)) in lanes.iter().enumerate() {
+            if (arm, lane) == (m.from_arm, m.from_lane) || arm == m.from_arm && m.turn == Turn::UTurn {
+                continue;
+            }
+            let meets = |x: f32| {
+                let c = [p[0] - d[0] * (x + wl), p[1] - d[1] * (x + wl)];
+                let reach = (body.half_len + wl) * (body.half_len + wl) + 16.0;
+                sweep.poses.iter().any(|&(_, q, e)| {
+                    let t = geom::sub(q, c);
+                    geom::dot(t, t) < reach && geom::boxes_overlap((c, d, wl, ww), (q, e, body.half_len, body.half_w))
+                })
+            };
+            if !meets(balance::STOP_LINE_M) {
+                continue;
+            }
+            let mut x = balance::STOP_LINE_M;
+            while x < 12.0 && meets(x) {
+                x += 0.5;
+            }
+            limits[mi * lanes.len() + li] = x;
+        }
+    }
+    (lanes.iter().map(|l| (l.0, l.1)).collect(), limits)
 }
 
 /// How far along a car must be before it no longer blocks a conflicting

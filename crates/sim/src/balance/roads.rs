@@ -35,8 +35,22 @@ pub const BUILT_DEPTH: u8 = 2;
 /// the newer block.
 pub const LATTICE_ANGLE_TOL_DEG: f32 = 0.2;
 pub const LATTICE_OFFSET_TOL: f32 = 0.02;
-/// Car and truck body sizes the traffic rules keep apart (length, width),
-/// metres; renderers should draw vehicles within them. Queues keep
-/// `MIN_GAP_M` between centres, so no body may be longer than that.
-pub const CAR_BODY_M: [f32; 2] = [4.4, 1.9];
-pub const TRUCK_BODY_M: [f32; 2] = [5.3, 2.2];
+/// Body size of each vehicle class (`traffic::VehicleClass`, in its
+/// order: compact, car, estate, van, lorry, long lorry, bus), length and
+/// width in metres. Renderers draw each class at its size; queues keep
+/// `BUMPER_GAP_M` between bumpers.
+pub const VEHICLE_BODY_M: [[f32; 2]; 7] = [
+    [4.05, 1.76],
+    [4.6, 1.84],
+    [4.8, 1.86],
+    [5.9, 2.05],
+    [7.0, 2.35],
+    [8.5, 2.45],
+    [12.0, 2.55],
+];
+/// The ordinary car's body (`VehicleClass::Car`): the queue spacing
+/// (`MIN_GAP_M`, centre to centre) is its length plus `BUMPER_GAP_M`.
+pub const CAR_BODY_M: [f32; 2] = VEHICLE_BODY_M[1];
+/// The longest body a goods vehicle has (pedestrians judge the gap behind a
+/// turning vehicle by it).
+pub const LONGEST_BODY_M: [f32; 2] = VEHICLE_BODY_M[5];

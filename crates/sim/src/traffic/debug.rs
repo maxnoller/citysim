@@ -57,8 +57,8 @@ pub fn car_bodies(world: &World) -> Vec<(VehicleId, [[f32; 2]; 4])> {
         .vehicles
         .iter()
         .map(|(id, v)| {
-            let (p, d) = crate::drive::body_pose(world, id, v);
-            let b = crate::drive::vehicle_body(world, id);
+            let (p, d) = crate::drive::body_pose(world, v);
+            let b = crate::drive::body_of(v.class);
             let (l, w) = (b.half_len, b.half_w);
             let r = [-d[1], d[0]];
             let c = |a: f32, b: f32| [p[0] + d[0] * a + r[0] * b, p[1] + d[1] * a + r[1] * b];

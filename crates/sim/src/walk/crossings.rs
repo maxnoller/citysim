@@ -375,7 +375,7 @@ pub(super) fn eval_crossing(world: &World, ci: u32) -> (bool, f32, bool) {
             let Some(jm) = v.junction.filter(|jm| jm.to == c.key.segment) else {
                 continue;
             };
-            let l = balance::TRUCK_BODY_M[0];
+            let l = balance::LONGEST_BODY_M[0];
             let near = jm.length + balance::RING_ZEBRA_M - zw * 0.5;
             check(v, l, near, jm.distance + l * 0.5, jm.distance - l, away);
         }
@@ -394,7 +394,7 @@ pub(super) fn eval_crossing(world: &World, ci: u32) -> (bool, f32, bool) {
         let Some(s) = v.segment else { continue };
         let Some(seg) = roads.segments.get(s) else { continue };
         // The longest body (a truck): no need to look the trip up.
-        let l = balance::TRUCK_BODY_M[0];
+        let l = balance::LONGEST_BODY_M[0];
         match &v.junction {
             Some(jm) => {
                 if c.node != Some(jm.node) {

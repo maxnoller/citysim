@@ -5,25 +5,29 @@
 use super::*;
 
 /// Places on lanes that followers keep their distance to as if a car stood
-/// there: (lane key, progress), sorted.
+/// there: (lane key, progress, half its body), sorted.
 pub(super) fn ghosts(
     net: &Net<'_>,
     traffic: &TrafficState,
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
     queues: &Queues,
-) -> Vec<(u32, f32)> {
+) -> Vec<(u32, f32, f32)> {
     let (roads, setbacks, pockets) = (net.roads, net.setbacks, net.pockets);
     let cars = &queues.cars;
     // Cars still easing out of a lane, by that lane: followers there keep
     // their distance until the change is done.
-    let mut ghosts: Vec<(u32, f32)> = cars
+    let mut ghosts: Vec<(u32, f32, f32)> = cars
         .iter()
         .filter_map(|&(_, p, id)| {
             let v = &vehicles[id];
             if v.lane_shift.abs() <= 0.05 {
                 return None;
             }
-            Some((lane_key(v.segment?, v.forward, lane_left(v)) as u32, p))
+            Some((
+                lane_key(v.segment?, v.forward, lane_left(v)) as u32,
+                p,
+                v.class.dims()[0] * 0.5,
+            ))
         })
         .collect();
     // Zip merging: a slow car that must change lanes for its next turn (a
@@ -55,7 +59,11 @@ pub(super) fn ghosts(
                 .min_by_key(|l| l.abs_diff(v.lane))
                 .or_else(|| (mask & !((1u8 << n) - 1) != 0 && v.lane + 1 < n).then(|| v.lane + 1))
         {
-            ghosts.push((lane_key(s, v.forward, want) as u32, p - balance::MERGE_ROOM_M));
+            ghosts.push((
+                lane_key(s, v.forward, want) as u32,
+                p - balance::MERGE_ROOM_M,
+                v.class.dims()[0] * 0.5,
+            ));
         }
     }
     ghosts.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -89,7 +97,7 @@ pub(super) fn move_lanes(
     fronts: &[Front],
     front_of: &[usize],
     queues: &Queues,
-    ghosts: &[(u32, f32)],
+    ghosts: &[(u32, f32, f32)],
 ) -> Moved {
     let (roads, setbacks, now) = (net.roads, net.setbacks, net.now);
     let cars = &queues.cars;
@@ -100,7 +108,8 @@ pub(super) fn move_lanes(
     let mut i = 0;
     while i < cars.len() {
         let key = cars[i].0;
-        let mut leader: Option<f32> = None;
+        // The car ahead on the lane once it moved: progress, half its body.
+        let mut leader: Option<(f32, f32)> = None;
         while i < cars.len() && cars[i].0 == key {
             let id = cars[i].2;
             let front = fronts.get(front_of[i]).copied();
@@ -112,7 +121,8 @@ pub(super) fn move_lanes(
             let trip = traffic.trips.get(id);
             let (target, arrive_at, enter) =
                 lane_target(net, traffic, cache, v, id, key, front, leader, queues, ghosts);
-            let speed = (v.speed + balance::ACCELERATION * DT).min(target).max(0.0);
+            let half = v.class.dims()[0] * 0.5;
+            let speed = (v.speed + v.class.acceleration() * DT).min(target).max(0.0);
             v.braking = speed + 0.01 < v.speed;
             v.go = front.is_some_and(|f| f.permit);
             let mut adv = speed * DT;
@@ -142,7 +152,7 @@ pub(super) fn move_lanes(
                         v.progress = stop;
                         let jm = enter_box(j, cache, v, s, &f, over, now);
                         moved.entered.push(id);
-                        leader = Some(stop + jm.distance);
+                        leader = Some((stop + jm.distance, half));
                     }
                     _ => {
                         if v.progress + adv > stop {
@@ -151,11 +161,11 @@ pub(super) fn move_lanes(
                         }
                         v.progress += adv;
                         traffic::set_pose(roads, v);
-                        leader = Some(v.progress);
+                        leader = Some((v.progress, half));
                     }
                 }
             } else {
-                leader = Some(v.progress);
+                leader = Some((v.progress, half));
             }
             if v.lane_shift != 0.0 {
                 let step = DT / balance::LANE_CHANGE_S;
@@ -188,9 +198,9 @@ fn lane_target(
     id: VehicleId,
     key: u32,
     front: Option<Front>,
-    leader: Option<f32>,
+    leader: Option<(f32, f32)>,
     queues: &Queues,
-    ghosts: &[(u32, f32)],
+    ghosts: &[(u32, f32, f32)],
 ) -> (f32, Option<f32>, Option<Front>) {
     let (roads, walking, setbacks, pockets) = (net.roads, net.walking, net.setbacks, net.pockets);
     let rear = &queues.rear;
@@ -205,12 +215,14 @@ fn lane_target(
     let mut target = seg.speed_limit * driver(v.seed);
     let hw = headway_of(seg.kind);
     let trip = traffic.trips.get(id);
+    let class = v.class;
+    let half = class.dims()[0] * 0.5;
     let mut arrive_at: Option<f32> = None;
     if v.route.is_empty() {
         let dest: Option<Access> = trip.and_then(|t| if t.needs_route { None } else { t.dest });
         // It stops with its front at the stop line at the latest (never
         // into the box).
-        let last = stop - stop_back_m(is_truck(trip));
+        let last = stop - stop_back_m(class);
         match dest {
             Some(d) if d.segment == s => {
                 let at = if v.forward { d.from_a } else { len - d.from_a };
@@ -225,24 +237,25 @@ fn lane_target(
     // lane it left: keep the distance to the car ahead there too.
     if v.lane_shift.abs() > 0.05 {
         let ok = lane_key(s, v.forward, lane_left(v)) as u32;
-        let mut ahead: Option<f32> = None;
-        for c in queues.lane(ok) {
+        let mut ahead: Option<(f32, f32)> = None;
+        for k in queues.lane(ok) {
+            let c = queues.cars[k];
             if c.1 > v.progress {
-                ahead = Some(c.1);
+                ahead = Some((c.1, queues.half[k]));
             } else {
                 break;
             }
         }
-        if let Some(p) = ahead {
-            target = target.min(follow_speed(p - v.progress, hw));
+        if let Some((p, h)) = ahead {
+            target = target.min(follow_speed(p - h - v.progress - half, hw));
         }
     }
     {
         let lo = ghosts.partition_point(|g| g.0 < key || (g.0 == key && g.1 <= v.progress));
-        if let Some(&(gk, gp)) = ghosts.get(lo)
+        if let Some(&(gk, gp, gh)) = ghosts.get(lo)
             && gk == key
         {
-            target = target.min(follow_speed(gp - v.progress, hw));
+            target = target.min(follow_speed(gp - gh - v.progress - half, hw));
         }
     }
     // A left turner in the inner lane that has not got into its turn
@@ -263,26 +276,25 @@ fn lane_target(
     }
     // A mid-block zebra ahead: stop short of it for people on it, or
     // while there is no room beyond it (keep it clear) (walk.rs).
-    if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress) {
-        let half = stop_back_m(is_truck(trip)) - balance::STOP_LINE_M;
-        if v.progress + half <= near + 0.05 {
-            let full = leader.is_some_and(|lp| lp - balance::CAR_BODY_M[0] < far + 1.0);
-            if held || full {
-                target = target.min(stop_speed(near - balance::STOP_LINE_M - half - v.progress));
-                cache.walk_holds[if held { 3 } else { 4 }] += 1;
-            }
+    if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress)
+        && v.progress + half <= near + 0.05
+    {
+        let full = leader.is_some_and(|(lp, lh)| lp - lh < far + 1.0);
+        if held || full {
+            target = target.min(stop_speed(near - balance::STOP_LINE_M - half - v.progress));
+            cache.walk_holds[if held { 3 } else { 4 }] += 1;
         }
     }
     // The front car of the lane keeps its distance to the last car let into
     // the box from it, whatever else it does (it may still stand right
     // beyond the line).
     if leader.is_none()
-        && let Some(d) = queues.nearest_in_box_from(key as usize)
+        && let Some((d, h)) = queues.nearest_in_box_from(key as usize)
     {
-        target = target.min(follow_speed(stop - v.progress + d, hw));
+        target = target.min(follow_speed(stop - v.progress + d - h - half, hw));
     }
-    if let Some(lp) = leader {
-        target = target.min(follow_speed(lp - v.progress, hw));
+    if let Some((lp, lh)) = leader {
+        target = target.min(follow_speed(lp - lh - v.progress - half, hw));
         if let Some(a) = arrive_at {
             target = target.min(stop_speed(a - v.progress + 0.3));
         }
@@ -292,26 +304,26 @@ fn lane_target(
         let j = traffic.junction_states.get(f.node).expect("front junction");
         let m = &j.movements[f.movement];
         let tv = match j.ring_geom.0.as_ref() {
-            Some(ring) => crate::roundabout::path_speed(ring, j, f.movement),
-            None => turn_speed(f.turn, roads.segments[f.to].speed_limit),
+            Some(ring) => crate::roundabout::path_speed(ring, j, f.movement) * class.turn_factor(),
+            None => turn_speed(f.turn, roads.segments[f.to].speed_limit, class),
         };
         target = target.min((tv * tv + 2.0 * balance::BRAKING * f.d_line).sqrt());
         if f.permit {
             // The nearest car ahead from this lane inside the box,
-            // else the rear of the out-lane.
+            // else the rear of the out-lane: the room between bumpers.
             let mut gap = f32::INFINITY;
-            if let Some(d) = queues.nearest_in_box_from(key as usize) {
-                gap = f.d_line + d;
+            if let Some((d, h)) = queues.nearest_in_box_from(key as usize) {
+                gap = f.d_line + d - h - half;
             }
             if gap.is_infinite() && rear[f.exit_key].is_finite() {
-                gap = f.d_line + m.length + rear[f.exit_key] - f.exit_start;
+                gap = f.d_line + m.length + rear[f.exit_key] - f.exit_start - queues.rear_half[f.exit_key] - half;
             }
             if gap.is_finite() {
                 target = target.min(follow_speed(gap, hw));
                 // Not past where it waits unless it can get into the box:
                 // nobody stands with its nose over the line behind a car
                 // stopped just inside.
-                if gap - balance::MIN_GAP_M < f.d_line + 0.5 {
+                if gap - balance::BUMPER_GAP_M < f.d_line + 0.5 {
                     target = target.min(stop_speed(f.d_line - f.back));
                 }
             }
@@ -320,20 +332,32 @@ fn lane_target(
             }
         } else {
             target = target.min(stop_speed(f.d_line - f.back));
+            // A lorry turning in the box sweeps across further than a car:
+            // wait further back where it needs the room.
+            let slot = key_index(f.node) as u32;
+            let at = queues.long_boxed.partition_point(|b| b.0 < slot);
+            for &(_, lm) in queues.long_boxed[at..].iter().take_while(|b| b.0 == slot) {
+                let hold = j.wait_limit(lm as usize, f.arm, v.lane);
+                if hold > 0.0 {
+                    target = target.min(stop_speed(f.d_line - hold - half));
+                }
+            }
             // The car just let in from this lane may stand right beyond the
             // line (waiting in the box): keep the gap to it.
-            if let Some(d) = queues.nearest_in_box_from(key as usize) {
-                target = target.min(follow_speed(f.d_line + d, hw));
+            if let Some((d, h)) = queues.nearest_in_box_from(key as usize) {
+                target = target.min(follow_speed(f.d_line + d - h - half, hw));
             }
             // A car standing just beyond a short box (a bend, a join
             // of curves) is closer than the stop line: keep the gap.
             if rear[f.exit_key].is_finite() {
-                target = target.min(follow_speed(f.d_line + m.length + rear[f.exit_key] - f.exit_start, hw));
+                let bumpers =
+                    f.d_line + m.length + rear[f.exit_key] - f.exit_start - queues.rear_half[f.exit_key] - half;
+                target = target.min(follow_speed(bumpers, hw));
             }
         }
     } else {
         // Junction too far to decide, or no way on: stop at the line.
-        target = target.min(stop_speed(stop - v.progress - stop_back_m(is_truck(trip))));
+        target = target.min(stop_speed(stop - v.progress - stop_back_m(class)));
     }
     (target, arrive_at, enter)
 }

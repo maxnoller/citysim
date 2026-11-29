@@ -16,8 +16,9 @@ pub const AVENUE_LANES: u8 = 2;
 /// cars crawl below ~12 km/h.
 pub const VEHICLE_SPACING_M: f32 = 6.0;
 
-/// Distance between the centres of two stopped cars in a queue, metres.
-pub const MIN_GAP_M: f32 = 5.5;
+/// Distance between the centres of two stopped cars in a queue, metres (a
+/// car and its bumper gap; other classes: their half lengths and the gap).
+pub const MIN_GAP_M: f32 = super::CAR_BODY_M[0] + BUMPER_GAP_M;
 /// Time headway drivers keep to the car ahead: allowed speed is
 /// `(gap - MIN_GAP_M) / headway`. On avenues and the highway this one
 /// (a queue discharges at about 0.6 cars/s per lane, an empty lane carries
@@ -28,8 +29,22 @@ pub const FOLLOW_HEADWAY_S: f32 = 1.1;
 /// from a queue). 2.6 s made a small town of streets give up trips at its
 /// T junctions (queues backed up across them); 2.2 s keeps it as it was.
 pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.2;
-/// Acceleration, m/s².
+/// Acceleration of a car, m/s² (each class: `VEHICLE_ACCELERATION`).
 pub const ACCELERATION: f32 = 3.5;
+/// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s².
+pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 2.6, 1.8, 1.4, 1.3];
+/// Speed through turns and round rings by class, as a share of a car's.
+pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.9, 0.8, 0.7, 0.7];
+/// Room between a standing vehicle's front bumper and the rear of the one
+/// ahead, metres (cars queue `MIN_GAP_M` centre to centre).
+pub const BUMPER_GAP_M: f32 = 1.1;
+/// Household cars by class (compact, car, estate): shares of households
+/// whose car is each (a European town's car park: many compacts and
+/// estates, fewer saloons and SUVs).
+pub const PRIVATE_CAR_SHARES: [f32; 3] = [0.35, 0.25, 0.40];
+/// Goods within town (industry to shop) go in a van this often, else in a
+/// lorry; imports and exports in a long lorry.
+pub const DELIVERY_VAN_SHARE: f32 = 0.35;
 /// Comfortable braking used towards stop lines and junctions, m/s².
 pub const BRAKING: f32 = 4.0;
 /// Speed at which cars turn at junctions (degree >= 3), m/s. Straight-on
@@ -138,7 +153,8 @@ pub const POCKET_GAP_M: f32 = 6.0;
 pub const POCKET_ENTRY_M: f32 = 4.0;
 /// Offset of the pocket lane's centre from the centre line (right of
 /// travel), metres, and the avenue median's half-width (the pocket is cut
-/// into it).
+/// into it). Pockets are for cars and vans: a lorry beside a lorry in the
+/// inner lane would not fit, so lorries turn left from the inner lane.
 pub const POCKET_OFFSET_M: f32 = 0.0;
 pub const AVENUE_MEDIAN_HALF_M: f32 = 1.0;
 /// Signalled junctions give approaches with a turn pocket a protected left

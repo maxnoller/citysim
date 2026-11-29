@@ -175,14 +175,20 @@ pub(crate) fn build_state(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let (conflicts, car) = build_tables(&movements, table_body(false));
-        let (long_conflicts, long) = build_tables(&movements, table_body(true));
+        let (conflicts, car) = build_tables(&movements, table_body(0));
+        let (long_conflicts, long) = build_tables(&movements, table_body(2));
+        let (van_conflicts, van) = build_tables(&movements, table_body(1));
+        let (wait_lanes, wait_limits) = build_wait_limits(&movements);
         (
             conflicts,
             ClearTable {
                 car,
                 long_conflicts,
                 long,
+                van_conflicts,
+                van,
+                wait_lanes,
+                wait_limits,
             },
         )
     };

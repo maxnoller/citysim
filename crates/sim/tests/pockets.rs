@@ -165,7 +165,9 @@ fn left_turners_use_the_pocket_and_a_full_one_spills_back() {
         "lefts turn from the pocket: {lanes:?}"
     );
     assert!(pocket_full > 0 && waiting_at_entry > 0, "a full pocket spills back");
-    assert!(r.gave_up < 5, "{}", r.gave_up);
+    // (Saturated: a few of the longest waiters give up; lorries take more
+    // room since vehicles have their real lengths.)
+    assert!(r.gave_up < 10, "{}", r.gave_up);
 }
 
 #[test]

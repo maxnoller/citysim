@@ -411,7 +411,7 @@ pub(crate) fn build(
     // the way in (entry curve and a little of the ring).
     let mut arm_clear = vec![0.0f32; if tables { nm * nm } else { 0 }];
     if tables {
-        let body = crate::junction::table_body(false);
+        let body = crate::junction::table_body(0);
         let sweeps: Vec<crate::junction::Sweep> = movements
             .iter()
             .map(|m| {

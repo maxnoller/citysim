@@ -38,7 +38,6 @@ pub(super) fn decide(
             ring_entries(
                 net,
                 node,
-                &traffic.trips,
                 cache,
                 vehicles,
                 j,
@@ -51,7 +50,6 @@ pub(super) fn decide(
             junction_entries(
                 net,
                 node,
-                &traffic.trips,
                 cache,
                 vehicles,
                 j,
@@ -89,7 +87,7 @@ fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_
     }
     let other = lane_key(car.segment.expect("on a lane"), car.forward, mv_lane);
     let stop = car.progress + f.d_line;
-    lane_front[other] > stop - stop_back_m(false) - balance::MIN_GAP_M
+    lane_front[other] > stop - f.back - (f.room_m + balance::CAR_BODY_M[0] * 0.5)
 }
 
 /// Debug bookkeeping: the car was let in.
@@ -121,7 +119,6 @@ fn note_denial(cache: &mut crate::derived::Derived, node: NodeId, id: VehicleId,
 fn ring_entries(
     net: &Net<'_>,
     node: NodeId,
-    trips: &crate::side::SideTable<VehicleId, traffic::Trip>,
     cache: &mut crate::derived::Derived,
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
     j: &JunctionState,
@@ -137,8 +134,7 @@ fn ring_entries(
         .map(|b| {
             let v = &vehicles[b.3];
             let jm = v.junction.expect("boxed");
-            let half = stop_back_m(is_truck(trips.get(b.3))) - balance::STOP_LINE_M;
-            crate::roundabout::RingCar::new(j, jm.movement as usize, jm.distance, v.speed, half)
+            crate::roundabout::RingCar::new(j, jm.movement as usize, jm.distance, v.speed, v.class)
         })
         .collect();
     let mut order: Vec<usize> = (0..fronts.len()).collect();
@@ -154,8 +150,9 @@ fn ring_entries(
     for (fi, f) in fronts.iter().enumerate() {
         if body_in_box(f) {
             nose_of[fi] = ring_cars.len();
-            let half = f.back - balance::STOP_LINE_M;
-            ring_cars.push(crate::roundabout::RingCar::new(j, f.movement, -f.d_line, f.speed, half));
+            ring_cars.push(crate::roundabout::RingCar::new(
+                j, f.movement, -f.d_line, f.speed, f.class,
+            ));
         }
     }
     // (front, its car in `ring_cars`), and whether its exit had room.
@@ -170,6 +167,7 @@ fn ring_entries(
             &f,
             mlen,
             &queues.rear,
+            &queues.rear_half,
             &queues.rear_speed,
             &queues.on_lane,
             &queues.inbox,
@@ -181,7 +179,7 @@ fn ring_entries(
         let mv_lane = j.movements[f.movement].from_lane;
         let lane_busy = mv_lane != car.lane && {
             let other = lane_key(car.segment.expect("on a lane"), car.forward, mv_lane);
-            queues.lane_front[other] > car.progress + f.d_line - stop_back_m(false) - balance::MIN_GAP_M
+            queues.lane_front[other] > car.progress + f.d_line - f.back - (f.room_m + balance::CAR_BODY_M[0] * 0.5)
         };
         let mine = nose_of[fi];
         let others: Vec<crate::roundabout::RingCar> = if mine == usize::MAX {
@@ -197,19 +195,22 @@ fn ring_entries(
         let seen = if mine == usize::MAX { &ring_cars } else { &others };
         let ok = if committed(&f) || body_in_box(&f) {
             crate::roundabout::way_in_free(ring, f.movement, f.d_line, half, seen)
+                && crate::roundabout::way_in_clear_now(j, f.movement, f.d_line, f.class, seen)
         } else {
-            room && !lane_busy && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, half, seen)
+            room && !lane_busy && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, f.class, seen)
         };
         fronts[fi].permit = ok;
         if ok {
             if mine == usize::MAX {
                 let_in.push((fi, ring_cars.len()));
-                ring_cars.push(crate::roundabout::RingCar::new(j, f.movement, -f.d_line, f.speed, half));
+                ring_cars.push(crate::roundabout::RingCar::new(
+                    j, f.movement, -f.d_line, f.speed, f.class,
+                ));
             } else {
                 let_in.push((fi, mine));
             }
             if f.reaches {
-                queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
+                queues.inbox[f.exit_key] += f.len_m;
             }
         }
     }
@@ -226,13 +227,13 @@ fn ring_entries(
             .filter(|&(y, c)| y != x && c.movement != usize::MAX)
             .map(|(_, c)| *c)
             .collect();
-        if !crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, ring_cars[x].half, &others) {
+        if !crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, f.class, &others) {
             fronts[fi].permit = false;
             if nose_of[fi] == usize::MAX {
                 ring_cars[x].movement = usize::MAX;
             }
             if f.reaches {
-                queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_sub(1);
+                queues.inbox[f.exit_key] = (queues.inbox[f.exit_key] - f.len_m).max(0.0);
             }
         }
     }
@@ -252,7 +253,6 @@ fn ring_entries(
 fn junction_entries(
     net: &Net<'_>,
     node: NodeId,
-    trips: &crate::side::SideTable<VehicleId, traffic::Trip>,
     cache: &mut crate::derived::Derived,
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
     j: &mut JunctionState,
@@ -263,13 +263,13 @@ fn junction_entries(
 ) {
     let (roads, walking, now) = (net.roads, net.walking, net.now);
     j.ensure_clear();
-    // (movement, lane the car really came from, distance along, long)
-    let mut occupied: Vec<(usize, usize, f32, bool)> = boxed
+    // (movement, lane the car really came from, distance along, tier)
+    let mut occupied: Vec<(usize, usize, f32, u8)> = boxed
         .iter()
         .map(|b| {
             let v = &vehicles[b.3];
             let jm = v.junction.expect("boxed");
-            let long = body_of(trips.get(b.3)).long();
+            let long = body_of(v.class).tier();
             (
                 b.1 as usize,
                 lane_key(jm.from, v.forward, jm.from_lane),
@@ -297,7 +297,11 @@ fn junction_entries(
             if !r.is_finite() {
                 continue;
             }
-            let body = body_of(trips.get(queues.rear_id[k]));
+            let body = body_of(
+                vehicles
+                    .get(queues.rear_id[k])
+                    .map_or(traffic::VehicleClass::Car, |v| v.class),
+            );
             let out = r - exit_start;
             if out >= body.half_len + 0.5 {
                 continue;
@@ -306,7 +310,7 @@ fn junction_entries(
                 if m.to_arm as usize == arm_i && m.to_lane == lane && m.turn != Turn::UTurn {
                     let from = j.arms[m.from_arm as usize].segment;
                     let from_fwd = roads.segments.get(from).is_some_and(|s| s.b == node);
-                    occupied.push((mi, lane_key(from, from_fwd, m.from_lane), m.length + out, body.long()));
+                    occupied.push((mi, lane_key(from, from_fwd, m.from_lane), m.length + out, body.tier()));
                 }
             }
         }
@@ -318,21 +322,21 @@ fn junction_entries(
     let mut slot_of = vec![usize::MAX; fronts.len()];
     for (fi, f) in fronts.iter().enumerate().filter(|x| forced[x.0]) {
         slot_of[fi] = occupied.len();
-        occupied.push((f.movement, cars[f.idx].0 as usize, -f.d_line, f.long));
+        occupied.push((f.movement, cars[f.idx].0 as usize, -f.d_line, f.tier));
         goes.push(false);
     }
     // Conflict with a car in the box: crossing / merging paths it has not
     // yet passed, or the same lane's paths taken by a car from another lane
     // (a car that could not reach its turning lane borrows that lane's
     // path).
-    let clash = |j: &JunctionState, m: usize, lane: usize, long: bool, o: (usize, usize, f32, bool)| {
+    let clash = |j: &JunctionState, m: usize, lane: usize, tier: u8, o: (usize, usize, f32, u8)| {
         let (a, b) = (&j.movements[m], &j.movements[o.0]);
         // A tail (out of the box) on the lane this one goes to: it follows
         // it there.
         if o.2 > b.length && (a.to_arm, a.to_lane) == (b.to_arm, b.to_lane) {
             return false;
         }
-        j.blocks(o.0, o.2, m, long || o.3) || {
+        j.blocks(o.0, o.2, m, tier.max(o.3)) || {
             let (a, b) = (&j.movements[m], &j.movements[o.0]);
             (a.from_arm, a.from_lane) == (b.from_arm, b.from_lane) && lane != o.1
         }
@@ -368,7 +372,7 @@ fn junction_entries(
             let creeping = (0..fronts.len()).all(|y| {
                 let o = &fronts[y];
                 y == x
-                    || !j.conflict_for(f.movement, o.movement, f.long || o.long)
+                    || !j.conflict_for(f.movement, o.movement, f.tier.max(o.tier))
                     || class(j, o) <= class(j, f)
                     || o.speed < balance::COURTESY_SPEED
             });
@@ -429,13 +433,14 @@ fn junction_entries(
             let ok = !occupied
                 .iter()
                 .enumerate()
-                .any(|(k, &o)| k != mine && goes[k] && clash(j, f.movement, my_lane, f.long, o))
+                .any(|(k, &o)| k != mine && goes[k] && clash(j, f.movement, my_lane, f.tier, o))
                 && !borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front)
                 && exit_room(
                     roads,
                     &f,
                     mlen,
                     &queues.rear,
+                    &queues.rear_half,
                     &queues.rear_speed,
                     &queues.on_lane,
                     &queues.inbox,
@@ -445,16 +450,28 @@ fn junction_entries(
             if ok {
                 note_permit(cache, cars[f.idx].2);
                 if f.reaches {
-                    queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
+                    queues.inbox[f.exit_key] += f.len_m;
                 }
             }
             continue;
         }
-        let mut ok = !occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.long, o));
+        let mut ok = !occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.tier, o));
         let box_blocked = !ok;
         // A car that could not reach its turning lane takes that lane's
         // path: only while no car waits at that lane's stop line.
         if ok && borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front) {
+            ok = false;
+        }
+        // A long vehicle sweeps across further than a car: it waits while
+        // someone at another line stands where it needs the room.
+        if ok
+            && f.long
+            && fronts.iter().any(|g| {
+                let lane = vehicles[cars[g.idx].2].lane;
+                let limit = j.wait_limit(f.movement, g.arm, lane);
+                limit > 0.0 && g.d_line - (g.back - balance::STOP_LINE_M) < limit
+            })
+        {
             ok = false;
         }
         // Room beyond the box.
@@ -465,6 +482,7 @@ fn junction_entries(
                 &f,
                 mlen,
                 &queues.rear,
+                &queues.rear_half,
                 &queues.rear_speed,
                 &queues.on_lane,
                 &queues.inbox,
@@ -513,7 +531,7 @@ fn junction_entries(
             let mine = class(j, &f);
             for &oi in &order[..rank] {
                 let o = &fronts[oi];
-                if !j.conflict_for(f.movement, o.movement, f.long || o.long) {
+                if !j.conflict_for(f.movement, o.movement, f.tier.max(o.tier)) {
                     continue;
                 }
                 // All-way stop: nobody jumps the turn of a conflicting car
@@ -562,12 +580,12 @@ fn junction_entries(
                 && !matches!(j.movement_aspect(f.movement), Some(Aspect::Green | Aspect::Yellow))
             {
                 2
-            } else if occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.long, o)) {
+            } else if occupied.iter().any(|&o| clash(j, f.movement, my_lane, f.tier, o)) {
                 0
             } else {
                 let room = queues.rear[f.exit_key] - f.exit_start;
                 if queues.rear[f.exit_key].is_finite()
-                    && room < balance::VEHICLE_SPACING_M * queues.inbox[f.exit_key] as f32 + balance::MIN_GAP_M
+                    && room < queues.rear_half[f.exit_key] + queues.inbox[f.exit_key] + f.room_m
                 {
                     1
                 } else {
@@ -577,9 +595,9 @@ fn junction_entries(
             note_denial(cache, node, id, reason);
         }
         if ok && f.reaches {
-            occupied.push((f.movement, my_lane, 0.0, f.long));
+            occupied.push((f.movement, my_lane, 0.0, f.tier));
             goes.push(true);
-            queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
+            queues.inbox[f.exit_key] += f.len_m;
         }
     }
 }

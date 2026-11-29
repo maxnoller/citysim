@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<Ended>) {
     let mut tries = world.traffic.pending.len().min(balance::DEPARTURES_PER_TICK);
-    let mut lanes: Option<Vec<(usize, f32, bool)>> = None;
+    let mut lanes: Option<Vec<(usize, f32, bool, f32)>> = None;
     let mut marks = std::mem::take(&mut world.cache.depart_marks);
     let mut marked: Vec<usize> = Vec::new();
     while tries > 0 && *budget > 0 {
@@ -52,7 +52,7 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             for &i in &marked {
                 marks[i] = true;
             }
-            let mut l: Vec<(usize, f32, bool)> = world
+            let mut l: Vec<(usize, f32, bool, f32)> = world
                 .vehicles
                 .values()
                 .filter_map(|v| {
@@ -61,12 +61,16 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
                         .get(key_index(s))
                         .copied()
                         .unwrap_or(false)
-                        .then(|| (lane_of(s, v.forward), v.progress, v.stopped()))
+                        .then(|| (lane_of(s, v.forward), v.progress, v.stopped(), v.class.dims()[0] * 0.5))
                 })
                 .collect();
             l.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
             l
         });
+        // The vehicle that would go (a household's own car, a van, a lorry).
+        let seed = world.rng.next_u64() as u32;
+        let class = class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, seed);
+        let my_half = class.dims()[0] * 0.5;
         // Where the car would start in direction `fwd`: at its access point,
         // but on the road, not inside a junction box.
         let setbacks_ok = world.cache.setbacks_key == Some(world.traffic.junctions_version);
@@ -81,7 +85,7 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
                 let (lo, hi) = crate::drive::lane_range(setbacks, from.segment, fwd, from_seg.length);
                 // Not with its nose over the stop line either.
                 let hi = if hi < from_seg.length - 0.01 {
-                    (hi - crate::drive::stop_back_m(dep.purpose == TripPurpose::Goods)).max(lo.min(hi))
+                    (hi - my_half - balance::STOP_LINE_M).max(lo.min(hi))
                 } else {
                     hi
                 };
@@ -100,12 +104,12 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let blocked = |fwd: bool| {
             let lane = lane_of(from.segment, fwd);
             let progress = if fwd { start_fwd } else { start_back };
-            let start = lanes.partition_point(|&(l, _, _)| l < lane);
+            let start = lanes.partition_point(|&(l, _, _, _)| l < lane);
             lanes[start..]
                 .iter()
-                .take_while(|&&(l, _, _)| l == lane)
-                .any(|&(_, p, stopped)| {
-                    (p - progress).abs() < balance::SPAWN_CLEARANCE_M
+                .take_while(|&&(l, _, _, _)| l == lane)
+                .any(|&(_, p, stopped, h)| {
+                    (p - progress).abs() < balance::SPAWN_CLEARANCE_M + (h + my_half - balance::CAR_BODY_M[0])
                         || (stopped && p > progress && p - progress < balance::SPAWN_QUEUE_M)
                 })
         };
@@ -159,9 +163,8 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             continue;
         }
         let lane = lane_of(from.segment, forward);
-        let pos = lanes.partition_point(|&(l, p, _)| l < lane || (l == lane && p < progress));
-        lanes.insert(pos, (lane, progress, true));
-        let seed = world.rng.next_u64() as u32;
+        let pos = lanes.partition_point(|&(l, p, _, _)| l < lane || (l == lane && p < progress));
+        lanes.insert(pos, (lane, progress, true, my_half));
         let mut v = Vehicle {
             pos: [0.0; 2],
             heading: 0.0,
@@ -173,6 +176,7 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             destination: last,
             household: dep.household,
             seed,
+            class,
             ..Vehicle::default()
         };
         set_pose(&world.roads, &mut v);

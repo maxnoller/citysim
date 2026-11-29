@@ -419,6 +419,7 @@ impl VehicleFrozen {
             }),
             braking: self.braking,
             go: self.go,
+            class: crate::VehicleClass::Car,
         }
     }
 

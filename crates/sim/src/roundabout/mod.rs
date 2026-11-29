@@ -284,14 +284,15 @@ fn move_back(world: &mut World, n: NodeId, s: SegmentId, id: crate::VehicleId) -
             continue;
         };
         // Behind the last car of its kerb lane.
+        // (Where the last car's rear bumper is.)
         let rear = world
             .vehicles
             .values()
             .filter(|v| v.junction.is_none() && v.segment == Some(t) && v.forward == fwd && v.lane == 0)
-            .map(|v| v.progress)
+            .map(|v| v.progress - v.class.dims()[0] * 0.5)
             .fold(f32::INFINITY, f32::min);
         let at = if rear.is_finite() {
-            rear - balance::VEHICLE_SPACING_M - half
+            rear - balance::BUMPER_GAP_M - half
         } else {
             hi - half - balance::STOP_LINE_M
         };
@@ -328,23 +329,24 @@ fn clear_out_lanes(world: &mut World, n: NodeId, arms: &[SegmentId]) {
             continue;
         };
         for l in 0..seg.lane_count() {
-            let mut cars: Vec<(f32, crate::VehicleId)> = world
+            let mut cars: Vec<(f32, crate::VehicleId, f32)> = world
                 .vehicles
                 .iter()
                 .filter(|(_, v)| v.junction.is_none() && v.segment == Some(s) && v.forward == fwd && v.lane == l)
-                .map(|(id, v)| (v.progress, id))
+                .map(|(id, v)| (v.progress, id, v.class.dims()[0] * 0.5))
                 .collect();
             cars.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            // (The rear bumper of the car ahead.)
             let mut ahead = f32::INFINITY;
-            for (p, id) in cars {
-                let want = p.max(lo).min(ahead - balance::VEHICLE_SPACING_M);
+            for (p, id, half) in cars {
+                let want = p.max(lo).min(ahead - balance::BUMPER_GAP_M - half);
                 if want > p + 1e-3 {
                     let v = &mut world.vehicles[id];
                     v.progress = want;
                     v.speed = 0.0;
                     crate::traffic::set_pose(&world.roads, v);
                 }
-                ahead = want.max(p.min(want));
+                ahead = want.max(p.min(want)) - half;
             }
         }
     }

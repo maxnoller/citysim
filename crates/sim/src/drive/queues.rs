@@ -7,6 +7,8 @@ use super::*;
 pub(super) struct Queues {
     /// Cars on lanes: (lane key, progress, id), by lane, front first.
     pub(super) cars: Vec<(u32, f32, VehicleId)>,
+    /// Half the body of each of `cars`.
+    pub(super) half: Vec<f32>,
     /// Cars inside boxes: (node slot, movement, distance in, id), by node,
     /// movement, then furthest in first.
     pub(super) boxed: Vec<(u32, u16, f32, VehicleId)>,
@@ -14,6 +16,8 @@ pub(super) struct Queues {
     /// speed. Cars leaving a box this tick join the rear.
     pub(super) rear: Vec<f32>,
     pub(super) rear_speed: Vec<f32>,
+    /// Half the body of the last car of each lane.
+    pub(super) rear_half: Vec<f32>,
     /// The last car of each lane (with an infinite `rear`: none).
     pub(super) rear_id: Vec<VehicleId>,
     /// Cars on each lane.
@@ -21,10 +25,13 @@ pub(super) struct Queues {
     /// Progress of the front car of each lane.
     pub(super) lane_front: Vec<f32>,
     /// Cars inside boxes by the lane they came from: (lane key, distance
-    /// in), nearest first.
-    pub(super) box_from: Vec<(usize, f32)>,
-    /// Cars inside boxes (and let in this tick) heading for each out-lane.
-    pub(super) inbox: Vec<u8>,
+    /// in, half their body), nearest first.
+    pub(super) box_from: Vec<(usize, f32, f32)>,
+    /// Long vehicles inside boxes: (node slot, movement), sorted.
+    pub(super) long_boxed: Vec<(u32, u16)>,
+    /// Room the cars inside boxes (and let in this tick) heading for each
+    /// out-lane will take there: bodies and bumper gaps, metres.
+    pub(super) inbox: Vec<f32>,
 }
 
 impl Queues {
@@ -48,8 +55,10 @@ impl Queues {
                 .then(b.2.total_cmp(&a.2))
                 .then(a.3.cmp(&b.3))
         });
+        let half: Vec<f32> = cars.iter().map(|c| vehicles[c.2].class.dims()[0] * 0.5).collect();
         let mut rear = vec![f32::INFINITY; nkeys];
         let mut rear_speed = vec![0.0f32; nkeys];
+        let mut rear_half = vec![0.0f32; nkeys];
         let mut rear_id = vec![VehicleId::default(); nkeys];
         let mut on_lane = vec![0u16; nkeys];
         let mut lane_front = vec![f32::NEG_INFINITY; nkeys];
@@ -60,29 +69,43 @@ impl Queues {
             if p < *r {
                 *r = p;
                 rear_speed[k as usize] = vehicles[id].speed;
+                rear_half[k as usize] = vehicles[id].class.dims()[0] * 0.5;
                 rear_id[k as usize] = id;
             }
         }
-        let mut box_from: Vec<(usize, f32)> = boxed
+        let mut box_from: Vec<(usize, f32, f32)> = boxed
             .iter()
             .map(|b| {
                 let v = &vehicles[b.3];
                 let jm = v.junction.expect("boxed");
-                (lane_key(jm.from, v.forward, jm.from_lane), jm.distance)
+                (
+                    lane_key(jm.from, v.forward, jm.from_lane),
+                    jm.distance,
+                    v.class.dims()[0] * 0.5,
+                )
             })
             .collect();
         box_from.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        let mut inbox = vec![0u8; nkeys];
+        let mut inbox = vec![0.0f32; nkeys];
         for &(_, _, _, id) in &boxed {
-            let jm = vehicles[id].junction.expect("boxed");
+            let v = &vehicles[id];
+            let jm = v.junction.expect("boxed");
             let k = lane_key(jm.to, jm.to_forward, jm.to_lane);
-            inbox[k] = inbox[k].saturating_add(1);
+            inbox[k] += v.class.dims()[0] + balance::BUMPER_GAP_M;
         }
+        let long_boxed: Vec<(u32, u16)> = boxed
+            .iter()
+            .filter(|b| super::body_of(vehicles[b.3].class).long())
+            .map(|b| (b.0, b.1))
+            .collect();
         Queues {
+            long_boxed,
             cars,
+            half,
             boxed,
             rear,
             rear_speed,
+            rear_half,
             rear_id,
             on_lane,
             lane_front,
@@ -92,17 +115,17 @@ impl Queues {
     }
 
     /// The nearest car inside a box that came from lane `key`: its distance
-    /// in.
-    pub(super) fn nearest_in_box_from(&self, key: usize) -> Option<f32> {
+    /// in and half its body.
+    pub(super) fn nearest_in_box_from(&self, key: usize) -> Option<(f32, f32)> {
         let at = self.box_from.partition_point(|b| b.0 < key);
         // Sorted by distance: the first is the nearest.
-        self.box_from.get(at).filter(|b| b.0 == key).map(|b| b.1)
+        self.box_from.get(at).filter(|b| b.0 == key).map(|b| (b.1, b.2))
     }
 
-    /// The cars on lane `key` (front first).
-    pub(super) fn lane(&self, key: u32) -> &[(u32, f32, VehicleId)] {
+    /// Where the cars on lane `key` are in `cars` (front first).
+    pub(super) fn lane(&self, key: u32) -> std::ops::Range<usize> {
         let lo = self.cars.partition_point(|c| c.0 < key);
         let hi = self.cars.partition_point(|c| c.0 <= key);
-        &self.cars[lo..hi]
+        lo..hi
     }
 }

@@ -22,15 +22,30 @@ impl Body {
         }
     }
 
-    /// The body junction tables are laid out for between cars (every
-    /// vehicle not long).
-    pub const CAR_TABLE: Body = Body::of(balance::CAR_BODY_M);
-    /// ... and wherever a long vehicle is one of the two.
-    pub const LONG_TABLE: Body = Body::of(balance::TRUCK_BODY_M);
+    /// The body junction tables are laid out for between cars (the
+    /// longest car class).
+    pub const CAR_TABLE: Body = Body::of(balance::VEHICLE_BODY_M[2]);
+    /// ... and wherever a longer vehicle is one of the two (the longest
+    /// lorry).
+    pub const LONG_TABLE: Body = Body::of(balance::LONGEST_BODY_M);
+    /// ... and wherever a van is the longer of the two.
+    pub const VAN_TABLE: Body = Body::of(balance::VEHICLE_BODY_M[3]);
 
-    /// Longer than a car: junction tables for long vehicles apply.
+    /// Longer than a van: junction tables for long vehicles apply.
     pub fn long(self) -> bool {
-        self.half_len > Body::CAR_TABLE.half_len + 1e-3
+        self.half_len > Body::VAN_TABLE.half_len + 1e-3
+    }
+
+    /// Which junction tables apply: 0 cars, 1 vans, 2 long vehicles (two
+    /// vehicles: the higher of theirs).
+    pub fn tier(self) -> u8 {
+        if self.long() {
+            2
+        } else if self.half_len > Body::CAR_TABLE.half_len + 1e-3 {
+            1
+        } else {
+            0
+        }
     }
 
     /// The same body with `m` metres more all round (a safety margin).
@@ -42,24 +57,22 @@ impl Body {
     }
 }
 
-/// The body of the vehicle on trip `trip` (no trip: a car).
-pub fn body_of(trip: Option<&traffic::Trip>) -> Body {
-    if is_truck(trip) {
-        Body::of(balance::TRUCK_BODY_M)
-    } else {
-        Body::of(balance::CAR_BODY_M)
-    }
+/// The body of a vehicle of `class`.
+pub fn body_of(class: traffic::VehicleClass) -> Body {
+    Body::of(class.dims())
 }
 
 /// The body of vehicle `id`.
 pub fn vehicle_body(world: &World, id: VehicleId) -> Body {
-    body_of(world.traffic.trips.get(id))
+    body_of(traffic::vehicle_class(world, id))
 }
 
-/// Pose of vehicle `id`'s body: its centre and unit direction (the chord
-/// from its rear to its front, both on its way; see the module docs).
-pub fn body_pose(world: &World, id: VehicleId, v: &traffic::Vehicle) -> ([f32; 2], [f32; 2]) {
-    let half = vehicle_body(world, id).half_len;
+/// Pose of a vehicle's body: its centre and unit direction (the chord from
+/// its rear to its front, both on its way; see the module docs). The one
+/// rule for where a body is: the overlap checks use it, and renderers draw
+/// the body there.
+pub fn body_pose(world: &World, v: &traffic::Vehicle) -> ([f32; 2], [f32; 2]) {
+    let half = body_of(v.class).half_len;
     if let Some(jm) = &v.junction
         && let Some(m) = world
             .traffic

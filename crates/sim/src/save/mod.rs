@@ -52,8 +52,9 @@ const UNLOADABLE_VERSIONS: [u32; 1] = [5];
 /// Oldest version that still loads.
 pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
-/// 6: people on foot; 7: version 6 plus the roundabouts.
-pub const EXTENSION_VERSION: u32 = 7;
+/// 6: people on foot; 7: version 6 plus the roundabouts; 8: version 7 plus
+/// the vehicles' classes.
+pub const EXTENSION_VERSION: u32 = 8;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -322,6 +323,49 @@ impl ExtensionV7 {
     }
 }
 
+/// Extension block, version 8: version 7 plus the class of every vehicle on
+/// the road (`traffic::VehicleClass`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV8 {
+    v7: ExtensionV7,
+    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+}
+
+impl ExtensionV8 {
+    pub(crate) fn of(w: &World) -> ExtensionV8 {
+        ExtensionV8 {
+            v7: ExtensionV7::of(w),
+            classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
+        }
+    }
+
+    /// Everything but the walkers: returns their block.
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        let walkers = self.v7.restore(w);
+        for (id, class) in self.classes {
+            if let Some(v) = w.vehicles.get_mut(id) {
+                v.class = class;
+            }
+        }
+        walkers
+    }
+}
+
+/// Saves from before vehicle classes: each vehicle on the road gets the
+/// class its trip would get now.
+fn restore_classes(w: &mut World) {
+    let ids: Vec<crate::VehicleId> = w.vehicles.keys().collect();
+    for id in ids {
+        let class = match w.traffic.trips.get(id) {
+            Some(t) => {
+                crate::traffic::class_for(w, t.purpose, t.from, t.to, t.citizen.or(t.owner), w.vehicles[id].seed)
+            }
+            None => crate::VehicleClass::Car,
+        };
+        w.vehicles[id].class = class;
+    }
+}
+
 /// Blocks before version 5 kept the traffic loss of the last booked day
 /// only (`Economy::last_day_traffic`): it goes to that day, the days
 /// before stay empty.
@@ -369,7 +413,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV7::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV8::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -399,6 +443,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         check_people(&world).map_err(LoadError::Corrupt)?;
     }
     let mut walking: Option<ExtensionV6> = None;
+    let mut classes = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) =
             postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(format!("extension: {e}")))?;
@@ -435,8 +480,16 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 let e = postcard::from_bytes::<ExtensionV7>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
             }
+            8 => {
+                let e = postcard::from_bytes::<ExtensionV8>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world));
+                classes = true;
+            }
             _ => {}
         }
+    }
+    if !classes {
+        restore_classes(&mut world);
     }
     restore_derived(&mut world);
     world.roads.refresh_tables();

@@ -29,12 +29,14 @@ use crate::roads::RoadSegment;
 use crate::side::SideTable;
 use crate::{BuildingId, HouseholdId, NodeId, RoadNetwork, SegmentId, TICKS_PER_SECOND, World, balance, geom};
 
+mod class;
 mod debug;
 mod depart;
 mod loads;
 mod routing;
 mod share;
 mod sync;
+pub use class::*;
 pub use debug::*;
 use depart::*;
 use loads::*;
@@ -89,6 +91,9 @@ pub struct Vehicle {
     /// Allowed into the junction ahead at the last tick (cars that must
     /// give way yield to it).
     pub go: bool,
+    /// What it is (chosen with the trip; saved in the extension block).
+    #[serde(skip)]
+    pub class: VehicleClass,
 }
 
 impl Vehicle {
