@@ -551,12 +551,17 @@ pub fn town_centre(w: &mut World, mixed: bool) {
 /// `CITYSIM_DEMO=european` and the headless scenario `european`.
 pub fn european(w: &mut World) {
     // Narrow streets through the housing, streets in the centre and to the
-    // workshops, the main road an avenue, a pedestrian shopping street
-    // through the centre with a square beside it.
+    // workshops, a pedestrian shopping street through the centre with a
+    // square beside it. The main roads are avenues: the one from the
+    // highway (y = 128), two beside it (y = 118 and 138, joined to it west
+    // of the town) and two across (x = 50 through the centre, x = 70 before
+    // the workshops), so the narrow streets carry only their own traffic.
     let kind = |a: (i32, i32), b: (i32, i32)| {
         let (x0, x1, y0, y1) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
         if y0 == 123 && y1 == 123 && (30..=50).contains(&x0) && x1 <= 50 {
             RoadKind::Pedestrian
+        } else if (y0 == y1 && (y0 == 118 || y0 == 138)) || (x0 == x1 && (x0 == 50 || x0 == 70)) {
+            RoadKind::Avenue
         } else if x1 > 70
             || ((30..=60).contains(&x0)
                 && (30..=60).contains(&x1)
@@ -568,14 +573,20 @@ pub fn european(w: &mut World) {
             RoadKind::Narrow
         }
     };
+    // Workshops along the east edge and the north row: work for a town that
+    // fills with flats (with fewer jobs its income fell as it grew).
     grid_town(w, kind, |col, row| match (col, row) {
-        (5, _) => Zone::Industrial,
+        (5, _) | (1..=4, 0) => Zone::Industrial,
         (2, 1) => Zone::Square,
         (1..=3, 1..=4) => Zone::Mixed,
         (4, 1) => Zone::Commercial,
         (0, _) | (_, 5) => Zone::Houses,
         _ => Zone::Residential,
     });
+    for y in [118, 138] {
+        road_of(w, (15, 128), (15, y), RoadKind::Avenue);
+        road_of(w, (15, y), (20, y), RoadKind::Avenue);
+    }
 }
 
 /// The grid of 6 x 6 blocks (10 x 5 cells) from `x = 20`, `y = 113`, the

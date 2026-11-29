@@ -74,7 +74,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle | 5,000 |
+| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -430,7 +430,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `/tmp/planbench-<pop>.citysave`.
 - `density [days]`: buildings, lots, homes and jobs per hectare, metres of street per home and homes per 100 m by
   zone, form and level, in the avenue city and the European town after `days` (6).
-- `simint`: traffic diagnostics. `build <hierarchy|streets|single_artery|grid|organic> SEED POP OUT` grows and saves a
+- `simint`: traffic diagnostics. `build <hierarchy|streets|single_artery|grid|organic|european> SEED POP OUT` grows and saves a
   city at the first midnight after POP (`SIMINT_NOW=1`: at once); `day SAVE [hours]` replays it and prints per hour
   trips, cars given up, commutes and where cars spent their time, then the worst junctions (`SIMINT_FROM=h` skips to
   an hour, `SIMINT_RESET_BUSY=1` decides auto control afresh); `node SAVE X Y` (a junction's arms, movements,

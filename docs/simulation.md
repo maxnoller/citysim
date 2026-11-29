@@ -986,8 +986,9 @@ half): always re-check ids held across frames.
   `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
   `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
   `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `town_centre(w, mixed)` (a compact grid town zoned as a town centre or
-  apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle and
-  housing round it), `rings` (roundabouts of every size), helpers `road`,
+  apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle,
+  housing round it, workshops along the east edge and the north row, narrow streets in the housing and five avenues:
+  the one from the highway, two beside it and two across), `rings` (roundabouts of every size), helpers `road`,
   `avenue`, `zone`, `curve_road`, `zone_quad`, `first_hit`. Static layouts cost more than a new game's money: build them
   inside `scenarios::prebuilt(w, f)`.
 - Junction bench (`capacity`): `Bench::crossing(main, cross, setting)`, `.turning(left, right)`, `.tee()`,

@@ -36,6 +36,10 @@ fn player(which: &str, w: &mut World) -> Option<GridPlayer> {
             });
             None
         }
+        "european" => {
+            scenarios::prebuilt(w, scenarios::european);
+            None
+        }
         other => panic!("unknown scenario {other}"),
     }
 }
