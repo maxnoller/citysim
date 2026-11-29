@@ -28,7 +28,7 @@ impl Demand {
     /// commercial demand (`balance::MIXED_DEMAND_WEIGHTS`).
     pub fn of(&self, z: Zone) -> f32 {
         match z {
-            Zone::Residential => self.residential,
+            Zone::Residential | Zone::Houses => self.residential,
             Zone::Commercial => self.commercial,
             Zone::Industrial => self.industrial,
             Zone::Square => 0.0,
@@ -202,8 +202,9 @@ pub struct JobsView {
     /// network.
     pub vacancies: u32,
     pub vacancies_reachable: u32,
-    /// Free zoned lots, cells per zone `[R, C, I, town centre]`.
-    pub free_cells: [u32; 5],
+    /// Free zoned lots, cells per zone `[town housing, C, I, town centre,
+    /// houses, squares]`.
+    pub free_cells: [u32; 6],
     /// The kind of work the city is short of (relative to its workforce),
     /// if any: `Zone::Commercial` or `Zone::Industrial`.
     pub short_of: Option<Zone>,
@@ -236,7 +237,7 @@ pub fn jobs_view(world: &World) -> JobsView {
             reach += free;
         }
     }
-    let mut free_cells = [0u32; 5];
+    let mut free_cells = [0u32; 6];
     for (_, cd) in world.zoning.cells() {
         if cd.free()
             && let Some(z) = cd.zone

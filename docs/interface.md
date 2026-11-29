@@ -192,7 +192,9 @@ What the tools do:
 - **Words**: names, portraits and building names are made up from seeds (`people/names.rs`; the sim knows only
   numbers).
   - Every trip is named by its reason (`people::reason_word`). Vehicles are named by their trip, as gfx draws them.
-  - Every duration shows in game time (`people::span`, `bar::commute_text`: 40 s of driving reads "1 h").
+  - Trips show travel time, the real time they take on screen (`people::travel`, `bar::commute_text`: 100 s of
+    driving reads "1 min 40 s"); times of day and waits at home show on the compressed clock (`people::tick_clock`,
+    `people::span`). Why: `docs/simulation.md`, "Map, coordinates and time".
 
 ## The look
 
@@ -234,8 +236,8 @@ What the tools do:
 - `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
   name and key, a description, a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions and maps only (`pages.rs`; the bulldozer
-  has none). The zones page offers housing, town centre, shops and offices, industry and de-zone (key Z cycles them
-  in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
+  has none). The zones page offers houses, town housing, town centre, shops and offices, industry and de-zone (key Z
+  cycles them in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
   centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.

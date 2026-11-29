@@ -61,12 +61,13 @@ pub const HOUSE_WALLS: [Color; 6] = [
     c(0xB8CAD6), // dusty blue
     c(0xE7C4B5), // blush
 ];
+/// Clay tiles, red and brown (the town's look; a dark tile for variety).
 pub const HOUSE_ROOFS: [Color; 6] = [
     c(0xB5553C), // terracotta
-    c(0x5C6670), // slate
+    c(0xA8452F), // red tile
     c(0x7A5540), // brown
     c(0x8E3B34), // dark red
-    c(0x474C54), // charcoal
+    c(0x5A4A44), // dark brown tile
     c(0x9C6A48), // clay
 ];
 /// Rendered fronts of the town's houses and blocks (the look: German in
@@ -208,6 +209,11 @@ pub const ZONE_COM: Color = c(0x4DA3F0);
 pub const ZONE_IND: Color = c(0xF0C24D);
 /// The town centre (shops below, flats above).
 pub const ZONE_MIX: Color = c(0xD86FB4);
+/// Houses (low-density housing): a lighter, yellower green than town
+/// housing's.
+pub const ZONE_HOUSES: Color = c(0xB4DC5A);
+/// Squares: warm stone.
+pub const ZONE_SQUARE: Color = c(0xC9B99B);
 pub const TOOL_OK: Color = c(0xBFE3FF);
 pub const TOOL_BAD: Color = c(0xF04A3C);
 pub const TOOL_BULLDOZE: Color = c(0xF08A3C);

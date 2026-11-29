@@ -255,6 +255,8 @@ fn tool_name(t: ActiveTool) -> &'static str {
         ActiveTool::Zone(Some(Zone::Commercial)) => "zone-c",
         ActiveTool::Zone(Some(Zone::Industrial)) => "zone-i",
         ActiveTool::Zone(Some(Zone::Mixed)) => "zone-m",
+        ActiveTool::Zone(Some(Zone::Houses)) => "zone-h",
+        ActiveTool::Zone(Some(Zone::Square)) => "zone-s",
         ActiveTool::Zone(None) => "dezone",
     }
 }

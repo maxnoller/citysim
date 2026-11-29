@@ -63,8 +63,7 @@ and the followed body holds still on screen).
   (joined, the full lot width, a small front garden, pastel render, steep red or brown roof), `block_row` (a row of a
   perimeter block of flats: four or five storeys at the back of the pavement, tall windows, balconies on the
   courtyard side), `shop_row`, and corner buildings (the full lot depth, fronts and shop windows on both sides, a
-  hipped roof); detached houses, semi-detached pairs (`terrace`) and blocks of flats in green space (`apartments`) at
-  the edge of town; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
+  hipped roof); and the houses zone's detached houses and semi-detached pairs (`terrace`) at every level; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a
@@ -191,8 +190,9 @@ and the followed body holds still on screen).
 - Lots are fitted clear of the drawn roads (`land::fit`); after a road edit only buildings near the changed buckets
   are refitted.
 - `buildings::BuildingDoors { version, doors }`: each finished building's front doors in sim metres, from the models
-  (every level of detail records the same), for walkers one day (issue 51). Nothing reads them yet: the sim uses the
-  middle of the lot's front edge.
+  (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
+  `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table
+  -- --ignored`, which `door_tests` checks).
 - `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low.
 
 ## What moves

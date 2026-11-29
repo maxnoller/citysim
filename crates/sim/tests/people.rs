@@ -255,7 +255,10 @@ fn read_api_matches_the_state() {
         if c.activity == Activity::Working {
             let n = plan.next.unwrap();
             assert_eq!(n.purpose, Some(TripPurpose::ToHome));
-            // (A lunch break may come before the shift's end.)
+            // The next step shown is the shift's end: a lunch break is not
+            // planned ahead, and a worker who takes one looks again at the
+            // break (`until_tick`), so the plan's time is at or after it
+            // (equal on days without a break).
             assert!(n.at_tick.unwrap() >= c.until_tick.max(w.time.tick));
         }
         if let Some(t) = plan.trip {

@@ -41,8 +41,18 @@ modules are directories with submodules, re-exported at the old paths.
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
-  `TICKS_PER_HOUR` 800 (40 real seconds). A drive of 40-90 s is 1-2¼ in-game hours; the interface shows every
-  duration in game time. New games start at 09:00 (`START_TICK_OF_DAY`).
+  `TICKS_PER_HOUR` 800 (40 real seconds). A drive of 40-90 s is 1-2¼ in-game hours on the clock; the interface
+  shows a trip's duration as travel time (below). New games start at 09:00 (`START_TICK_OF_DAY`).
+- **Two times, on purpose** (#50). Movement is real time, so it looks right on screen and a trip takes as long as in
+  life (a 300 m walk at 1.75 m/s, 2 min 50 s; a 1 km drive across town about 2 minutes). The calendar is the day's
+  rhythm, 90 times faster, so a city grows at a playable pace and its routines (shifts, lunch, evenings) fit a
+  16-minute day; meanwhile that walk moves the clock on by 4 h 17 min. No walking pace or day length makes both read
+  right: a pace fast enough for the clock looks like sprinting, a day long enough for the walk halves the traffic a
+  layout must carry per real minute and slows growth. So: trips are shown and judged in travel time (the interface
+  shows "2 min 50 s", `ui::people::travel`; commute happiness and the delay factor were already in vehicle seconds),
+  the clock shows when people leave and arrive, and people plan by the clock (they leave early enough; walks are
+  limited to what fits a day: `WALK_MAX_H`, `WALK_COMMUTE_MAX_H`, `LUNCH_WALK_MAX_TRIP_H` in-game hours at their
+  pace, besides `WALK_MAX_M`).
 - `DAY_SCALE` (4) is the day's length over an earlier 4-minute day: every per-day amount of money and every rate that
   sets the city's pace (growth, moving in, wages, rents, taxes, upkeep, services, exports) is scaled by it, so the
   pace per real minute stays the same (a sensible player reaches about 5,000 residents in about 30 real minutes at
@@ -450,7 +460,20 @@ half): always re-check ids held across frames.
   `walk::zebra_line_at(world, node, segment)` gives any arm's crossing line.
 - `Crossing { key: CrossingKey { segment, at }, node, arm, from_a, center, dir, kind, half_width, ends, points, ring
   }`, `outline()` for drawing. Ring zebras have `node: None`, `ring: Some(node)` and count as mid-block zebras.
-- Doors: `walk::door(building)` = the middle of the lot's front edge, `DOOR_INSET_M` (1.5 m) inside it.
+- Doors: people step out and in at the doors the building's model draws. `walk::doors(building)` (sim metres, on the
+  ground at the facade; four for a terrace, one per house) reads `walk::model_doors(kind, (width, built rows), level,
+  variant)`, a table written from the game's models (`walk/door_table.rs`, by the game's ignored test
+  `write_door_table`; `the_simulation_knows_where_every_model_has_its_doors` checks they agree; variant =
+  `seed % DOOR_VARIANTS` (32)). `walk::door_for(building, who)`: the door a household uses (the same each time);
+  `walk::door_path(..)`: the door and the point straight out from it on the lot's front edge, where a walk joins the
+  pavements (people do not cut across gardens, forecourts or car parks). The model's fit squeezing a building beside
+  a curved road is not known to the sim: there the drawn door may be up to about a metre off.
+- Spread: each person walks at a personal offset across the pavement (`walk::base_offset`, `WALK_OFFSET_M` −0.35 to
+  0.42 m right of its middle line) and keeps it across a zebra. People waiting at one kerb of a crossing stand
+  `KERB_SLOT_ACROSS` (3) abreast `KERB_SLOT_GAP_M` (0.55 m) apart across the crossing's width, further arrivals in rows
+  `KERB_ROW_M` (0.5 m) behind, up to `KERB_ROWS` (3) deep and then further along the kerb, those waiting longest at
+  the front; they walk to their places and step off from there
+  (`along` below zero while waiting: behind the kerb).
 - Walkers: `world.walking.walkers` (`Walkers`: keyed by the leading citizen; `get`, `iter`, `len`, ...). `Walker {
   party, from, to, route, leg, along, speed, offset, seed, pos, heading, state: WalkState::{Walking, Waiting,
   Crossing}, walked_m, .. }`, `done_m()`, `left_m()`, `ahead()` (the rest of the way from `pos`), `crossing()`.
@@ -471,9 +494,12 @@ half): always re-check ids held across frames.
 - A road edit makes every walker find their way again from where they stand (`Walking::routes_for`); without a way
   they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
   `share()`).
-- Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm or of
-  the arm it turns onto, on its half of the road; a car in a box stops short of the zebra it turns onto; a car stops
-  short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
+- Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm on its
+  half of the road; at junctions without signals a turning car pulls into the box and waits there, short of the zebra
+  it turns onto, while someone is on its half of it (the cars behind it are not held at the line for people only the
+  turner must let across); at signals it waits at its line for that zebra too (a car left in the box when the green
+  ends would hold the next phase); a car
+  stops short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
   between ring and zebra (blocking the ring by at most a car length).
 - People never step in front of a car that cannot stop: braking distance plus two ticks plus `PED_SAFETY_M` (1.5 m),
   or a car over the zebra. A standing car can stop. At a ring zebra they watch the cars in the ring that will leave by
@@ -572,11 +598,12 @@ half): always re-check ids held across frames.
   boundary), `lot_quad(&footprint)` (front-left, front-right, back-right, back-left; on a strip it narrows or
   widens), `block_corners` (four corners only).
 - World cells: `World::grid_view() -> GridView` (build once a frame): `get(Cell) -> Option<CellData { zone, occupant:
-  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed}` (`citysim_sim::Zone`): the palette of a
-  European town, kept small: housing (houses, terraces, small blocks of flats), the town centre (`Mixed`: shops,
-  cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is the first three
-  (the scripted `GridPlayer` zones those). In the save's body `Mixed` is written as `Residential`; block 9 keeps the
-  town centre.
+  Occupant }>`, `is_road(Cell)`. `Zone::{Residential, Commercial, Industrial, Mixed, Houses}` (`citysim_sim::Zone`): the palette of a
+  European town, five zones: houses (low density), town housing (`Residential`, dense), the town centre (`Mixed`:
+  shops, cafés or offices on the ground floor, flats above), shops and offices, industry. `Zone::APART` is housing,
+  shops and industry (the scripted `GridPlayer` zones those; its outermost housing row is houses, a dense core with
+  houses round it). In the save's body `Mixed` and `Houses` are written as `Residential`; the extension blocks keep
+  them.
 
 ## Buildings and growth (`growth`)
 
@@ -603,22 +630,27 @@ half): always re-check ids held across frames.
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
-- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, chosen as a building grows or levels up,
-  `growth::form_for`): town centre and shops stand in rows, a corner building on a corner lot (its front cell fronts
-  two roads); housing is a terrace in town (at least `TOWN_NEIGHBOURS` (4) buildings within `TOWN_RADIUS_M` (48 m)
-  and no farther from the buildings' centre than `TOWN_EDGE_FACTOR` (1.45) times their mean distance), a row of flats
-  (a corner block on a corner) at level 3; at the edge of town detached, or semi-detached beside a detached house, a
-  block of flats in green space at level 3; a detached house in town is rebuilt as a terrace at level 2; industry is
-  free-standing. Housing capacity follows the form (`HOMES_PER_CELL` per built cell: detached [3, 6, 14],
-  semi-detached [4, 7, 14], terraces and rows [5, 9, 18]). Joined forms (`Form::joined`: terrace, row, corner) keep
-  their one-cell frontage (never widened) and are drawn at the front of the lot, joined to their neighbours, the
-  garden or courtyard behind. `Form::default_for(zone, level)` is the form of a building from an older save.
+- Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
+  semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
+  district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`
+  (town housing, dense) grows terraces at levels 1 and 2 and rows of flats of a perimeter block at level 3 (a corner
+  building on a corner lot), joined, at the front of one-cell lots. Both follow the one housing demand (residential):
+  each housing growth event goes to town housing or houses in proportion to the growth candidates each has
+  (`growth::housing_pick`). The single housing zone of older saves is town housing (its homes keep their capacity).
+- Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, `growth::form_for`): chosen within the
+  zone's density from the lot and the neighbours, as above; town centre and shops stand in rows (a corner building on
+  a corner lot, its front cell fronting two roads); industry is free-standing. Housing capacity follows the form
+  (`HOMES_PER_CELL` per built cell by level: detached [3, 4, 5], semi-detached [4, 5, 6], terraces [5, 9, 12], rows and
+  corners [5, 9, 18]). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
+  front of the lot, joined to their neighbours, the garden or courtyard behind. `Form::default_for(zone, level)` is
+  the form of a building from an older save.
 - Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
   it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
-  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand; it grows at 16 an hour at demand 1, up to
+  `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
+  residential demand); it grows at 16 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
   hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
@@ -822,7 +854,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 10 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 11 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -831,14 +863,15 @@ half): always re-check ids held across frames.
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
      made for them. In the body a roundabout's control is written as `Priority`;
-  10. building forms that differ from what zone and level imply;
+  11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
+      growth; written as town housing in the body); 10 is reserved for another branch;
   9. the town centre: its cells and buildings (written as residential in the body), its pending growth
      (`GrowthState::acc_mixed`), and the day's trips by mode;
   8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
      each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
      zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
      build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
-- What loads: format 7 with any block 1-10 (a block older than 6 leaves walks timed off screen); block grids are found
+- What loads: format 7 with any block 1-9 or 11 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
@@ -880,8 +913,8 @@ half): always re-check ids held across frames.
 Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 
 - The game owns one `World` in `shared::SimWorld` and keys meshes on `SimWorld::key(world.versions.{roads, grid,
-  buildings})`. Durations shown in game time: `ui/people/words.rs` `span`, `ui/bar.rs` `commute_text` (40 s of driving
-  reads "1 h"); trips named by reason: `ui/people/words.rs` `reason_word`; the delay factor is shown as "trip delay".
+  buildings})`. Trips shown in travel time: `ui/people/words.rs` `travel`, `ui/bar.rs` `commute_text` (100 s of
+  driving reads "1 min 40 s"); waits and times of day on the clock (`span`, `tick_clock`); trips named by reason: `ui/people/words.rs` `reason_word`; the delay factor is shown as "trip delay".
 - Roads through buildings: ui sends every road as `Command::Clearing`, marks what goes in
   `WorldHighlight::doomed_buildings`, the cursor card lists it (`ui/readout.rs` `loss_lines`; over 10 buildings or 100
   people a red warning line) and a toast names it; gfx tints doomed buildings with a blended red copy and outlines their
@@ -904,5 +937,5 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 - People on foot: gfx draws them in `gfx/people.rs` (figures from `gfx/person_gen.rs`: 8 builds x 8 walk poses plus
   standing, colours per person by `MeshTag` and the palette lists in the day buffer, `city.wesl` kinds 10-13), sampled
   every fixed update and drawn at the cars' drawn moment; ui hovers and follows them (`FollowOn::Walker`,
-  `DrawnPoses::walkers`). gfx publishes front doors from its models (`buildings::BuildingDoors`) for walkers to use one
-  day; the sim still uses `walk::door`.
+  `DrawnPoses::walkers`). gfx publishes front doors from its models (`buildings::BuildingDoors`); the sim lets people in
+  and out at the same doors (`walk::doors`, from the door table the game's test keeps in step with the models).

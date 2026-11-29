@@ -70,6 +70,8 @@ pub fn kind_name(k: RoadKind) -> &'static str {
         RoadKind::Street => "Street",
         RoadKind::Avenue => "Avenue",
         RoadKind::Highway => "Highway",
+        RoadKind::Narrow => "Narrow street",
+        RoadKind::Pedestrian => "Pedestrian street",
     }
 }
 
@@ -116,7 +118,7 @@ pub fn loss_lines(world: &World, ids: &[citysim_sim::BuildingId], cost: Option<i
     for b in ids.iter().filter_map(|b| world.buildings.get(*b)) {
         // A town-centre building counts as a home and a shop.
         let i = match b.zone {
-            Zone::Residential | Zone::Mixed => 0,
+            Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => 0,
             Zone::Commercial => 1,
             Zone::Industrial => 2,
         };

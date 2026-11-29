@@ -35,6 +35,7 @@ mod route;
 mod scene;
 mod signals;
 mod smoke;
+mod squares;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
@@ -54,6 +55,7 @@ pub struct GfxPlugin;
 
 impl Plugin for GfxPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(squares::SquaresPlugin);
         app.add_plugins((
             city_material::CityMaterialPlugin,
             scene::ScenePlugin,

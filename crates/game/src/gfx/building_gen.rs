@@ -1152,6 +1152,8 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Commercial => 2,
         Zone::Industrial => 3,
         Zone::Mixed => 4,
+        // Houses share housing's models (their detached houses).
+        Zone::Houses | Zone::Square => 1,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1169,6 +1171,18 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     let tall = |base: u32, rng: &mut Stream| (base + rng.below(2) + u32::from(big)).min(8);
     let corner = key.form == Form::Corner;
     match key.kind {
+        // Houses: detached or semi-detached at every level, each better
+        // than the last (a second storey, a wider lot), never flats.
+        Zone::Houses | Zone::Square => {
+            // The house of the lot whatever its level (a better house is a
+            // wider lot and a second storey on the pair, not a new model).
+            let mut rng = Stream::new(key.variant as u32 * 7919 + 131 + 1_000_003 + key.cells.0 as u32 * 17);
+            match (key.form, key.level) {
+                (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
+                (Form::Semi, _) => res::terrace(&mut m, &mut rng, lot, 2),
+                _ => res::detached(&mut m, &mut rng, lot),
+            }
+        }
         // Housing by form: free-standing at the edge of town (a block of
         // flats in green space at the top level), semi-detached pairs,
         // terraces joined along the street, rows of a perimeter block.
@@ -1536,7 +1550,7 @@ mod tests {
                         let half = cells.0.max(cells.1) as f32 * 4.0 + 1.0;
                         for p in &m.pos {
                             assert!(p.iter().all(|v| v.is_finite()));
-                            assert!(p[0].abs() <= half && p[2].abs() <= half, "outside lot: {p:?} {kind:?}");
+                            assert!(p[0].abs() <= half && p[2].abs() <= half, "outside lot: {p:?} {key:?}");
                             assert!(p[1] >= -0.01 && p[1] < 60.0, "height {p:?}");
                         }
                     }
@@ -1549,6 +1563,25 @@ mod tests {
 #[cfg(test)]
 mod door_tests {
     use super::*;
+
+    /// Every model key that grows (kind, built cells, level, variant).
+    fn keys() -> impl Iterator<Item = ModelKey> {
+        Zone::ALL.into_iter().flat_map(|kind| {
+            Form::ALL.into_iter().flat_map(move |form| {
+                (1..=3u8).flat_map(move |level| {
+                    [(1, 1), (1, 2), (2, 1), (2, 2)].into_iter().flat_map(move |cells| {
+                        (0..VARIANTS as u8).map(move |variant| ModelKey {
+                            kind,
+                            form,
+                            cells,
+                            level,
+                            variant,
+                        })
+                    })
+                })
+            })
+        })
+    }
 
     #[test]
     fn every_model_has_a_front_door_in_its_lot_and_all_levels_agree() {
@@ -1568,6 +1601,74 @@ mod door_tests {
                 }
             }
         }
+    }
+
+    /// The simulation lets people in and out where the models draw their
+    /// doors (`walk::model_doors`, a table written from the models by
+    /// `write_door_table`): after changing where a generator puts a door,
+    /// run `cargo test -p citysim --bin citysim write_door_table -- --ignored`.
+    #[test]
+    fn the_simulation_knows_where_every_model_has_its_doors() {
+        assert_eq!(VARIANTS, citysim_sim::walk::DOOR_VARIANTS);
+        for key in keys() {
+            let drawn: Vec<Vec3> = generate(key, Lod::Mid).doors;
+            let sim = citysim_sim::walk::model_doors(key.kind, key.form, key.cells, key.level, key.variant);
+            assert_eq!(drawn.len(), sim.len(), "{key:?}: run write_door_table");
+            for (d, s) in drawn.iter().zip(&sim) {
+                assert!(
+                    (d.x - s[0]).abs() < 0.011 && (d.z - s[1]).abs() < 0.011,
+                    "{key:?}: drawn {d}, sim {s:?}: run write_door_table"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes crates/sim/src/walk/door_table.rs from the models"]
+    fn write_door_table() {
+        let mut start = Vec::new();
+        let mut doors = Vec::new();
+        for key in keys() {
+            start.push(doors.len());
+            for d in generate(key, Lod::Mid).doors {
+                doors.push([(d.x * 100.0).round() as i16, (d.z * 100.0).round() as i16]);
+            }
+        }
+        start.push(doors.len());
+        let mut out = String::from(
+            "//! Where each building model has its doors, written from the models by\n\
+             //! `cargo test -p citysim --bin citysim write_door_table -- --ignored` (the\n\
+             //! game's test `the_simulation_knows_where_every_model_has_its_doors` checks\n\
+             //! they agree). Do not edit by hand.\n\n\
+             /// Index of each model's first door in [`DOORS`] (the next entry ends it), by\n\
+             /// kind, form, level, width, built rows and variant (see `model_doors`).\n",
+        );
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) static START: [u16; {}] = [\n",
+            start.len()
+        );
+        for c in start.chunks(16) {
+            out += "    ";
+            out += &c.iter().map(|x| format!("{x},")).collect::<Vec<_>>().join(" ");
+            out += "\n";
+        }
+        out += "];\n\n/// Doors: model x and z in centimetres (the model's front is +z; its built\n/// part is centred on the origin).\n";
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) static DOORS: [[i16; 2]; {}] = [\n",
+            doors.len()
+        );
+        for c in doors.chunks(8) {
+            out += "    ";
+            out += &c
+                .iter()
+                .map(|d| format!("[{}, {}],", d[0], d[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out += "\n";
+        }
+        out += "];\n";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim/src/walk/door_table.rs");
+        std::fs::write(path, out).expect("write the door table");
     }
 }
 
@@ -1602,6 +1703,11 @@ mod height_tests {
                         h.2
                     );
                 }
+                // Houses get better, not taller.
+                if kind == Zone::Houses {
+                    assert!(per.iter().all(|h| h.2 < 11.0), "{kind:?} {cells:?}: houses stay low");
+                    continue;
+                }
                 for w in per.windows(2) {
                     assert!(
                         w[1].1 > w[0].1 + 0.8,
@@ -1610,7 +1716,12 @@ mod height_tests {
                 }
                 // Level 1 is low-rise: houses, small shops, sheds; a town
                 // centre's shop has a floor of flats over it.
-                let low = if kind == Zone::Mixed { 14.5 } else { 8.0 };
+                // Town terraces are two storeys under a steep roof.
+                let low = match kind {
+                    Zone::Mixed => 14.5,
+                    Zone::Residential => 12.5,
+                    _ => 8.0,
+                };
                 assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).

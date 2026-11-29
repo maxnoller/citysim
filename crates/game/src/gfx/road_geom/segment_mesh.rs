@@ -65,6 +65,8 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
     }
     let asphalt = lin(if st.highway {
         palette::ASPHALT_HIGHWAY
+    } else if st.paved {
+        palette::PAVING
     } else {
         palette::ASPHALT
     });
@@ -145,7 +147,7 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
                 turn_arrow(m, p + right * lane_offset(s.kind, lane), travel, turn, white);
             }
         }
-    } else {
+    } else if st.centre_line {
         dashes(m, f, 0.0, m0, m1, 2.6, 2.4, 0.16, white);
     }
 }

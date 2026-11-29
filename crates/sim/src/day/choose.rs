@@ -310,12 +310,13 @@ pub(super) fn walk_choice(
 ) -> Option<crate::walk::Route> {
     let from = from?;
     let (a, b) = (world.buildings.get(from)?, world.buildings.get(to)?);
-    let d = geom::dist(crate::walk::door(a), crate::walk::door(b));
+    let who = crate::idmap::key_index(world.citizens[id].household) as u64;
+    let d = geom::dist(crate::walk::door_for(a, who), crate::walk::door_for(b, who));
     let rule = walk_rule(world, id, purpose)?;
     if d > rule.max_m || !rule.accepts(0.0) {
         return None;
     }
-    let route = crate::walk::route_between(world, from, to, rule.max_m)?;
+    let route = crate::walk::route_between(world, from, to, who, rule.max_m)?;
     rule.accepts(route.len).then_some(route)
 }
 

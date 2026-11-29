@@ -279,12 +279,17 @@ pub(super) fn item(
 }
 
 /// A road seen from above: asphalt band with lane marks (and a median).
+/// A road seen from above: `lanes` in all (0: a pedestrian street, paved;
+/// 1: a narrow street's one carriageway).
 pub(super) fn road_pic(p: &mut ChildSpawnerCommands, lanes: usize) {
     let w = match lanes {
+        0 => 56.0,
+        1 => 34.0,
         2 => 44.0,
         4 => 66.0,
         _ => 88.0,
     };
+    let surface = if lanes == 0 { t::PIC_PAVING } else { t::PIC_ASPHALT };
     p.spawn(layout(Node {
         position_type: PositionType::Absolute,
         left: px((116.0 - w) / 2.0),
@@ -293,7 +298,7 @@ pub(super) fn road_pic(p: &mut ChildSpawnerCommands, lanes: usize) {
         bottom: px(0),
         ..default()
     }))
-    .insert(BackgroundColor(t::PIC_ASPHALT))
+    .insert(BackgroundColor(surface))
     .with_children(|r| {
         for k in 1..lanes {
             let x = w / lanes as f32 * k as f32;
@@ -381,7 +386,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     };
     if mode == OverlayMode::Zones {
         {
-            for (i, z) in [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed]
+            for (i, z) in [Zone::Houses, Zone::Residential, Zone::Mixed, Zone::Industrial]
                 .into_iter()
                 .enumerate()
             {

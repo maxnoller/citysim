@@ -61,6 +61,10 @@ pub struct Style {
     pub median: f32,
     /// Lanes per direction.
     pub lanes: u8,
+    /// Paved wall to wall (a pedestrian street): paving, no markings.
+    pub paved: bool,
+    /// A painted centre line (not on a narrow street's one carriageway).
+    pub centre_line: bool,
 }
 
 impl Style {
@@ -78,6 +82,30 @@ pub fn style(kind: RoadKind) -> Style {
             highway: false,
             median: 0.0,
             lanes: 1,
+            paved: false,
+            centre_line: true,
+        },
+        // 8 m: one narrow 4.5 m carriageway shared by both directions (no
+        // centre line), 1.75 m pavements.
+        RoadKind::Narrow => Style {
+            h: RoadKind::Narrow.half_width_m(),
+            walk: citysim_sim::walk::pavement_m(RoadKind::Narrow),
+            highway: false,
+            median: 0.0,
+            lanes: 1,
+            paved: false,
+            centre_line: false,
+        },
+        // 8 m paved wall to wall: the 4 m way delivery vans use in the
+        // middle, 2 m either side people walk on.
+        RoadKind::Pedestrian => Style {
+            h: RoadKind::Pedestrian.half_width_m(),
+            walk: citysim_sim::walk::pavement_m(RoadKind::Pedestrian),
+            highway: false,
+            median: 0.0,
+            lanes: 1,
+            paved: true,
+            centre_line: false,
         },
         // 13 m carriageway (two 2.75 m lanes each way either side of a 2 m
         // planted median, cut into turn pockets before junctions), wider
@@ -88,6 +116,8 @@ pub fn style(kind: RoadKind) -> Style {
             highway: false,
             median: RoadKind::Avenue.median_half_width_m(),
             lanes: 2,
+            paved: false,
+            centre_line: true,
         },
         RoadKind::Highway => Style {
             h: RoadKind::Highway.half_width_m(),
@@ -95,6 +125,8 @@ pub fn style(kind: RoadKind) -> Style {
             highway: true,
             median: 0.0,
             lanes: 2,
+            paved: false,
+            centre_line: true,
         },
     }
 }

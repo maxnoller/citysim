@@ -190,7 +190,10 @@ fn shopfront(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, opt
         Trade::Hardware,
     ][rng.below(6) as usize];
     let margin = 0.5;
-    let cafe = !opts.office && !opts.flats && lot.d() >= 8.0 && (trade == Trade::Cafe || rng.chance(0.25));
+    // (The draw is made whatever the ground floor, so an office below keeps
+    // the door where a shop would have it.)
+    let maybe_cafe = rng.chance(0.25);
+    let cafe = !opts.office && !opts.flats && lot.d() >= 8.0 && (trade == Trade::Cafe || maybe_cafe);
     let front = if opts.joined {
         0.25
     } else if cafe {

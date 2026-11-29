@@ -90,7 +90,10 @@ impl RoadKind {
         match self {
             RoadKind::Street | RoadKind::Avenue => true,
             RoadKind::Highway => true,
-            RoadKind::Narrow => matches!(z, Zone::Residential | Zone::Mixed | Zone::Commercial | Zone::Square),
+            RoadKind::Narrow => matches!(
+                z,
+                Zone::Residential | Zone::Houses | Zone::Mixed | Zone::Commercial | Zone::Square
+            ),
             RoadKind::Pedestrian => matches!(z, Zone::Mixed | Zone::Commercial | Zone::Square),
         }
     }

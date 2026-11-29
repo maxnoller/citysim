@@ -17,6 +17,9 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     let st = s.style;
     let h = st.h;
     let mut rng = crate::gfx::noise::Stream::new(seg_seed(s));
+    if st.paved {
+        return;
+    }
     let base = if st.highway {
         palette::ASPHALT_HIGHWAY
     } else {
