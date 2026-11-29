@@ -75,26 +75,27 @@ pub fn slot(kind: Zone, row: usize, seed: u8, lod: usize) -> Vec2 {
         )
 }
 
-/// The vehicles, green and props, sites: to the right of the buildings.
-pub const VEHICLES: Vec2 = Vec2::new(1180.0, 330.0);
+/// The vehicles, green and props, sites: to the right of the buildings
+/// (clear of the fourth kind's block, which ends near x = 1340).
+pub const VEHICLES: Vec2 = Vec2::new(1400.0, 330.0);
 /// Spacing of vehicles along a row and of the rows.
 pub const VEH_COL: f32 = 3.2;
 pub const VEH_ROW: f32 = 7.5;
 /// The distant models of the vehicles: this far to the right.
 pub const VEH_FAR_DX: f32 = 40.0;
 /// Trees, bushes, hedges.
-pub const GREEN: Vec2 = Vec2::new(1180.0, 470.0);
+pub const GREEN: Vec2 = Vec2::new(1400.0, 470.0);
 /// Yard and street props.
-pub const PROPS: Vec2 = Vec2::new(1180.0, 560.0);
+pub const PROPS: Vec2 = Vec2::new(1400.0, 560.0);
 /// Building sites (stage 0 and 1 of a few lots).
-pub const SITES: Vec2 = Vec2::new(1180.0, 650.0);
+pub const SITES: Vec2 = Vec2::new(1400.0, 650.0);
 
 /// The junction's centre (sim metres): avenues along row 30 and column 70,
 /// a street crossing the row-30 avenue at column 55.
 pub const JUNCTION: Vec2 = Vec2::new(70.5 * 8.0, 30.5 * 8.0);
 
 /// Area the sheet covers (gfx keeps scattered trees out of it).
-pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1500.0, 1150.0));
+pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1720.0, 1150.0));
 
 /// The sheet's world: empty land and the road junction, money as a new game.
 pub fn world(seed: u64) -> World {
