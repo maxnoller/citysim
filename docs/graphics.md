@@ -56,6 +56,10 @@ and the followed body holds still on screen).
   and face normal). That is the whole look: one shared white material, colour in the vertices, so thousands of
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
+- **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
+  street is paved (`Style::paved`: paving colour, no markings, no asphalt patches; a junction of pedestrian streets
+  only is paved too). Squares are drawn by `squares.rs` (setts in two shades, trees, benches; one mesh, remade when
+  the zoning changes).
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
   big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
   render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
