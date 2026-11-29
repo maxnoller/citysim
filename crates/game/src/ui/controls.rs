@@ -1,11 +1,11 @@
 //! Global keys and the handler for every [`UiAction`].
 //!
-//! Keys: Space pause, 1/2/3 speed, O cycles overlays, T traffic overlay,
+//! Keys: Space pause, 1-4 speed, O cycles overlays, T traffic overlay,
 //! G graphics quality, F3 the performance panel. Escape: cancels the tool
-//! action in progress (done by `tools.rs`), else closes the menu, the city
-//! window or the drawer, else drops back to Inspect, else opens the pause
-//! menu. Right click with nothing in progress also
-//! drops back to Inspect.
+//! action in progress (done by `tools/`), else closes the menu, the city
+//! window, the drawer or the side panel, else drops back to Inspect, else
+//! opens the pause menu. Right click with nothing in progress also drops
+//! back to Inspect.
 
 use bevy::prelude::*;
 
@@ -281,7 +281,7 @@ fn handle_actions(
                 ui.perf = d;
                 ui.perf_choice = d;
             }
-            // Handled in tools.rs and people_panel.rs.
+            // Handled in tools/, panel/ and route.rs.
             UiAction::Undo
             | UiAction::Person(_)
             | UiAction::Place(_)

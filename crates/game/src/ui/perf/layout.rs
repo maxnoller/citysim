@@ -127,8 +127,10 @@ pub(super) fn row(p: &mut ChildSpawnerCommands, fonts: &UiFonts, name: &str, tag
     }))
     .with_children(|r| {
         r.spawn(label(fonts, name, t::FONT_BODY, t::W_MEDIUM, t::TEXT_MUTED));
+        // Cut with "…" when longer than the column (a software renderer's card and driver names).
         r.spawn((
             value_text(fonts, tag, 16.0),
+            Ellipsis::default(),
             Node {
                 flex_shrink: 1.0,
                 min_width: px(0),

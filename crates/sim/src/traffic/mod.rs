@@ -4,16 +4,18 @@
 //! * A trip starts at the road point nearest its origin building (or at the
 //!   highway entry) and ends at the road point nearest its destination. The
 //!   route is an A* path whose edge cost is the current travel time.
-//! * Each segment direction is a single-file lane. Cars accelerate towards
-//!   the segment's speed limit, slowed by a volume-delay curve of that
-//!   lane's load / capacity, and keep a time headway plus a minimum gap to
-//!   the car ahead, so queues form and are visible.
-//! * Junctions (nodes with three or more segments) let one car through per
-//!   `JUNCTION_HEADWAY_S`, approaches served round-robin. A car only enters
-//!   the next segment if there is room at its start.
+//! * Each segment direction has `RoadKind::lane_count` lanes (one on a
+//!   street, two on avenues and the highway, plus an avenue's turn pockets).
+//!   Cars accelerate towards the segment's speed limit and keep a time
+//!   headway plus a minimum gap to the car ahead, so queues form and are
+//!   visible; the volume-delay curve of a lane's load / capacity is a
+//!   routing estimate only.
+//! * Junction entry follows movement conflicts and the junction's control
+//!   (signals, priority, a roundabout): see `drive` and `junction`. A car
+//!   only enters a junction if its out-lane has room beyond it.
 //! * Road edits: vehicles are re-anchored by position, broken routes are
 //!   re-planned (budgeted per tick), cars whose road vanished are removed and
-//!   their trip ends as if they had arrived.
+//!   their people finish the trip off screen.
 
 use std::collections::VecDeque;
 
@@ -244,7 +246,9 @@ impl Departure {
 pub(crate) enum TripEnd {
     /// Reached the destination after this many vehicle seconds.
     Arrived(f32),
-    /// Gave up after being stuck; counts as arrived, late.
+    /// Gave up after being stuck (or deadlocked in a junction box): removed;
+    /// its people go on off screen from where it stood, and the commute
+    /// counts as hopeless.
     GaveUp(f32),
     /// The car was removed by a road edit; the trip completes off screen.
     Vanished,

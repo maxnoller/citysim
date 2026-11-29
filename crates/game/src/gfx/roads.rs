@@ -8,7 +8,6 @@ use std::hash::Hasher;
 
 use bevy::prelude::*;
 
-use super::budget::FrameBudget;
 use super::buildings::DrivewayMouths;
 use super::mesh_util::MeshBuilder;
 use super::road_geom::{self, chunk_of};
@@ -83,6 +82,7 @@ impl Plugin for RoadsPlugin {
     fn build(&self, app: &mut App) {
         crate::gfx::follow::needed(app);
         app.init_resource::<SharedLayout>()
+            .init_resource::<super::budget::SharedRemesh>()
             .add_systems(PreStartup, init_pools)
             .add_systems(Update, update_layout.after(GameSet::Sim).before(GameSet::Render))
             .add_systems(
@@ -137,6 +137,10 @@ fn rebuild_roads(
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
     rebuild: Res<super::follow::RebuildBudget>,
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let _t = crate::gfx::dev::systimes::time("roads::rebuild_roads");
     let quality = drawn_quality(applied.as_deref(), *requested);
@@ -206,9 +210,10 @@ fn rebuild_roads(
             }
         }
     }
-    let budget = FrameBudget::start(QUALITY_REMESH_MS);
-    // An edit's chunks share the frame's rebuild budget with the other
+    // A quality switch shares the frame's re-mesh budget with the trees;
+    // an edit's chunks share the frame's rebuild budget with the other
     // caches.
+    let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let share = rebuild.share();
     // In a fixed order, so a quality change spread over frames finishes.
     let mut order: Vec<(IVec2, u64)> = hashes.iter().map(|(c, h)| (*c, *h)).collect();
@@ -295,6 +300,7 @@ fn rebuild_roads(
             (None, true) => {}
         }
     }
+    remesh.end(&budget);
     debug!("roads: rebuilt {rebuilt} of {} chunks", state.chunks.len());
     state.layout = Some((layout_key, layout));
 }

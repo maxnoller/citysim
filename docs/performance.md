@@ -53,6 +53,10 @@ can measure CPU times of the game's own systems and the simulation, and the dete
     behind the loading card. Still whole-network on every road edit: the road layout and its chunk hashes, the greens'
     face walk, the junction furniture, the land shapes (`LandShapes::new`); a single chunk (256 m of yards or trees)
     can take longer than the budget on its own.
+  - **Chunk re-meshing after a quality switch** (roads, trees, the trees outside the map) shares one
+    `scene::QUALITY_REMESH_MS` (2 ms) a frame between them (`gfx/budget.rs`, `SharedRemesh`), at least a chunk each.
+  - **The city window's pages** are laid out once at start-up, their figures' glyphs drawn ahead (`city::warm_pages`):
+    a page's first opening otherwise took a 10-16 ms frame.
   - **A road edit** refits only the buildings near the 64 m buckets of `RoadEdges` that changed.
   - **A loaded world's buildings** spawn `FILL_PER_FRAME` a frame, nearest the camera first.
   - **The zone land cache** (`land::FitCache`) fills `land::WARM_MS` (1.5 ms) a frame in the background.

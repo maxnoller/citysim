@@ -146,11 +146,12 @@ pub fn graph_scale(max: f32) -> f32 {
 #[derive(Resource, Default)]
 pub(super) struct Proc {
     pub(super) system: Option<sysinfo::System>,
-    pub(super) task: Option<Task<Result<(sysinfo::System, ProcSample), sysinfo::Error>>>,
+    pub(super) task: Option<Task<Result<(sysinfo::System, ProcSample), &'static str>>>,
     pub(super) last: Option<ProcSample>,
     pub(super) at: Option<f32>,
-    /// The system information could not be had (`sysinfo::System::new`
-    /// failed): the panel leaves those figures out and stops asking.
+    /// The system information could not be had (`sysinfo` does not
+    /// support this system): the panel leaves those figures out and stops
+    /// asking.
     pub(super) unavailable: bool,
 }
 
@@ -171,11 +172,12 @@ pub(super) struct ProcSample {
 pub(super) fn take_sample(
     sys: Option<sysinfo::System>,
     first: bool,
-) -> Result<(sysinfo::System, ProcSample), sysinfo::Error> {
+) -> Result<(sysinfo::System, ProcSample), &'static str> {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate};
     let mut sys = match sys {
         Some(s) => s,
-        None => sysinfo::System::new()?,
+        None if !sysinfo::IS_SUPPORTED_SYSTEM => return Err("not supported on this system"),
+        None => sysinfo::System::new(),
     };
     // The CPU list first: refreshing it later would reset the baseline the
     // process CPU figure is measured against.

@@ -25,7 +25,7 @@ pub use fit::*;
 pub use cells::*;
 pub use fit::Inset;
 
-/// Runs before everything else that draws.
+/// Runs before what reads the land (buildings, zones, lots, yards, trees).
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LandUpdate;
 

@@ -24,7 +24,7 @@ new_key_type! {
 /// Road class. Variants are only ever appended (saves store the index).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum RoadKind {
-    /// One lane each way, 50 km/h. About 8 m wide with sidewalks.
+    /// One lane each way, 40 km/h. About 8 m wide with sidewalks.
     Street,
     /// The pre-built stub connecting the map to the outside. Not bulldozable,
     /// two lanes each way.

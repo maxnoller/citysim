@@ -2,8 +2,14 @@
 
 use super::*;
 
-/// What a roundabout preview was made for.
-pub type RingKey = (NodeId, citysim_sim::RoundaboutSize, u64, u64, u64, i64);
+/// What a roundabout preview was made for: the junction, the size, and the world (its generation, versions and
+/// money, `world_key`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RingKey {
+    pub node: NodeId,
+    pub size: citysim_sim::RoundaboutSize,
+    pub world: WorldKey,
+}
 
 /// A click of the junction tool on `node`: a roundabout of the brush's
 /// size, or a control setting (taking a roundabout away). The commands go

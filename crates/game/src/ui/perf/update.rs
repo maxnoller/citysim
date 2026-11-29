@@ -423,7 +423,7 @@ pub(super) fn update_texts(
     quality: Res<GraphicsQuality>,
     window: Query<&Window, With<PrimaryWindow>>,
     entities: Query<Entity>,
-    mut texts: Query<(&Txt, &mut Text, &mut TextColor)>,
+    mut texts: Query<(&Txt, &mut Text, &mut TextColor, Option<&mut Ellipsis>)>,
     mut meters: Query<(&Meter, &mut Node, &mut BackgroundColor), Without<PassRow>>,
     mut rows: Query<(&PassRow, &mut Node), Without<Meter>>,
     mut heading: Query<
@@ -453,14 +453,19 @@ pub(super) fn update_texts(
         window.single().ok(),
         *quality,
     );
-    for (tag, mut text, mut color) in &mut texts {
+    for (tag, mut text, mut color, ellipsis) in &mut texts {
         let small = matches!(tag, Txt::SmallFps | Txt::SmallMs);
         if small == full {
             continue;
         }
         if let Some((_, s, c)) = f.texts.iter().find(|(t, ..)| t == tag) {
-            if text.0 != *s {
-                text.0 = s.clone();
+            match ellipsis {
+                Some(mut e) => e.set(&mut text, s),
+                None => {
+                    if text.0 != *s {
+                        text.0 = s.clone();
+                    }
+                }
             }
             if color.0 != *c {
                 color.0 = *c;
@@ -562,9 +567,7 @@ pub(super) fn fit_full(
     window: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     mut full: Query<(&mut FullRoot, &mut UiTransform, &ComputedNode)>,
-    named: Query<(&Name, &ComputedNode), Without<FullRoot>>,
-    mut hint: Local<Option<Entity>>,
-    names: Query<(Entity, &Name)>,
+    hint: Query<&ComputedNode, (With<crate::ui::menu::HintRoot>, Without<FullRoot>)>,
 ) {
     let Ok((mut root, mut tf, computed)) = full.single_mut() else {
         return;
@@ -579,18 +582,10 @@ pub(super) fn fit_full(
     if extent.0 > 0.0 {
         bottom += extent.0 + 8.0;
     }
-    if ui.hint_visible {
-        if hint.is_none() {
-            *hint = names
-                .iter()
-                .find(|(_, n)| n.as_str() == "Getting started")
-                .map(|(e, _)| e);
-        }
-        if let Some(e) = *hint
-            && let Ok((_, c)) = named.get(e)
-        {
-            bottom = bottom.max(t::BAR_H + 150.0 + c.size.y * c.inverse_scale_factor + 8.0);
-        }
+    if ui.hint_visible
+        && let Ok(c) = hint.single()
+    {
+        bottom = bottom.max(t::BAR_H + 150.0 + c.size.y * c.inverse_scale_factor + 8.0);
     }
     let size = computed.size * computed.inverse_scale_factor;
     if size.y <= 0.0 {

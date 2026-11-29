@@ -2,12 +2,15 @@
 //! * the snap marker (a different glyph for snapping to a node, onto a road,
 //!   the grid, an angle, a perpendicular / parallel alignment, an extension
 //!   or a block spacing) with a soft pulse;
-//! * dashed guide lines, coloured by why they are shown;
+//! * dashed guide lines, one amber whatever the rule (the marker glyph says
+//!   which);
 //! * highlights (issue 6): the hovered and selected building glows (a tinted
 //!   copy of its own model) with a ring on the ground, a road stretch gets a
-//!   bright band, a junction a ring coloured by its control; buildings and
-//!   road cells the bulldozer would remove glow red.
-//! * a hovered or selected car gets a ring that drives with it.
+//!   bright band, a junction a ring coloured by its control; buildings the
+//!   bulldozer would remove glow red (their lots outlined in red), roads it
+//!   would remove get red bands.
+//! * a hovered or selected car or person on foot gets a ring that moves with
+//!   them; the selected one a diamond floating above.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -52,7 +55,7 @@ pub(super) struct HighlightCopy;
 struct GuideMaterials {
     /// Additive tint for hovered / selected buildings.
     glow: Handle<StandardMaterial>,
-    /// Additive red for buildings the bulldozer would remove.
+    /// Blended red for buildings the bulldozer would remove.
     doom: Handle<StandardMaterial>,
 }
 

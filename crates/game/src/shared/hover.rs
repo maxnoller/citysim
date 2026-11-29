@@ -39,8 +39,9 @@ impl ScriptPointer {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerOverUi(pub bool);
 
-/// True while a modal ui (pause menu) owns the keyboard and mouse: gfx must
-/// ignore camera keys, wheel and drags (written by ui).
+/// True while a menu is open or the keyboard works a plate (the city window,
+/// a drawer or the side panel, F6): gfx must ignore camera keys, wheel and
+/// drags (written by ui).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CameraInputBlocked(pub bool);
 

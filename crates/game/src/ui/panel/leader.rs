@@ -116,7 +116,7 @@ pub(super) fn leader(
         // transform is propagated later in the frame).
         let tf = GlobalTransform::from(*tf);
         let p = cam.world_to_viewport(&tf, crate::shared::sim_to_world(at?, 1.5)).ok()?;
-        // On whole pixels, held while it moves less than one (a followed car
+        // On whole pixels, held while it moves less than 0.75 px (a followed car
         // stands still on screen give or take rounding noise: the dot must
         // not flicker between two pixels).
         let p = match *held {

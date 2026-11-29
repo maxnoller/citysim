@@ -1,4 +1,4 @@
-//! Scripted runs of the windowless benchmark: `CITYSIM_BENCH_SCRIPT=quality|actions`.
+//! Scripted runs of the windowless benchmark: `CITYSIM_BENCH_SCRIPT=quality|actions|tools`.
 //!
 //! * `quality`: the camera holds one view over the city while the graphics
 //!   quality is switched ten times (High, Low, Medium, High, Medium, Low,
@@ -19,7 +19,10 @@
 //!   street again. Every action owns the frames up to the next one; the
 //!   report lists each with its worst frame. What the simulation does by
 //!   itself (buildings appearing or levelling up, junctions turning to
-//!   signals) is tagged on the frames it happens in.
+//!   signals) is tagged on the frames it happens in. The tool acts
+//!   (below) follow at its end.
+//! * `tools`: only the tool acts (`TOOL_ACTIONS`): large pending actions of
+//!   the real tools, driven like a player.
 
 use bevy::prelude::*;
 use citysim_sim::junction::{JunctionControl, JunctionSetting, junction_nodes, junction_view};
