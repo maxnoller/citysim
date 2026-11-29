@@ -169,7 +169,11 @@ fn flows(n: usize) {
         while done_minute <= minute && done_minute < 24 * 60 {
             for &c in &by_minute[done_minute] {
                 let c = c as usize;
-                let (a, b) = if place[c] == 0 { (home[c], work[c]) } else { (work[c], home[c]) };
+                let (a, b) = if place[c] == 0 {
+                    (home[c], work[c])
+                } else {
+                    (work[c], home[c])
+                };
                 place[c] = 1;
                 count[1] += 1;
                 flow[a as usize * DISTRICTS + b as usize] += 1;
@@ -215,11 +219,20 @@ fn routes(km: f32) {
     let mut rng = Rng::new(7);
     // Edge cost: length / speed, avenues every 10th line twice as fast.
     let cost = |x: usize, y: usize, horizontal: bool| -> f32 {
-        let avenue = if horizontal { y % 10 == 0 } else { x % 10 == 0 };
+        let avenue = if horizontal {
+            y.is_multiple_of(10)
+        } else {
+            x.is_multiple_of(10)
+        };
         if avenue { 40.0 / 14.0 } else { 40.0 / 8.0 }
     };
     let fastest = 14.0f32;
-    let astar = |from: (usize, usize), to: (usize, usize), dist: &mut Vec<f32>, stamp: &mut Vec<u32>, cur: u32| -> (f32, usize) {
+    let astar = |from: (usize, usize),
+                 to: (usize, usize),
+                 dist: &mut Vec<f32>,
+                 stamp: &mut Vec<u32>,
+                 cur: u32|
+     -> (f32, usize) {
         let h = |x: usize, y: usize| {
             let (dx, dy) = (x as f32 - to.0 as f32, y as f32 - to.1 as f32);
             (dx * dx + dy * dy).sqrt() * 40.0 / fastest
