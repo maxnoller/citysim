@@ -1,8 +1,10 @@
 //! A town with roundabouts of every size (`CITYSIM_DEMO=rings`), built
-//! through ordinary commands: two avenues crossing at a large ring, a
-//! street crossing an avenue at a medium one, a grid of streets with a
+//! through ordinary commands: a grand three-lane ring with slip lanes where
+//! the highway meets two avenues, two avenues crossing at a large ring, a
+//! street crossing an avenue at a medium one, a compact two-lane ring where
+//! a street crosses the avenue in the dense grid, a grid of streets with a
 //! small ring and a mini ring among the houses, a five-arm junction of
-//! streets as a small ring; the streets' T junctions on the avenue are
+//! streets as a small ring; the other streets' junctions on the avenue are
 //! left as give-way junctions (to compare, and to upgrade in play).
 
 use crate::roundabout::RoundaboutSize as R;
@@ -65,6 +67,9 @@ pub fn rings(w: &mut World) -> Vec<String> {
     // Avenues.
     road(w, at(11, 128), at(120, 128), a, &mut log);
     road(w, at(64, 94), at(64, 162), a, &mut log);
+    // Avenues north and south from the highway's end (a highway junction).
+    road(w, at(11, 128), at(11, 92), a, &mut log);
+    road(w, at(11, 128), at(11, 164), a, &mut log);
     // A street across the western avenue stretch.
     road(w, at(40, 100), at(40, 160), s, &mut log);
     // Grid of streets north-east.
@@ -87,7 +92,9 @@ pub fn rings(w: &mut World) -> Vec<String> {
         road(w, HUB, [HUB[0] + d[0] * 72.0, HUB[1] + d[1] * 72.0], s, &mut log);
     }
     // Roundabouts.
+    ring(w, at(11, 128), R::Grand, &mut log);
     ring(w, at(64, 128), R::Large, &mut log);
+    ring(w, at(96, 128), R::Compact, &mut log);
     ring(w, at(40, 128), R::Medium, &mut log);
     ring(w, at(80, 112), R::Small, &mut log);
     ring(w, at(96, 112), R::Mini, &mut log);

@@ -209,7 +209,7 @@ pub(super) fn exit_number(angles: &[f32], i: usize, j: usize) -> usize {
 /// little further out.
 pub(super) fn lane_point_r(dims: &RingDims, a: &RingArm, lane: u8) -> f32 {
     let off = a.kind.lane_offset_m(lane);
-    let r = dims.outer_r + balance::RING_GIVE_WAY_OUTSIDE_M;
+    let r = dims.give_way_r();
     (r * r + off * off).sqrt()
 }
 
@@ -217,7 +217,7 @@ pub(super) fn lane_point_r(dims: &RingDims, a: &RingArm, lane: u8) -> f32 {
 /// lane `ring_lane` (downstream).
 pub(super) fn entry_angle(dims: &RingDims, a: &RingArm, lane: u8, ring_lane: u8) -> f32 {
     let r = lane_point_r(dims, a, lane);
-    let rl = dims.lane_r[ring_lane as usize];
+    let rl = dims.lane_radius(ring_lane);
     let lateral = libm::atan2f(a.kind.lane_offset_m(lane), r);
     lateral + libm::atan2f((r - rl).max(0.5), rl)
 }
@@ -226,21 +226,39 @@ pub(super) fn entry_angle(dims: &RingDims, a: &RingArm, lane: u8, ring_lane: u8)
 /// its out-lane `lane` (upstream).
 pub(super) fn exit_angle(dims: &RingDims, a: &RingArm, lane: u8, ring_lane: u8) -> f32 {
     let r = lane_point_r(dims, a, lane);
-    let rl = dims.lane_r[ring_lane as usize];
+    let rl = dims.lane_radius(ring_lane);
     let lateral = libm::atan2f(a.kind.lane_offset_m(lane), r);
     lateral + libm::atan2f((r - rl).max(0.5), rl) * balance::RING_EXIT_SPREAD
 }
 
-/// Lanes of a movement round the ring: `(ring lane, to lane, preferred)`
-/// for each in-lane of arm `i` going to arm `j`. Lane by exit: the first
-/// exit from the outer lane, later exits from the inner lane where the
-/// road in has two lanes (straight on from both), and only from the outer
-/// lane into a road with one lane out (nobody crosses the outer lane where
-/// it can be helped); an avenue's exit takes both ring lanes side by side.
-pub(super) fn lane_plan(lanes: u8, arms: &[Arm], i: usize, j: usize, k: usize, turn: Turn) -> Vec<(u8, u8, u8, bool)> {
+/// Lanes of a movement round the ring: `(in-lane, ring lane, to lane,
+/// preferred)` for each in-lane of arm `i` going to arm `j` (exit `k`).
+/// Lane by exit, turbo style (each ring lane leads to its exits, nobody
+/// changes lanes on the ring): the first exit from the outer lane, later
+/// exits from the inner lanes where the road in has two lanes (straight on
+/// from both; on a three-lane ring the middle lane for the second exit, the
+/// innermost for later ones), and only from the outer lane into a road with
+/// one lane out (nobody crosses the outer lane where it can be helped); an
+/// avenue's exit takes two ring lanes side by side. With slip lanes
+/// (`slip`), the first exit from the kerb lane takes the slip lane (ring
+/// lane `lanes`) past the ring.
+pub(super) fn lane_plan(
+    lanes: u8,
+    slip: bool,
+    arms: &[Arm],
+    i: usize,
+    j: usize,
+    k: usize,
+    turn: Turn,
+) -> Vec<(u8, u8, u8, bool)> {
     let (ni, no) = (arms[i].lanes_in, arms[j].lanes_out);
+    let inner = lanes.saturating_sub(1);
     let mut out = Vec::new();
     for l in 0..ni {
+        if slip && k == 1 && l == 0 {
+            out.push((0, lanes, 0, true));
+            continue;
+        }
         let (ring, pref) = if lanes == 1 {
             let pref = ni == 1
                 || match turn {
@@ -250,24 +268,24 @@ pub(super) fn lane_plan(lanes: u8, arms: &[Arm], i: usize, j: usize, k: usize, t
                 };
             (0u8, pref)
         } else if ni == 1 {
-            let inner = matches!(turn, Turn::Left | Turn::UTurn) && no >= 2 && k >= 2;
-            (u8::from(inner), true)
+            let in_far = matches!(turn, Turn::Left | Turn::UTurn) && no >= 2 && k >= 2;
+            (if in_far { inner } else { 0 }, true)
         } else if l == 0 {
             // Kerb lane: the outer ring lane; right turns, and straight on.
-            (0, k == 1 || turn == Turn::Right || (turn == Turn::Straight))
+            (0, (k == 1 && !slip) || turn == Turn::Right || (turn == Turn::Straight))
         } else {
-            // Inner lane: the inner ring lane, for anything past the first
+            // Inner lane: an inner ring lane, for anything past the first
             // exit (straight on only where the exit has two lanes).
             let pref = k >= 2
                 && turn != Turn::Right
                 && (turn != Turn::Straight || no >= 2)
                 && (matches!(turn, Turn::Left | Turn::UTurn) || no >= 2);
-            (1, pref)
+            (if k == 2 { 1 } else { inner }, pref)
         };
         // The first exit, and any road with one lane out, from the outer
         // lane: nobody crosses the outer lane to squeeze into one lane.
         let ring = if k == 1 || no < 2 { 0 } else { ring };
-        let to = if ring == 1 { 1 } else { 0 };
+        let to = if ring >= 1 { 1 } else { 0 };
         out.push((l, ring, to, pref));
     }
     // Every turn has a preferred lane.
@@ -325,8 +343,8 @@ pub(crate) fn build(
             let pb = roads.segments[b.segment].pose_dir(roads.segments[b.segment].a == n, b.setback, 0.0);
             let din = [-pa.dir[0], -pa.dir[1]];
             let dout = pb.dir;
-            for (fl, ring, tl, preferred) in lane_plan(dims.lanes, arms, i, j, k, turn) {
-                let rl = dims.lane_r[ring as usize];
+            for (fl, ring, tl, preferred) in lane_plan(dims.lanes, dims.slip_r.is_some(), arms, i, j, k, turn) {
+                let rl = dims.lane_radius(ring);
                 let p0 = add(pa.pos, scale(crate::junction::right_of(din), a.kind.lane_offset_m(fl)));
                 let p3 = add(pb.pos, scale(crate::junction::right_of(dout), b.kind.lane_offset_m(tl)));
                 let ea = ring_arms[i].angle - entry_angle(&dims, &ring_arms[i], fl, ring);
@@ -364,7 +382,32 @@ pub(crate) fn build(
             }
         }
     }
-    let points: Vec<Vec<ConflictPoint>> = movements.iter().map(|m| conflict_points(&dims, c, m)).collect();
+    let mut points: Vec<Vec<ConflictPoint>> = movements.iter().map(|m| conflict_points(&dims, c, m)).collect();
+    // A slip lane's one conflict: where it joins the exit, merging with
+    // those leaving the ring for the same lane (it gives way to them there).
+    for (mx, m) in movements.iter().enumerate() {
+        let Some(px) = m.ring_path().filter(|p| dims.is_slip(p.ring_lane)) else {
+            continue;
+        };
+        let w2 = balance::RING_CONFLICT_M * balance::RING_CONFLICT_M;
+        let merge = px.samples.iter().position(|q| {
+            movements.iter().any(|o| {
+                o.to_arm == m.to_arm
+                    && o.to_lane == m.to_lane
+                    && o.ring_path().is_some_and(|po| {
+                        !dims.is_slip(po.ring_lane)
+                            && po.samples.iter().any(|p| {
+                                let d = geom::sub(*p, *q);
+                                geom::dot(d, d) < w2
+                            })
+                    })
+            })
+        });
+        points[mx] = vec![ConflictPoint {
+            s: merge.map_or(px.total, |k| k as f32 * SAMPLE_M),
+            entry: true,
+        }];
+    }
     let nm = movements.len();
     let mut passes = vec![f32::INFINITY; if tables { nm * MAX_POINTS * nm } else { 0 }];
     let w2 = balance::RING_CONFLICT_M * balance::RING_CONFLICT_M;
