@@ -178,8 +178,10 @@ impl Cars {
 
 #[derive(Default)]
 struct YardChunks {
-    /// Chunks the world's changes reached, still to redo.
+    /// Chunks the world's changes reached, still to redo, and those of
+    /// them a road change reached.
     dirty: DirtyChunks,
+    roads: DirtyChunks,
     chunks: HashMap<IVec2, (u64, [Entity; 2])>,
     cars: Cars,
     lorry: Option<MeshBuilder>,
@@ -228,6 +230,7 @@ fn rebuild_yards(
     state
         .dirty
         .mark(&changes, &[Kind::Buildings, Kind::Grid, Kind::Roads], CHUNK_M, REACH_M);
+    state.roads.mark(&changes, &[Kind::Roads], CHUNK_M, REACH_M);
     // Yards fit round the drawn roads: wait until their edges follow.
     if state.dirty.is_empty() || edges.key != Some(sim.key(world.versions.roads)) {
         return;
@@ -261,6 +264,7 @@ fn rebuild_yards(
     keys.dedup();
     if all {
         state.dirty.clear_all();
+        state.roads.clear_all();
         for &c in &keys {
             state.dirty.insert(c);
         }
@@ -274,13 +278,12 @@ fn rebuild_yards(
         st.dirty.clear(c);
         let yards = by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
         let hash = yard_hash(yards);
-        // The same yards with the same road edges beside them (they are
-        // fitted to those, which the hash does not see): nothing to redo.
-        let (lo, hi) = (c.as_vec2() * CHUNK_M, (c.as_vec2() + 1.0) * CHUNK_M);
-        if !all
-            && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash)
-            && edges.unchanged_in(lo - Vec2::splat(REACH_M), hi + Vec2::splat(REACH_M))
-        {
+        // The same yards and no road change near (they are fitted to the
+        // road edges beside them, which the hash does not see): nothing to
+        // redo.
+        let roads_near = st.roads.contains(c);
+        st.roads.clear(c);
+        if !all && !roads_near && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
             continue;
         }
         let mut near = MeshBuilder::new();
