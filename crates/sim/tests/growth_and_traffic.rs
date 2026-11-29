@@ -368,7 +368,8 @@ fn bulldozing_under_traffic_never_panics() {
     })
     .unwrap();
     w.check_sim_invariants().unwrap();
-    assert_eq!(w.buildings.len(), 0);
+    // (The power stations by the highway stub stand west of the bulldozed area.)
+    assert_eq!(w.buildings.values().filter(|b| !b.is_placed()).count(), 0);
     assert_eq!(w.households.len(), 0);
     for _ in 0..HOUR {
         w.step();

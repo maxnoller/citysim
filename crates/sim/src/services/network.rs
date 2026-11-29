@@ -287,6 +287,9 @@ struct Source {
     available: f32,
     /// Dollars per unit-hour it costs to use (fuel, import).
     cost: f32,
+    /// Used in this order, then by cost: the town's own works, its outfalls
+    /// (untreated, so only for what the works cannot take), the highway.
+    rank: u8,
     dirty: bool,
 }
 
@@ -328,6 +331,7 @@ pub(crate) fn round(world: &mut World) {
                 id: Some(id),
                 available,
                 cost: spec.map_or(0.0, |sp| sp.fuel_per_unit),
+                rank: u8::from(b.placed.is_some_and(|p| p.facility == Facility::Outfall)),
                 dirty,
             });
         }
@@ -337,6 +341,7 @@ pub(crate) fn round(world: &mut World) {
                 id: None,
                 available: import,
                 cost: effects::import_price(s),
+                rank: 2,
                 dirty: false,
             });
         }
@@ -411,7 +416,12 @@ pub(crate) fn round(world: &mut World) {
                 }
             }
             // Who makes what was used: the cheapest first.
-            sources.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.id.cmp(&b.id)));
+            sources.sort_by(|a, b| {
+                a.rank
+                    .cmp(&b.rank)
+                    .then(a.cost.total_cmp(&b.cost))
+                    .then(a.id.cmp(&b.id))
+            });
             let mut need = stat.served.min(supply);
             let mut dirty_used = 0.0;
             for src in &sources {

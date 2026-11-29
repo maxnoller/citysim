@@ -16,7 +16,8 @@ use crate::{Building, BuildingId, HouseholdId, World, balance};
 pub(crate) fn consumes(b: &Building, s: Service) -> bool {
     match b.placed {
         Some(p) => p.spec().needs.iter().any(|n| n.0 == s),
-        None => s == Service::Power && !b.uses.is_empty(),
+        // Power and water for every building with uses; sewage takes their water away.
+        None => matches!(s, Service::Power | Service::Water | Service::Sewage) && !b.uses.is_empty(),
     }
 }
 
@@ -89,6 +90,29 @@ pub fn day_curve(u: crate::Use, hour: f32) -> f32 {
     }
 }
 
+/// How much of its water a use draws at `hour`: homes peak at breakfast and
+/// again in the evening and draw little at night; workplaces in their
+/// hours as for power.
+pub fn water_curve(u: crate::Use, hour: f32) -> f32 {
+    match u {
+        crate::Use::Homes => curve(
+            &[
+                (0.0, 0.3),
+                (5.0, 0.3),
+                (6.5, 1.7),
+                (8.5, 1.2),
+                (12.0, 0.8),
+                (17.0, 0.9),
+                (19.0, 1.3),
+                (22.0, 0.8),
+                (24.0, 0.3),
+            ],
+            hour,
+        ),
+        other => day_curve(other, hour),
+    }
+}
+
 /// What `b` needs of `s` now (`Service::unit`), at `hour` of the day: power
 /// by its uses (residents at home, job places at work), its level and the
 /// time of day; a placed building its catalogue `needs`. Sewage comes on top
@@ -96,6 +120,19 @@ pub fn day_curve(u: crate::Use, hour: f32) -> f32 {
 pub fn need(_world: &World, b: &Building, s: Service, hour: f32) -> f32 {
     if let Some(p) = b.placed {
         return p.spec().needs.iter().filter(|n| n.0 == s).map(|n| n.1).sum();
+    }
+    if s == Service::Water {
+        let mut m3h = 0.0;
+        for u in b.uses.iter() {
+            let (per, n) = match u.kind {
+                crate::Use::Homes => (balance::WATER_M3H_PER_RESIDENT, u.occupied),
+                crate::Use::Shops => (balance::WATER_M3H_PER_SHOP_JOB, u.capacity),
+                crate::Use::Offices => (balance::WATER_M3H_PER_OFFICE_JOB, u.capacity),
+                crate::Use::Industry => (balance::WATER_M3H_PER_INDUSTRY_JOB, u.capacity),
+            };
+            m3h += per * n as f32 * water_curve(u.kind, hour);
+        }
+        return m3h;
     }
     if s != Service::Power {
         return 0.0;

@@ -35,8 +35,9 @@ fn grid_saves_load_and_keep_running() {
         assert!((t.length - s.length).abs() < 1e-3);
         assert!(t.curve.is_straight());
     }
-    assert_eq!(l.buildings.len(), w.buildings.len());
-    for (id, b) in w.buildings.iter() {
+    // (A format-4 save has no placed buildings: the power stations stay behind.)
+    assert_eq!(l.buildings.len(), w.buildings.values().filter(|b| !b.is_placed()).count());
+    for (id, b) in w.buildings.iter().filter(|(_, b)| !b.is_placed()) {
         let lb = &l.buildings[id];
         assert_eq!(lb.footprint.rect(), b.footprint.rect());
         assert_eq!(lb.center(), b.center());

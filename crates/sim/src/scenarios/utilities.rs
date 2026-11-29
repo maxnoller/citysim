@@ -8,6 +8,12 @@ use crate::{CommandError, World, Zone};
 /// Place `f` on the free road land nearest the highway's end that takes it (and is on the highway's network).
 /// `Ok(true)` when placed.
 pub fn place_near_highway(w: &mut World, f: Facility) -> Result<bool, CommandError> {
+    place_toward(w, f, 0.0)
+}
+
+/// [`place_near_highway`], preferring land upstream (north, `toward` < 0: water intakes) or downstream (south,
+/// `toward` > 0: what goes back into the river) by that many metres per metre north or south.
+pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, CommandError> {
     let Some(end) = w.roads.entry.and_then(|e| w.roads.nodes.get(e)).map(|n| n.pos) else {
         return Ok(false);
     };
@@ -30,8 +36,12 @@ pub fn place_near_highway(w: &mut World, f: Facility) -> Result<bool, CommandErr
         .zoning
         .cells()
         .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
-        .filter_map(|(c, _)| w.zoning.cell_center(c).map(|p| (crate::geom::dist(p, end), c)))
-        .filter(|(d, _)| *d < 900.0)
+        .filter_map(|(c, _)| {
+            w.zoning
+                .cell_center(c)
+                .map(|p| (crate::geom::dist(p, end) - toward * (p[1] - end[1]), c))
+        })
+        .filter(|(d, _)| *d < 900.0 + toward.abs() * 900.0)
         .collect();
     cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut tried = std::collections::BTreeSet::new();
@@ -97,6 +107,72 @@ fn power_planned(w: &World) -> bool {
 /// nothing else meanwhile.
 pub fn power_wanted(w: &World) -> bool {
     services::totals(w, Service::Power).demand > firm_power(w) * 0.8
+        || services::totals(w, Service::Water).demand > firm(w, Service::Water) * 0.8
+        || services::totals(w, Service::Sewage).demand > firm(w, Service::Sewage) * 0.8
+}
+
+/// What the town's own works and the highway can give of water (pumps, wells) or take of sewage (works; an
+/// outfall takes any amount).
+fn firm(w: &World, s: Service) -> f32 {
+    let mut a = crate::balance::IMPORT_CAPACITY[s.index().min(2)];
+    for p in w.buildings.values().filter_map(|b| b.placed) {
+        match (p.spec().provides, p.facility) {
+            (_, Facility::Outfall) if s == Service::Sewage => return f32::INFINITY,
+            (Some((x, amount)), _) if x == s => a += amount * p.share(),
+            _ => {}
+        }
+    }
+    a
+}
+
+/// The breakfast peak of water the town's buildings would draw now (homes full), with a margin for growth.
+fn water_peak(w: &World) -> f32 {
+    let mut m3h = 0.0;
+    for b in w.buildings.values() {
+        let mut x = b.clone();
+        for u in x.uses.iter_mut() {
+            u.occupied = u.capacity;
+        }
+        m3h += services::need(w, &x, Service::Water, 7.0);
+    }
+    m3h * 1.15
+}
+
+/// A pumping station (upstream, north of the town) when what the town draws comes near what the pumps give,
+/// and somewhere for the sewage to go (sewage works downstream once the town is big enough for them, an outfall
+/// before that). Returns how many were placed.
+fn keep_water(w: &mut World, reserve: i64) -> u32 {
+    let mut placed = 0;
+    let peak = water_peak(w);
+    // (By what the town draws now: a pump is dear, and the breakfast peak of
+    // a town still filling its homes comes later than its homes promise.)
+    if services::totals(w, Service::Water).demand > firm(w, Service::Water) * 0.7
+        && w.economy.money >= Facility::WaterPump.spec().price + reserve
+        && matches!(place_toward(w, Facility::WaterPump, -1.0), Ok(true))
+    {
+        placed += 1;
+    }
+    let sewage = peak * crate::balance::SEWAGE_SHARE;
+    let works = w.stats.population >= Facility::TreatmentWorks.spec().unlock;
+    let treated: f32 = crate::balance::IMPORT_CAPACITY[2]
+        + w.buildings
+            .values()
+            .filter_map(|b| b.placed)
+            .filter(|p| p.facility == Facility::TreatmentWorks)
+            .map(|p| p.spec().provides.map_or(0.0, |x| x.1) * p.share())
+            .sum::<f32>();
+    if works && sewage > treated * 0.8 && w.economy.money >= Facility::TreatmentWorks.spec().price + reserve {
+        if matches!(place_toward(w, Facility::TreatmentWorks, 1.0), Ok(true)) {
+            placed += 1;
+        }
+    } else if sewage > firm(w, Service::Sewage) * 0.8 && w.economy.money >= Facility::Outfall.spec().price + reserve
+    {
+        // (An outfall until the works can be paid for: untreated, downstream.)
+        if matches!(place_toward(w, Facility::Outfall, 1.0), Ok(true)) {
+            placed += 1;
+        }
+    }
+    placed
 }
 
 /// Every in-game hour, before anything else is built: a power station more when the evening peak would come near
@@ -122,7 +198,7 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
             _ => break,
         }
     }
-    placed
+    placed + keep_water(w, reserve)
 }
 
 /// After a static layout is built (inside `prebuilt`): enough power stations for its zoned land once it is
@@ -145,6 +221,37 @@ pub fn supply_for_layout(w: &mut World) {
     let need = kw / 1000.0;
     for _ in 0..40 {
         if firm_power(w) >= need {
+            break;
+        }
+        if !matches!(place_near_highway(w, Facility::GasPlant), Ok(true)) {
+            break;
+        }
+    }
+    // Water: pumps upstream for the same town (about 9 residents' worth of water per kW of its power), and an
+    // outfall downstream (sewage works open with the town's size).
+    let water = need * 1000.0 / 0.7 * crate::balance::WATER_M3H_PER_RESIDENT * 1.7;
+    for _ in 0..20 {
+        if firm(w, Service::Water) >= water {
+            break;
+        }
+        if !matches!(place_toward(w, Facility::WaterPump, -1.0), Ok(true)) {
+            break;
+        }
+    }
+    if firm(w, Service::Sewage) < water {
+        let _ = place_toward(w, Facility::Outfall, 1.0);
+    }
+    // The pumps run on power.
+    let pumps: f32 = w
+        .buildings
+        .values()
+        .filter_map(|b| b.placed)
+        .flat_map(|p| p.spec().needs.iter())
+        .filter(|n| n.0 == Service::Power)
+        .map(|n| n.1)
+        .sum();
+    for _ in 0..4 {
+        if firm_power(w) >= need + pumps {
             break;
         }
         if !matches!(place_near_highway(w, Facility::GasPlant), Ok(true)) {
