@@ -159,7 +159,22 @@ fn placing_and_bulldozing_are_undone_exactly() {
         w.step();
     }
     let before = w.clone();
-    let o = place_at(&mut w, Facility::GasPlant, 16, 104).unwrap();
+    // Where a gas plant fits on the strip's shops side after half a day of
+    // growth (which lots have grown by then follows the town, not this test).
+    let y = (100..=124)
+        .step_by(2)
+        .find(|&y| {
+            services::snap(&w, Facility::GasPlant, c(16, y).center(), 0).is_some_and(|(cell, facing)| {
+                w.preview(&Command::Place {
+                    facility: Facility::GasPlant,
+                    cell,
+                    facing,
+                })
+                .is_ok()
+            })
+        })
+        .expect("room for a gas plant on the strip");
+    let o = place_at(&mut w, Facility::GasPlant, 16, y).unwrap();
     let rec = EditRecord::new(&before, &w, &before);
     assert!(!rec.is_empty());
     assert_eq!(rec.placed().count(), 1);
@@ -169,7 +184,7 @@ fn placing_and_bulldozing_are_undone_exactly() {
     assert_eq!(w.economy.money, before.economy.money);
     w.check_invariants().unwrap();
     // Placed, then bulldozed; the bulldozing taken back.
-    let fp = place_at(&mut w, Facility::GasPlant, 16, 104).unwrap().placed.unwrap();
+    let fp = place_at(&mut w, Facility::GasPlant, 16, y).unwrap().placed.unwrap();
     assert_eq!(fp, o.placed.unwrap());
     let placed = w.clone();
     let c = fp.center;

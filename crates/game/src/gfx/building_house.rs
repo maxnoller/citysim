@@ -832,8 +832,11 @@ pub(super) fn detached(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, level: 
     };
     let beside_roll = rng.f();
     let beside = match level {
+        // (As many level-1 houses have a space of their own as had one before
+        // the houses differed by level: about two in three on a narrow lot,
+        // seven in eight on a wide one; the sim parks their cars there.)
         1 if wide && beside_roll < 0.5 => Beside::Carport,
-        1 if beside_roll < 0.55 => Beside::Pad,
+        1 if beside_roll < if wide { 0.875 } else { 0.66 } => Beside::Pad,
         1 => Beside::Nothing,
         2 if deep || wide => Beside::Garage,
         2 => Beside::Carport,

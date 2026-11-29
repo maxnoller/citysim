@@ -521,9 +521,11 @@ pub(super) fn market(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
     let white = lin(palette::MARKING);
     let bay_z0 = r.z1 + 2.4;
     let bay_z1 = lot.z1 - 0.3;
-    let n = ((lot.w() - 2.0) / 2.6) as usize;
+    // Bays of 2.3 m: five spaces on a two-cell lot beside the walkway.
+    let pitch = 2.3;
+    let n = ((lot.w() - 2.0) / pitch) as usize;
     for i in 0..=n {
-        let x = lot.x0 + 1.0 + i as f32 * 2.6;
+        let x = lot.x0 + 1.0 + i as f32 * pitch;
         m.quad_up(
             [
                 Vec3::new(x - 0.06, 0.05, bay_z0),
@@ -534,7 +536,8 @@ pub(super) fn market(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
             white,
         );
         if i < n && i != if left { n - 1 } else { 0 } {
-            m.spots.push((Vec2::new(x + 1.3, (bay_z0 + bay_z1) * 0.5), Vec2::NEG_Y));
+            m.spots
+                .push((Vec2::new(x + pitch * 0.5, (bay_z0 + bay_z1) * 0.5), Vec2::NEG_Y));
         }
     }
     // The walkway in front of the glass, marked.

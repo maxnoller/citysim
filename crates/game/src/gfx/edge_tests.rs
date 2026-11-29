@@ -148,10 +148,13 @@ fn edge_triangle_budgets() {
     assert!(over.is_empty(), "over budget: {over:#?}");
 }
 
+/// A form to print: its name, zone, form, level and lot cells.
+type PrintCase = (&'static str, Zone, Form, u8, (u8, u8));
+
 #[test]
 #[ignore = "prints today's figures for CASES"]
 fn print_triangles() {
-    let cases: Vec<(&str, Zone, Form, u8, (u8, u8))> = [
+    let cases: Vec<PrintCase> = [
         ("house", Zone::Houses, Form::Detached),
         ("semi", Zone::Houses, Form::Semi),
     ]
