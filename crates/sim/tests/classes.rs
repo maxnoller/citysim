@@ -78,5 +78,5 @@ fn a_household_always_drives_the_same_class_of_car() {
     let shares = (0..10_000u32)
         .filter(|&s| traffic::private_car(s) == VehicleClass::Compact)
         .count();
-    assert!((3000..4000).contains(&shares), "{shares}");
+    assert!((3500..4500).contains(&shares), "{shares}");
 }

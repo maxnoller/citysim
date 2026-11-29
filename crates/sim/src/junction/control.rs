@@ -175,23 +175,18 @@ pub(crate) fn build_state(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let (conflicts, car) = build_tables(&movements, table_body(0));
-        let (long_conflicts, long) = build_tables(&movements, table_body(2));
-        let (van_conflicts, van) = build_tables(&movements, table_body(1));
+        let pairs = build_tables(&movements);
         let (wait_lanes, wait_limits) = build_wait_limits(&movements);
         (
-            conflicts,
+            pairs[0].0.clone(),
             ClearTable {
-                car,
-                long_conflicts,
-                long,
-                van_conflicts,
-                van,
+                pairs,
                 wait_lanes,
                 wait_limits,
             },
         )
     };
+
     let deg = arms.len();
     let setting = old.map_or(JunctionSetting::Auto, |o| o.setting);
     let busy = old.is_some_and(|o| o.busy);

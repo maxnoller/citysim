@@ -27,8 +27,6 @@ pub(super) struct Queues {
     /// Cars inside boxes by the lane they came from: (lane key, distance
     /// in, half their body), nearest first.
     pub(super) box_from: Vec<(usize, f32, f32)>,
-    /// Long vehicles inside boxes: (node slot, movement), sorted.
-    pub(super) long_boxed: Vec<(u32, u16)>,
     /// Room the cars inside boxes (and let in this tick) heading for each
     /// out-lane will take there: bodies and bumper gaps, metres.
     pub(super) inbox: Vec<f32>,
@@ -93,13 +91,7 @@ impl Queues {
             let k = lane_key(jm.to, jm.to_forward, jm.to_lane);
             inbox[k] += v.class.dims()[0] + balance::BUMPER_GAP_M;
         }
-        let long_boxed: Vec<(u32, u16)> = boxed
-            .iter()
-            .filter(|b| super::body_of(vehicles[b.3].class).long())
-            .map(|b| (b.0, b.1))
-            .collect();
         Queues {
-            long_boxed,
             cars,
             half,
             boxed,

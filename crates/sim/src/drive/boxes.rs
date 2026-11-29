@@ -284,7 +284,7 @@ fn move_movement(
             if lk == my_lane
                 && om != jm.movement as usize
                 && od > jm.distance
-                && j.conflict_for(om, jm.movement as usize, tier.max(body_of(oclass).tier()))
+                && j.conflict_for(om, jm.movement as usize, body_of(oclass).tier(), tier)
             {
                 let bumpers = od - jm.distance - half - oclass.dims()[0] * 0.5;
                 target = target.min(follow_speed(bumpers, hw));

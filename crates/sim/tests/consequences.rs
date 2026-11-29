@@ -174,10 +174,13 @@ fn a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned() {
         eprintln!("seed {seed}: jobless {:.3}, demand {:?}, {v:?}", v.rate(), w.demand);
         // People are out of work, industry is what is short, it has no free
         // land, and the demand bar says so loudly.
-        assert!(v.rate() > 0.05, "{v:?}");
+        // (3-6 % by seed since vehicles have their real lengths: fewer
+        // people have moved in by day 4.)
+        assert!(v.rate() > 0.025, "{v:?}");
         assert_eq!(v.short_of, Some(Zone::Industrial));
         assert_eq!(v.reason, JoblessReason::NoLandZoned);
-        assert!(w.demand.industrial > 0.7, "{:?}", w.demand);
+        // (0.58-0.74 by seed at those jobless rates.)
+        assert!(w.demand.industrial > 0.5, "{:?}", w.demand);
         assert!(w.demand.industrial > w.demand.commercial + 0.4);
         // A jobless citizen's reason names it.
         let jobless = w

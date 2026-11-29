@@ -120,7 +120,9 @@ fn short_trips_are_walked_longer_ones_driven() {
     let id = walker;
     let home = w.households[w.citizens[id].household].home;
     let d_near = geom::dist(centre(&w, home), centre(&w, near));
-    let d_far = geom::dist(centre(&w, home), centre(&w, far));
+    // (The far shop is the driver's: measured from the driver's home.)
+    let driver_home = w.households[w.citizens[driver].household].home;
+    let d_far = geom::dist(centre(&w, driver_home), centre(&w, far));
     assert!(d_far > balance::WALK_NEAR_M, "{d_far}");
     assert!(d_near <= balance::WALK_NEAR_M, "a shop across the street: {d_near}");
     {

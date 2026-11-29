@@ -32,16 +32,16 @@ pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.2;
 /// Acceleration of a car, m/s² (each class: `VEHICLE_ACCELERATION`).
 pub const ACCELERATION: f32 = 3.5;
 /// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s².
-pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 2.6, 1.8, 1.4, 1.3];
+pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 3.0, 2.4, 2.0, 1.6];
 /// Speed through turns and round rings by class, as a share of a car's.
-pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.9, 0.8, 0.7, 0.7];
+pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.95, 0.85, 0.8, 0.75];
 /// Room between a standing vehicle's front bumper and the rear of the one
 /// ahead, metres (cars queue `MIN_GAP_M` centre to centre).
-pub const BUMPER_GAP_M: f32 = 1.1;
+pub const BUMPER_GAP_M: f32 = 1.0;
 /// Household cars by class (compact, car, estate): shares of households
 /// whose car is each (a European town's car park: many compacts and
 /// estates, fewer saloons and SUVs).
-pub const PRIVATE_CAR_SHARES: [f32; 3] = [0.35, 0.25, 0.40];
+pub const PRIVATE_CAR_SHARES: [f32; 3] = [0.4, 0.3, 0.3];
 /// Goods within town (industry to shop) go in a van this often, else in a
 /// lorry; imports and exports in a long lorry.
 pub const DELIVERY_VAN_SHARE: f32 = 0.35;
@@ -183,3 +183,6 @@ pub const LANE_MERGE_TAPER_M: f32 = 14.0;
 /// A segment direction counts as jammed above this load / capacity (the
 /// statistics' jammed segments and the share of jammed roads).
 pub const JAMMED_CONGESTION: f32 = 0.8;
+/// Furthest a stop line is set back where a lorry's turn sweeps across the
+/// usual waiting spot, metres.
+pub const MAX_STOP_SETBACK_M: f32 = 6.0;

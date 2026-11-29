@@ -317,7 +317,7 @@ fn junction_boxes_never_hold_conflicting_cars_and_lanes_never_overlap() {
                         .or_else(|| w.traffic.junction_states.get(a.0))
                         .unwrap();
                     assert!(
-                        !(j.blocks(a.1, a.2, b.1, a.3.max(b.3)) && j.blocks(b.1, b.2, a.1, a.3.max(b.3))),
+                        !(j.blocks(a.1, a.2, b.1, a.3, b.3) && j.blocks(b.1, b.2, a.1, b.3, a.3)),
                         "tick {t}: {:?} and {:?} conflict in {:?}",
                         j.movements[a.1],
                         j.movements[b.1],

@@ -67,9 +67,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             l.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
             l
         });
-        // The vehicle that would go (a household's own car, a van, a lorry).
-        let seed = world.rng.next_u64() as u32;
-        let class = class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, seed);
+        // The vehicle that would go (a household's own car, a van, a lorry;
+        // chosen by the trip, so trying again later chooses the same).
+        let class_seed = (dep.requested_tick as u32).wrapping_mul(0x9e37_79b9) ^ from.from_a.to_bits();
+        let class = class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, class_seed);
         let my_half = class.dims()[0] * 0.5;
         // Where the car would start in direction `fwd`: at its access point,
         // but on the road, not inside a junction box.
@@ -145,6 +146,7 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let lane = lane_of(from.segment, forward);
         let pos = lanes.partition_point(|&(l, p, _, _)| l < lane || (l == lane && p < progress));
         lanes.insert(pos, (lane, progress, true, my_half));
+        let seed = world.rng.next_u64() as u32;
         let mut v = Vehicle {
             pos: [0.0; 2],
             heading: 0.0,

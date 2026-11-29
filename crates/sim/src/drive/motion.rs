@@ -334,16 +334,6 @@ fn lane_target(
             }
         } else {
             target = target.min(stop_speed(f.d_line - f.back));
-            // A lorry turning in the box sweeps across further than a car:
-            // wait further back where it needs the room.
-            let slot = key_index(f.node) as u32;
-            let at = queues.long_boxed.partition_point(|b| b.0 < slot);
-            for &(_, lm) in queues.long_boxed[at..].iter().take_while(|b| b.0 == slot) {
-                let hold = j.wait_limit(lm as usize, f.arm, v.lane);
-                if hold > 0.0 {
-                    target = target.min(stop_speed(f.d_line - hold - half));
-                }
-            }
             // The car just let in from this lane may stand right beyond the
             // line (waiting in the box): keep the gap to it.
             if let Some((d, h)) = queues.nearest_in_box_from(key as usize) {

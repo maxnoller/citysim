@@ -75,7 +75,7 @@ fn committed(f: &Front) -> bool {
 /// is in the box, so it goes on as soon as nothing is in its way, and the
 /// others treat it as in the box.
 fn body_in_box(f: &Front) -> bool {
-    f.d_line < f.back - balance::STOP_LINE_M - 0.2
+    f.d_line < f.half - 0.2
 }
 
 /// A car that could not reach its turning lane takes that lane's path: only
@@ -160,7 +160,7 @@ fn ring_entries(
     let mut rooms = vec![true; fronts.len()];
     for fi in order {
         let f = fronts[fi];
-        let half = f.back - balance::STOP_LINE_M;
+        let half = f.half;
         let mlen = j.movements[f.movement].length;
         let room = exit_room(
             roads,
@@ -336,7 +336,7 @@ fn junction_entries(
         if o.2 > b.length && (a.to_arm, a.to_lane) == (b.to_arm, b.to_lane) {
             return false;
         }
-        j.blocks(o.0, o.2, m, tier.max(o.3)) || {
+        j.blocks(o.0, o.2, m, o.3, tier) || {
             let (a, b) = (&j.movements[m], &j.movements[o.0]);
             (a.from_arm, a.from_lane) == (b.from_arm, b.from_lane) && lane != o.1
         }
@@ -372,7 +372,7 @@ fn junction_entries(
             let creeping = (0..fronts.len()).all(|y| {
                 let o = &fronts[y];
                 y == x
-                    || !j.conflict_for(f.movement, o.movement, f.tier.max(o.tier))
+                    || !j.conflict_for(f.movement, o.movement, f.tier, o.tier)
                     || class(j, o) <= class(j, f)
                     || o.speed < balance::COURTESY_SPEED
             });
@@ -462,18 +462,6 @@ fn junction_entries(
         if ok && borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front) {
             ok = false;
         }
-        // A long vehicle sweeps across further than a car: it waits while
-        // someone at another line stands where it needs the room.
-        if ok
-            && f.long
-            && fronts.iter().any(|g| {
-                let lane = vehicles[cars[g.idx].2].lane;
-                let limit = j.wait_limit(f.movement, g.arm, lane);
-                limit > 0.0 && g.d_line - (g.back - balance::STOP_LINE_M) < limit
-            })
-        {
-            ok = false;
-        }
         // Room beyond the box.
         if ok {
             let mlen = j.movements[f.movement].length;
@@ -531,7 +519,7 @@ fn junction_entries(
             let mine = class(j, &f);
             for &oi in &order[..rank] {
                 let o = &fronts[oi];
-                if !j.conflict_for(f.movement, o.movement, f.tier.max(o.tier)) {
+                if !j.conflict_for(f.movement, o.movement, f.tier, o.tier) {
                     continue;
                 }
                 // All-way stop: nobody jumps the turn of a conflicting car

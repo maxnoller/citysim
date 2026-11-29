@@ -136,7 +136,11 @@ fn people_cross_signals_only_with_the_parallel_green_and_call_it() {
             .collect();
         waits += was_waiting.len();
     }
-    assert!(stepped >= 5, "people crossed at signals: {stepped}");
+    assert!(
+        stepped >= 5,
+        "people crossed at signals: {stepped} (waits {waits}, crossings {})",
+        signal_crossings.len()
+    );
     assert!(waits > 0);
 }
 

@@ -160,16 +160,17 @@ pub(super) struct Front {
     pub(super) movement: usize,
     pub(super) turn: Turn,
     pub(super) d_line: f32,
-    /// Where this vehicle stops before the line (`stop_back_m`).
+    /// Where this vehicle's centre stops before the line (`stop_back_m`,
+    /// further where the line is set back: `JunctionState::lane_hold`).
     pub(super) back: f32,
+    /// Half its body.
+    pub(super) half: f32,
     /// Its class; half its body plus a bumper gap (what it needs behind
     /// the car ahead up to its centre); its body plus a bumper gap (the room
     /// it takes in a queue).
     pub(super) class: traffic::VehicleClass,
     pub(super) room_m: f32,
     pub(super) len_m: f32,
-    /// A long vehicle (the junction's long tables apply).
-    pub(super) long: bool,
     /// Its junction table tier (`Body::tier`).
     pub(super) tier: u8,
     pub(super) speed: f32,

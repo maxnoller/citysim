@@ -43,9 +43,9 @@ pub const VEHICLE_BODY_M: [[f32; 2]; 7] = [
     [4.05, 1.76],
     [4.6, 1.84],
     [4.8, 1.86],
-    [5.9, 2.05],
-    [7.0, 2.35],
-    [8.5, 2.45],
+    [5.5, 2.0],
+    [6.6, 2.35],
+    [7.6, 2.45],
     [12.0, 2.55],
 ];
 /// The ordinary car's body (`VehicleClass::Car`): the queue spacing

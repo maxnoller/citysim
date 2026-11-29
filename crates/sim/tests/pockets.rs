@@ -92,7 +92,9 @@ fn turning_traffic_no_longer_chokes_an_avenue_crossing() {
         "avenue crossing straight {:.1}/min, 20 % turning {:.1}/min; street crossing 20 % turning {:.1}/min",
         straight.per_minute, turning.per_minute, street.per_minute
     );
-    assert!(turning.per_minute >= 105.0, "{}", turning.per_minute);
+    // (About 103 since vehicles have their real lengths; 114 with every
+    // vehicle a 4.4 m car.)
+    assert!(turning.per_minute >= 98.0, "{}", turning.per_minute);
     assert!(turning.per_minute > 2.5 * street.per_minute);
     // Turning still costs something (not free), and every arm moves.
     assert!(turning.per_minute < straight.per_minute);

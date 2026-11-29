@@ -504,7 +504,7 @@ pub(crate) const SWEEP_STEP_M: f32 = 0.5;
 /// Room kept between bodies in the junction tables beyond their real size
 /// (lengthwise: half a sweep step; sideways), metres each.
 pub(crate) const SWEEP_MARGIN_LEN_M: f32 = 0.35;
-pub(crate) const SWEEP_MARGIN_W_M: f32 = 0.2;
+pub(crate) const SWEEP_MARGIN_W_M: f32 = 0.15;
 
 impl Sweep {
     pub(crate) fn of(m: &Movement, body: crate::drive::Body) -> Sweep {
@@ -544,6 +544,35 @@ impl Sweep {
     /// `o`'s, both bodies `body`.
     pub(crate) fn last_meeting(&self, o: &Sweep, body: crate::drive::Body) -> Option<usize> {
         self.last_meeting_behind(o, body, f32::INFINITY)
+    }
+
+    /// The last of this sweep's poses (index) where a body `me` touches
+    /// body `them` at any of `o`'s poses at least `behind` metres further
+    /// back along its own path than this one (infinite: anywhere).
+    pub(crate) fn last_meeting_with(
+        &self,
+        me: crate::drive::Body,
+        o: &Sweep,
+        them: crate::drive::Body,
+        behind: f32,
+    ) -> Option<usize> {
+        if self.apart(o) {
+            return None;
+        }
+        let reach = {
+            let r = (me.half_len * me.half_len + me.half_w * me.half_w).sqrt()
+                + (them.half_len * them.half_len + them.half_w * them.half_w).sqrt();
+            r * r
+        };
+        (0..self.poses.len()).rev().find(|&k| {
+            let (s, c, d) = self.poses[k];
+            o.poses.iter().any(|&(so, q, e)| {
+                let t = geom::sub(q, c);
+                (behind.is_infinite() || so <= s - behind)
+                    && geom::dot(t, t) < reach
+                    && geom::boxes_overlap((c, d, me.half_len, me.half_w), (q, e, them.half_len, them.half_w))
+            })
+        })
     }
 
     /// [`Sweep::last_meeting`] with `o`'s car at least `behind` metres
@@ -587,49 +616,70 @@ pub(crate) fn table_body(tier: u8) -> crate::drive::Body {
 /// box, side by side round a tight bend). Movements from one lane share its
 /// queue and do not conflict. Only products, sums and square roots: the
 /// same on every machine.
-pub(crate) fn build_tables(movements: &[Movement], body: crate::drive::Body) -> (Vec<u128>, Vec<f32>) {
+pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)> {
     let n = movements.len().min(128);
-    let sweeps: Vec<Sweep> = movements.iter().take(n).map(|m| Sweep::of(m, body)).collect();
-    let mut conflicts = vec![0u128; n];
-    let mut clear = vec![f32::INFINITY; n * n];
+    let bodies = [table_body(0), table_body(1), table_body(2)];
+    let sweeps: Vec<[Sweep; 3]> = movements
+        .iter()
+        .take(n)
+        .map(|m| bodies.map(|b| Sweep::of(m, b)))
+        .collect();
+    let mut tables: Vec<(Vec<u128>, Vec<f32>)> = (0..9).map(|_| (vec![0u128; n], vec![f32::INFINITY; n * n])).collect();
     for i in 0..n {
         let a = &movements[i];
         if a.turn == Turn::UTurn {
-            conflicts[i] |= 1 << i;
+            for t in tables.iter_mut() {
+                t.0[i] |= 1 << i;
+            }
         }
         for j in i + 1..n {
             let b = &movements[j];
             let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
             let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
-            if same_in && !uturn {
-                // One queue: a car following onto the other movement stays a
-                // body length behind; it waits until the one ahead is where
-                // it can no longer touch it.
-                let gap = 2.0 * body.half_len;
-                let meet_ij = sweeps[i].last_meeting_behind(&sweeps[j], body, gap);
-                let meet_ji = sweeps[j].last_meeting_behind(&sweeps[i], body, gap);
-                if meet_ij.is_some() || meet_ji.is_some() {
-                    conflicts[i] |= 1 << j;
-                    conflicts[j] |= 1 << i;
-                    clear[i * n + j] = meet_ij.map_or(0.0, |k| clear_at(&sweeps[i], Some(k), false));
-                    clear[j * n + i] = meet_ji.map_or(0.0, |k| clear_at(&sweeps[j], Some(k), false));
-                }
-                continue;
-            }
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
-            let meet_ij = sweeps[i].last_meeting(&sweeps[j], body);
-            let c = same_out || uturn || meet_ij.is_some();
-            if !c {
-                continue;
+            for ta in 0..3 {
+                for tb in 0..3 {
+                    let (si, sj) = (&sweeps[i][ta], &sweeps[j][tb]);
+                    let (bi, bj) = (bodies[ta], bodies[tb]);
+                    let (meet_ij, meet_ji, c) = if same_in && !uturn {
+                        // One queue: they meet if a car following onto the
+                        // other movement a body length behind could touch
+                        // the one ahead.
+                        let gap = bi.half_len + bj.half_len;
+                        let ij = si.last_meeting_with(bi, sj, bj, gap);
+                        let ji = sj.last_meeting_with(bj, si, bi, gap);
+                        (ij, ji, ij.is_some() || ji.is_some())
+                    } else {
+                        let ij = si.last_meeting_with(bi, sj, bj, f32::INFINITY);
+                        let c = same_out || uturn || ij.is_some();
+                        let ji = if c {
+                            sj.last_meeting_with(bj, si, bi, f32::INFINITY)
+                        } else {
+                            None
+                        };
+                        (ij, ji, c)
+                    };
+                    if !c {
+                        continue;
+                    }
+                    let (x, y) = (ta * 3 + tb, tb * 3 + ta);
+                    tables[x].0[i] |= 1 << j;
+                    tables[y].0[j] |= 1 << i;
+                    if same_in && !uturn {
+                        // One queue: the follower may enter behind it at once
+                        // and follows it inside the box until their ways part.
+                        let _ = (meet_ij, meet_ji);
+                        tables[x].1[i * n + j] = 0.0;
+                        tables[y].1[j * n + i] = 0.0;
+                    } else {
+                        tables[x].1[i * n + j] = clear_at(si, meet_ij, same_out);
+                        tables[y].1[j * n + i] = clear_at(sj, meet_ji, same_out);
+                    }
+                }
             }
-            conflicts[i] |= 1 << j;
-            conflicts[j] |= 1 << i;
-            let meet_ji = sweeps[j].last_meeting(&sweeps[i], body);
-            clear[i * n + j] = clear_at(&sweeps[i], meet_ij, same_out);
-            clear[j * n + i] = clear_at(&sweeps[j], meet_ji, same_out);
         }
     }
-    (conflicts, clear)
+    tables
 }
 
 /// The in-lanes of a junction (arm, lane) as its movements start from
@@ -649,7 +699,7 @@ pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f
     }
     let body = table_body(2);
     // A waiting vehicle's front part (the rest is further from the box).
-    let (wl, ww) = (3.5, 1.2);
+    let (wl, ww) = (3.0, 1.0);
     let mut limits = vec![0.0f32; movements.len() * lanes.len()];
     for (mi, m) in movements.iter().enumerate() {
         if m.ring_path().is_some() {

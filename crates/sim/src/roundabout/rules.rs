@@ -136,7 +136,12 @@ pub(crate) fn may_enter(
     // Body against body: no car on the ring will be where this car's body is
     // at the moment it passes each point of its way in (give or take
     // `RING_SAFETY_S`; ring cars at their speed).
-    if let Some(mv) = j.movements.get(m) {
+    // (Entries onto an inner ring lane, across the outer one.)
+    if let Some(mv) = j
+        .movements
+        .get(m)
+        .filter(|mv| mv.ring_path().is_some_and(|p| p.ring_lane > 0))
+    {
         let reach = last_entry + 2.0 * half + balance::RING_CLEAR_M;
         let mut s = -d_line.min(2.0);
         while s <= reach {
@@ -226,7 +231,7 @@ pub(crate) fn way_in_clear_now(
         let (c, dir) = mv.chord_at(s, half);
         for y in cars
             .iter()
-            .filter(|y| y.movement != usize::MAX && y.movement != m && y.d >= 0.0)
+            .filter(|y| y.movement != usize::MAX && y.movement != m && y.d >= 0.0 && y.speed >= balance::WAIT_SPEED)
         {
             let d = geom::sub(y.pos, c);
             if geom::dot(d, d) < 100.0
@@ -373,6 +378,11 @@ pub(crate) fn crossing_hold(
                 continue;
             }
             let ahead = s_y - y.d;
+            // Standing short of the crossing: it waits (it sees this car in
+            // its way); crossing in front of it is safe.
+            if y.speed < balance::WAIT_SPEED && ahead > y.half + balance::RING_CLEAR_M {
+                continue;
+            }
             if ahead < -(y.half + balance::RING_CLEAR_M) {
                 continue;
             }
