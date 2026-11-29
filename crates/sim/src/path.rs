@@ -43,7 +43,15 @@ pub(crate) struct Found {
 
 /// Speed factor of the volume-delay curve at congestion `x` (0..=1).
 pub(crate) fn vdf(x: f32) -> f32 {
-    1.0 / (1.0 + balance::VDF_ALPHA * libm::powf(x.max(0.0), balance::VDF_BETA))
+    let x = x.max(0.0);
+    // (`libm::powf` returns exactly `x * x` for an exponent of 2: the same
+    // number, without the call.)
+    let p = if balance::VDF_BETA == 2.0 {
+        x * x
+    } else {
+        libm::powf(x, balance::VDF_BETA)
+    };
+    1.0 / (1.0 + balance::VDF_ALPHA * p)
 }
 
 /// Seconds to drive `dist` metres along `seg` in direction `forward`.
