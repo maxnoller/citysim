@@ -321,11 +321,7 @@ pub fn road(
         // Angle to the previous piece, or to the road it starts from.
         let angle = match curves.as_slice() {
             [.., a, b] => Some(turn_words(turn_deg(a.end_dir(), b.start_dir()))),
-            [only] => start_road_dir.map(|d| {
-                let deg = turn_deg(d, only.start_dir()).abs();
-                let deg = if deg > 90.0 { 180.0 - deg } else { deg };
-                format!("{}° to the road it leaves", deg.round() as i64)
-            }),
+            [only] => leaving_angle(world, plan, only, start_road_dir),
             _ => None,
         };
         if let Some(a) = angle {
@@ -380,6 +376,29 @@ pub fn road(
         lines,
         hint,
     })
+}
+
+/// The angle between a single piece and the road it leaves, as the simulation builds it: the checked plan's first
+/// new piece (which may start from a road's end a little off the click, #84), else the drawn one. `None` when the
+/// piece simply runs on along that road.
+fn leaving_angle(world: &World, plan: &ToolPlan, drawn: &Curve, start_road_dir: Option<[f32; 2]>) -> Option<String> {
+    let built = plan
+        .pieces
+        .iter()
+        .find(|(_, change)| *change == citysim_sim::command::PieceChange::New)
+        .map(|(c, _)| *c);
+    let (piece, road) = match built {
+        Some(c) => {
+            let road = super::fsnap::on_net(world, c.start(), 0.5, 0.3)
+                .and_then(|on| super::fsnap::direction_at(world, on, None));
+            (c, road)
+        }
+        None => (*drawn, start_road_dir),
+    };
+    let deg = turn_deg(road?, piece.start_dir()).abs();
+    let deg = if deg > 90.0 { 180.0 - deg } else { deg };
+    let shown = deg.round() as i64;
+    (shown > 0).then(|| format!("{shown}° to the road it leaves"))
 }
 
 /// What the plan's demolitions add to its price.

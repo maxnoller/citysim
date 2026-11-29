@@ -91,7 +91,7 @@ What the tools do:
 
 - `fsnap::snap` gathers candidates near the cursor. The strongest within reach wins (ties: the nearest). Strongest
   first:
-  1. ends and junctions of roads (`Node`);
+  1. ends and junctions of roads (`Node`; within at least `fsnap::NODE_MIN_REACH_M`, 5 m, however close the camera);
   2. a guide line meeting a road, or two guide lines meeting;
   3. onto a road to form a T (`Road`);
   4. parallel to a nearby road at the set distance (`Parallel`);
@@ -99,7 +99,10 @@ What the tools do:
   6. from the previous point: straight on and square to the start road (`Perpendicular`), along a nearby zoning
      lattice's axes (`Grid`), and every 15° (`Angle`);
   7. a cell centre of a nearby lattice, so lots line up across the street (`Grid`).
-- Lengths along a line are rounded to whole 8 m cells (`Length`). Each rule can be switched off in `SnapOptions`.
+- Lengths along a line are rounded to whole 8 m cells (`Length`), except a curve's end, which stays where it is
+  clicked (`tools::input::snap_options`). Each rule can be switched off in `SnapOptions`.
+- The cursor card's angle to the road a piece leaves is that of the piece the checked plan builds
+  (`readout::leaving_angle`), and none when it runs straight on.
 - `shapes`:
   - `Shape`: straight, curve, continuous or grid;
   - `Draft`: the chain of straight, curve and continuous pieces drawn so far;

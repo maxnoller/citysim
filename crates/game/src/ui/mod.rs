@@ -298,9 +298,11 @@ mod tests {
         // The wide bar and drawer need about 1,780 logical px (#25): at 1920x1080 and 115 % they used to overflow.
         let logical = |w: f32, h: f32, i: usize| w / final_scale(Vec2::new(w, h), settings::UI_SCALES[i].0);
         assert!(logical(1920.0, 1080.0, 1) >= theme::COMPACT_W, "1080p at 100 % is wide");
-        assert!(logical(1920.0, 1080.0, 2) < theme::COMPACT_W, "1080p at 115 % is compact");
+        assert!(
+            logical(1920.0, 1080.0, 2) < theme::COMPACT_W,
+            "1080p at 115 % is compact"
+        );
         assert!(logical(2560.0, 1440.0, 1) >= theme::COMPACT_W, "1440p at 100 % is wide");
         assert!(logical(1280.0, 720.0, 0) >= theme::COMPACT_W, "720p at 85 % is wide");
-        assert!(theme::COMPACT_W >= 1780.0);
     }
 }

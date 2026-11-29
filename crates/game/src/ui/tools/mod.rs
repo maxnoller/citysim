@@ -756,6 +756,64 @@ mod tests {
         assert!(s.fill.0.lock().unwrap().is_none());
     }
 
+    /// The cursor card's lines for a straight piece drawn from `a` to `b` on `w`.
+    fn straight_card(w: &World, a: [f32; 2], b: [f32; 2]) -> Vec<crate::ui::readout::Line> {
+        let mut s = state_at(b);
+        s.draft = Draft::new(Shape::Straight, 40.0);
+        s.draft.place(a);
+        s.live = Some(Snapped::free(b));
+        let p = pending(
+            ActiveTool::Road,
+            ToolModes::default(),
+            RoadChoice::Street,
+            &ToolOptions::default(),
+            &s,
+            w,
+        );
+        let (e, _) = plan::evaluate(&plan::scratch(w), p.ops());
+        assert!(e.ok(), "{:?}", e.first_error());
+        let plan = ToolPlan::new(p, e);
+        let start_dir = fsnap::on_net(w, a, 0.5, 0.3).and_then(|on| fsnap::direction_at(w, on, None));
+        crate::ui::readout::road(w, RoadMode::Straight, &plan, None, start_dir, false)
+            .expect("a road card")
+            .lines
+    }
+
+    #[test]
+    fn the_angle_is_that_of_what_gets_built() {
+        let w = town();
+        let angle =
+            |lines: &[crate::ui::readout::Line]| lines.iter().find(|l| l.label == "Angle").map(|l| l.value.clone());
+        // A T off the street's middle.
+        assert_eq!(
+            angle(&straight_card(&w, [200.0, 1028.0], [200.0, 1100.0])).as_deref(),
+            Some("90° to the road it leaves")
+        );
+        // Straight on from the dead end: no angle.
+        assert_eq!(angle(&straight_card(&w, [300.0, 1028.0], [380.0, 1028.0])), None);
+    }
+
+    #[test]
+    fn a_curve_end_is_not_rounded_and_a_road_end_always_snaps() {
+        let mut s = state_at([0.0, 0.0]);
+        s.draft = Draft::new(Shape::Curve, 40.0);
+        s.draft.place([100.0, 1100.0]);
+        assert!(
+            input::snap_options(&s, &ToolOptions::default()).lengths,
+            "the corner: whole cells"
+        );
+        s.draft.place([160.0, 1100.0]);
+        assert!(
+            !input::snap_options(&s, &ToolOptions::default()).lengths,
+            "the end: where it is clicked"
+        );
+        // A road end 4.5 m from the click, the camera close (3 m of snap radius): it is the end.
+        let w = town();
+        let snapped = fsnap::snap(&w, None, [304.0, 1030.0], 3.0, &fsnap::SnapOptions::default());
+        assert_eq!(snapped.target, crate::shared::SnapTarget::Node);
+        assert!(fsnap::dist(snapped.point, [300.0, 1028.0]) < 0.01);
+    }
+
     #[test]
     fn tab_cycles_every_mode_and_returns() {
         let mut m = ToolModes::default();
