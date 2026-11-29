@@ -382,6 +382,12 @@ gfx only draws what ui publishes.
   pipelines)`, then `graphics quality … prepared after … frames, … s` per level. What depends on quality besides the camera (tree density, road furniture, shadow
   cascades, cloud shadows) follows `scene::QualityApplied`, not the requested `GraphicsQuality`, so it all changes
   together, then re-meshes a few chunks a frame.
+- The view's part of every mesh pipeline key (MSAA, prepasses, SSAO, fog, tonemapping...) comes from the camera's
+  components, so `scene::insert_quality` leaves the switched world camera with exactly the components a new warm-up
+  camera at that level has: SSAO's depth and normal prepasses (its required components) go when it goes. Left on,
+  the first High to Low and Low to Medium switches compiled 3 and 6 mesh pipelines (opaque, alpha-blend, prepass)
+  after they applied. The test `scene::tests` checks the components after every switch of the benchmark's
+  `quality` script; the script names any pipeline compiled after a switch applied (`late_pipelines`).
 - `loading` sets `SceneReady` once every pipeline queued so far is built; until then only the clear colour shows.
 - `perf` measures only while the performance panel is full (or the benchmark runs), four times a second: GPU ms per
   top-level pass, render-thread CPU ms, draw calls, main-pass triangles, entities on screen, GPU memory, card,
