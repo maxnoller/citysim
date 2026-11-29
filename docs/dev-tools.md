@@ -170,7 +170,7 @@ Use it with a demo and `CITYSIM_GFX_QUALITY` (default `high`); use a release bui
 | `CITYSIM_BENCH_UI` | `1`: the interface is drawn into the image (else there is no UI without a window) | off |
 | `CITYSIM_BENCH_GPU` | `0`: GPU pass timing only while the performance panel is full, as in a game | on |
 | `CITYSIM_BENCH_SHOTS` | `frame=path;...`: save the image at those measured frames | none |
-| `CITYSIM_BENCH_SCRIPT` | `quality`, `actions` or `tools` (below) | plain path |
+| `CITYSIM_BENCH_SCRIPT` | `quality`, `actions`, `tools` or `edits` (below) | plain path |
 | `CITYSIM_BENCH_SWITCHES` | switches of the `quality` script (at most 10) | 10 |
 | `CITYSIM_BENCH_SCRIPT_SCALE` | every frame count of `actions` / `tools` times f (0.1 on a software renderer) | 1 |
 | `CITYSIM_BENCH_END` | measure at most n frames of `actions` / `tools` (its first acts alone) | all |
@@ -202,6 +202,13 @@ Scripts (`gfx/dev/bench_script.rs`):
   zooms and while the pointer moves, built and undone; a chain of a dozen curves; zone fill and marquee; the area
   bulldozer over a district; each undone. The sim's own events (buildings, signals) are tagged where they happen.
 - `tools`: the tool acts alone.
+
+- `edits`: road edits of three sizes, each followed for 240 frames: a street built, every street of a 10 x 10 grid
+  of 40 m blocks beside the town committed in one frame, a district of the town bulldozed (`BulldozeArea`). With it,
+  every gfx system that follows the world records its CPU time per frame (`gfx/dev/systimes.rs`; also on with
+  `CITYSIM_SYSTEM_TIMES=1`), written to `<out>.systems.csv` (`frame,act,system,ms`; `sim_commands` is the commands
+  applied that frame). On a software renderer use a small `CITYSIM_BENCH_SIZE` (320x180) and, for the 10,000 city,
+  `CITYSIM_BENCH_SCRIPT_SCALE=0.5`; CPU times are valid there, frame times are not.
 
 Per action the report gives its worst frame and `tools_ms` (`GameSet::Tools`), `sim_cmds_ms` (`GameSet::Sim`),
 `tool_draw_ms` (gfx drawing tool feedback, `bench::ToolDrawTime`) and `tool_total_ms`. The sim side of checking a

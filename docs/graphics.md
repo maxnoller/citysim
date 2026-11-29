@@ -42,7 +42,26 @@ z-fight. Tests live in files of their own:
 
 ## Following the simulation
 
-- Every cache is keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
+- **What changed** comes from the simulation itself: every change of the roads, the zoning cells or the buildings
+  notes the boxes it touched (`citysim_sim::changes`; `World::changes_since(&mut ChangeCursor)` gives, per kind,
+  nothing, the areas, or `Dirty::All` when it cannot say). `gfx/follow.rs` reads it once a frame, after `GameSet::Sim`
+  and before `GameSet::Render`, into `follow::WorldChanges` (with `new_world` when `SimWorld::generation` changed).
+  It is the one place that knows what an edit touched and that a new world arrived.
+- A cache that follows it keeps a `follow::DirtyChunks`: `mark(changes, kinds, chunk size, reach)` marks the chunks
+  a change can show in (the reach is how far from a change its drawing can change), and the cache redoes those and
+  nothing else. Following it: buildings (64 m, which buildings to check, refit, spawn; their doors and driveway
+  mouths), yards (256 m; redrawn when their yards' hash changed or a road change reached the chunk, since they are
+  fitted to the road edges beside them), trees (their land hashes only for the marked chunks; greens by the areas
+  of greens made or gone), roads (chunk hashes from the layout), and the land fits (`FitCache` drops only the cells of
+  the road-edge buckets that changed).
+- **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
+  caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, land fits), each seeing what the
+  ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
+  lasts. A new world, or a scene still loading, has no limit. Quality switches keep their own budget
+  (`scene::QUALITY_REMESH_MS`).
+- Correctness: `reload_tests::caches_that_follow_edits_end_where_a_fresh_start_does` applies edits a few frames
+  apart and compares every drawn chunk and building with a fresh start on the same world.
+- The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
   version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
   start over.
