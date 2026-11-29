@@ -99,7 +99,15 @@ pub(super) fn gather(
                 .map_or(0, |p| (p[usize::from(!v.forward)] / balance::VEHICLE_SPACING_M) as u16),
         });
     }
-    fronts.sort_by_key(|f| (key_index(f.node), f.idx));
+    // By node, then lane order (a distinct key per front: the records are
+    // large, so the keys are sorted and the records copied once).
+    let mut keys: Vec<(u64, u32)> = fronts
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (((key_index(f.node) as u64) << 32) | f.idx as u64, i as u32))
+        .collect();
+    keys.sort_unstable();
+    let fronts: Vec<Front> = keys.iter().map(|&(_, i)| fronts[i as usize]).collect();
     let mut front_of = vec![usize::MAX; cars.len()];
     for (p, f) in fronts.iter().enumerate() {
         front_of[f.idx] = p;
