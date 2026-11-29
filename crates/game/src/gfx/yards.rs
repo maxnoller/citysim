@@ -400,7 +400,7 @@ fn draw_yard(
     };
     // Lawns are mown (stripes in the shader), works yards gravel.
     let surface = match y.kind {
-        Zone::Residential => Some((Glow::Ground, GROUND_MOWN)),
+        Zone::Residential | Zone::Mixed => Some((Glow::Ground, GROUND_MOWN)),
         Zone::Industrial => Some((Glow::Soil, SOIL_GRAVEL)),
         Zone::Commercial => None,
     };
