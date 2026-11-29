@@ -385,7 +385,10 @@ fn a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays() {
             .map(|(id, s)| (id, s.length))
             .expect("the street");
         let bays = citysim_sim::parking::kerb_bays(w, segment);
-        assert!(!bays[0].is_empty() && !bays[1].is_empty(), "a street has bays both sides: {bays:?}");
+        assert!(
+            !bays[0].is_empty() && !bays[1].is_empty(),
+            "a street has bays both sides: {bays:?}"
+        );
         w.apply(Command::SetRoadKind {
             segment,
             from_m: 0.0,
@@ -401,7 +404,10 @@ fn a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays() {
             .map(|(id, _)| id)
             .expect("the narrow street");
         let bays = citysim_sim::parking::kerb_bays(w, narrow);
-        assert!(bays[0].is_empty() && !bays[1].is_empty(), "a narrow street has bays one side: {bays:?}");
+        assert!(
+            bays[0].is_empty() && !bays[1].is_empty(),
+            "a narrow street has bays one side: {bays:?}"
+        );
     }
     for _ in 0..10 {
         followed.update();
