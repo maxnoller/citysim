@@ -284,6 +284,18 @@ fn square_mesh(world: &World, edges: &super::land::RoadEdges, cells: &[CellRef])
         // lantern, cycle stands or a bin in the others.
         let yaw = (h % 628) as f32 / 100.0;
         let face = Vec2::from_angle(yaw);
+        // Cafés put their tables out on the square's cells away from the
+        // roads (along the fronts of its buildings): tables, chairs and
+        // parasols, about two cells in five of those.
+        let by_road = world.zoning.cell(c).is_some_and(|cell| {
+            [Facing::MinusY, Facing::PlusX, Facing::PlusY, Facing::MinusX]
+                .into_iter()
+                .any(|f| cell.fronts_on(f))
+        });
+        if !by_road && (c.i * 2 + c.j).rem_euclid(3) != 0 && h % 5 < 3 {
+            cafe(&mut m, ground, h);
+            continue;
+        }
         match (c.i * 2 + c.j).rem_euclid(3) {
             0 => {
                 road_geom::tree_grate(&mut m, Vec2::new(ground.x, ground.z), face);
@@ -305,6 +317,19 @@ fn square_mesh(world: &World, edges: &super::land::RoadEdges, cells: &[CellRef])
         }
     }
     (!m.is_empty()).then(|| m.build())
+}
+
+/// Café tables out on a square cell at `ground`: two rows of tables with
+/// chairs round them under square parasols in a muted colour (the near
+/// furniture drawn at every distance: a square has one level of detail).
+fn cafe(m: &mut MeshBuilder, ground: Vec3, h: u32) {
+    const PARASOLS: [u32; 4] = [0xE9E1CC, 0x8E3B34, 0x3F5A46, 0x2F4A6B];
+    let mut group = MeshBuilder::new();
+    group.fine = true;
+    let mut rng = noise::Stream::new(h);
+    let color = Color::srgb_u32(PARASOLS[(h / 7) as usize % PARASOLS.len()]);
+    super::lot_props::cafe_seating(&mut group, &mut rng, -3.4, 3.4, -2.3, color, true);
+    m.append(&group, ground, 0.0, Vec3::ONE, [1.0; 4]);
 }
 
 /// A round stone fountain at `p`: a basin of water with a rim, a column with a bowl in the middle.

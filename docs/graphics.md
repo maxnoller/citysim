@@ -101,7 +101,8 @@ z-fight. Tests live in files of their own:
   coordinates, trees in grates, benches with bins, lanterns, cycle stands, bollards every 2 m along the cell edges
   that front a road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along
   an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross
-  from six cells, a fountain from 24. Squares are drawn at every quality.
+  from six cells, a fountain from 24; cafés' tables, chairs and parasols on about two in five of the cells away
+  from the roads (along the square's buildings). Squares are drawn at every quality.
 - **Buildings** (`building_gen`, whose `generate` picks the generator by kind, form and level; `building_res`: town
   terraces; `building_com`: shops and the wrappers of the town fabric; the town fabric in `building_town`, from the
   parts in `building_facade`; the edge of town in `building_house`, `building_slab`, `building_work`,
