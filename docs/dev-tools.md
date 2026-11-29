@@ -457,13 +457,15 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `rebuildprobe [days] [seed]` (4, 7): grows `organic`, checks overlapping buildings, and that every road can be
   built again right after it is removed.
 - `jbench [csv] [only=NAME]`: cars a minute through one junction of each kind, saturated from every approach.
-  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares,
+  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares
+  (`JBENCH_ONLY=compact,grand` picks controls by name),
   with the mean wait at moderate demand; `JBENCH_WALKERS=n` people a minute walking past.
 - `people [days] [out_dir] [hierarchy]` (5, `target/people`): a grid city grown, then a day recorded: `days.csv`,
   `activity.csv`, `trips.csv`, `timeline.csv`, `samples.txt`, `week.txt`, `sanity.txt`, `households.csv`. Charts:
   `python3 crates/sim/examples/plot_people.py DIR PREFIX`.
 - `overlap [scenario..] [--days N] [--hour H] [--seeds N]`: vehicle bodies never overlap, measured. Grows `organic`,
-  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis` and `demo` (the rings demo town) side by
+  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis`, `demo` (the rings demo town), `european`,
+  `grand` (grand and compact rings, funded) and `compacts` (compact rings in the streets city) side by
   side, then counts overlapping pairs of bodies (`drive::body_pose`, real sizes) every tick for two in-game hours from
   07:00, by where they happen (lanes, boxes, rings) and their depth; `OVERLAP_DETAIL=1` prints every pair with both
   vehicles' movements and classes. `tests/bodies.rs` asserts none in grown cities.

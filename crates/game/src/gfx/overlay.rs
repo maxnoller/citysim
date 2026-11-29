@@ -414,6 +414,7 @@ fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: 
     m
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_service(
     mut commands: Commands,
     mode: Res<OverlayMode>,

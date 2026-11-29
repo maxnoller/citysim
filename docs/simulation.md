@@ -328,7 +328,8 @@ half): always re-check ids held across frames.
 
 - A roundabout is a setting of a junction node, not road pieces: `JunctionState::ring: Option<RoundaboutSize>`. The
   road graph, the zoning lattices and the save body stay as they are. The arms end at give-way lines
-  `RING_GIVE_WAY_OUTSIDE_M` (1 m) outside the outer kerb (`Arm::setback`), and every movement is a ring path
+  `RING_GIVE_WAY_OUTSIDE_M` (1 m) outside the outer kerb, or outside the slip lanes where there are any
+  (`RingDims::give_way_r`, `Arm::setback`), and every movement is a ring path
   (`roundabout::RingPath`: an entry curve onto a ring lane, an arc of that lane, an exit curve onto the out-lane;
   `Movement::ring_path()`). `Movement::curve` then only joins the path's ends: draw ring movements with
   `Movement::points`, never `curve`. (One-way ring road pieces would need one-way roads, grow zoning frontage on the
@@ -342,21 +343,39 @@ half): always re-check ids held across frames.
 |---|---|---|---|---|
 | Mini | 8.5 m | 1 (5.0 m) | 3.5 m, mountable dome | $1,200 / $15 |
 | Small | 13 m | 1 (5.5 m) | 6 m + 1.5 m apron | $3,000 / $25 |
+| Compact | 15 m | 2 (4.0 m) | 6 m + 1 m apron | $5,000 / $32 |
 | Medium | 19 m | 2 (4.5 m) | 8.5 m + 1.5 m apron | $6,500 / $40 |
 | Large | 27 m | 2 (4.75 m) | 16 m + 1.5 m apron | $11,000 / $60 |
+| Grand | 30 m, slip lanes to 36.5 m | 3 (4.25 m) + a slip lane per arm (4.5 m) | 15.25 m + 2 m apron | $24,000 / $110 |
 
-- `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m }`,
+- Sizes are ordered by the land they take (`RoundaboutSize::rank`, `ALL` smallest first: mini, small, compact,
+  medium, large, grand); saves keep each by its place in the enum, new sizes at its end.
+- Compact: a town's two-lane ring on the land of a small one, for a dense grid where an avenue meets streets (it fits
+  where the medium ring does not; narrower lanes, slower round).
+- Grand: three lanes, lane by exit in the turbo manner (each ring lane leads to its exits and nobody changes lanes on
+  the ring; the lane lines are drawn solid), and a slip lane outside the ring for every right turn
+  (`RingDims::slip_r`, a 2 m splitter island between; ring lane index `lanes` is the slip lane:
+  `RingDims::lane_radius`, `is_slip`). A slip lane leaves its arm at the give-way line and joins the next arm's kerb
+  out-lane; its one conflict point is where it merges with cars leaving the ring for that lane, and it gives way to
+  them there by the ring's entry rule. The only size that takes the highway (`RingProblem::Highway` names it for the
+  others).
+
+- `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m,
+  slip_r }`,
   `cost()`, `upkeep_per_day()` (`balance::ROUNDABOUT_COST`, `ROUNDABOUT_UPKEEP_PER_DAY`; upkeep is part of road
-  upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
+  upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb (the slip lanes' outer edge where there are
+  any) + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
   Ring lane speed `sqrt(RING_LATERAL_ACCEL × r)` (2.4 m/s²), at least `RING_MIN_SPEED` (3 m/s), times the vehicle
   class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
-  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway`, `AvenueOnMini` (minis are for streets only),
+  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
+  `AvenueOnMini` (minis are for streets only),
   `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
   { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
   `RoadInTheWay { at }`, `OffMap`, `AlreadyThatSize`, `NotARoundabout`. The other sizes are limited by geometry only:
-  in practice small rings suit streets and an avenue T, medium an avenue meeting streets, large avenues crossing.
+  in practice small rings suit streets and an avenue T, compact and medium an avenue meeting streets (compact in a
+  dense grid), large avenues crossing, grand avenues crossing with room and where the highway meets them.
 - `Command::SetRoundabout { node, size: Option<RoundaboutSize> }` (`None`: an ordinary junction again). Refused with
   `CommandError::Roundabout(RingProblem)`, `InsufficientFunds`, or `BuildingInTheWay` for a building on its land that
   does not give way. `Preview::roundabout: Option<RoundaboutChange { node, before, after }>`, `buildings` (taken down
@@ -383,10 +402,22 @@ half): always re-check ids held across frames.
   crossing ring lanes wait for each other's bodies (`Ring::arm_clear`); only an entry onto the inner ring lane also
   checks bodies against bodies on the outer lane it crosses, and a standing ring car short of a crossing does not
   hold it.
-- Lane by exit on two-lane rings: the first exit, and any exit onto a road with one lane out, from the outer lane;
-  later exits from an avenue's inner lane use the inner ring lane (straight on from both lanes where the exit has
-  two); an avenue exit takes both ring lanes side by side. A car leaving from the inner lane across the outer one
-  waits for a gap there (`RING_CROSS_SAFETY_S`).
+- Lane by exit on two- and three-lane rings: the first exit, and any exit onto a road with one lane out, from the
+  outer lane (on a grand ring the kerb lane's first exit is its slip lane); later exits from an avenue's inner lane
+  use an inner ring lane (on three lanes the middle one for the second exit, the innermost for later ones; straight
+  on from both lanes where the exit has two); an avenue exit takes two ring lanes side by side. A car leaving from an
+  inner lane across the outer one waits for a gap there (`RING_CROSS_SAFETY_S`).
+- Capacity (`jbench rings`, saturated from every approach, cars a minute; 10 / 30 / 50 % of cars turning, half each
+  way; `-`: does not fit):
+
+  | Crossing | Give way | Signals | Mini | Small | Compact | Medium | Large | Grand |
+  |---|---|---|---|---|---|---|---|---|
+  | Street × street | 24 / 26 / 26 | 32 / 29 / 28 | 29 / 28 / 27 | 35 / 33 / 30 | 37 / 36 / 34 | 40 / 39 / 38 | 44 / 42 / 42 | 40 / 38 / 35 |
+  | Avenue × street | 101 / 76 / 63 | 92 / 67 / 54 | - | 37 / 33 / 31 | 57 / 51 / 48 | 55 / 55 / 50 | 62 / 56 / 55 | 57 / 58 / 54 |
+  | Avenue × avenue | 33 / 30 / 36 | 130 / 107 / 97 | - | - | 71 / 61 / 59 | 80 / 67 / 62 | 86 / 72 / 68 | 97 / 78 / 72 |
+
+  (A give-way avenue × street counts the avenue running free; its side street gets a few cars a minute. Signals carry
+  most where two avenues cross straight on; rings carry turning traffic with short waits at moderate demand.)
 - Routing charges `ROUTE_RING_S` (2.5 s) to enter plus the time round the ring.
 - Read: `roundabout::roundabout(world, n)` (size), `roundabout::ring(world, n) -> Option<&Ring { size, center, dims,
   arms: Vec<RingArm { segment, kind, setback, angle, splitter }> }>`. `junction_shape` of a ring node joins the arm
