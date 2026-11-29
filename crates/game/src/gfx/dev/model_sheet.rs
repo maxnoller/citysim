@@ -72,7 +72,7 @@ fn spawn_sheet(
         ));
     };
     // Buildings: kinds side by side, levels of detail one below the other.
-    for kind in Zone::ALL {
+    for kind in crate::dev::sheet::KINDS {
         for (r, &(level, cells)) in sheet::rows(kind).iter().enumerate() {
             for seed in 0..sheet::SEEDS {
                 let key = ModelKey::of(kind, cells, level, seed);

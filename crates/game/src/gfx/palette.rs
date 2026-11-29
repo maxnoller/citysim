@@ -61,12 +61,13 @@ pub const HOUSE_WALLS: [Color; 6] = [
     c(0xB8CAD6), // dusty blue
     c(0xE7C4B5), // blush
 ];
+/// Clay tiles, red and brown (the town's look; a dark tile for variety).
 pub const HOUSE_ROOFS: [Color; 6] = [
     c(0xB5553C), // terracotta
-    c(0x5C6670), // slate
+    c(0xA8452F), // red tile
     c(0x7A5540), // brown
     c(0x8E3B34), // dark red
-    c(0x474C54), // charcoal
+    c(0x5A4A44), // dark brown tile
     c(0x9C6A48), // clay
 ];
 /// Rendered fronts of the town's houses and blocks (the look: German in

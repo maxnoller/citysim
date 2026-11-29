@@ -32,6 +32,10 @@ pub const KIND_DX: f32 = 236.0;
 /// The levels of detail one below the other (z offset per level; the
 /// detailed models first).
 pub const LOD_DZ: f32 = 260.0;
+/// The zones whose models the sheet lines up (houses draw housing's
+/// detached houses and pairs).
+pub const KINDS: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
+
 /// Number of levels of detail shown.
 pub const LODS: usize = 3;
 
@@ -208,7 +212,7 @@ mod tests {
             assert!(view(v).is_some(), "{v}");
         }
         assert!(view("nope").is_none());
-        for kind in Zone::ALL {
+        for kind in crate::dev::sheet::KINDS {
             for r in 0..rows(kind).len() {
                 for lod in 0..LODS {
                     let p = slot(kind, r, SEEDS - 1, lod);
