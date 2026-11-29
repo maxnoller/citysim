@@ -140,7 +140,11 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
   `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
-  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`.
+  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`,
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
+  (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
+  `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
+  130 %). The last four resize the window themselves.
 - `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
 - `CITYSIM_UI_TOUR=1`: instead of shots, a scripted walk through the tools for videos (a curved avenue drawn across
