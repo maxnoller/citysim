@@ -125,6 +125,7 @@ impl DevConfig {
                 overlay: match std::env::var("CITYSIM_SHOT_OVERLAY").as_deref() {
                     Ok("zones") => crate::shared::OverlayMode::Zones,
                     Ok("traffic") => crate::shared::OverlayMode::Traffic,
+                    Ok("parking") => crate::shared::OverlayMode::Parking,
                     _ => crate::shared::OverlayMode::None,
                 },
             });

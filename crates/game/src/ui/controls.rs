@@ -104,6 +104,9 @@ pub(super) fn control_keys(
     if keys.just_pressed(KeyCode::KeyT) {
         out.write(UiAction::MapKey(Some(OverlayMode::Traffic)));
     }
+    if keys.just_pressed(KeyCode::KeyK) {
+        out.write(UiAction::MapKey(Some(OverlayMode::Parking)));
+    }
     if keys.just_pressed(KeyCode::KeyO) {
         out.write(UiAction::MapKey(None));
     }
@@ -178,7 +181,8 @@ fn handle_actions(
                     None => match *overlay {
                         OverlayMode::None => OverlayMode::Zones,
                         OverlayMode::Zones => OverlayMode::Traffic,
-                        OverlayMode::Traffic => OverlayMode::None,
+                        OverlayMode::Traffic => OverlayMode::Parking,
+                        OverlayMode::Parking => OverlayMode::None,
                     },
                 };
                 overlay.set_if_neq(next);

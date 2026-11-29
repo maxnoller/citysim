@@ -950,6 +950,55 @@ pub fn stage(world: &World, id: CitizenId) -> Option<CarStage> {
     })
 }
 
+/// The city's parking at a glance (`totals`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ParkingTotals {
+    /// Kerb and lot spaces: taken, all.
+    pub kerb: (u32, u32),
+    pub lot: (u32, u32),
+    /// Household cars: all of them, out of sight (no space, or a trip off the map), on the road.
+    pub cars: u32,
+    pub away: u32,
+    pub driving: u32,
+    /// Drivers looking for a space right now.
+    pub searching: u32,
+}
+
+/// The city's parking totals: O(spaces + cars); for a panel, not every frame.
+pub fn totals(world: &World) -> ParkingTotals {
+    let ix = &world.parking.index;
+    let kerb_taken = ix.taken.iter().filter(|&&t| t).count() as u32;
+    let lot_all: u32 = world.buildings.keys().map(|b| lot_len(world, b) as u32).sum();
+    let lot_taken = world
+        .parking
+        .occ
+        .keys()
+        .filter(|k| matches!(k, SpotKey::Lot { .. }))
+        .count() as u32;
+    let (mut away, mut driving) = (0, 0);
+    for c in world.parking.cars.values() {
+        match c.at {
+            CarAt::Away => away += 1,
+            CarAt::Road(_) => driving += 1,
+            CarAt::Spot(_) => {}
+        }
+    }
+    let searching = world
+        .parking
+        .trips
+        .keys()
+        .filter(|&&c| stage(world, c) == Some(CarStage::LookingForParking))
+        .count() as u32;
+    ParkingTotals {
+        kerb: (kerb_taken, ix.spots.len() as u32),
+        lot: (lot_taken, lot_all),
+        cars: world.parking.cars.len() as u32,
+        away,
+        driving,
+        searching,
+    }
+}
+
 /// Is space `s` taken (a car on it or on its way to it)?
 pub fn taken(world: &World, s: SpotKey) -> bool {
     world.parking.occ.contains_key(&s)

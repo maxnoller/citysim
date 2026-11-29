@@ -65,6 +65,10 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
         }
     };
     let doing = match p.trip {
+        // On a car trip: to the car, looking for a space, from the car.
+        Some(t) if let Some(w) = car_stage_word(world, id) => {
+            format!("{w} · {} so far", travel(now.saturating_sub(t.departed_tick)))
+        }
         Some(t) => {
             let how = match t.mode {
                 TravelMode::Driving => "Driving",
@@ -127,9 +131,22 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
     (doing, next)
 }
 
-/// The trip bar of a journey.
-pub(super) fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
+/// What someone on a car trip is doing when it is not the drive itself.
+pub fn car_stage_word(world: &World, id: CitizenId) -> Option<&'static str> {
+    use citysim_sim::parking::CarStage;
+    match citysim_sim::parking::stage(world, id)? {
+        CarStage::WalkingToCar => Some("Walking to their car"),
+        CarStage::LookingForParking => Some("Looking for parking"),
+        CarStage::WalkingFromCar => Some("Walking from the car"),
+        CarStage::Driving => None,
+    }
+}
+
+/// The trip bar of a journey (`who`: the person it is about, for the steps
+/// of a car trip).
+pub(super) fn trip_bar(world: &World, t: &inspect::TripView, who: Option<CitizenId>) -> TripBar {
     let now = world.time.tick;
+    let stage = who.and_then(|w| car_stage_word(world, w));
     let how = match t.mode {
         TravelMode::Driving => "Driving",
         TravelMode::Passenger => "Riding",
@@ -157,7 +174,10 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView) -> TripBar {
         )
     };
     TripBar {
-        title: format!("{how} {}", reason_word(t.reason)),
+        title: match stage {
+            Some(w) => format!("{w}, {}", reason_word(t.reason)),
+            None => format!("{how} {}", reason_word(t.reason)),
+        },
         left,
         late,
         progress,
@@ -290,7 +310,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         title: name(world, id),
         headline,
         subtitle: format!("Age {} · household of {}", v.age_years(), v.members.len()),
-        trip: v.trip.map(|t| trip_bar(world, &t)),
+        trip: v.trip.map(|t| trip_bar(world, &t, Some(id))),
         mood_reason,
         actions,
         portrait: Some(portrait(c.seed, c.stage)),
@@ -658,7 +678,7 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
         } else {
             format!("Going {} · {} aboard", reason_word(v.reason), v.occupants)
         },
-        trip: driver_trip.map(|t| trip_bar(world, &t)),
+        trip: driver_trip.map(|t| trip_bar(world, &t, t.driver)),
         actions,
         title: if long_haul {
             "Lorry".into()

@@ -126,6 +126,7 @@ enum ShowWhen {
     ParallelOn,
     TrafficMap,
     ZonesMap,
+    ParkingMap,
     NoMap,
     JunctionHovered,
     NoJunctionHovered,

@@ -165,6 +165,7 @@ pub(super) fn update_conditions(
             ShowWhen::ParallelOn => opts.rule(SnapRule::Parallel),
             ShowWhen::TrafficMap => *overlay == OverlayMode::Traffic,
             ShowWhen::ZonesMap => *overlay == OverlayMode::Zones,
+            ShowWhen::ParkingMap => *overlay == OverlayMode::Parking,
             ShowWhen::NoMap => *overlay == OverlayMode::None,
             ShowWhen::JunctionHovered => hovered_junction,
             ShowWhen::NoJunctionHovered => !hovered_junction,
@@ -293,6 +294,22 @@ pub(super) fn update_maps(
             (delay.0, delay.1),
             ("Busy roads", pct(s.congestion_share)),
         ],
+        OverlayMode::Parking => {
+            let p = citysim_sim::parking::totals(&sim.world);
+            let share = |(a, b): (u32, u32)| {
+                if b == 0 {
+                    "\u{2014}".to_string()
+                } else {
+                    pct(a as f32 / b as f32)
+                }
+            };
+            [
+                ("Kerbs taken", share(p.kerb)),
+                ("Car parks taken", share(p.lot)),
+                ("Cars out of sight", share((p.away, p.cars))),
+                ("Looking for a space", format::group(p.searching as u64)),
+            ]
+        }
         OverlayMode::Zones => [
             ("Buildings", format::group(s.buildings as u64)),
             ("Residents", format::group(s.population as u64)),

@@ -403,6 +403,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     }
     let (h, v) = match mode {
         OverlayMode::Traffic => (t::POSITIVE, t::NEGATIVE),
+        OverlayMode::Parking => (t::WARNING, t::POSITIVE),
         _ => (t::PIC_ASPHALT, t::PIC_ASPHALT),
     };
     road(
@@ -443,6 +444,23 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
             t::WARNING,
         );
     }
+}
+
+/// Legend rows of the parking map: the same bands, for the share of spaces taken.
+pub fn parking_bands() -> [(Band, &'static str, String); 3] {
+    [
+        (Band::Free, "Room", format!("under {} taken", pct(CONGESTION_BUSY))),
+        (
+            Band::Busy,
+            "Filling",
+            format!(
+                "{}\u{2013}{} taken",
+                (CONGESTION_BUSY * 100.0).round() as i64,
+                pct(CONGESTION_JAM)
+            ),
+        ),
+        (Band::Jammed, "Full", format!("over {} taken", pct(CONGESTION_JAM))),
+    ]
 }
 
 /// Legend rows of the traffic map: band, name, what it means.
