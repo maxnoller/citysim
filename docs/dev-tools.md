@@ -141,7 +141,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
   district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
   `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
-  `power-budget`, `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
+  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), `road-curve`,
+  `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,

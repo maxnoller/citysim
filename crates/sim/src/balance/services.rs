@@ -4,8 +4,8 @@
 
 /// What the city's connection at the highway brings in at most, per
 /// networked service `[power MW, water m³/h, sewage m³/h]`: enough for the
-/// first few hundred residents, so a new town is not stuck in its first
-/// hour.
+/// first 3,000-4,000 residents, so a new town is not stuck in its first
+/// hour (a 10,000-resident town draws about 10 MW at its evening peak).
 pub const IMPORT_CAPACITY: [f32; 3] = [5.0, 50.0, 50.0];
 /// What a unit-hour bought through it costs, dollars `[MWh, m³, m³]`
 /// (dearer than making it: gas burns at 42 a megawatt-hour, on top of the

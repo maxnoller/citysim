@@ -714,14 +714,14 @@ for what going without does.
 
   | Facility | Lot | Price / upkeep | Provides | Needs | Site, unlock |
   |---|---|---|---|---|---|
-  | `GasPlant` | 3 × 3 | $8,000 / $150 | 6 MW, fuel $42/MWh, smoke | | road |
+  | `GasPlant` | 3 × 3 | $6,000 / $150 | 6 MW, fuel $42/MWh, smoke | | road |
   | `WindTurbine` | 2 × 2 | $5,500 / $110 | up to 2.5 MW | | road |
   | `SolarField` | 4 × 3 | $8,000 / $140 | up to 4 MW | | road, 600 |
   | `CoalPlant` | 5 × 5 | $42,000 / $2,000 | 45 MW, fuel $30/MWh, more smoke | | road, 4,000 |
-  | `WaterPump` | 2 × 2 | $9,000 / $260 | 180 m³/h | 0.4 MW | river |
+  | `WaterPump` | 2 × 2 | $5,000 / $260 | 180 m³/h | 0.4 MW | river |
   | `Well` | 1 × 1 | $2,400 / $70 | 24 m³/h | 0.05 MW | road |
   | `WaterTower` | 1 × 1 | $4,500 / $60 | stores 400 m³ | | road, 800 |
-  | `TreatmentWorks` | 4 × 3 | $14,000 / $380 | 200 m³/h of sewage cleaned | 0.6 MW | river, 1,500 |
+  | `TreatmentWorks` | 4 × 3 | $12,000 / $380 | 200 m³/h of sewage cleaned | 0.6 MW | river, 1,500 |
   | `Outfall` | 1 × 1 | $1,500 / $30 | sewage into the river untreated | | river |
   | `CarPark` | 3 × 3 | $3,200 / $40 | 24 spaces | | road |
   | `Garage` | 3 × 3 | $12,000 / $160 | 96 spaces on 4 decks | 0.05 MW | road, 3,000 |
@@ -748,15 +748,19 @@ for what going without does.
     road graph. A building is on the network of the road its drive meets (`services::drive_point`, found by the
     access search). The providers of a network pool what they can give (`available`: capacity at funding, nothing
     while they lack the power they run on); the city's connection at the highway is a provider on its network
-    (`IMPORT_CAPACITY` [3 MW, 14 m³/h, 14 m³/h] at `IMPORT_PRICE` [$55/MWh, $2.6/m³, $2.2/m³]: enough for the first
-    2,000-3,000 residents, dearer than making it). Consumers are
+    (`IMPORT_CAPACITY` [5 MW, 50 m³/h, 50 m³/h] at `IMPORT_PRICE` [$55/MWh, $2.6/m³, $2.2/m³]: enough for the first
+    3,000-4,000 residents, dearer than making it). Consumers are
     served nearest first by road distance from the providers; once one does not fit, it and everyone further go
     without (a brown-out hits the far end first). What is used is drawn from the cheapest providers first (free ones,
-    then by fuel, the import last); spare power that is cheaper to make than `POWER_EXPORT_PRICE` ($32/MWh) is sold at
+    then by fuel, the import last; for sewage the works before outfalls, outfalls before the highway); spare power that is cheaper to make than `POWER_EXPORT_PRICE` ($32/MWh) is sold at
     the highway up to `POWER_EXPORT_MAX` (20 MW). Towers fill from spare water and give it back in a shortfall
     (`TOWER_RATE_M3H` 120 m³/h each). Sewage is the water a building got times `SEWAGE_SHARE` (0.9); works treat it,
     outfalls let it into the river untreated (`services.river`: where and how much), and a pumping station drawing
-    downstream of untreated sewage (further south, larger `y`) gives dirty water (`Lack::DIRTY_WATER`).
+    downstream of untreated sewage (the river runs south, so further south: larger `y`) gives dirty water to the
+    buildings its network serves (`Lack::DIRTY_WATER`, `NetworkStat::dirty`). Water a building draws: per resident at
+    home `WATER_M3H_PER_RESIDENT` 0.008 m³/h (about 190 litres a day), per job place of a shop floor 0.004, offices
+    0.003, works 0.012, times `services::water_curve` (homes: a breakfast peak of 1.7 around 6:30, the evening 1.3,
+    0.3 at night; workplaces as for power). A 10,000-resident town draws about 100 m³/h, 170 at breakfast.
   - `Reach::Road(m)` and `Reach::Area(m)`: `services::coverage_by_road(world, from, p, reach)` and
     `coverage_by_area(providers, p, reach)`, for fire, police, health, schools and parks to come.
   - `Reach::Spaces`: car parks and garages offer their spaces to everyone through `parking` (below).
@@ -1102,8 +1106,8 @@ for what going without does.
   `SIGNAL_UPKEEP_PER_DAY` $80 per signalled junction, roundabout upkeep; the services still run for the city by the
   resident (police, fire, health, schools, waste): $3.6 per resident (`SERVICES_COST_PER_RESIDENT_PER_DAY`), plus up
   to $1.5 more per resident as the city grows (half of it at 12,000 residents), plus density by home level [0, 0.4,
-  1.0], all scaled by the service level and by `1 - SERVICES_RUN_BY_PLAYER` (0.2: the part power stood for, which
-  the player now runs); and the services the player runs, `lines: ServiceLines { upkeep: [power,
+  1.0], all scaled by the service level and by `1 - SERVICES_RUN_BY_PLAYER` (0.35: the part power, water and sewage
+  stood for, which the player now runs); and the services the player runs, `lines: ServiceLines { upkeep: [power,
   water, sewage, parking], fuel, import: [power, water, sewage], export }` (`costs()`, `of(service)`;
   `economy::service_lines(world)`): the placed buildings' upkeep at their funding, the fuel burnt and what the highway
   connection brought in today. `Budget::services` is all of them; power sold at the highway is income
@@ -1248,9 +1252,15 @@ for what going without does.
   calls it first unless `no_services`): a power station more when the evening peak with every home full, plus 15 %,
   passes 80 % of what the gas and coal stations and the import make (gas, coal from 4,000 residents with three times
   the reserve in hand), placed by `place_near_highway` (the free road land nearest the highway's end: the stub's own
-  land by the river first). While what the town draws now passes 80 % of that and the money is short
-  (`power_wanted`), the player saves for it and builds no block. `prebuilt` ends with `supply_for_layout`: gas
-  stations for the zoned land grown to about level 3, so a town that is only stepped is never short.
+  land by the river first). Water: a pumping station upstream (`place_toward(w, f, -1.0)`: north) when what the town
+  draws passes 70 % of what its pumps and the import give (or ahead, when the breakfast peak its homes promise passes
+  80 % and twice the reserve is in hand); sewage works downstream (south) once the town has 1,500
+  residents and four times the reserve beyond their price, an outfall downstream before that or meanwhile; a well
+  in town when no river land is left for a pump. While today's peak of power or water (with the residents there are now) passes 85 % of what it has
+  (`power_wanted`) and the money is what is missing (`saving_for_services`), the player saves and builds no block;
+  a service needed today is bought keeping $5,300 back rather than the usual reserve. `prebuilt` ends with `supply_for_layout`: gas
+  stations for the zoned land grown to about level 3, pumping stations upstream and an outfall downstream for the
+  same town, so a town that is only stepped is never short.
 - Scripted cities, built only through commands (`scenarios`): `GridPlayer` (`new(zones)`, `hierarchy()`,
   `single_artery()`, `act`, `build_ahead`; keeps $5,000 beyond the price of its next block; every block hangs off the
   `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),

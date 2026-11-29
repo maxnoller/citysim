@@ -72,6 +72,9 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
     Ok(false)
 }
 
+/// What the player keeps back when a service is needed today rather than planned.
+const URGENT_RESERVE: i64 = 5_300;
+
 /// Firm power: what the placed gas and coal stations (at their funding) and the highway connection can give.
 fn firm_power(w: &World) -> f32 {
     let plants: f32 = w
@@ -103,12 +106,18 @@ fn power_planned(w: &World) -> bool {
     power_peak(w) > firm_power(w) * 0.8
 }
 
-/// Is one needed soon (what the town draws now near what the stations make)? A player saving for it builds
-/// nothing else meanwhile.
+/// Is one needed soon (today's peak near what the stations make)? A player saving for it builds nothing else
+/// meanwhile, as long as money is what is missing (`saving_for_services`).
 pub fn power_wanted(w: &World) -> bool {
-    services::totals(w, Service::Power).demand > firm_power(w) * 0.8
-        || services::totals(w, Service::Water).demand > firm(w, Service::Water) * 0.8
-        || services::totals(w, Service::Sewage).demand > firm(w, Service::Sewage) * 0.8
+    // Today's peaks with the residents there are now: the evening for power, breakfast for water.
+    let (mut power, mut water) = (0.0, 0.0);
+    for b in w.buildings.values() {
+        power += services::need(w, b, Service::Power, 19.0);
+        water += services::need(w, b, Service::Water, 7.0);
+    }
+    power > firm_power(w) * 0.85
+        || water > firm(w, Service::Water) * 0.85
+        || water * crate::balance::SEWAGE_SHARE > firm(w, Service::Sewage) * 0.85
 }
 
 /// What the town's own works and the highway can give of water (pumps, wells) or take of sewage (works; an
@@ -146,11 +155,37 @@ fn keep_water(w: &mut World, reserve: i64) -> u32 {
     let peak = water_peak(w);
     // (By what the town draws now: a pump is dear, and the breakfast peak of
     // a town still filling its homes comes later than its homes promise.)
-    if services::totals(w, Service::Water).demand > firm(w, Service::Water) * 0.7
-        && w.economy.money >= Facility::WaterPump.spec().price + reserve
-        && matches!(place_toward(w, Facility::WaterPump, -1.0), Ok(true))
-    {
-        placed += 1;
+    let firm_water = firm(w, Service::Water);
+    let today: f32 = w
+        .buildings
+        .values()
+        .map(|b| services::need(w, b, Service::Water, 7.0))
+        .sum();
+    let now = today > firm_water * 0.8;
+    // (Or ahead, by the breakfast peak its homes promise, when the money is
+    // there to spare.)
+    let ahead = peak > firm_water * 0.8 && w.economy.money >= Facility::WaterPump.spec().price + 2 * reserve;
+    // (Needed today: a little less is kept back.)
+    let keep = if now { reserve.min(URGENT_RESERVE) } else { reserve };
+    let well = Facility::Well.spec().price;
+    if now && w.economy.money < Facility::WaterPump.spec().price + keep && w.economy.money >= 2 * well + keep {
+        // Short of money for a pump: two wells in town for today.
+        for _ in 0..2 {
+            if matches!(place_near_highway(w, Facility::Well), Ok(true)) {
+                placed += 1;
+            }
+        }
+    } else if (now || ahead) && w.economy.money >= Facility::WaterPump.spec().price + keep {
+        // A pump by the river, else (no river land left) wells in town.
+        if matches!(place_toward(w, Facility::WaterPump, -1.0), Ok(true)) {
+            placed += 1;
+        } else {
+            for _ in 0..4 {
+                if matches!(place_near_highway(w, Facility::Well), Ok(true)) {
+                    placed += 1;
+                }
+            }
+        }
     }
     let sewage = peak * crate::balance::SEWAGE_SHARE;
     let works = w.stats.population >= Facility::TreatmentWorks.spec().unlock;
@@ -161,7 +196,9 @@ fn keep_water(w: &mut World, reserve: i64) -> u32 {
             .filter(|p| p.facility == Facility::TreatmentWorks)
             .map(|p| p.spec().provides.map_or(0.0, |x| x.1) * p.share())
             .sum::<f32>();
-    if works && sewage > treated * 0.8 && w.economy.money >= Facility::TreatmentWorks.spec().price + reserve {
+    // (The works when the money is plentiful: until then the outfall takes the sewage, untreated.)
+    let rich = w.economy.money >= Facility::TreatmentWorks.spec().price + 4 * reserve;
+    if works && sewage > treated * 0.8 && rich {
         if matches!(place_toward(w, Facility::TreatmentWorks, 1.0), Ok(true)) {
             placed += 1;
         }
@@ -174,6 +211,12 @@ fn keep_water(w: &mut World, reserve: i64) -> u32 {
     placed
 }
 
+/// Is the player saving for a power station, pump or works it needs today and cannot pay for yet? (With the money
+/// for the dearest of them in hand and still wanting one, it has nowhere to put it: it does not wait.)
+pub fn saving_for_services(w: &World) -> bool {
+    power_wanted(w) && w.economy.money < Facility::TreatmentWorks.spec().price + 2 * URGENT_RESERVE
+}
+
 /// Every in-game hour, before anything else is built: a power station more when the evening peak would come near
 /// what the stations make, as long as `reserve` dollars stay. Gas first, coal (cheaper to run) once the town is
 /// big enough for it and can afford it. Returns how many were placed.
@@ -182,6 +225,11 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
         return 0;
     }
     let mut placed = 0;
+    let reserve = if power_wanted(w) {
+        reserve.min(URGENT_RESERVE)
+    } else {
+        reserve
+    };
     for _ in 0..3 {
         if !power_planned(w) {
             break;
