@@ -403,12 +403,18 @@ pub(crate) fn tick(world: &mut World) {
     let cycle = balance::FIELD_CYCLE_TICKS;
     let t = world.time.tick % cycle;
     if t == 0 {
+        let _p = crate::prof::span("fields.cycle");
         start_cycle(world);
     }
     if world.time.tick.is_multiple_of(balance::FIELD_TRAFFIC_SAMPLE_TICKS) {
+        let _p = crate::prof::span("fields.traffic");
         sources::traffic(world);
     }
-    sources::buildings(world, t, cycle);
+    {
+        let _p = crate::prof::span("fields.buildings");
+        sources::buildings(world, t, cycle);
+    }
+    let _p = crate::prof::span("fields.cells");
     update_cells(world, t, cycle);
 }
 
@@ -476,7 +482,7 @@ fn update_cells(world: &mut World, t: u64, cycle: u64) {
         return;
     }
     let ctx = Ctx::new(world);
-    let mut out: Vec<CellOut> = Vec::new();
+    let mut out: Vec<CellOut> = Vec::with_capacity(hi - lo);
     let mut k = lo;
     while k < hi {
         let piece = k / PIECE_CELLS;
@@ -502,6 +508,9 @@ fn update_cells(world: &mut World, t: u64, cycle: u64) {
 struct Ctx {
     /// Cells the air moves in a cycle.
     shift: [f32; 2],
+    /// Cycles since the clock started (what is near and land value are
+    /// worked out every other cycle, alternate cells in turn).
+    cycle: u64,
 }
 
 impl Ctx {
@@ -509,20 +518,63 @@ impl Ctx {
         let v = wind(world).velocity();
         Ctx {
             shift: [v[0] * CYCLE_S / FIELD_M, v[1] * CYCLE_S / FIELD_M],
+            cycle: world.time.tick / balance::FIELD_CYCLE_TICKS,
         }
     }
 }
 
-/// Air at a fractional cell position (bilinear between cell centres).
-fn air_at(f: &Fields, x: f32, y: f32) -> f32 {
+/// Air at a fractional cell position (bilinear between cell centres); `p`
+/// is the piece whose first cell is `origin`, read directly when all four
+/// cells are in it.
+fn air_at(f: &Fields, p: &Piece, origin: (i32, i32), x: f32, y: f32) -> f32 {
     let (fx, fy) = (libm::floorf(x), libm::floorf(y));
     let (ax, ay) = (x - fx, y - fy);
     let (x0, y0) = (fx as i32, fy as i32);
     let l = Layer::Air.index();
-    let g = |dx: i32, dy: i32| f.raw(l, x0 + dx, y0 + dy) as f32;
-    let top = g(0, 0) * (1.0 - ax) + g(1, 0) * ax;
-    let bot = g(0, 1) * (1.0 - ax) + g(1, 1) * ax;
+    let (lx, ly) = (x0 - origin.0, y0 - origin.1);
+    let [a, b, c, d] = if lx >= 0 && ly >= 0 && lx + 1 < PIECE as i32 && ly + 1 < PIECE as i32 {
+        let k = l * PIECE_CELLS + ly as usize * PIECE + lx as usize;
+        let s = &p.layers;
+        [s[k], s[k + 1], s[k + PIECE], s[k + PIECE + 1]]
+    } else {
+        [
+            f.raw(l, x0, y0),
+            f.raw(l, x0 + 1, y0),
+            f.raw(l, x0, y0 + 1),
+            f.raw(l, x0 + 1, y0 + 1),
+        ]
+    };
+    let top = a as f32 * (1.0 - ax) + b as f32 * ax;
+    let bot = c as f32 * (1.0 - ax) + d as f32 * ax;
     (top * (1.0 - ay) + bot * ay) / Layer::Air.scale()
+}
+
+/// Layer `l` round cell `i` of piece `p` (global cell `(x, y)`), the 3 x 3
+/// cells row by row, dequantised: read straight from the piece inside it.
+#[inline]
+fn around(f: &Fields, p: &Piece, (x, y): (i32, i32), i: usize, l: Layer) -> [f32; 9] {
+    let (lx, ly) = (i % PIECE, i / PIECE);
+    let mut q = [0u16; 9];
+    if lx > 0 && ly > 0 && lx + 1 < PIECE && ly + 1 < PIECE {
+        let s = &p.layers[l.index() * PIECE_CELLS..(l.index() + 1) * PIECE_CELLS];
+        for r in 0..3 {
+            let k = (ly + r - 1) * PIECE + lx - 1;
+            q[r * 3..r * 3 + 3].copy_from_slice(&s[k..k + 3]);
+        }
+    } else {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                q[((dy + 1) * 3 + dx + 1) as usize] = f.raw(l.index(), x + dx, y + dy);
+            }
+        }
+    }
+    let k = 1.0 / l.scale();
+    q.map(|v| v as f32 * k)
+}
+
+/// Index into [`around`] of a neighbour.
+const fn at3(dx: i32, dy: i32) -> usize {
+    ((dy + 1) * 3 + dx + 1) as usize
 }
 
 fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
@@ -534,30 +586,24 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
     );
     let src = &p.src;
     let marks = src.marks[i];
-    let get = |l: Layer, dx: i32, dy: i32| -> f32 {
-        let (lx, ly) = ((i % PIECE) as i32 + dx, (i / PIECE) as i32 + dy);
-        let q = if (0..PIECE as i32).contains(&lx) && (0..PIECE as i32).contains(&ly) {
-            p.raw(l.index(), ly as usize * PIECE + lx as usize)
-        } else {
-            f.raw(l.index(), x + dx, y + dy)
-        };
-        dequantise(l, q)
-    };
+    let origin = (x - (i % PIECE) as i32, y - (i / PIECE) as i32);
+    let one = |l: Layer| dequantise(l, p.raw(l.index(), i));
     // Air: what the wind brings (from upwind one cycle ago), mixed with
     // the neighbours, settling, plus what is made here.
-    let carried = air_at(f, x as f32 - ctx.shift[0], y as f32 - ctx.shift[1]);
-    let around =
-        (get(Layer::Air, -1, 0) + get(Layer::Air, 1, 0) + get(Layer::Air, 0, -1) + get(Layer::Air, 0, 1)) * 0.25;
-    let air = (carried * (1.0 - balance::AIR_SPREAD) + around * balance::AIR_SPREAD)
+    let carried = air_at(f, p, origin, x as f32 - ctx.shift[0], y as f32 - ctx.shift[1]);
+    let a = around(f, p, (x, y), i, Layer::Air);
+    let around4 = (a[at3(-1, 0)] + a[at3(1, 0)] + a[at3(0, -1)] + a[at3(0, 1)]) * 0.25;
+    let air = (carried * (1.0 - balance::AIR_SPREAD) + around4 * balance::AIR_SPREAD)
         * (1.0 - balance::AIR_SETTLE_PER_CYCLE)
         + src.air[i] * CYCLE_S;
     let air = if air < 0.01 { 0.0 } else { air };
     // Noise: the loudest of what is made here and what comes from a
     // neighbour (less the distance), screened by the buildings here.
     let step = FIELD_M * balance::NOISE_DB_PER_M;
+    let n = around(f, p, (x, y), i, Layer::Noise);
     let mut best = 0.0f32;
     for (dx, dy, d) in N8 {
-        best = best.max(get(Layer::Noise, dx, dy) - step * d);
+        best = best.max(n[at3(dx, dy)] - step * d);
     }
     let built = marks[0] as f32 / 255.0;
     let arriving = best - balance::NOISE_SCREEN_DB * built;
@@ -571,7 +617,7 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
     // The day's levels.
     let k = balance::FIELD_DAY_SHARE;
     let ease = |l: Layer, to: f32| {
-        let was = get(l, 0, 0);
+        let was = one(l);
         was + (to - was) * k
     };
     let air_day = ease(Layer::AirDay, air);
@@ -588,13 +634,20 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         balance::REACH_CENTRE_M,
         balance::REACH_WORKS_M,
     ];
+    // (Every other cycle, alternate cells: they change slowly.)
+    let slow_turn = (ctx.cycle + x as u64 + y as u64).is_multiple_of(2);
     let mut near = [0.0f32; AMENITIES];
     for (a, n) in near.iter_mut().enumerate() {
+        if !slow_turn {
+            *n = one(Layer::ALL[FIRST_AMENITY + a]);
+            continue;
+        }
         let l = Layer::ALL[FIRST_AMENITY + a];
         let per = FIELD_M / reach[a];
+        let r = around(f, p, (x, y), i, l);
         let mut v = marks[1 + a] as f32 / 255.0;
         for (dx, dy, d) in N8 {
-            v = v.max(get(l, dx, dy) - per * d);
+            v = v.max(r[at3(dx, dy)] - per * d);
         }
         *n = v.max(0.0);
     }
@@ -611,11 +664,15 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         water: crate::land::water_at(pos),
         hooks: crate::land::Hooks::at(pos),
     };
-    let target = crate::land::value(&parts);
-    let was = get(Layer::Value, 0, 0);
-    let value = was + (target - was) * balance::VALUE_SHARE;
-    let slow0 = get(Layer::ValueSlow, 0, 0);
-    let slow = slow0 + (value - slow0) * balance::VALUE_SLOW_SHARE;
+    let was = one(Layer::Value);
+    let slow0 = one(Layer::ValueSlow);
+    let (value, slow) = if slow_turn {
+        let target = crate::land::value(&parts);
+        let value = was + (target - was) * balance::VALUE_SHARE;
+        (value, slow0 + (value - slow0) * balance::VALUE_SLOW_SHARE)
+    } else {
+        (was, slow0)
+    };
     let q = |l: Layer, v: f32| (l.index(), quantise(l, v));
     CellOut {
         piece,

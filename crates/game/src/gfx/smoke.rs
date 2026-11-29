@@ -1,7 +1,9 @@
 //! Chimney smoke: soft puffs rising and drifting from the stacks of the
-//! bigger works (`MeshBuilder::emitters`). A fixed pool of puff entities is
-//! shared by the stacks nearest the camera, so the cost never grows with the
-//! city; Low quality has none.
+//! bigger works (`MeshBuilder::emitters`), only while the works is on shift
+//! and thicker the busier it is, blown along by the simulation's wind
+//! (`citysim_sim::fields::wind`, the wind that carries its air pollution). A
+//! fixed pool of puff entities is shared by the stacks nearest the camera,
+//! so the cost never grows with the city; Low quality has none.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -9,7 +11,7 @@ use bevy::prelude::*;
 use super::buildings::{BuildingEntities, BuildingModels};
 use super::mesh_util::MeshBuilder;
 use super::props;
-use crate::shared::{GameSet, GraphicsQuality, WorldCamera};
+use crate::shared::{GameSet, GraphicsQuality, SimWorld, WorldCamera};
 
 const MAX_STACKS: usize = 32;
 const PUFFS: usize = 9;
@@ -21,7 +23,8 @@ struct Puff(usize);
 
 #[derive(Default)]
 struct Stacks {
-    points: Vec<Vec3>,
+    /// Where each smoking stack is, and how busy its works is (0..1).
+    points: Vec<(Vec3, f32)>,
     since: f32,
 }
 
@@ -61,6 +64,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
 fn animate(
     time: Res<Time<Real>>,
     quality: Res<GraphicsQuality>,
+    sim: Res<SimWorld>,
     index: Res<BuildingEntities>,
     models: Res<BuildingModels>,
     parents: Query<&GlobalTransform>,
@@ -73,41 +77,57 @@ fn animate(
     stacks.since += time.delta_secs();
     if stacks.since > 0.5 {
         stacks.since = 0.0;
-        let mut pts: Vec<(f32, Vec3)> = Vec::new();
+        let mut pts: Vec<(f32, Vec3, f32)> = Vec::new();
         if *quality != GraphicsQuality::Low {
-            for &(parent, key, model_tf) in index.0.values() {
+            let world = &sim.world;
+            for (&id, &(parent, key, model_tf)) in index.0.iter() {
                 let local = models.emitters(key);
                 if local.is_empty() {
                     continue;
                 }
+                // Smoke while the works is on shift, more the busier it is.
+                let staff = world.people.places.get(id).map_or(0, |p| p.staff_present) as f32;
+                let jobs = world.buildings.get(id).map_or(1, |b| b.uses.jobs().max(1)) as f32;
+                if staff <= 0.0 {
+                    continue;
+                }
+                let busy = (staff / jobs).clamp(0.15, 1.0);
                 let Ok(g) = parents.get(parent) else { continue };
                 for &p in local {
                     let w = g.transform_point(model_tf.transform_point(p));
                     let d = w.distance(cam);
                     if d < RANGE {
-                        pts.push((d, w));
+                        pts.push((d, w, busy));
                     }
                 }
             }
         }
         pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        stacks.points = pts.into_iter().take(MAX_STACKS).map(|(_, p)| p).collect();
+        stacks.points = pts.into_iter().take(MAX_STACKS).map(|(_, p, b)| (p, b)).collect();
     }
     let t = time.elapsed_secs();
-    let wind = Vec3::new(2.2, 0.0, 0.9);
+    // The sim's wind (sim (x, y) is (x, z) here): puffs drift with it, and
+    // lean over more the stronger it blows.
+    let w = citysim_sim::fields::wind(&sim.world).velocity();
+    let wind = Vec3::new(w[0], 0.0, w[1]) * 0.55;
     for (puff, mut tf, mut vis) in &mut puffs {
         let stack = puff.0 / PUFFS;
-        let Some(&p) = stacks.points.get(stack) else {
+        let Some(&(p, busy)) = stacks.points.get(stack) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         let k = puff.0 % PUFFS;
+        // A quiet works sends up fewer puffs.
+        if k as f32 >= PUFFS as f32 * (0.35 + 0.65 * busy) {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let seed = (stack as f32 * 0.37).fract();
         let phase = (t / 9.0 + k as f32 / PUFFS as f32 + seed).fract();
         let rise = phase * 13.0;
         let pos =
             p + Vec3::Y * (rise + 0.6) + wind * phase * 6.0 + Vec3::new((t * 0.7 + k as f32).sin(), 0.0, 0.0) * 0.4;
-        let grow = 0.8 + phase * 2.2;
+        let grow = (0.8 + phase * 2.2) * (0.7 + 0.45 * busy);
         // Fades out sooner (the tail of a long plume read as a pale band
         // across the town from afar) and with distance from the camera.
         let fade = 1.0 - ((phase - 0.55) / 0.35).clamp(0.0, 1.0);

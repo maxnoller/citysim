@@ -26,11 +26,11 @@ use crate::shared::{GameSet, GraphicsQuality, OverlayMode, SimWorld, field_color
 const ROWS_PER_FRAME: usize = 32;
 /// Heights of the map, the haze layers and the spoilt ground (m).
 const MAP_Y: f32 = 0.26;
-const HAZE_Y: [f32; 3] = [7.0, 15.0, 27.0];
+const HAZE_Y: [f32; 3] = [21.0, 31.0, 44.0];
 const STAIN_Y: f32 = 0.055;
 /// The haze's colour, and how thick it gets (per layer) in bad air.
 const HAZE_RGB: [f32; 3] = [0.66, 0.61, 0.53];
-const HAZE_MAX_ALPHA: f32 = 0.30;
+const HAZE_MAX_ALPHA: f32 = 0.26;
 /// Air (index points) where haze starts and where it is thickest.
 const HAZE_AIR: [f32; 2] = [10.0, 55.0];
 const STAIN_RGB: [f32; 3] = [0.40, 0.35, 0.26];

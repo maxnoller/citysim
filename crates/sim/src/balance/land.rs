@@ -123,10 +123,11 @@ pub const VALUE_NOISE: f32 = 0.24;
 pub const VALUE_AIR: f32 = 0.30;
 pub const VALUE_GROUND: f32 = 0.15;
 pub const VALUE_WORKS: f32 = 0.12;
-/// Land value follows its parts by this share each cycle, and its slow
-/// mean (to tell a district that is declining) by [`VALUE_SLOW_SHARE`].
-pub const VALUE_SHARE: f32 = 0.06;
-pub const VALUE_SLOW_SHARE: f32 = 0.008;
+/// Land value follows its parts by this share every other cycle (when it
+/// is worked out), and its slow mean (to tell a district that is
+/// declining) by [`VALUE_SLOW_SHARE`].
+pub const VALUE_SHARE: f32 = 0.12;
+pub const VALUE_SLOW_SHARE: f32 = 0.016;
 /// Land whose value is this far below its slow mean is declining.
 pub const VALUE_DECLINE: f32 = 0.04;
 /// Land value of a new world (before the fields have run): the base.

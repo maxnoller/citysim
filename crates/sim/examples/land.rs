@@ -28,7 +28,25 @@ fn main() {
             dump(&w, &format!("{out}/{name}"));
             summary(&w);
         }
-        _ => eprintln!("usage: land dump SCENARIO DAYS OUT_DIR [SEED]"),
+        // The step's phases over `TICKS` steps of a saved city (where the
+        // time goes).
+        Some("prof") => {
+            let mut w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
+            let ticks: u64 = args.get(2).and_then(|a| a.parse().ok()).unwrap_or(2000);
+            citysim_sim::prof::enable(true);
+            for _ in 0..ticks {
+                w.step();
+            }
+            let mut v = citysim_sim::prof::take();
+            v.sort_by_key(|x| std::cmp::Reverse(x.2));
+            for (name, calls, ns) in v.iter().take(30) {
+                println!(
+                    "{name:28} {calls:8} calls {:9.1} us/step",
+                    *ns as f64 / 1e3 / ticks as f64
+                );
+            }
+        }
+        _ => eprintln!("usage: land dump SCENARIO DAYS OUT_DIR [SEED] | prof SAVE [TICKS]"),
     }
 }
 
