@@ -6,10 +6,11 @@
 /// networked service `[power MW, water m³/h, sewage m³/h]`: enough for the
 /// first few hundred residents, so a new town is not stuck in its first
 /// hour.
-pub const IMPORT_CAPACITY: [f32; 3] = [1.5, 14.0, 14.0];
+pub const IMPORT_CAPACITY: [f32; 3] = [3.0, 14.0, 14.0];
 /// What a unit-hour bought through it costs, dollars `[MWh, m³, m³]`
-/// (dearer than making it: gas burns at 30 a megawatt-hour).
-pub const IMPORT_PRICE: [f32; 3] = [65.0, 2.6, 2.2];
+/// (dearer than making it: gas burns at 30 a megawatt-hour, on top of the
+/// station's upkeep).
+pub const IMPORT_PRICE: [f32; 3] = [40.0, 2.6, 2.2];
 /// What a megawatt-hour of spare power sells for at the highway, and the
 /// most the line takes.
 pub const POWER_EXPORT_PRICE: f32 = 18.0;
@@ -31,3 +32,15 @@ pub const LACK_COMFORT: [f32; 3] = [0.6, 0.7, 0.5];
 pub const DIRTY_WATER_COMFORT: f32 = 0.4;
 /// Demand lost per unit of the worst unmet share of a networked service.
 pub const SHORTAGE_DEMAND_WEIGHT: f32 = 1.2;
+
+/// Power a building draws, kW: per resident at home, per job place of a
+/// shop floor, offices and works (before the time of day and level).
+pub const POWER_KW_PER_RESIDENT: f32 = 0.5;
+pub const POWER_KW_PER_SHOP_JOB: f32 = 0.6;
+pub const POWER_KW_PER_OFFICE_JOB: f32 = 0.5;
+pub const POWER_KW_PER_INDUSTRY_JOB: f32 = 1.0;
+/// More power per level above the first (bigger flats, more machines).
+pub const POWER_PER_LEVEL: f32 = 0.15;
+/// Share of the old per-resident services figure that the services the
+/// player now runs stood for (power), taken off it.
+pub const SERVICES_RUN_BY_PLAYER: f32 = 0.2;

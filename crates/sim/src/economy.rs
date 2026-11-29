@@ -516,7 +516,8 @@ pub fn running_costs(world: &World) -> RunningCosts {
             dense += n as f64 * extra as f64;
         }
     }
-    let level = world.economy.fiscal.service_level as f64;
+    // (The part of these the player now runs is costed in `lines`.)
+    let level = world.economy.fiscal.service_level as f64 * (1.0 - balance::SERVICES_RUN_BY_PLAYER as f64);
     let p2 = (res as f64).powi(2);
     let size =
         balance::SERVICES_CITY_SIZE_PER_RESIDENT as f64 * p2 / (p2 + (balance::SERVICES_CITY_SIZE_POP as f64).powi(2));

@@ -683,7 +683,7 @@ for what going without does.
 
   | Facility | Lot | Price / upkeep | Provides | Needs | Site, unlock |
   |---|---|---|---|---|---|
-  | `GasPlant` | 3 × 3 | $16,000 / $500 | 12 MW, fuel $30/MWh | | road |
+  | `GasPlant` | 3 × 3 | $8,000 / $260 | 6 MW, fuel $30/MWh | | road |
   | `WindTurbine` | 2 × 2 | $5,500 / $110 | up to 2.5 MW | | road |
   | `SolarField` | 4 × 3 | $8,000 / $140 | up to 4 MW | | road, 600 |
   | `CoalPlant` | 5 × 5 | $42,000 / $1,100 | 45 MW, fuel $14/MWh, smoke | | road, 4,000 |

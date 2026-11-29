@@ -233,7 +233,11 @@ fn budget_by_category_and_unemployment_for_the_hud() {
         // Every street cell, more per avenue cell, and the traffic lights.
         assert!(d.budget.road_upkeep >= d.road_cells as i64 * balance::ROAD_UPKEEP_PER_CELL_PER_DAY);
         // A base cost per resident, more in a bigger and denser city.
-        let base = (d.population as f64 * balance::SERVICES_COST_PER_RESIDENT_PER_DAY as f64).round() as i64;
+        // (Less the part the player now runs: power stations are their own lines.)
+        let base = (d.population as f64
+            * balance::SERVICES_COST_PER_RESIDENT_PER_DAY as f64
+            * (1.0 - balance::SERVICES_RUN_BY_PLAYER as f64))
+            .round() as i64;
         assert!(d.budget.services > base, "{} vs {base}", d.budget.services);
         money += d.budget.net();
         assert!(d.money < money, "construction comes on top of the budget");
@@ -336,6 +340,7 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
+    eprintln!("longest wait for money {:.0} s", real_s(p.longest_money_wait_ticks));
     assert!(real_s(p.longest_money_wait_ticks) <= 60.0);
 }
 

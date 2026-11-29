@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 pub use catalogue::{CATALOGUE, Facility, Group, RIVER_SITE_M, Reach, Service, Site, Spec};
 pub(crate) use effects::{can_upgrade, home_comfort, open_for_customers};
-pub use effects::{demand_penalty, need};
+pub use effects::{day_curve, demand_penalty, need, sun, wind};
 pub use place::{PlaceProblem, Plot, in_the_way, layout, plot, snap};
 pub(crate) use place::{place, plan_place};
 
@@ -341,6 +341,25 @@ pub fn road_network(world: &World, s: Service, segment: crate::SegmentId) -> Opt
         .networks
         .iter()
         .find(|x| x.service == Some(s) && x.network == n)
+}
+
+/// What gives off smoke: each placed building with `Spec::pollution`, where it stands and how much at its output
+/// now (0..`pollution`). Hook for the land-value and pollution fields (#43, #44): they are not on `main` yet, so
+/// nothing reads this; a pollution field adds these as sources.
+pub fn emitters(world: &World) -> Vec<([f32; 2], f32)> {
+    world
+        .buildings
+        .iter()
+        .filter_map(|(id, b)| {
+            let p = b.placed?;
+            let spec = p.spec();
+            (spec.pollution > 0.0).then(|| {
+                let o = world.services.output.get(&id).copied().unwrap_or_default();
+                let share = spec.provides.map_or(0.0, |x| o.used / (x.1 * p.share()).max(1e-3));
+                (b.center(), spec.pollution * share.clamp(0.0, 1.0))
+            })
+        })
+        .collect()
 }
 
 /// Does `b` consume `s` (is it on that service's list)?
