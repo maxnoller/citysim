@@ -128,7 +128,7 @@ pub(crate) fn plan(world: &mut World, c: CellRef, z: Zone, wide: bool) -> Option
     let mut best: Option<(u8, Facing)> = None;
     for k in 0..4 {
         let f = Facing::ALL[(start + k) % 4];
-        if !fronts(world, c, f) {
+        if !fronts(world, c, f) || !world.cache.front_grows(c, f, z) {
             continue;
         }
         let score = u8::from(second_row(world, behind(c, f), z));

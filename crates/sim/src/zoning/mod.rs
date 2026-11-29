@@ -67,10 +67,21 @@ pub enum Zone {
     Commercial,
     Industrial,
     Mixed,
+    /// A square: a paved public place; nothing grows on it, shops and cafés
+    /// facing it draw more customers.
+    Square,
 }
 
 impl Zone {
-    pub const ALL: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
+    pub const ALL: [Zone; 5] = [
+        Zone::Residential,
+        Zone::Commercial,
+        Zone::Industrial,
+        Zone::Mixed,
+        Zone::Square,
+    ];
+    /// The zones buildings grow on.
+    pub const GROWING: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
     /// The three zones of the first saves (residential, commercial,
     /// industrial apart).
     pub const APART: [Zone; 3] = [Zone::Residential, Zone::Commercial, Zone::Industrial];
@@ -97,7 +108,7 @@ impl From<ZoneBody> for Zone {
 impl From<Zone> for ZoneBody {
     fn from(z: Zone) -> ZoneBody {
         match z {
-            Zone::Residential | Zone::Mixed => ZoneBody::Residential,
+            Zone::Residential | Zone::Mixed | Zone::Square => ZoneBody::Residential,
             Zone::Commercial => ZoneBody::Commercial,
             Zone::Industrial => ZoneBody::Industrial,
         }

@@ -207,7 +207,7 @@ mod tests {
             assert!(view(v).is_some(), "{v}");
         }
         assert!(view("nope").is_none());
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for r in 0..rows(kind).len() {
                 for lod in 0..LODS {
                     let p = slot(kind, r, SEEDS - 1, lod);

@@ -77,7 +77,7 @@ fn demand_of(world: &World, z: Zone) -> f32 {
 /// save's extension block).
 fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
     match z {
-        Zone::Mixed => &mut g.acc_mixed,
+        Zone::Mixed | Zone::Square => &mut g.acc_mixed,
         _ => &mut g.acc[zone_index(z)],
     }
 }
@@ -97,7 +97,7 @@ pub(crate) fn tick(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
-    for z in Zone::ALL {
+    for z in Zone::GROWING {
         let zi = zone_index(z);
         // A town without a town centre zoned or built does not draw for it.
         if z == Zone::Mixed && world.stats.buildings_mixed == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
@@ -143,6 +143,7 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
         Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
         Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
         Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
+        Zone::Square => Uses::default(),
         Zone::Mixed => {
             let offices_below = seed % 100 < balance::MIXED_OFFICE_GROUND_PERCENT;
             let shops = UseSlot::new(Use::Shops, balance::MIXED_SHOPS_PER_CELL[l] * area);
@@ -188,7 +189,7 @@ pub fn form_for(
         .is_some_and(|x| x.fronts.count_ones() >= 2);
     let row = if corner { Form::Corner } else { Form::Row };
     match z {
-        Zone::Industrial => Form::Detached,
+        Zone::Industrial | Zone::Square => Form::Detached,
         Zone::Commercial | Zone::Mixed => row,
         Zone::Residential => {
             let in_town =

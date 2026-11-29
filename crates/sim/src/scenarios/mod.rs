@@ -362,8 +362,8 @@ impl GridPlayer {
     }
 
     /// Free zoned, empty cells per zone.
-    fn free_cells(w: &World) -> [u32; 4] {
-        let mut n = [0; 4];
+    fn free_cells(w: &World) -> [u32; 5] {
+        let mut n = [0; 5];
         for (_, cd) in w.zoning.cells() {
             if cd.free()
                 && let Some(z) = cd.zone

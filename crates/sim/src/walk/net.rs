@@ -343,6 +343,8 @@ pub fn pavement_m(kind: RoadKind) -> f32 {
         RoadKind::Street => balance::STREET_PAVEMENT_M,
         RoadKind::Avenue => balance::AVENUE_PAVEMENT_M,
         RoadKind::Highway => 0.0,
+        RoadKind::Narrow => balance::NARROW_PAVEMENT_M,
+        RoadKind::Pedestrian => balance::PEDESTRIAN_PAVEMENT_M,
     }
 }
 

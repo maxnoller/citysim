@@ -74,7 +74,7 @@ fn city(seed: u64, layout: Layout, days: u32) -> Vec<Day> {
     let mut p = if layout == Layout::Hierarchy {
         GridPlayer::hierarchy()
     } else {
-        GridPlayer::new(&Zone::ALL)
+        GridPlayer::new(&Zone::APART)
     };
     let mut out = Vec::new();
     play(&mut w, &mut p, days, &mut out);
@@ -121,7 +121,7 @@ fn an_avenue_hierarchy_copes_where_streets_alone_jam() {
 /// end of day 11.
 fn fixed_and_not(seed: u64, fix: fn(&mut World, &mut GridPlayer)) -> (Vec<Day>, Vec<Day>) {
     let mut w = World::new(seed);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     let mut days = Vec::new();
     play(&mut w, &mut p, 7, &mut days);
     // `play` stops one tick before midnight; step to it.

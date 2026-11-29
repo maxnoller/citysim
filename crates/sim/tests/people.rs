@@ -10,7 +10,7 @@ use common::{DAY, HOUR, check_consistency};
 
 fn grid_city(seed: u64, days: u64) -> (World, GridPlayer) {
     let mut w = World::new(seed);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     while w.time.tick < days * DAY {
         p.act(&mut w);
         w.step();

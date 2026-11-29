@@ -120,7 +120,7 @@ pub fn default_form(zone: Zone, level: u8) -> Form {
         (Zone::Residential, 2) => Form::Terrace,
         (Zone::Residential, _) => Form::Row,
         (Zone::Commercial | Zone::Mixed, _) => Form::Row,
-        (Zone::Industrial, _) => Form::Detached,
+        (Zone::Industrial | Zone::Square, _) => Form::Detached,
     }
 }
 
@@ -338,7 +338,7 @@ pub(crate) struct BuildingBody {
 /// The use a building of zone `z` has when the body alone describes it.
 pub(crate) fn body_use(z: Zone) -> Use {
     match z {
-        Zone::Residential | Zone::Mixed => Use::Homes,
+        Zone::Residential | Zone::Mixed | Zone::Square => Use::Homes,
         Zone::Commercial => Use::Shops,
         Zone::Industrial => Use::Industry,
     }

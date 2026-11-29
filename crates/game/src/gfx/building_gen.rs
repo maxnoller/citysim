@@ -1517,7 +1517,7 @@ mod tests {
 
     #[test]
     fn every_kind_level_and_size_generates_sane_geometry() {
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=5u8 {
                 for cells in [(1, 1), (2, 2), (1, 2), (2, 1), (3, 3)] {
                     for variant in 0..VARIANTS as u8 {
@@ -1552,7 +1552,7 @@ mod door_tests {
 
     #[test]
     fn every_model_has_a_front_door_in_its_lot_and_all_levels_agree() {
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=3u8 {
                 for cells in [(1, 1), (1, 2), (2, 2)] {
                     for variant in 0..VARIANTS as u8 {
@@ -1590,7 +1590,7 @@ mod height_tests {
 
     #[test]
     fn skyline_grows_with_level_and_level_one_is_low_rise() {
-        for (kind, max_level) in Zone::ALL.into_iter().zip(citysim_sim::balance::MAX_LEVEL) {
+        for (kind, max_level) in Zone::GROWING.into_iter().zip(citysim_sim::balance::MAX_LEVEL) {
             for cells in [(1, 1), (2, 2)] {
                 let per: Vec<_> = (1..=max_level).map(|l| heights(kind, l, cells)).collect();
                 for (l, h) in per.iter().enumerate() {
@@ -1633,7 +1633,7 @@ mod tri_report {
     #[ignore]
     fn report_triangles() {
         let mut total_ms = 0.0;
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=3u8 {
                 for cells in [(1, 1), (1, 2), (2, 2)] {
                     let mut line = format!("{kind:?} L{level} {cells:?}:");
