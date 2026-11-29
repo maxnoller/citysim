@@ -381,7 +381,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     };
     if mode == OverlayMode::Zones {
         {
-            for (i, z) in [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Residential]
+            for (i, z) in [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed]
                 .into_iter()
                 .enumerate()
             {

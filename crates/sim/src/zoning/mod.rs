@@ -53,16 +53,55 @@ pub use query::*;
 pub use shape::*;
 pub use strip::*;
 
-/// Zone type of a cell.
+/// Zone type of a cell: the palette of a European town. `Residential` is
+/// housing (houses, terraces, small blocks of flats), `Mixed` the town
+/// centre (shops, cafés and offices on the ground floor, flats above),
+/// `Commercial` shops and offices, `Industrial` workshops and industry.
+/// Variants are only ever appended. In the save's body `Mixed` is written
+/// as `Residential` (an older build reads a town centre as housing); the
+/// extension block keeps which cells and buildings are town centre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "ZoneBody", into = "ZoneBody")]
 pub enum Zone {
+    Residential,
+    Commercial,
+    Industrial,
+    Mixed,
+}
+
+impl Zone {
+    pub const ALL: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
+    /// The three zones of the first saves (residential, commercial,
+    /// industrial apart).
+    pub const APART: [Zone; 3] = [Zone::Residential, Zone::Commercial, Zone::Industrial];
+}
+
+/// A zone as the save's body stores it (the variants of every format).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum ZoneBody {
     Residential,
     Commercial,
     Industrial,
 }
 
-impl Zone {
-    pub const ALL: [Zone; 3] = [Zone::Residential, Zone::Commercial, Zone::Industrial];
+impl From<ZoneBody> for Zone {
+    fn from(z: ZoneBody) -> Zone {
+        match z {
+            ZoneBody::Residential => Zone::Residential,
+            ZoneBody::Commercial => Zone::Commercial,
+            ZoneBody::Industrial => Zone::Industrial,
+        }
+    }
+}
+
+impl From<Zone> for ZoneBody {
+    fn from(z: Zone) -> ZoneBody {
+        match z {
+            Zone::Residential | Zone::Mixed => ZoneBody::Residential,
+            Zone::Commercial => ZoneBody::Commercial,
+            Zone::Industrial => ZoneBody::Industrial,
+        }
+    }
 }
 
 /// Index into `Zoning::lattices`.
@@ -582,7 +621,7 @@ pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     for id in ids {
         let cells: Vec<CellRef> = world.buildings[id].footprint.cells().collect();
-        crate::growth::claim(world, cells.into_iter(), Some(id));
+        crate::lots::claim(world, cells.into_iter(), Some(id));
     }
     // Other lattices (diagonal roads) give way to the buildings.
     if world.zoning.lattices().nth(1).is_some() {

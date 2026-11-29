@@ -7,7 +7,8 @@
 //!
 //! `DAMAGE_SEED=n` replays a run, `DAMAGE_CASES=n` sets how many damaged
 //! files each valid save gives (the quick test makes a few, the long one
-//! many). A failure prints the seed, the save and the case number. Loads
+//! many). A failure prints the seed, the save and the case number;
+//! `DAMAGE_DUMP=dir` writes each file that crashed or hung there. Loads
 //! run one at a time, so the peak memory measured is that load's.
 
 mod common;
@@ -350,7 +351,13 @@ fn run(cases: usize, default_seed: u64, play_ticks: u32) {
                 reset_peak();
                 let (base, _) = memory();
                 let t = Instant::now();
+                let dump = std::env::var("DAMAGE_DUMP").ok().map(|d| (d, bytes.clone()));
                 let (mut res, mut text) = try_one(bytes, play_ticks);
+                if let Some((dir, b)) = dump
+                    && !matches!(res, Result_::Refused | Result_::Loaded)
+                {
+                    let _ = std::fs::write(format!("{dir}/damaged-{si}-{kind:?}-{case}.citysave"), b);
+                }
                 worst = worst.max(t.elapsed());
                 let extra = memory().1.saturating_sub(base);
                 peak_extra = peak_extra.max(extra);

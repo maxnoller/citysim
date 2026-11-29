@@ -45,6 +45,9 @@ pub enum DemoKind {
     Rings,
     /// The model sheet (`sheet`): every generated model lined up.
     Models,
+    /// A European town (`scenarios::european`): a town centre of shops
+    /// below flats, housing round it, workshops at the edge.
+    European,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +99,7 @@ impl DevConfig {
             Some("organic") => Some(DemoKind::Organic),
             Some("shapes") => Some(DemoKind::Shapes),
             Some("rings") => Some(DemoKind::Rings),
+            Some("european") => Some(DemoKind::European),
             Some("models") => Some(DemoKind::Models),
             Some("" | "0") | None => None,
             Some(other) => {

@@ -23,7 +23,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::citizens::{Activity, Citizen, CitizenId, Location, Shift};
-use crate::grid::Zone;
 use crate::households::Household;
 use crate::people::PlacePeople;
 use crate::zoning::CellRef;
@@ -67,6 +66,8 @@ pub struct WorkerRecord {
     /// check that it is the same person).
     pub seed: u32,
     pub shift: Shift,
+    /// The use of the building they worked for.
+    pub work: crate::Use,
     /// The worker as they were (job, journal, where they were).
     pub was: Citizen,
 }
@@ -156,6 +157,7 @@ impl World {
                     citizen: cid,
                     seed: c.seed,
                     shift: c.job?.shift,
+                    work: c.job?.work,
                     was: c.clone(),
                 })
             })
@@ -231,7 +233,7 @@ pub(crate) fn plan(world: &World, rec: &BuildingRecord) -> Result<Footprint, Res
             now.iter().map(|c| c.j).max().unwrap_or(0),
         ];
         let l = world.zoning.lattice(lattice).ok_or(RestoreProblem::LandChanged)?;
-        let nf = crate::growth::placed(world, Footprint::new(lattice, l, lo, hi, b.facing));
+        let nf = crate::lots::placed(world, Footprint::new(lattice, l, lo, hi, b.facing));
         if nf.area() != fp.area() {
             return Err(RestoreProblem::LandChanged);
         }
@@ -247,14 +249,14 @@ pub(crate) fn plan(world: &World, rec: &BuildingRecord) -> Result<Footprint, Res
         }
         if !x.usable() {
             problem = problem.or(Some(RestoreProblem::LandChanged));
-        } else if x.zone != Some(b.kind) {
+        } else if x.zone != Some(b.zone) {
             problem = problem.or(Some(RestoreProblem::Rezoned));
         }
     }
     if let Some(p) = problem {
         return Err(p);
     }
-    if !crate::growth::has_frontage(world, &fp, b.facing) || !connected(world, &fp) {
+    if !crate::lots::has_frontage(world, &fp, b.facing) || !connected(world, &fp) {
         return Err(RestoreProblem::NoRoad);
     }
     Ok(fp)
@@ -300,19 +302,26 @@ fn connected(world: &World, fp: &Footprint) -> bool {
 pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) -> BuildingId {
     let id = world.buildings.insert(Building {
         footprint: fp,
-        occupied: 0,
+        uses: empty_uses(&rec.building),
         ..rec.building.clone()
     });
     world.growth.meta.insert(id, Default::default());
     world.versions.buildings += 1;
-    crate::growth::place_cells(world, id);
+    crate::lots::place_cells(world, id);
     world.versions.grid += 1;
-    if rec.building.kind == Zone::Commercial {
-        crate::errands::stock_up(world, id);
-    }
+    crate::errands::stock_up(world, id);
     world.economy.money += refund(rec);
     people_back(world, rec, None, id, false);
     id
+}
+
+/// The building's uses with nobody in them (recounted as people come back).
+fn empty_uses(b: &Building) -> crate::Uses {
+    let mut uses = b.uses;
+    for u in uses.iter_mut() {
+        u.occupied = 0;
+    }
+    uses
 }
 
 /// Put a building an action took down back (its land is back already):
@@ -320,7 +329,7 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
 pub(crate) fn put_back(world: &mut World, back: &crate::undo::BuildingBack) -> BuildingId {
     let rec = &back.record;
     let b = Building {
-        occupied: 0,
+        uses: empty_uses(&rec.building),
         ..rec.building.clone()
     };
     let id = if world.buildings.insert_at(back.id, || b.clone()) {
@@ -338,8 +347,7 @@ pub(crate) fn put_back(world: &mut World, back: &crate::undo::BuildingBack) -> B
     world.versions.buildings += 1;
     match &rec.place {
         Some(p) => world.people.places.insert(id, p.clone()),
-        None if rec.building.kind == Zone::Commercial => crate::errands::stock_up(world, id),
-        None => {}
+        None => crate::errands::stock_up(world, id),
     }
     id
 }
@@ -379,9 +387,9 @@ pub(crate) fn day_place(world: &World, id: CitizenId) -> (Activity, Location, u6
     )
 }
 
-/// Put `id` where `rec`'s copy of them was (`exact`: no time has passed
-/// and that place still stands; `old` is the building's id in the record),
-/// or where their day puts them now.
+/// Put `id` where `was` (their copy in a record) was (`exact`: no time has
+/// passed and that place still stands; `old` is the building's id in the
+/// record, `new` its id now), or where their day puts them now.
 fn place_back(world: &mut World, id: CitizenId, was: &Citizen, old: Option<BuildingId>, new: BuildingId, exact: bool) {
     let here = |b: BuildingId| if Some(b) == old { new } else { b };
     let at = match was.location {
@@ -432,7 +440,6 @@ pub(crate) fn people_back(
     id: BuildingId,
     exact: bool,
 ) {
-    let capacity = rec.building.capacity;
     let here = |b: BuildingId| if Some(b) == old { id } else { b };
     for hr in &rec.households {
         let mut h = hr.household.clone();
@@ -456,7 +463,7 @@ pub(crate) fn people_back(
         crate::people::place(world, id).households.push(hid);
         world.people.known_households = world.households.len();
         for (k, m) in hr.members.iter().enumerate() {
-            if world.buildings[id].occupied >= capacity {
+            if !world.buildings[id].room_for(1) {
                 break;
             }
             let c = Citizen {
@@ -475,14 +482,15 @@ pub(crate) fn people_back(
             world.people.activity_counts[Activity::Home.index()] += 1;
             world.people.workforce += u32::from(world.citizens[cid].in_workforce());
             world.households[hid].citizens.push(cid);
-            world.buildings[id].occupied += 1;
+            world.buildings[id].enter_home(1);
             if let Some(j) = m.job
                 && world
                     .buildings
                     .get(j.workplace)
-                    .is_some_and(|w| w.occupied < w.capacity && w.kind != Zone::Residential)
+                    .and_then(|w| w.uses.get(j.work))
+                    .is_some_and(|s| s.kind.is_work() && s.occupied < s.capacity)
             {
-                crate::people::hire(world, cid, j.workplace, j.shift);
+                crate::people::hire(world, cid, j.workplace, j.work, j.shift);
             }
             own_fields_back(world, cid, m);
             if world.citizens[cid].job.is_none() {
@@ -505,28 +513,29 @@ pub(crate) fn people_back(
             crate::people::refresh_household(world, hid);
         }
     }
-    if rec.building.kind != Zone::Residential {
-        for w in &rec.workers {
-            let free = world.buildings[id].occupied < capacity;
-            if free
-                && world
-                    .citizens
-                    .get(w.citizen)
-                    .is_some_and(|c| c.seed == w.seed && c.job_seeker())
-            {
-                crate::people::hire(world, w.citizen, id, w.shift);
-                own_fields_back(world, w.citizen, &w.was);
-                // Staff who were inside go back in (the demolition sent them
-                // home); after a while, staff idle at home go where their day
-                // puts them. Anyone else carries on.
-                let idle = world.citizens.get(w.citizen).is_some_and(|c| {
-                    matches!(c.activity, Activity::Home | Activity::Sleeping)
-                        && world.households.get(c.household).map(|h| Location::In(h.home)) == Some(c.location)
-                });
-                let was_inside = old.is_some() && w.was.location == Location::In(old.unwrap_or_default());
-                if idle && (!exact || was_inside) {
-                    place_back(world, w.citizen, &w.was, old, id, exact);
-                }
+    for w in &rec.workers {
+        let free = world.buildings[id]
+            .uses
+            .get(w.work)
+            .is_some_and(|s| s.occupied < s.capacity);
+        if free
+            && world
+                .citizens
+                .get(w.citizen)
+                .is_some_and(|c| c.seed == w.seed && c.job_seeker())
+        {
+            crate::people::hire(world, w.citizen, id, w.work, w.shift);
+            own_fields_back(world, w.citizen, &w.was);
+            // Staff who were inside go back in (the demolition sent them
+            // home); after a while, staff idle at home go where their day
+            // puts them. Anyone else carries on.
+            let idle = world.citizens.get(w.citizen).is_some_and(|c| {
+                matches!(c.activity, Activity::Home | Activity::Sleeping)
+                    && world.households.get(c.household).map(|h| Location::In(h.home)) == Some(c.location)
+            });
+            let was_inside = old.is_some() && w.was.location == Location::In(old.unwrap_or_default());
+            if idle && (!exact || was_inside) {
+                place_back(world, w.citizen, &w.was, old, id, exact);
             }
         }
     }

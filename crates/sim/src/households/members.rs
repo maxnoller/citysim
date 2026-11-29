@@ -60,7 +60,7 @@ pub(crate) fn add_member(world: &mut World, c: Citizen) -> CitizenId {
     };
     h.citizens.insert(pos, id);
     if let Some(b) = world.buildings.get_mut(home) {
-        b.occupied += 1;
+        b.enter_home(1);
     }
     people::set_place(world, id, activity, location, until);
     people::seek(world, id);
@@ -104,7 +104,7 @@ pub(crate) fn remove_member(world: &mut World, id: CitizenId) -> Option<Citizen>
         }
     }
     if let Some(b) = home.and_then(|home| world.buildings.get_mut(home)) {
-        b.occupied = b.occupied.saturating_sub(1);
+        b.leave_home(1);
     }
     // Passengers of a driver who is gone travel on by themselves.
     let riders: Vec<CitizenId> = world

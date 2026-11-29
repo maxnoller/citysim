@@ -149,13 +149,15 @@ fn same_segment(a: &RoadSegment, b: &RoadSegment) -> bool {
 }
 
 fn same_building(a: &crate::Building, b: &crate::Building) -> bool {
-    crate::Building {
-        occupied: 0,
-        ..a.clone()
-    } == crate::Building {
-        occupied: 0,
-        ..b.clone()
-    }
+    // Who is inside is not the building.
+    let empty = |x: &crate::Building| {
+        let mut x = x.clone();
+        for u in x.uses.iter_mut() {
+            u.occupied = 0;
+        }
+        x
+    };
+    empty(a) == empty(b)
 }
 
 fn head(l: &crate::Lattice) -> Head {

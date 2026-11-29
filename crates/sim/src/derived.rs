@@ -48,7 +48,7 @@ pub(crate) struct Derived {
     cand_key: Option<(u64, (u64, RoadsKey))>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
-    candidates: [Vec<CellRef>; 3],
+    candidates: [Vec<CellRef>; 4],
     road_cells_key: Option<RoadsKey>,
     road_cells: u32,
     avenue_key: Option<RoadsKey>,
@@ -76,8 +76,9 @@ pub(crate) struct Derived {
     /// `route_delay`.
     pub(crate) route_bound: crate::path::Bound,
     places_key: Option<(u64, usize)>,
-    /// Buildings by kind, in slot order (for random picks of shops, venues,
-    /// factories and free homes), for `versions.buildings`.
+    /// Buildings with homes, with a shop floor and that make goods, in slot
+    /// order (the pools destinations are drawn from), for
+    /// `versions.buildings`.
     pub homes: Vec<crate::BuildingId>,
     pub shops: Vec<crate::BuildingId>,
     pub factories: Vec<crate::BuildingId>,
@@ -145,6 +146,7 @@ pub(crate) fn zone_index(z: Zone) -> usize {
         Zone::Residential => 0,
         Zone::Commercial => 1,
         Zone::Industrial => 2,
+        Zone::Mixed => 3,
     }
 }
 
@@ -227,6 +229,11 @@ impl Derived {
     /// `balance::ACCESS_SEARCH_CELLS`, preferring roads connected to the
     /// entry. Requires `ensure_roads`.
     pub fn access_near(&self, roads: &RoadNetwork, pos: [f32; 2]) -> Option<Access> {
+        // Nothing to find far off the map (a damaged save's positions).
+        let m = crate::MAP_SIZE_M * 2.0;
+        if !pos.iter().all(|v| v.is_finite() && (-m..=m).contains(v)) {
+            return None;
+        }
         let c = Cell::from_pos(pos);
         let r = balance::ACCESS_SEARCH_CELLS;
         // A segment is listed in every cell it passes: each one once (the
@@ -389,10 +396,14 @@ impl Derived {
         self.shops.clear();
         self.factories.clear();
         for (id, b) in buildings.iter() {
-            match b.kind {
-                Zone::Residential => self.homes.push(id),
-                Zone::Commercial => self.shops.push(id),
-                Zone::Industrial => self.factories.push(id),
+            if b.has_homes() {
+                self.homes.push(id);
+            }
+            if b.has_customers() {
+                self.shops.push(id);
+            }
+            if b.makes_goods() {
+                self.factories.push(id);
             }
         }
     }
@@ -415,7 +426,7 @@ impl Derived {
         self.access_venue.clear();
         self.access_venue.resize(n, FAR);
         for b in buildings.values() {
-            if b.kind != Zone::Commercial {
+            if !b.has_customers() {
                 continue;
             }
             let c = Cell::from_pos(rect_center(b.footprint));

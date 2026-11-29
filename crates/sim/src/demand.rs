@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, Zone, balance};
+use crate::{Business, World, Zone, balance};
 
 /// Demand per zone type, each in `-1.0..=1.0`.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -23,6 +23,22 @@ pub struct Demand {
     pub industrial: f32,
 }
 
+impl Demand {
+    /// Demand for zone `z`; the town centre's mixes residential and
+    /// commercial demand (`balance::MIXED_DEMAND_WEIGHTS`).
+    pub fn of(&self, z: Zone) -> f32 {
+        match z {
+            Zone::Residential => self.residential,
+            Zone::Commercial => self.commercial,
+            Zone::Industrial => self.industrial,
+            Zone::Mixed => {
+                let [r, c] = balance::MIXED_DEMAND_WEIGHTS;
+                (r * self.residential + c * self.commercial).clamp(-1.0, 1.0)
+            }
+        }
+    }
+}
+
 /// What the demand would be right now, before smoothing, and how
 /// attractive the city is to newcomers (residential demand ignoring empty
 /// housing; gates moving in).
@@ -30,19 +46,23 @@ pub fn target(world: &World) -> (Demand, f32) {
     let mut pop = 0f32;
     let mut res_cap = 0f32;
     let (mut c_jobs, mut c_filled, mut i_jobs, mut i_filled) = (0f32, 0f32, 0f32, 0f32);
+    // Every use of every building counts: homes above a shop are housing,
+    // the shop below is commercial work.
     for b in world.buildings.values() {
-        match b.kind {
-            Zone::Residential => {
-                pop += b.occupied as f32;
-                res_cap += b.capacity as f32;
-            }
-            Zone::Commercial => {
-                c_jobs += b.capacity as f32;
-                c_filled += b.occupied as f32;
-            }
-            Zone::Industrial => {
-                i_jobs += b.capacity as f32;
-                i_filled += b.occupied as f32;
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => {
+                    pop += u.occupied as f32;
+                    res_cap += u.capacity as f32;
+                }
+                Some(Business::Commercial) => {
+                    c_jobs += u.capacity as f32;
+                    c_filled += u.occupied as f32;
+                }
+                Some(Business::Industrial) => {
+                    i_jobs += u.capacity as f32;
+                    i_filled += u.occupied as f32;
+                }
             }
         }
     }
@@ -181,8 +201,8 @@ pub struct JobsView {
     /// network.
     pub vacancies: u32,
     pub vacancies_reachable: u32,
-    /// Free zoned lots, cells per zone `[R, C, I]`.
-    pub free_cells: [u32; 3],
+    /// Free zoned lots, cells per zone `[R, C, I, town centre]`.
+    pub free_cells: [u32; 4],
     /// The kind of work the city is short of (relative to its workforce),
     /// if any: `Zone::Commercial` or `Zone::Industrial`.
     pub short_of: Option<Zone>,
@@ -204,18 +224,18 @@ pub fn jobs_view(world: &World) -> JobsView {
     let (mut vac, mut reach) = (0u32, 0u32);
     let (mut c_jobs, mut i_jobs) = (0f32, 0f32);
     for b in world.buildings.values() {
-        match b.kind {
-            Zone::Residential => continue,
-            Zone::Commercial => c_jobs += b.capacity as f32,
-            Zone::Industrial => i_jobs += b.capacity as f32,
+        if !b.has_jobs() {
+            continue;
         }
-        let free = b.capacity.saturating_sub(b.occupied);
+        c_jobs += b.uses.jobs_in(Business::Commercial) as f32;
+        i_jobs += b.uses.jobs_in(Business::Industrial) as f32;
+        let free: u32 = b.uses.work().map(|s| s.free()).sum();
         vac += free;
         if free > 0 && crate::households::connected(world, b.footprint) {
             reach += free;
         }
     }
-    let mut free_cells = [0u32; 3];
+    let mut free_cells = [0u32; 4];
     for (_, cd) in world.zoning.cells() {
         if cd.free()
             && let Some(z) = cd.zone

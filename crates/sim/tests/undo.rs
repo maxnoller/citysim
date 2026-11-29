@@ -370,10 +370,10 @@ fn differences(a: &World, b: &World) -> Vec<String> {
             "buildings ({} / {}): {:?} now {:?}",
             a.buildings.len(),
             b.buildings.len(),
-            first.map(|(k, x)| (k, x.kind, x.occupied, x.footprint.min)),
+            first.map(|(k, x)| (k, x.zone, x.uses, x.footprint.min)),
             first
                 .and_then(|(k, _)| b.buildings.get(k))
-                .map(|x| (x.occupied, x.footprint.min)),
+                .map(|x| (x.uses, x.footprint.min)),
         ));
     }
     if let Some(x) = a.buildings.values().next()
@@ -736,7 +736,7 @@ fn residents_put_back_later_are_where_their_day_puts_them() {
         .buildings
         .iter()
         .filter(|(id, b)| {
-            b.kind == Zone::Residential && w.people.places.get(*id).is_some_and(|p| !p.households.is_empty())
+            b.zone == Zone::Residential && w.people.places.get(*id).is_some_and(|p| !p.households.is_empty())
         })
         .map(|(k, _)| k)
         .take(12)

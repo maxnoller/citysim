@@ -186,7 +186,7 @@ pub(crate) fn renew_all(world: &mut World) {
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::growth::reseat(world);
+    crate::lots::reseat(world);
     world.cache.forget_zoning();
 }
 
@@ -239,7 +239,7 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::growth::reseat(world);
+    crate::lots::reseat(world);
     world.cache.forget_zoning();
     redo.len()
 }

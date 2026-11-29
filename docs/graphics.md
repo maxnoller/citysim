@@ -57,7 +57,9 @@ and the followed body holds still on screen).
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
-  big-box stores; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
+  big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
+  render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
+  floor is `building_gen::OFFICE_GROUND` in the key's variant); `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a

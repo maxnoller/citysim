@@ -134,7 +134,11 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
     }
     for (s, seg) in w.roads.segments.iter() {
         let positive = |x: f32| x.is_finite() && x > 0.0;
-        if !positive(seg.length) || !positive(seg.speed_limit) || !seg.capacity.into_iter().all(positive) {
+        if !positive(seg.length)
+            || !positive(seg.speed_limit)
+            || seg.speed_limit > 60.0
+            || !seg.capacity.into_iter().all(positive)
+        {
             return bad(
                 Damage::Roads,
                 format!("{s:?} has a bad length, speed limit or capacity"),
@@ -208,11 +212,11 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
         if !near_map(fp.center) || !fp.rotation.is_finite() {
             return bad(Damage::Buildings, format!("{id:?} stands off the map"));
         }
-        let max_level = balance::MAX_LEVEL[crate::derived::zone_index(b.kind)];
+        let max_level = balance::MAX_LEVEL[crate::derived::zone_index(b.zone)];
         if !(1..=max_level).contains(&b.level) {
             return bad(Damage::Buildings, format!("{id:?} has level {}", b.level));
         }
-        if version >= 5 && b.occupied > b.capacity {
+        if version >= 5 && b.uses.iter().any(|u| u.occupied > u.capacity) {
             return bad(Damage::Buildings, format!("{id:?} holds more than it can"));
         }
         // From version 6 on a lot holds its cells (older lots are converted
@@ -336,8 +340,8 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         };
         if !near_map(v.pos)
             || !v.heading.is_finite()
-            || !v.speed.is_finite()
-            || !v.lane_shift.is_finite()
+            || !(0.0..=60.0).contains(&v.speed)
+            || !(-8.0..=8.0).contains(&v.lane_shift)
             || !(-0.01..=seg.length + 0.01).contains(&v.progress)
         {
             return bad(format!("{id:?} has bad numbers"));
@@ -374,12 +378,15 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         if j.queue.len() != arms
             || j.conflicts.len() != j.movements.len()
             || j.movements.len() > 128
-            || j.movements
-                .iter()
-                .any(|m| !arm_ok(m.from_arm) || !arm_ok(m.to_arm) || !m.length.is_finite())
+            || j.movements.iter().any(|m| {
+                !arm_ok(m.from_arm)
+                    || !arm_ok(m.to_arm)
+                    || !(0.0..=1000.0).contains(&m.length)
+                    || !m.curve.p.iter().all(|&p| near_map(p))
+            })
             || j.arms
                 .iter()
-                .any(|a| !a.setback.is_finite() || a.opposite.is_some_and(|o| !arm_ok(o)))
+                .any(|a| !(0.0..=1000.0).contains(&a.setback) || !unit(a.dir) || a.opposite.is_some_and(|o| !arm_ok(o)))
         {
             return bad(format!("{n:?} has bad junction tables"));
         }
@@ -484,9 +491,7 @@ pub(crate) fn walkers(
 ) -> Result<(), Corruption> {
     for (c, wk) in walkers {
         let bad = |d: &str| Err(Corruption::new(part, Damage::Walkers, format!("{c:?}: {d}")));
-        if !w.citizens.contains_key(*c) {
-            return bad("no such citizen");
-        }
+        // (Its people may have left since: they are looked up.)
         let pts = &wk.route.pts;
         let numbers = [
             wk.along,
@@ -498,7 +503,8 @@ pub(crate) fn walkers(
             wk.leg_len,
             wk.route.len,
         ];
-        if pts.len() < 2
+        if !(0.0..=10.0).contains(&wk.speed)
+            || pts.len() < 2
             || pts.len() > 1 << 16
             || pts.iter().any(|&p| !near_map(p))
             || !near_map(wk.pos)
@@ -511,12 +517,8 @@ pub(crate) fn walkers(
         if wk.route.marks.iter().any(|&(i, _)| i as usize >= pts.len()) {
             return bad("a crossing beyond its route");
         }
-        if wk.party.len() > 16
-            || wk.party.iter().any(|&m| !w.citizens.contains_key(m))
-            || !w.buildings.contains_key(wk.to)
-            || wk.from.is_some_and(|b| !w.buildings.contains_key(b))
-        {
-            return bad("a party or place that does not exist");
+        if wk.party.len() > 16 {
+            return bad("an absurd party");
         }
     }
     if walkers.len() > w.citizens.len() {

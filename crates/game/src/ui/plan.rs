@@ -562,9 +562,7 @@ mod tests {
         let (home, b) = w
             .buildings
             .iter()
-            .filter(|(id, b)| {
-                b.kind == Zone::Residential && w.people.places.get(*id).is_some_and(|p| !p.households.is_empty())
-            })
+            .filter(|(id, b)| b.has_homes() && w.people.places.get(*id).is_some_and(|p| !p.households.is_empty()))
             .map(|(id, b)| (id, b.clone()))
             .next()
             .expect("a home");
@@ -725,7 +723,7 @@ mod tests {
     fn fronts(w: &World) -> Vec<([f32; 2], [f32; 2], [f32; 2])> {
         w.buildings
             .values()
-            .filter(|b| b.kind == Zone::Residential && b.occupied > 0)
+            .filter(|b| b.residents() > 0)
             .filter_map(|b| {
                 let c = b.center();
                 let (s, d, _) = w.roads.nearest_segment(c, 40.0)?;

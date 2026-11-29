@@ -367,7 +367,12 @@ fn a_version_6_town_with_curves_loads_onto_strips() {
     assert_eq!(w.buildings.len(), 33);
     assert!(w.stats.population >= 190, "{}", w.stats.population);
     let pop = w.stats.population;
-    let room = |w: &World| w.buildings.values().map(|b| b.capacity).sum::<u32>();
+    let room = |w: &World| {
+        w.buildings
+            .values()
+            .map(|b| b.uses.iter().map(|u| u.capacity).sum::<u32>())
+            .sum::<u32>()
+    };
     let room_before = room(&w);
     for _ in 0..2 * balance::TICKS_PER_DAY {
         w.step();

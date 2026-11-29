@@ -217,7 +217,7 @@ pub(crate) fn shortened(world: &World, id: BuildingId, curves: &[Curve], kind: R
     let built = balance::BUILT_DEPTH as i32;
     for k in (built..fp.size[1] as i32).rev() {
         let (min, max) = front_rows(&fp, b.facing, k);
-        let nf = crate::growth::placed(world, crate::Footprint::new(fp.lattice, l, min, max, b.facing));
+        let nf = crate::lots::placed(world, crate::Footprint::new(fp.lattice, l, min, max, b.facing));
         if curves.iter().all(|c| clear_of(c, &nf.corners(), reach)) {
             return Some(nf);
         }
@@ -231,10 +231,10 @@ pub(crate) fn shorten(world: &mut World, id: BuildingId, fp: crate::Footprint) {
     let Some(b) = world.buildings.get(id) else { return };
     let old = b.footprint;
     let freed: Vec<crate::zoning::CellRef> = old.cells().filter(|&c| !fp.contains(c)).collect();
-    crate::growth::claim(world, freed.into_iter(), None);
+    crate::lots::claim(world, freed.into_iter(), None);
     world.buildings[id].footprint = fp;
-    crate::growth::claim(world, fp.cells(), Some(id));
-    crate::growth::refresh_around(world, &[old]);
+    crate::lots::claim(world, fp.cells(), Some(id));
+    crate::lots::refresh_around(world, &[old]);
     world.versions.buildings += 1;
     world.versions.grid += 1;
 }

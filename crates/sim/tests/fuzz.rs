@@ -185,7 +185,7 @@ struct FuzzOpts {
 fn fuzz(o: FuzzOpts, checkpoints: &[u64]) -> (World, Vec<Vec<u8>>) {
     let mut w = World::new(o.seed);
     let mut cmd_rng = Rng::new(o.seed ^ 0xF022);
-    let mut player = GridPlayer::new(&Zone::ALL);
+    let mut player = GridPlayer::new(&Zone::APART);
     let mut saves = Vec::new();
     let mut next_cp = 0;
     let mut commands = 0u32;

@@ -1136,6 +1136,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Residential => 1,
         Zone::Commercial => 2,
         Zone::Industrial => 3,
+        Zone::Mixed => 4,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1187,9 +1188,24 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             }
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
+        // The town centre: two storeys at level 1 (the shop and a floor of
+        // flats), three at 2, four or five at 3, each under a steep roof;
+        // an office below on some.
+        Zone::Mixed => {
+            let storeys = match key.level {
+                0 | 1 => 2,
+                2 => 3,
+                _ => tall(4, &mut rng),
+            };
+            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0)
+        }
     }
     m
 }
+
+/// Set in a town-centre building's `ModelKey::variant` when its ground
+/// floor is an office (no awning, no goods out front).
+pub const OFFICE_GROUND: u8 = 0x80;
 
 // ------------------------------------------------------------------ building sites
 
@@ -1198,6 +1214,7 @@ fn site_storeys(key: ModelKey) -> u32 {
     let big = key.cells.0 >= 2 && key.cells.1 >= 2;
     match (key.kind, key.level) {
         (Zone::Industrial, _) => 1,
+        (Zone::Mixed, 0 | 1) => 2,
         (_, 0 | 1) => 1,
         (_, 2) => 2,
         _ => 4 + u32::from(big),
@@ -1574,8 +1591,10 @@ mod height_tests {
                         "{kind:?} {cells:?}: mean height must grow per level"
                     );
                 }
-                // Level 1 is low-rise: houses, small shops, sheds.
-                assert!(per[0].1 < 8.0, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
+                // Level 1 is low-rise: houses, small shops, sheds; a town
+                // centre's shop has a floor of flats over it.
+                let low = if kind == Zone::Mixed { 13.0 } else { 8.0 };
+                assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).
                 if max_level == 3 {

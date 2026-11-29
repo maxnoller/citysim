@@ -13,7 +13,7 @@ use crate::roads::RoadKind;
 use crate::traffic::TrafficState;
 use crate::{
     Building, BuildingId, Demand, Economy, Household, HouseholdId, MAP_CELLS, Rng, RoadNetwork, SimTime, Stats,
-    Vehicle, VehicleId, Zone, balance, demand, economy, growth, households, save, stats, traffic,
+    Vehicle, VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
 };
 
 /// Change counters. Each is bumped whenever that part of the state changes,
@@ -229,16 +229,21 @@ impl World {
     /// money matches its ledger, vehicles sit on existing segments within
     /// their length and point back at their household and driver.
     pub fn check_sim_invariants(&self) -> Result<(), String> {
-        let mut occ: std::collections::BTreeMap<BuildingId, u32> = Default::default();
+        let mut occ: std::collections::BTreeMap<(BuildingId, crate::Use), u32> = Default::default();
         for (hid, h) in self.households.iter() {
             if !self.buildings.contains_key(h.home) {
                 return Err(format!("{hid:?} has missing home"));
             }
             if h.citizens.is_empty() {
                 // Legacy household not adopted yet (counts as before).
-                *occ.entry(h.home).or_default() += h.members as u32;
+                *occ.entry((h.home, crate::Use::Homes)).or_default() += h.members as u32;
                 if let Some(j) = h.job {
-                    *occ.entry(j).or_default() += 1;
+                    let work = self
+                        .buildings
+                        .get(j)
+                        .and_then(|b| b.uses.work().next())
+                        .map_or(crate::Use::Shops, |s| s.kind);
+                    *occ.entry((j, work)).or_default() += 1;
                 }
                 continue;
             }
@@ -249,14 +254,14 @@ impl World {
                     h.citizens.len()
                 ));
             }
-            *occ.entry(h.home).or_default() += h.citizens.len() as u32;
+            *occ.entry((h.home, crate::Use::Homes)).or_default() += h.citizens.len() as u32;
             for &c in &h.citizens {
                 match self.citizens.get(c) {
                     Some(ci) if ci.household == hid => {}
                     _ => return Err(format!("{hid:?} lists {c:?} which is not its member")),
                 }
                 if let Some(j) = self.citizens[c].job {
-                    *occ.entry(j.workplace).or_default() += 1;
+                    *occ.entry((j.workplace, j.work)).or_default() += 1;
                 }
             }
             if h.money != h.ledger.net() {
@@ -297,15 +302,25 @@ impl World {
                 }
             }
         }
+        for (&(bid, u), &n) in &occ {
+            if n > 0 && self.buildings.get(bid).is_none_or(|b| !b.uses.has(u)) {
+                return Err(format!("{n} people in {u:?} of {bid:?}, which has no such use"));
+            }
+        }
         for (bid, b) in self.buildings.iter() {
-            let want = occ.get(&bid).copied().unwrap_or(0);
-            if b.occupied != want {
-                return Err(format!("{bid:?} occupied {} but households say {want}", b.occupied));
+            for s in b.uses.iter() {
+                let want = occ.get(&(bid, s.kind)).copied().unwrap_or(0);
+                if s.occupied != want {
+                    return Err(format!(
+                        "{bid:?} {:?} occupied {} but households say {want}",
+                        s.kind, s.occupied
+                    ));
+                }
+                if s.occupied > s.capacity {
+                    return Err(format!("{bid:?} {:?} over capacity", s.kind));
+                }
             }
-            if b.occupied > b.capacity {
-                return Err(format!("{bid:?} over capacity"));
-            }
-            if b.kind == Zone::Commercial
+            if b.has_customers()
                 && let Some(p) = self.people.places.get(bid)
                 && !(p.stock.is_finite() && p.stock >= 0.0)
             {

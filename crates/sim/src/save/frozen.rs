@@ -159,7 +159,7 @@ pub(crate) struct BuildingFrozen {
 
 impl BuildingFrozen {
     pub(crate) fn upgrade(self) -> Building {
-        Building {
+        Building::from(crate::buildings::BuildingBody {
             kind: self.kind,
             footprint: Footprint::world(self.footprint, self.facing),
             level: self.level,
@@ -168,16 +168,17 @@ impl BuildingFrozen {
             facing: self.facing,
             seed: self.seed,
             created_tick: self.created_tick,
-        }
+        })
     }
 
     pub(crate) fn of(b: &Building) -> BuildingFrozen {
+        let first = crate::buildings::BuildingBody::from(b.clone());
         BuildingFrozen {
-            kind: b.kind,
+            kind: b.zone,
             footprint: b.footprint.rect(),
             level: b.level,
-            capacity: b.capacity,
-            occupied: b.occupied,
+            capacity: first.capacity,
+            occupied: first.occupied,
             facing: b.facing,
             seed: b.seed,
             created_tick: b.created_tick,
@@ -478,6 +479,7 @@ impl GrowthStateFrozen {
     pub(crate) fn upgrade(self) -> GrowthState {
         GrowthState {
             acc: self.acc,
+            acc_mixed: 0.0,
             move_in_acc: self.move_in_acc,
             meta: self.meta,
             abandoned_total: self.abandoned_total,

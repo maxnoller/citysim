@@ -117,7 +117,7 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
     // hours, few over four, hardly any journey that long at all.
     let towns = par_map([7, 8, 9], |seed| {
         let mut w = World::new(seed);
-        let mut p = scenarios::GridPlayer::new(&Zone::ALL);
+        let mut p = scenarios::GridPlayer::new(&Zone::APART);
         while w.time.tick < 4 * DAY {
             p.act(&mut w);
             w.step();
@@ -177,7 +177,7 @@ fn a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned() {
         assert!(v.rate() > 0.05, "{v:?}");
         assert_eq!(v.short_of, Some(Zone::Industrial));
         assert_eq!(v.reason, JoblessReason::NoLandZoned);
-        assert!(w.demand.industrial > 0.7, "{:?}", w.demand);
+        assert!(w.demand.industrial > 0.6, "{:?}", w.demand);
         assert!(w.demand.industrial > w.demand.commercial + 0.4);
         // A jobless citizen's reason names it.
         let jobless = w

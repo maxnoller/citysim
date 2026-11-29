@@ -56,7 +56,9 @@ const UNLOADABLE_VERSIONS: [u32; 1] = [5];
 pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
 /// 6: people on foot; 7: version 6 plus the roundabouts.
-pub const EXTENSION_VERSION: u32 = 7;
+/// 8: version 7 plus buildings of several uses and the use each job is for;
+/// 9: version 8 plus the town centre and trips by mode.
+pub const EXTENSION_VERSION: u32 = 9;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -325,6 +327,125 @@ impl ExtensionV7 {
     }
 }
 
+/// Extension block, version 8: version 7 plus the uses of buildings that
+/// hold more than the body records (several uses, or a use other than
+/// their zone's), and the use each worker works for where the workplace
+/// has more than one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV8 {
+    v7: ExtensionV7,
+    uses: Vec<(BuildingId, crate::Uses)>,
+    jobs: Vec<(crate::CitizenId, crate::Use)>,
+}
+
+impl ExtensionV8 {
+    pub(crate) fn of(w: &World) -> ExtensionV8 {
+        ExtensionV8 {
+            v7: ExtensionV7::of(w),
+            uses: w
+                .buildings
+                .iter()
+                .filter_map(|(id, b)| Some((id, b.uses_beyond_body()?)))
+                .collect(),
+            jobs: w
+                .citizens
+                .iter()
+                .filter_map(|(id, c)| {
+                    let j = c.job?;
+                    (Some(j.work) != default_work(w, j.workplace)).then_some((id, j.work))
+                })
+                .collect(),
+        }
+    }
+
+    /// As version 7 (returns the walkers' block); uses before jobs.
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        for (id, u) in self.uses {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.uses = u;
+            }
+        }
+        set_default_work(w);
+        for (id, u) in self.jobs {
+            if let Some(j) = w.citizens.get_mut(id).and_then(|c| c.job.as_mut()) {
+                j.work = u;
+            }
+        }
+        self.v7.restore(w)
+    }
+}
+
+/// Extension block, version 9: version 8 plus the town centre (the cells and
+/// buildings of `Zone::Mixed`, which the body writes as residential, and its
+/// pending growth) and today's and yesterday's trips by mode.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV9 {
+    v8: ExtensionV8,
+    mixed_cells: Vec<crate::zoning::CellRef>,
+    mixed_buildings: Vec<BuildingId>,
+    acc_mixed: f32,
+    modes: [[u32; 4]; 2],
+}
+
+impl ExtensionV9 {
+    pub(crate) fn of(w: &World) -> ExtensionV9 {
+        ExtensionV9 {
+            v8: ExtensionV8::of(w),
+            mixed_cells: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Mixed))
+                .map(|(c, _)| c)
+                .collect(),
+            mixed_buildings: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.zone == crate::Zone::Mixed)
+                .map(|(id, _)| id)
+                .collect(),
+            acc_mixed: w.growth.acc_mixed,
+            modes: [w.people.modes_today, w.people.modes_yesterday],
+        }
+    }
+
+    /// The town centre first (block 8's uses refer to its buildings), then
+    /// as version 8.
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        for c in self.mixed_cells {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Mixed);
+            }
+        }
+        for id in self.mixed_buildings {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.zone = crate::Zone::Mixed;
+            }
+        }
+        w.growth.acc_mixed = self.acc_mixed;
+        [w.people.modes_today, w.people.modes_yesterday] = self.modes;
+        self.v8.restore(w)
+    }
+}
+
+/// The use a worker of `workplace` works for when the save does not say:
+/// its first workplace use.
+fn default_work(w: &World, workplace: BuildingId) -> Option<crate::Use> {
+    w.buildings.get(workplace)?.uses.work().next().map(|s| s.kind)
+}
+
+/// Every job's use as a save without block 8 implies.
+fn set_default_work(w: &mut World) {
+    let ids: Vec<crate::CitizenId> = w.citizens.keys().collect();
+    for id in ids {
+        let Some(j) = w.citizens[id].job else { continue };
+        if let Some(u) = default_work(w, j.workplace)
+            && let Some(job) = w.citizens[id].job.as_mut()
+        {
+            job.work = u;
+        }
+    }
+}
+
 /// Blocks before version 5 kept the traffic loss of the last booked day
 /// only (`Economy::last_day_traffic`): it goes to that day, the days
 /// before stay empty.
@@ -341,7 +462,9 @@ fn restore_last_day_traffic(w: &mut World) {
 /// `stats::update` computes them.
 fn restore_derived(w: &mut World) {
     let (_, _, workforce) = crate::stats::labour(w);
+    let mixed = w.buildings.values().filter(|b| b.zone == crate::Zone::Mixed).count() as u32;
     let s = &mut w.stats;
+    s.buildings_mixed = mixed;
     s.workforce = workforce;
     s.vacant_jobs = s.jobs.saturating_sub(s.employed);
 }
@@ -379,7 +502,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV7::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV9::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -401,7 +524,9 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         4 => postcard::to_stdvec(&(4u32, ExtensionV4::of(w))).ok(),
         5 => postcard::to_stdvec(&(5u32, ExtensionV5::of(w))).ok(),
         6 => postcard::to_stdvec(&(6u32, ExtensionV6::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV7::of(w))).ok(),
+        7 => postcard::to_stdvec(&(7u32, ExtensionV7::of(w))).ok(),
+        8 => postcard::to_stdvec(&(8u32, ExtensionV8::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV9::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -437,6 +562,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
     check::structure(&world, version)?;
+    // Jobs are for their workplace's first use unless block 8 says more.
+    set_default_work(&mut world);
     let mut walking: Option<ExtensionV6> = None;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
@@ -478,6 +605,14 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 let e = postcard::from_bytes::<ExtensionV7>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
             }
+            8 => {
+                let e = postcard::from_bytes::<ExtensionV8>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world));
+            }
+            9 => {
+                let e = postcard::from_bytes::<ExtensionV9>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world));
+            }
             _ => {}
         }
     }
@@ -500,7 +635,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         world.cache.ensure_zoning(&world.zoning);
     }
     if version == 3 {
-        crate::growth::convert_legacy_lots(&mut world);
+        crate::lots::convert_legacy_lots(&mut world);
         crate::traffic::sync_junctions(&mut world);
     }
     if version < 5 {
@@ -553,6 +688,14 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = postcard::from_bytes::<ExtensionV7>(bytes).map_err(read)?;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
+        8 => {
+            let e = postcard::from_bytes::<ExtensionV8>(bytes).map_err(read)?.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        9 => {
+            let e = postcard::from_bytes::<ExtensionV9>(bytes).map_err(read)?.v8.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
         _ => return Ok(()),
     };
     check::strips(w, &strips, part)?;
@@ -586,31 +729,31 @@ fn upgrade_people(w: &mut World) {
     }
     // Occupancy as the old households say (a damaged save may disagree).
     for b in w.buildings.values_mut() {
-        b.occupied = 0;
+        for u in b.uses.iter_mut() {
+            u.occupied = 0;
+        }
     }
     let mut over = Vec::new();
     for (hid, h) in w.households.iter() {
         let b = &mut w.buildings[h.home];
-        if b.occupied + h.members as u32 > b.capacity || h.members == 0 {
+        if !b.room_for(h.members as u32) || h.members == 0 {
             over.push(hid);
             continue;
         }
-        b.occupied += h.members as u32;
+        b.enter_home(h.members as u32);
         if let Some(j) = h.job
             && let Some(jb) = w.buildings.get_mut(j)
-            && jb.kind != crate::Zone::Residential
-            && jb.occupied < jb.capacity
+            && let Some(work) = jb.uses.vacancy().map(|s| s.kind)
+            && let Some(s) = jb.slot_mut(work)
         {
-            jb.occupied += 1;
+            s.occupied += 1;
         }
     }
     for hid in over {
         w.households.remove(hid);
     }
     for h in w.households.values_mut() {
-        if h.job
-            .is_some_and(|j| w.buildings.get(j).is_none_or(|b| b.kind == crate::Zone::Residential))
-        {
+        if h.job.is_some_and(|j| w.buildings.get(j).is_none_or(|b| !b.has_jobs())) {
             h.job = None;
         }
     }
@@ -689,6 +832,45 @@ mod tests {
         let old: World = postcard::from_bytes(&bytes[8..]).unwrap();
         assert_eq!(old.buildings, w.buildings);
         assert_eq!(load(&bytes).unwrap(), w);
+    }
+
+    #[test]
+    fn buildings_of_several_uses_round_trip_and_older_builds_read_the_use_of_their_zone() {
+        use crate::{Use, UseSlot, Uses};
+        let mut w = town();
+        let id = w.buildings.keys().next().expect("a house");
+        let homes = *w.buildings[id].uses.get(Use::Homes).expect("homes");
+        // A shop floor under the flats (written by hand: the uses are what
+        // this is about), with a worker of the town on it.
+        w.buildings[id].uses = Uses::of(&[UseSlot::new(Use::Shops, 4), homes]);
+        let worker = w
+            .citizens
+            .keys()
+            .find(|&c| w.citizens[c].job.is_none() && w.citizens[c].drives());
+        if let Some(c) = worker {
+            let shift = crate::life::shift_for(&mut w, id, Use::Shops, false);
+            crate::people::hire(&mut w, c, id, Use::Shops, shift);
+        }
+        let loaded = load(&save(&w)).unwrap();
+        assert_eq!(loaded.buildings[id].uses, w.buildings[id].uses);
+        assert_eq!(loaded, w);
+        // An older build reads the body only: the homes of a building on
+        // residential land, residents and all.
+        let old: World = postcard::from_bytes(&body_only(&w)[8..]).unwrap();
+        assert_eq!(old.buildings[id].uses, Uses::of(&[homes]));
+        // A job at a workplace of one use needs no record.
+        assert!(ExtensionV8::of(&loaded).jobs.is_empty());
+        // The town centre: written as housing in the body, itself again
+        // from block 9.
+        let cell = w.buildings[id].cells().next().unwrap();
+        w.buildings[id].zone = crate::Zone::Mixed;
+        w.zoning.cell_mut(cell).unwrap().zone = Some(crate::Zone::Mixed);
+        let loaded = load(&save(&w)).unwrap();
+        assert_eq!(loaded.buildings[id].zone, crate::Zone::Mixed);
+        assert_eq!(loaded.zoning.cell(cell).unwrap().zone, Some(crate::Zone::Mixed));
+        let old: World = postcard::from_bytes(&body_only(&w)[8..]).unwrap();
+        assert_eq!(old.buildings[id].zone, crate::Zone::Residential);
+        assert_eq!(old.zoning.cell(cell).unwrap().zone, Some(crate::Zone::Residential));
     }
 
     #[test]

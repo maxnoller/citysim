@@ -7,7 +7,7 @@
 use citysim_sim::citizens::{Activity, CitizenId, HappinessPart, JobTier, LifeEvent, LifeStage, TravelMode};
 use citysim_sim::households::HouseholdKind;
 use citysim_sim::inspect::{self, AGE_BANDS, TripReason};
-use citysim_sim::{BuildingId, Place, TripPurpose, VehicleId, World, Zone, balance};
+use citysim_sim::{BuildingId, Place, TripPurpose, Use, Uses, VehicleId, World, balance};
 
 use super::format;
 use super::readout::{Line, Tone};

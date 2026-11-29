@@ -32,11 +32,13 @@ use crate::{BuildingId, TICKS_PER_SECOND, World, balance, geom};
 
 mod arrive;
 mod choose;
+mod decide;
 mod estimate;
 mod schedule;
 mod trip;
 pub(crate) use arrive::*;
 pub(crate) use choose::*;
+pub(crate) use decide::*;
 pub(crate) use estimate::*;
 pub(crate) use schedule::*;
 pub(crate) use trip::*;
