@@ -104,7 +104,7 @@ pub type EdgeRow = (&'static str, Zone, Form, u8, (u8, u8));
 /// every level, the slab block in green space), in a block of their own
 /// south of the kinds' blocks, the levels of detail side by side: (view
 /// name, zone, form, level, lot cells).
-pub const EDGE_ROWS: [EdgeRow; 14] = [
+pub const EDGE_ROWS: [EdgeRow; 15] = [
     ("h1s", Zone::Houses, Form::Detached, 1, (1, 1)),
     ("h1", Zone::Houses, Form::Detached, 1, (1, 2)),
     ("h2", Zone::Houses, Form::Detached, 2, (1, 2)),
@@ -119,6 +119,7 @@ pub const EDGE_ROWS: [EdgeRow; 14] = [
     ("s3w", Zone::Houses, Form::Semi, 3, (2, 2)),
     ("slab", Zone::Residential, Form::Detached, 3, (1, 2)),
     ("slabw", Zone::Residential, Form::Detached, 3, (2, 2)),
+    ("h3s", Zone::Houses, Form::Detached, 3, (1, 1)),
 ];
 /// Centre of the first slot of the edge block.
 pub const EDGE: Vec2 = Vec2::new(420.0, 1220.0);

@@ -82,7 +82,7 @@ pub(super) fn look(rng: &mut Stream) -> Look {
     let k = rng.below(20);
     let wall = match k {
         0..=10 => rng.pick(&palette::EDGE_WHITES),
-        11..=16 => rng.pick(&palette::EDGE_PASTELS),
+        11..=17 => rng.pick(&palette::EDGE_PASTELS),
         _ => rng.pick(&palette::EDGE_BRICKS),
     };
     let frame = if rng.chance(0.7) {
@@ -103,7 +103,7 @@ pub(super) fn look(rng: &mut Stream) -> Look {
     let shutter = rng.pick(&palette::SHUTTERS);
     Look {
         wall,
-        brick: k >= 17,
+        brick: k >= 18,
         roof: rng.pick(&palette::EDGE_ROOFS),
         frame,
         door,
@@ -816,7 +816,7 @@ pub(super) fn detached(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, level: 
     // Draws, the same at every level of detail.
     let gable_street = rng.chance(match level {
         1 => 0.35,
-        2 => 0.25,
+        2 => 0.2,
         _ => 0.1,
     });
     let pitch_deg = match level {
@@ -1163,7 +1163,7 @@ pub(super) fn semi(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, level: u8) 
     let own_boundary = rng.chance(0.3);
     let stack = rng.chance(0.3);
     let timber = rng.chance(0.4);
-    let dormers = level == 3 || (level == 1 && rng.chance(0.3));
+    let dormers = rng.chance(if level == 3 { 0.6 } else { 0.25 }) && level != 2;
 
     // The pair (or row) across the lot, garages or carports at its ends.
     let edge = 0.5;

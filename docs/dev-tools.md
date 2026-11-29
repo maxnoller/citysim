@@ -131,8 +131,8 @@ paused so nothing moves between shots.
 Named still views: `sheet`, `res`, `com`, `ind`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w i1 i1w i2 i2w`
 (`w` = the wide lot), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`. The edge of town's
 forms have a block of their own south of the kinds' (`sheet::EDGE_ROWS`, the levels of detail side by side): `edge`
-(the block), the houses zone's detached houses `h1s h1 h2 h2w h3 h3w` and pairs `s1 s1w s2 s2w s3 s3w` (the digit is
-the level; `h1s` a one-cell lot) and the slab block `slab slabw`. A `-mid` or `-far` suffix on a building view shows
+(the block), the houses zone's detached houses `h1s h1 h2 h2w h3 h3w h3s` and pairs `s1 s1w s2 s2w s3 s3w` (the digit
+is the level; `s` after it a one-cell lot) and the slab block `slab slabw`. A `-mid` or `-far` suffix on a building view shows
 that level of detail. Take at most about 30 shots per run (the 120 s budget).
 
 ## UI captures: `CITYSIM_UI_SHOTS`
