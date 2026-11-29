@@ -25,7 +25,7 @@ pub struct LandParts {
     pub noise_db: f32,
     pub air: f32,
     pub ground: f32,
-    /// 1 on the spot .. 0 out of reach: parks, squares and greens; shops,
+    /// 1 on the spot .. 0 out of reach: parks and squares; shops,
     /// cafés and bars; workplaces; the town centre and pedestrian streets;
     /// a works; the river.
     pub green: f32,

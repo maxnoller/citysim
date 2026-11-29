@@ -1,5 +1,5 @@
 //! What feeds the fields: cars on the road, buildings, and the land that is
-//! green or public (squares, greens, pedestrian streets). All of it goes
+//! public (squares, pedestrian streets). All of it goes
 //! into the next cycle's sources (`Piece::src_next`).
 
 use super::*;
@@ -147,9 +147,9 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
 /// (once a cycle).
 pub(super) fn statics(world: &mut World) {
     let squares = squares(world);
-    let greens = greens(world);
+    let streets = pedestrian_streets(world);
     let fields = &mut world.fields;
-    for &(pos, kind, v) in squares.iter().chain(greens.iter()) {
+    for &(pos, kind, v) in squares.iter().chain(streets.iter()) {
         if let Some((p, i)) = fields.piece_at(pos) {
             let m = &mut p.src_next.marks[i];
             m[kind] = m[kind].max(v);
@@ -185,9 +185,9 @@ fn squares(world: &mut World) -> std::sync::Arc<Vec<Static>> {
 /// land (`faces::leftovers`) are not counted: finding them walks every face
 /// of the road network, too much for a step after every road edit; parks
 /// the player places will come with the services (`land::Hooks`).
-fn greens(world: &mut World) -> std::sync::Arc<Vec<Static>> {
+fn pedestrian_streets(world: &mut World) -> std::sync::Arc<Vec<Static>> {
     let key = (world.versions.roads, world.zoning.roads_version);
-    if let Some((k, v)) = &world.cache.land_greens
+    if let Some((k, v)) = &world.cache.land_streets
         && *k == key
     {
         return v.clone();
@@ -205,6 +205,6 @@ fn greens(world: &mut World) -> std::sync::Arc<Vec<Static>> {
         }
     }
     let v = std::sync::Arc::new(v);
-    world.cache.land_greens = Some((key, v.clone()));
+    world.cache.land_streets = Some((key, v.clone()));
     v
 }

@@ -96,7 +96,7 @@ pub const FIELD_DAY_SHARE: f32 = 0.02;
 // ------------------------------------------------------------ land value ----
 
 /// How far each good thing reaches, metres (it counts fully on the spot,
-/// nothing at this distance): parks, squares and greens; shops, cafés and
+/// nothing at this distance): parks and squares; shops, cafés and
 /// bars; workplaces; the town centre and pedestrian streets; a works
 /// (industry next door, the bad neighbour).
 pub const REACH_GREEN_M: f32 = 260.0;
