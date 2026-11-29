@@ -158,7 +158,11 @@ ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
 - **Compatibility rule:** a field added to the state goes into a new extension block, never into the body. That keeps saves loadable both ways.
 - **`World::load` checks what it trusts** (`save/check.rs`: references, sizes, ranges and numbers before anything is built
   from them, the world's own invariants once it is made) and returns a typed `LoadError` instead of panicking
-  (`tests/damaged_saves.rs` damages valid saves of every format and block and loads them).
+  (`tests/damaged_saves.rs` damages valid saves of every format and block and loads them). It must never refuse a
+  state the simulation reaches: queues the simulation cleans lazily (job seekers, re-plans, restocks, the night's
+  households, walkers whose people have gone, routes a road edit broke) hold ids that have gone since, so their bounds
+  are by slots, not by who is left (`tests/fuzz.rs::fuzz_a_busy_city_with_reloads` bulldozes a busy city whole and
+  reloads it, in the ordinary suite).
 
 ### The game crate
 

@@ -377,7 +377,9 @@ fn people(w: &World) -> Result<(), Corruption> {
     // who have since left, and some more than once, until the night makes
     // it again; the job search skips them. A whole-map bulldoze leaves it
     // far longer than the citizens left.)
-    if p.restock.len() > 4 * w.buildings.len() + 64 || p.night.len() > 4 * w.households.len() + 64 {
+    // (Both may hold buildings and households that have gone since they
+    // were queued, each once: bounded by the slots, not by who is left.)
+    if p.restock.len() > 4 * w.buildings.slot_count() + 64 || p.night.len() > 4 * w.households.slot_count() + 64 {
         return bad("absurd queues".into());
     }
     Ok(())
@@ -480,7 +482,10 @@ fn traffic(w: &World) -> Result<(), Corruption> {
             return bad("a waiting departure goes nowhere".into());
         }
     }
-    if w.traffic.pending.len() > 16 * w.citizens.len() + 4096 || w.traffic.replan.len() > 4 * w.vehicles.len() + 64 {
+    // (The re-plan queue may hold cars that have gone since, each once.)
+    if w.traffic.pending.len() > 16 * w.citizens.len() + 4096
+        || w.traffic.replan.len() > 4 * w.vehicles.slot_count() + 64
+    {
         return bad("absurd queues".into());
     }
     Ok(())

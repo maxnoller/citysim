@@ -647,7 +647,8 @@ half): always re-check ids held across frames.
 Every household car is a real car (`world.parking.cars`, keyed `(household, number)`, `CarKey`): it stands on a
 parking space (`CarAt::Spot`), drives as a vehicle (`CarAt::Road`), or is out of sight (`CarAt::Away`: on a trip made
 off the map, or left where no space could be found: a garage or car park not on the map). A space holds at most one
-car; a car is in one place (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
+car; a car is in one place; a space is taken only by the car standing on it or by a car trip holding it, and a hold
+the car does not end on is let go (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
 damaged-save searches check it). A resident leaving the city, or put back by undo, ends any car trip of theirs
 (`day::drop_car_trip`).
 

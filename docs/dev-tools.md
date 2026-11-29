@@ -60,6 +60,10 @@ Where the code lives:
   `-P quick` leaves out the tests that take 10 s or more in a debug build (grown cities, long fuzz runs). Add a new
   slow test to the `quick` profile's filter. Tests with a wall-clock limit run alone. A test is reported as slow
   after 60 s but never killed. `cargo test` still runs everything, as CI does.
+- The long fuzz runs (`tests/fuzz.rs`: `fuzz_long`, `fuzz_determinism_long`, `fuzz_busy_cities_long`) are ignored
+  tests: `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz)'`
+  (≈1 min on 8 cores). Run them after a change to saves, parking, walking or the bulldozer. Their short version,
+  `fuzz_a_busy_city_with_reloads`, is in the ordinary suite.
 
 ## Demo towns: `CITYSIM_DEMO`
 
