@@ -47,6 +47,21 @@ pub(super) fn gather(
         let class = v.class;
         let reach = (v.speed + class.acceleration() * DT) * DT + 0.02;
         let len = class.dims()[0];
+        let mut back = stop_back_m(class) + (j.lane_hold(a as u8, v.lane) - balance::STOP_LINE_M);
+        // A long vehicle in the box on a movement that sweeps beyond this
+        // lane's set-back line (`JunctionState::sweep_hold`): wait clear of it.
+        if j.has_sweep_holds() {
+            let slot = key_index(st.node) as u32;
+            let lo = queues.boxed.partition_point(|b| b.0 < slot);
+            for b in queues.boxed[lo..].iter().take_while(|b| b.0 == slot) {
+                if body_of(vehicles[b.3].class).tier() >= 2 {
+                    let x = j.sweep_hold(b.1 as usize, a as u8, v.lane);
+                    if x > 0.0 {
+                        back = back.max(stop_back_m(class) + x - balance::STOP_LINE_M);
+                    }
+                }
+            }
+        }
         fronts.push(Front {
             idx: i,
             node: st.node,
@@ -54,7 +69,7 @@ pub(super) fn gather(
             movement: m,
             turn: mv.turn,
             d_line,
-            back: stop_back_m(class) + (j.lane_hold(a as u8, v.lane) - balance::STOP_LINE_M),
+            back,
             half: len * 0.5,
             tier: body_of(class).tier(),
             class,

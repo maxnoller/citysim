@@ -172,16 +172,29 @@ pub struct JunctionState {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RingCache(pub Option<std::sync::Arc<crate::roundabout::Ring>>);
 
-/// The set-back of each in-lane's stop line: the furthest any movement's
-/// wait limit asks (`build_wait_limits`), at most `MAX_STOP_SETBACK_M`.
-pub(crate) fn lane_holds(lanes: &[(u8, u8)], limits: &[f32], movements: usize) -> Vec<f32> {
+/// The set-back of each in-lane's stop line: the furthest the wait limit
+/// of any movement long vehicles make asks (`build_wait_limits`), at most
+/// `MAX_STOP_SETBACK_M`.
+pub(crate) fn lane_holds(lanes: &[(u8, u8)], limits: &[f32], makes: &[bool]) -> Vec<f32> {
     (0..lanes.len())
         .map(|li| {
-            (0..movements)
+            (0..makes.len())
+                .filter(|&m| makes[m])
                 .filter_map(|m| limits.get(m * lanes.len() + li))
                 .fold(balance::STOP_LINE_M, |a, &b| a.max(b.min(balance::MAX_STOP_SETBACK_M)))
         })
         .collect()
+}
+
+/// Does the limit of any movement long vehicles do not make go beyond its
+/// lane's set-back stop line?
+pub(crate) fn sweeps_beyond(lanes: &[(u8, u8)], limits: &[f32], holds: &[f32], makes: &[bool]) -> bool {
+    let n = lanes.len();
+    n > 0
+        && limits
+            .iter()
+            .enumerate()
+            .any(|(i, &x)| !makes.get(i / n).copied().unwrap_or(true) && x > holds[i % n])
 }
 
 /// [`JunctionState::clear_after`]: a cache of the movements' geometry
@@ -202,6 +215,12 @@ pub struct ClearTable {
     /// Per in-lane of `wait_lanes`: the furthest any movement's limit asks
     /// (`lane_hold`).
     pub(crate) lane_holds: Vec<f32>,
+    /// Per movement: long vehicles make it (`build_wait_limits`; the
+    /// set-back stop lines are laid out for these).
+    pub(crate) long_makes: Vec<bool>,
+    /// Some other movement's limit goes beyond the set-back stop line
+    /// (`JunctionState::sweep_hold`).
+    pub(crate) sweep_holds: bool,
 }
 
 impl PartialEq for ClearTable {
@@ -228,8 +247,11 @@ impl JunctionState {
     pub(crate) fn ensure_waits(&mut self) {
         let t = &mut self.clear_after;
         if t.lane_holds.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let (wait_lanes, wait_limits) = build_wait_limits(&self.movements);
-            t.lane_holds = lane_holds(&wait_lanes, &wait_limits, self.movements.len());
+            let lanes_in: Vec<u8> = self.arms.iter().map(|a| a.lanes_in).collect();
+            let (wait_lanes, wait_limits, makes) = build_wait_limits(&self.movements, &lanes_in);
+            t.lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
+            t.sweep_holds = sweeps_beyond(&wait_lanes, &wait_limits, &t.lane_holds, &makes);
+            t.long_makes = makes;
             t.wait_lanes = wait_lanes;
             t.wait_limits = wait_limits;
         }
@@ -283,6 +305,24 @@ impl JunctionState {
             return 0.0;
         };
         t.wait_limits.get(m * t.wait_lanes.len() + li).copied().unwrap_or(0.0)
+    }
+
+    /// How far behind its stop line the front of a vehicle waiting in lane
+    /// `lane` of arm `arm` must stay while a long vehicle is on movement `m`
+    /// beyond the set-back line, when long vehicles do not make it (a lorry
+    /// that could not leave its lane; 0: no further than the line).
+    pub fn sweep_hold(&self, m: usize, arm: u8, lane: u8) -> f32 {
+        if !self.clear_after.sweep_holds || self.clear_after.long_makes.get(m).copied().unwrap_or(true) {
+            return 0.0;
+        }
+        let x = self.wait_limit(m, arm, lane);
+        if x > self.lane_hold(arm, lane) { x } else { 0.0 }
+    }
+
+    /// Does any long vehicle's movement here need cars to wait beyond the
+    /// set-back stop lines (`sweep_hold`)?
+    pub(crate) fn has_sweep_holds(&self) -> bool {
+        self.clear_after.sweep_holds
     }
 
     /// Index of the arm for segment `s`.

@@ -330,7 +330,10 @@ fn building_a_district_up_front_is_viable() {
     // (Cars giving way to people at a street grid's zebras slow its growth.)
     assert!(real_s(reached) / 60.0 <= 54.0, "{:.1} min", real_s(reached) / 60.0);
     assert!(lowest > 0, "lowest cash ${lowest}");
-    assert!(most <= 40_000, "${most}");
+    // (65,000: with vehicles of their real lengths this town's growth waits
+    // longer on the jam where the highway joins its streets, and the cash
+    // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
+    assert!(most <= 65_000, "${most}");
     assert!(real_s(p.longest_money_wait_ticks) <= 60.0);
 }
 

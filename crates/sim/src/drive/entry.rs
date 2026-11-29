@@ -78,6 +78,23 @@ fn body_in_box(f: &Front) -> bool {
     f.d_line < f.half - 0.2
 }
 
+/// Would long vehicle `f` sweep over a car waiting in another lane
+/// (`JunctionState::sweep_hold`)?
+fn sweeps_waiting(
+    j: &JunctionState,
+    f: &Front,
+    fronts: &[Front],
+    cars: &[(u32, f32, VehicleId)],
+    vehicles: &IdMap<VehicleId, traffic::Vehicle>,
+) -> bool {
+    fronts.iter().any(|g| {
+        g.idx != f.idx && {
+            let x = j.sweep_hold(f.movement, g.arm, vehicles[cars[g.idx].2].lane);
+            x > 0.0 && g.d_line - g.half < x + 0.5
+        }
+    })
+}
+
 /// A car that could not reach its turning lane takes that lane's path: only
 /// while no car waits at that lane's stop line.
 fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_front: &[f32]) -> bool {
@@ -432,11 +449,14 @@ fn junction_entries(
         let my_lane = cars[f.idx].0 as usize;
         if body_in_box(&f) {
             // Past signals and priority: it only waits for what is
-            // physically in its way (a car in the box, no room beyond).
+            // physically in its way (a car in the box, no room beyond,
+            // people on the zebras it is crossing: they finish crossing,
+            // and nobody steps out in front of it).
             let mlen = j.movements[f.movement].length;
-            let ok = !occupied
-                .iter()
-                .any(|&o| o.5 != fi && o.4 && clash(j, f.movement, my_lane, f.tier, o))
+            let ok = crate::walk::blocks_entry(walking, roads, node, f.arm, j.arm_of(f.to).map(|b| b as u8)).is_none()
+                && !occupied
+                    .iter()
+                    .any(|&o| o.5 != fi && o.4 && clash(j, f.movement, my_lane, f.tier, o))
                 && !borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front)
                 && exit_room(
                     roads,
@@ -465,6 +485,12 @@ fn junction_entries(
         // A car that could not reach its turning lane takes that lane's
         // path: only while no car waits at that lane's stop line.
         if ok && borrows_busy_lane(j, &f, &vehicles[cars[f.idx].2], &queues.lane_front) {
+            ok = false;
+        }
+        // A long vehicle on a movement long vehicles do not make (it could
+        // not reach its lane) sweeps over where cars wait in other lanes,
+        // beyond their set-back lines: only while none stands there.
+        if ok && f.tier >= 2 && j.has_sweep_holds() && sweeps_waiting(j, &f, fronts, cars, vehicles) {
             ok = false;
         }
         // Room beyond the box.
@@ -547,6 +573,12 @@ fn junction_entries(
                     break;
                 }
                 if !(o.go_before || o.permit) {
+                    continue;
+                }
+                // From the same approach, further from where it stops (a
+                // car let go but waiting to move into the turn pocket this
+                // one stands in): not ahead of it.
+                if o.arm == f.arm && o.d_line - o.back > f.d_line - f.back + 0.5 {
                     continue;
                 }
                 let gap = gap_s(j, mine, theirs);

@@ -687,18 +687,51 @@ pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)>
 /// waiting vehicle's front must stay while a long vehicle on that movement
 /// is in the box (0: no further than usual): `limits[m * lanes.len() + l]`.
 /// A lorry turning sweeps further across than a car; cars waiting at other
-/// arms keep out of its way.
-pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f32>) {
-    let mut lanes: Vec<(u8, u8, [f32; 2], [f32; 2])> = Vec::new();
+/// arms keep out of its way. Also which movements long vehicles make
+/// (`lanes_in`: in-lanes by arm, a turn pocket beyond them): the preferred
+/// ones (any, between arms with none preferred), never from a pocket, and
+/// left from the inner lane where the arm has a pocket (as
+/// `drive::rules::next_turn` chooses); the set-back stop lines are laid out
+/// for those (`lane_holds`), the rest (a lorry that could not reach its
+/// lane) wait for the lanes they sweep (`JunctionState::sweep_hold`).
+pub(crate) fn build_wait_limits(movements: &[Movement], lanes_in: &[u8]) -> (Vec<(u8, u8)>, Vec<f32>, Vec<bool>) {
+    let lanes_of = |arm: u8| lanes_in.get(arm as usize).copied().unwrap_or(u8::MAX);
+    let pocket = |arm: u8| {
+        movements
+            .iter()
+            .any(|m| m.from_arm == arm && m.from_lane >= lanes_of(arm))
+    };
+    let long_makes = |m: &Movement| {
+        let n = lanes_of(m.from_arm);
+        if m.from_lane >= n {
+            return false;
+        }
+        let any_preferred = movements
+            .iter()
+            .any(|o| o.from_arm == m.from_arm && o.to_arm == m.to_arm && o.preferred && o.from_lane < 8);
+        m.preferred || !any_preferred || (m.turn == Turn::Left && m.from_lane + 1 == n && pocket(m.from_arm))
+    };
+    // Where a vehicle waits in each in-lane: at the start of a movement from
+    // it, facing along the lane (a U-turn starts turned already: one only
+    // where the lane has no other movement).
+    let mut lanes: Vec<(u8, u8, [f32; 2], [f32; 2], bool)> = Vec::new();
     for m in movements {
-        if m.ring_path().is_some() || lanes.iter().any(|l| (l.0, l.1) == (m.from_arm, m.from_lane)) {
+        if m.ring_path().is_some() {
             continue;
         }
+        let uturn = m.turn == Turn::UTurn;
         let (p, d) = m.pose_at(0.0);
-        lanes.push((m.from_arm, m.from_lane, p, d));
+        match lanes.iter_mut().find(|l| (l.0, l.1) == (m.from_arm, m.from_lane)) {
+            Some(l) if l.4 && !uturn => *l = (m.from_arm, m.from_lane, p, d, false),
+            Some(_) => {}
+            None => lanes.push((m.from_arm, m.from_lane, p, d, uturn)),
+        }
     }
-    let body = table_body(2);
-    // A waiting vehicle's front part (the rest is further from the box).
+    // The long vehicle at its real width (the margin is lengthwise only: a
+    // lorry passing a car waiting in a neighbouring turn pocket clears it
+    // by a hand's breadth, as on real roads), and a waiting vehicle's front
+    // part as wide as a van (the rest is further from the box).
+    let body = crate::drive::Body::LONG_TABLE.grown(SWEEP_MARGIN_LEN_M, 0.0);
     let (wl, ww) = (3.0, 1.0);
     let mut limits = vec![0.0f32; movements.len() * lanes.len()];
     for (mi, m) in movements.iter().enumerate() {
@@ -706,7 +739,7 @@ pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f
             continue;
         }
         let sweep = Sweep::of(m, body);
-        for (li, &(arm, lane, p, d)) in lanes.iter().enumerate() {
+        for (li, &(arm, lane, p, d, _)) in lanes.iter().enumerate() {
             if (arm, lane) == (m.from_arm, m.from_lane) || arm == m.from_arm && m.turn == Turn::UTurn {
                 continue;
             }
@@ -739,7 +772,11 @@ pub(crate) fn build_wait_limits(movements: &[Movement]) -> (Vec<(u8, u8)>, Vec<f
             limits[mi * lanes.len() + li] = x;
         }
     }
-    (lanes.iter().map(|l| (l.0, l.1)).collect(), limits)
+    let makes = movements
+        .iter()
+        .map(|m| m.ring_path().is_none() && long_makes(m))
+        .collect();
+    (lanes.iter().map(|l| (l.0, l.1)).collect(), limits, makes)
 }
 
 /// How far along a car must be before it no longer blocks a conflicting

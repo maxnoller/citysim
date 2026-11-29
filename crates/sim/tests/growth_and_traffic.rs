@@ -261,7 +261,9 @@ fn bad_layout_jams_and_a_second_connection_fixes_it() {
     // Same zoning: the one-junction city has much longer commutes although
     // it carries fewer than half the people (every car on the road stands
     // in some queue in both, so their mean speeds are alike).
-    assert!(bad_commute > 1.5 * grid_commute, "{bad_commute} vs {grid_commute}");
+    // (1.4: with real vehicle lengths the grid's own junctions are slower,
+    // the one junction no worse.)
+    assert!(bad_commute > 1.4 * grid_commute, "{bad_commute} vs {grid_commute}");
     assert!(bad_pop * 2 < grid_pop, "{bad_pop} vs {grid_pop}");
     // Adding connections measurably fixes it: the town grows again, to
     // about twice the people (it grows into the new capacity until
