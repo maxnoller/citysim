@@ -18,7 +18,13 @@ pub(super) fn update_loads(world: &mut World) {
             seg.load = [0.0; 2];
         }
     }
+    for &s in &cache.loaded {
+        if let Some(m) = cache.loaded_mark.get_mut(key_index(s)) {
+            *m = false;
+        }
+    }
     cache.loaded.clear();
+    cache.loaded_mark.resize(world.roads.segments.slot_count(), false);
     let mut speed_sum = 0.0;
     let mut moving = 0u32;
     for v in world.vehicles.values() {
@@ -30,18 +36,20 @@ pub(super) fn update_loads(world: &mut World) {
             && let Some(seg) = world.roads.segments.get_mut(s)
         {
             seg.load[RoadSegment::dir(v.forward)] += 1.0;
-            cache.loaded.push(s);
+            let m = &mut cache.loaded_mark[key_index(s)];
+            if !*m {
+                *m = true;
+                cache.loaded.push(s);
+            }
         }
     }
-    cache.loaded.sort_unstable();
-    cache.loaded.dedup();
     cache.loaded_for = Some(world.versions.roads);
     debug_assert!(
         world
             .roads
             .segments
             .iter()
-            .all(|(s, seg)| seg.load == [0.0; 2] || cache.loaded.binary_search(&s).is_ok())
+            .all(|(s, seg)| seg.load == [0.0; 2] || cache.loaded_mark[key_index(s)])
     );
     // Queues per approach, per-minute entry counts (auto control): only
     // the junctions that had queues last tick need clearing while the
@@ -72,8 +80,11 @@ pub(super) fn update_loads(world: &mut World) {
         if let Some(j) = world.traffic.junction_states.get_mut(end)
             && let Some(arm) = j.arm_of(v.segment.expect("checked"))
         {
+            // Listed once, when its first car queues.
+            if j.queue.iter().all(|&q| q == 0) {
+                world.cache.queued.push(end);
+            }
             j.queue[arm] = j.queue[arm].saturating_add(1);
-            world.cache.queued.push(end);
         }
     }
     let minute = 60 * TICKS_PER_SECOND as u64;
@@ -110,14 +121,12 @@ pub(super) fn update_loads(world: &mut World) {
             }
         }
     }
-    world.cache.queued.sort_unstable();
-    world.cache.queued.dedup();
     debug_assert!(
         world
             .traffic
             .junction_states
             .iter()
-            .all(|(n, j)| j.queue.iter().all(|&q| q == 0) || world.cache.queued.binary_search(&n).is_ok())
+            .all(|(n, j)| j.queue.iter().all(|&q| q == 0) || world.cache.queued.contains(&n))
     );
     let n = world.vehicles.len();
     let nseg = world.roads.segments.len();
