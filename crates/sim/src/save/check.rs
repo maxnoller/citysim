@@ -561,3 +561,21 @@ pub(crate) fn settled(w: &World) -> Result<(), Corruption> {
     }
     Ok(())
 }
+
+/// The walkers' pending re-route areas of extension block 10: finite boxes
+/// near the map, no more of them than a long stretch of edits leaves.
+pub(crate) fn redo(
+    redo: &Option<Vec<([f32; 2], [f32; 2])>>,
+    walkers: &[(crate::CitizenId, crate::walk::Walker)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    let Some(boxes) = redo else { return Ok(()) };
+    let bad = |d: &str| Err(Corruption::new(part, Damage::Walkers, format!("re-route areas: {d}")));
+    if boxes.len() > 4096 + walkers.len() {
+        return bad("too many");
+    }
+    if boxes.iter().any(|(lo, hi)| !near_map(*lo) || !near_map(*hi)) {
+        return bad("off the map");
+    }
+    Ok(())
+}

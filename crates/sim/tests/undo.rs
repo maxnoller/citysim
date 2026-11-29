@@ -567,7 +567,11 @@ fn run(sequences: u64, actions: usize, mode: Mode) {
     let results = par_map(chunks, |chunk| {
         let mut out = Vec::new();
         for (b, seed) in chunk {
-            let (log, problems) = replay(&bases[b], seed, actions, mode);
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay(&bases[b], seed, actions, mode)));
+            let Ok((log, problems)) = run else {
+                out.push((0, Some(format!("UNDO_SEED={seed} ({mode:?}): panicked"))));
+                continue;
+            };
             if problems.is_empty() {
                 out.push((log.len(), None));
                 continue;
@@ -662,7 +666,18 @@ fn undoing_a_road_merges_the_split_curve_and_costs_nothing() {
         "the curve was split"
     );
     assert!(w.economy.money < w0.economy.money);
+    // Walkers find their way again near what the undo changes.
+    w.walking.redo = Some(Vec::new());
     let out = w.apply(Command::Undo(Box::new(rec))).unwrap();
+    let mid = [on[0] - 30.0, on[1] - 30.0];
+    let near = |b: &([f32; 2], [f32; 2])| {
+        (b.0[0] - 1.0..=b.1[0] + 1.0).contains(&mid[0]) && (b.0[1] - 1.0..=b.1[1] + 1.0).contains(&mid[1])
+    };
+    assert!(
+        w.walking.redo.as_ref().is_some_and(|r| r.iter().any(near)),
+        "the removed road's area is noted for the walkers: {:?}",
+        w.walking.redo
+    );
     assert_eq!(out.cost, -(w0.economy.money - (w.economy.money + out.cost)));
     assert_eq!(
         w.economy.money, w0.economy.money,

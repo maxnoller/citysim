@@ -10,7 +10,16 @@ pub(crate) fn buildings_near(world: &World, c: &Curve, reach: f32) -> Vec<(Build
     let (lo, hi) = c.bounds();
     let pts = c.flatten(0.05);
     let mut out = Vec::new();
-    for (id, b) in world.buildings.iter() {
+    // Only buildings whose corners' box comes within `reach` of the
+    // curve's can pass the tests below; visited in id order.
+    let mut slots = Vec::new();
+    crate::spatial::buildings(world).query(
+        [lo[0] - reach, lo[1] - reach],
+        [hi[0] + reach, hi[1] + reach],
+        &mut slots,
+    );
+    for id in slots.into_iter().filter_map(|k| world.buildings.key_at(k as usize)) {
+        let b = &world.buildings[id];
         // Far from the curve's box by more than the building's
         // half-diagonal: its corners are too (no need to work them out).
         let fp = &b.footprint;
@@ -233,6 +242,7 @@ pub(crate) fn shorten(world: &mut World, id: BuildingId, fp: crate::Footprint) {
     let freed: Vec<crate::zoning::CellRef> = old.cells().filter(|&c| !fp.contains(c)).collect();
     crate::lots::claim(world, freed.into_iter(), None);
     world.buildings[id].footprint = fp;
+    world.cache.buildings_ix.clear();
     crate::lots::claim(world, fp.cells(), Some(id));
     crate::lots::refresh_around(world, &[old]);
     world.versions.buildings += 1;

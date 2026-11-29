@@ -184,7 +184,7 @@ pub fn fill_area(world: &World, pos: [f32; 2], limit: usize) -> Vec<CellRef> {
 
 /// The building standing at a world position, if any.
 pub fn building_at(world: &World, pos: [f32; 2]) -> Option<BuildingId> {
-    for (_, l) in world.zoning.lattices() {
+    for (_, l) in world.zoning.lattices_at(pos) {
         let (i, j) = l.cell_of(pos);
         if let Some(b) = l.cells.get(&(i, j)).and_then(|c| c.building) {
             return Some(b);

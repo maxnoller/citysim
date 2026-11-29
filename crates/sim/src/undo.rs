@@ -425,8 +425,12 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     }
     // Land.
     put_back_zoning(world, &rec.zoning, &p.keep);
-    if !rec.nodes.is_empty() || !rec.segments.is_empty() {
+    if !rec.nodes.is_empty() || !rec.segments.is_empty() || !world.cache.ring_changes.is_empty() {
+        // The land is back as it was, so the zoning is not made again;
+        // what changed is noted here instead (cars and walkers near it
+        // find their way again).
         world.zoning.roads_version = world.versions.roads;
+        note_road_change(world, rec);
     }
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
@@ -434,6 +438,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         if let Some(b) = world.buildings.get_mut(id) {
             b.footprint = before;
             world.versions.buildings += 1;
+            world.cache.buildings_ix.clear();
         }
     }
     // Buildings and their people.
@@ -494,6 +499,37 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             e.lost_jobs = e.lost_jobs.saturating_sub(r.workers.len() as u32);
         }
     }
+}
+
+/// What taking `rec` back changed in the roads, as a road edit notes it
+/// (`derived::RoadChange` for the cars, `Walking::redo` for the walkers):
+/// every segment and node it put back or took away, both their shapes.
+fn note_road_change(world: &mut World, rec: &EditRecord) {
+    let mut ch = crate::derived::RoadChange {
+        version: world.versions.roads,
+        ..Default::default()
+    };
+    for (k, b, a, _) in rec.segments.entries::<SegmentId>() {
+        for seg in [b, a].into_iter().flatten() {
+            ch.boxes.push(seg.curve.bounds());
+            ch.nodes.extend([seg.a, seg.b]);
+        }
+        ch.segments.insert(k);
+    }
+    for (k, b, a, _) in rec.nodes.entries::<NodeId>() {
+        ch.nodes.insert(k);
+        for n in [b, a].into_iter().flatten() {
+            ch.boxes.push((n.pos, n.pos));
+        }
+    }
+    for (n, b) in std::mem::take(&mut world.cache.ring_changes) {
+        ch.nodes.insert(n);
+        ch.boxes.push(b);
+    }
+    if let Some(redo) = &mut world.walking.redo {
+        redo.extend(ch.boxes.iter().copied());
+    }
+    world.cache.road_change = Some(ch);
 }
 
 fn put_back_zoning(world: &mut World, z: &ZoningChanges, keep: &std::collections::BTreeSet<CellRef>) {
