@@ -427,7 +427,7 @@ pub(super) fn works(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, level: u8)
         } else {
             super::building_gen::Lod::Mid
         };
-        let t = super::vehicle_gen::truck_model(cab, cargo, stripe, body_kind, lod);
+        let t = super::lorry_gen::truck_model(cab, cargo, stripe, body_kind, lod);
         let start = m.pos.len();
         let c = Vec3::new(body_r.cx() + rng.range(-1.0, 1.0), 0.03, body_r.z1 + front * 0.55);
         m.append(

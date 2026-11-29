@@ -203,7 +203,9 @@ Scripts (`gfx/dev/bench_script.rs`):
 
 - `quality`: one view, the quality switched ten times (every pair of levels both ways), each time waiting until
   `scene::QualityApplied` and one more second. Per switch: frames and ms until applied, the worst frame, frames over
-  33 / 50 ms.
+  33 / 50 ms, pipelines created (`new_pipelines`) and those created once it had applied (`pipelines_after_applied`,
+  each described in `late_pipelines` and the log: label, MSAA, depth and target format, shader defs). A prepared
+  switch should create none.
 - `actions`: during the camera path, a fixed round of player actions through real commands, resources and keys:
   build a street out of the city, zone along it, put a junction on signals, each overlay, day to night and back, the
   city window (keys U, P, Esc; needs the `ui` feature), select a car, 12x for a while, a fast zoom from street level

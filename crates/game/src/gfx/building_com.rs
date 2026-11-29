@@ -9,39 +9,39 @@ use bevy::prelude::*;
 use super::building_gen::{
     Face, Rect, Roof, Win, body, cornice, downpipe, flat_roof, lot_ground, pitched, roof_details, spread, wrand,
 };
+use super::glyphs;
 use super::lot_props;
 use super::mesh_util::{Glow, MeshBuilder};
+use super::names;
 use super::noise::Stream;
 use super::palette::{self, lin, mix, shade};
 use super::props;
 
-/// "Lettering" on a sign: a row of light blocks of varied width inside
-/// `a0..a1` at `b0..b1`, glowing at night.
+/// Lettering on a sign: `text` in the built-in face (`glyphs`) inside
+/// `a0..a1` at `b0..b1`, glowing at night; the middle and far models keep a
+/// light bar where the words are (the letters are under a pixel there).
 #[allow(clippy::too_many_arguments)]
-fn lettering(m: &mut MeshBuilder, f: &Face, a0: f32, a1: f32, b0: f32, b1: f32, off: f32, ink: Color) {
+fn lettering(m: &mut MeshBuilder, f: &Face, a0: f32, a1: f32, b0: f32, b1: f32, off: f32, ink: Color, text: &str) {
+    let h = b1 - b0;
     if !m.fine {
+        let w = glyphs::width(text, h * 0.7).min(a1 - a0);
+        let mid = (a0 + a1) * 0.5;
         m.glow(Glow::Sign, 0.0, |m| {
-            f.rect(m, a0, a1, b0 + (b1 - b0) * 0.3, b1 - (b1 - b0) * 0.3, off, ink)
+            f.rect(m, mid - w * 0.5, mid + w * 0.5, b0 + h * 0.3, b1 - h * 0.3, off, ink)
         });
         return;
     }
-    let h = b1 - b0;
-    let mut a = a0;
-    let mut k = 0u32;
-    while a < a1 - h * 0.3 {
-        let r = wrand(f.at(a, b0 + k as f32, 0.0));
-        let w = h * (0.35 + 0.45 * r);
-        let end = (a + w).min(a1);
-        // A word gap now and then.
-        if r > 0.86 && a > a0 {
-            a += h * 0.5;
-            continue;
-        }
-        let top = if r < 0.2 { b1 } else { b1 - h * 0.15 };
-        m.glow(Glow::Sign, 0.0, |m| f.rect(m, a, end, b0, top, off, ink));
-        a = end + h * 0.14;
-        k += 1;
-    }
+    glyphs::draw_centred(
+        m,
+        f.at((a0 + a1) * 0.5, (b0 + b1) * 0.5, off),
+        f.u,
+        Vec3::Y,
+        h * 0.8,
+        a1 - a0,
+        text,
+        ink,
+        Some(Glow::Sign),
+    );
 }
 
 /// A striped shop awning on face `f` from `a0` to `a1`, top at `y`,
@@ -189,6 +189,12 @@ fn shopfront(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, opt
         Trade::Bakery,
         Trade::Hardware,
     ][rng.below(6) as usize];
+    let name_seed = rng.next_u32();
+    let sign_text = if opts.office {
+        names::office_name(name_seed)
+    } else {
+        names::shop_name(trade as u32, name_seed)
+    };
     let margin = 0.5;
     // (The draw is made whatever the ground floor, so an office below keeps
     // the door where a shop would have it.)
@@ -315,6 +321,7 @@ fn shopfront(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, opt
             sign_y + 0.38,
             0.11,
             palette::WINDOW_FRAME,
+            &sign_text,
         );
         // A hanging sign on a bracket (near).
         let hang = rng.chance(0.5);
@@ -742,6 +749,7 @@ pub(super) fn office(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: 
         f.entrance(m, f.width * 0.5);
         m.cylinder(c, 0.85, 2.4, 10, shade(glass, 0.9), mullion);
         // Company name on the canopy edge.
+        let name = names::office_name((wrand(f.at(1.0, 2.0, 0.0)) * 1e6) as u32);
         lettering(
             m,
             &f,
@@ -751,6 +759,7 @@ pub(super) fn office(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: 
             3.67,
             1.61,
             palette::WINDOW_FRAME,
+            &name,
         );
     });
     if rng.chance(0.5) {
@@ -882,6 +891,7 @@ pub(super) fn supermarket(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
         accent,
         shade(accent, 1.1),
     );
+    let name = names::shop_name(1, (wrand(f.at(1.0, 2.0, 0.0)) * 1e6) as u32);
     lettering(
         m,
         &f,
@@ -891,6 +901,7 @@ pub(super) fn supermarket(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
         top + 0.9,
         0.21,
         palette::WINDOW_FRAME,
+        &name,
     );
     flat_roof(m, body_r, top, wall, palette::ROOF_FLAT, 0.4);
     roof_details(m, rng, body_r.inset(1.0), top);
