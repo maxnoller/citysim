@@ -209,14 +209,16 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
 /// cars just into its box, and puts those of a box it replaced back at the
 /// line, where others already wait.
 fn make_room(world: &mut World, moved: &[VehicleId]) {
+    /// A lane: segment, direction, lane.
+    type LaneOf = (SegmentId, bool, u8);
     // (lane, progress along it, id, on the lane: may be moved back)
-    let at = |v: &Vehicle| -> Option<((SegmentId, bool, u8), f32, bool)> {
+    let at = |v: &Vehicle| -> Option<(LaneOf, f32, bool)> {
         match &v.junction {
             Some(jm) => Some(((jm.from, v.forward, jm.from_lane), v.progress + jm.distance, false)),
             None => Some(((v.segment?, v.forward, v.lane), v.progress, true)),
         }
     };
-    let lanes: std::collections::BTreeSet<(SegmentId, bool, u8)> = moved
+    let lanes: std::collections::BTreeSet<LaneOf> = moved
         .iter()
         .filter_map(|&id| world.vehicles.get(id))
         .filter_map(|v| at(v).map(|x| x.0))
@@ -224,7 +226,7 @@ fn make_room(world: &mut World, moved: &[VehicleId]) {
     if lanes.is_empty() {
         return;
     }
-    let mut on: std::collections::BTreeMap<(SegmentId, bool, u8), Vec<(f32, VehicleId, bool)>> = Default::default();
+    let mut on: std::collections::BTreeMap<LaneOf, Vec<(f32, VehicleId, bool)>> = Default::default();
     for (id, v) in world.vehicles.iter() {
         if let Some((lane, p, movable)) = at(v)
             && lanes.contains(&lane)
