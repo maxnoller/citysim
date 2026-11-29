@@ -55,7 +55,7 @@ def scene():
     wait_real(10)
     play.key("l")
     # Move the works: dezone and clear them, homes in their place.
-    play.look(25, 128, 0.25, 1.0, 420)
+    play.frame(WORKS[0], WORKS[1])
     try:
         play.cmd("money 400000")
     except RuntimeError:
@@ -65,10 +65,11 @@ def scene():
     play.zone_rect(WORKS[0], WORKS[1], "r")
     play.key("Escape")
     # A new industrial quarter east of the town, downwind.
-    play.look(86, 128, 0.25, 1.0, 420)
+    play.frame((80, 113), (EAST_X, 143))
     for a, b in [((80, 113), (EAST_X, 113)), ((EAST_X, 113), (EAST_X, 143)), ((80, 143), (EAST_X, 143)),
                  ((80, 128), (EAST_X, 128))]:
         play.build_road(a, b)
+    play.frame((80, 113), (EAST_X, 143))
     play.zone_rect((81, 114), (EAST_X - 1, 127), "i")
     play.zone_rect((81, 129), (EAST_X - 1, 142), "i")
     play.key("Escape")
