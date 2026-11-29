@@ -405,10 +405,17 @@ fn a_pump_downstream_of_untreated_sewage_gives_dirty_water() {
         }
         assert!(w.stats.population > 20);
         let dirty = w.buildings.keys().filter(|&b| w.services.lack(b).dirty_water()).count();
-        (w.services.river.clone(), services::totals(&w, Service::Water).dirty, dirty)
+        (
+            w.services.river.clone(),
+            services::totals(&w, Service::Water).dirty,
+            dirty,
+        )
     };
     let (river, share, homes) = run(124, 100);
-    assert!(!river.is_empty() && river[0].1 > 0.0, "untreated sewage into the river: {river:?}");
+    assert!(
+        !river.is_empty() && river[0].1 > 0.0,
+        "untreated sewage into the river: {river:?}"
+    );
     assert!(share > 0.0 && homes > 0, "downstream: {share} {homes}");
     let (_, share, homes) = run(100, 124);
     assert!(share == 0.0 && homes == 0, "upstream: {share} {homes}");
@@ -418,7 +425,11 @@ fn a_pump_downstream_of_untreated_sewage_gives_dirty_water() {
 fn sewage_works_clean_what_they_can_and_towers_fill_at_night() {
     let mut w = town();
     w.economy.money = 1_000_000;
-    assert!(w.stats.population >= Facility::TreatmentWorks.spec().unlock, "{}", w.stats.population);
+    assert!(
+        w.stats.population >= Facility::TreatmentWorks.spec().unlock,
+        "{}",
+        w.stats.population
+    );
     // Untreated now: the prebuilt town has an outfall only.
     for _ in 0..services::ROUND_TICKS {
         w.step();
@@ -436,11 +447,21 @@ fn sewage_works_clean_what_they_can_and_towers_fill_at_night() {
         w.step();
     }
     // The works take it all: nothing untreated reaches the river.
-    assert_eq!(w.services.river.iter().map(|r| r.1).sum::<f32>(), 0.0, "{:?}", w.services.river);
+    assert_eq!(
+        w.services.river.iter().map(|r| r.1).sum::<f32>(),
+        0.0,
+        "{:?}",
+        w.services.river
+    );
     let v = services::facility_view(&w, tower).unwrap();
     while w.time.hour() < 23.0 || w.time.hour() > 23.9 {
         w.step();
     }
     let later = services::facility_view(&w, tower).unwrap();
-    assert!(later.stored > v.stored && later.stored > 0.0, "{} -> {}", v.stored, later.stored);
+    assert!(
+        later.stored > v.stored && later.stored > 0.0,
+        "{} -> {}",
+        v.stored,
+        later.stored
+    );
 }

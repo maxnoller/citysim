@@ -414,8 +414,8 @@ pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_river)
-            .add_systems(Update, update_quays.in_set(GameSet::Render));
+        app.add_systems(Startup, (spawn_river, spawn_foul))
+            .add_systems(Update, (update_quays, update_foul).in_set(GameSet::Render));
     }
 }
 
@@ -523,5 +523,89 @@ mod tests {
         quays(&mut m, &spans);
         assert!(m.triangle_count() > 50);
         assert!(m.pos.iter().all(|p| p[0] < 1.0));
+    }
+}
+
+/// The river fouled by untreated sewage (`citysim_sim::services`: `world.services.river`, each outfall's place and
+/// flow): a brown, scummy plume on the water from the outfall downstream (south, the way the river runs), longer
+/// and darker the more goes in, fading out.
+#[derive(Component)]
+struct Foul;
+
+fn spawn_foul(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
+    commands.spawn((
+        Name::new("Fouled river"),
+        Foul,
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.9,
+            ..default()
+        })),
+        Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+    ));
+}
+
+/// The plume's mesh for outfalls at `(map y, m³/h)`.
+fn foul_mesh(outfalls: &[(f32, f32)]) -> MeshBuilder {
+    let mut m = MeshBuilder::new();
+    let brown = lin(Color::srgb(0.36, 0.30, 0.16));
+    for &(y0, flow) in outfalls {
+        let len = (250.0 + flow * 6.0).min(1400.0);
+        let strength = (0.35 + flow / 120.0).min(0.85);
+        let n = (len / 8.0).ceil() as usize;
+        for k in 0..n {
+            let (z0, z1) = (y0 + len * k as f32 / n as f32, y0 + len * (k + 1) as f32 / n as f32);
+            let fade = |z: f32| {
+                let t = ((z - y0) / len).clamp(0.0, 1.0);
+                // Spreading across the river, thinning out downstream.
+                (strength * (1.0 - t).powf(1.4), (0.35 + 0.65 * (t * 6.0).min(1.0)))
+            };
+            let (a0, w0) = fade(z0);
+            let (a1, w1) = fade(z1);
+            let (c0, c1) = (centre_x(z0), centre_x(z1));
+            let y = WATER_Y + 0.15;
+            let col = |a: f32| [brown[0], brown[1], brown[2], a];
+            // (Counter-clockwise seen from above.)
+            m.quad_c(
+                [
+                    Vec3::new(c0 - HALF * w0, y, z0),
+                    Vec3::new(c1 - HALF * w1, y, z1),
+                    Vec3::new(c1 + HALF * w1, y, z1),
+                    Vec3::new(c0 + HALF * w0, y, z0),
+                ],
+                [col(a0), col(a1), col(a1), col(a0)],
+            );
+        }
+    }
+    m
+}
+
+fn update_foul(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut q: Query<(Entity, &mut Visibility), With<Foul>>,
+    mut last: Local<Option<(u64, Vec<(u32, u32)>)>>,
+) {
+    let Ok((e, mut vis)) = q.single_mut() else { return };
+    let river = &sim.world.services.river;
+    // (Flows rounded, so a plume is not re-meshed for every small change.)
+    let key: Vec<(u32, u32)> = river
+        .iter()
+        .map(|&(p, f)| (p[1].to_bits(), (f / 5.0).round() as u32))
+        .collect();
+    if last.as_ref().is_some_and(|l| l.0 == sim.generation && l.1 == key) {
+        return;
+    }
+    *last = Some((sim.generation, key));
+    let m = foul_mesh(&river.iter().map(|&(p, f)| (p[1], f)).collect::<Vec<_>>());
+    if m.is_empty() {
+        vis.set_if_neq(Visibility::Hidden);
+    } else {
+        commands.entity(e).insert(Mesh3d(meshes.add(m.build())));
+        vis.set_if_neq(Visibility::Inherited);
     }
 }
