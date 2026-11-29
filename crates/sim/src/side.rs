@@ -7,9 +7,17 @@ use slotmap::Key;
 
 use crate::idmap::key_index;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SideTable<K: Key, V> {
     entries: Vec<Option<(K, V)>>,
+}
+
+/// Equal when they hold the same entries: empty slots at the end (left by
+/// removals, dropped by a save that lists the entries) do not count.
+impl<K: Key, V: PartialEq> PartialEq for SideTable<K, V> {
+    fn eq(&self, o: &Self) -> bool {
+        self.iter().eq(o.iter())
+    }
 }
 
 impl<K: Key, V> Default for SideTable<K, V> {

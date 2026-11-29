@@ -219,7 +219,12 @@ fn fuzz(o: FuzzOpts, checkpoints: &[u64]) -> (World, Vec<Vec<u8>>) {
         if cmd_rng.below(1000) < o.reload_permille {
             let bytes = w.save();
             let loaded = World::load(&bytes).expect("own save loads");
-            assert!(loaded == w, "load(save()) differs at tick {}", w.time.tick);
+            assert!(
+                loaded == w,
+                "load(save()) differs at tick {}: {}",
+                w.time.tick,
+                common::diff(&w, &loaded)
+            );
             w = loaded;
         }
         // Keep the city funded so the fuzz keeps building.

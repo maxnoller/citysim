@@ -373,9 +373,10 @@ fn people(w: &World) -> Result<(), Corruption> {
     if !guests.is_empty() {
         return bad("people inside a building that lists nobody".into());
     }
-    if p.seekers.iter().any(|&c| !w.citizens.contains_key(c)) && p.seekers.len() > 4 * w.citizens.len() + 64 {
-        return bad("too many job seekers".into());
-    }
+    // (The job-seeker queue is not bounded here: it holds the ids of people
+    // who have since left, and some more than once, until the night makes
+    // it again; the job search skips them. A whole-map bulldoze leaves it
+    // far longer than the citizens left.)
     if p.restock.len() > 4 * w.buildings.len() + 64 || p.night.len() > 4 * w.households.len() + 64 {
         return bad("absurd queues".into());
     }
@@ -398,10 +399,13 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         {
             return bad(format!("{id:?} has bad numbers"));
         }
-        if v.lane > 8 || v.route.iter().any(|&s| !w.roads.segments.contains_key(s)) {
+        // (A road edit leaves the routes over it as they were and marks the
+        // trip for a new one: `traffic::sync_network`.)
+        let replans = w.traffic.trips.get(id).is_some_and(|t| t.needs_route);
+        if v.lane > 8 || (!replans && v.route.iter().any(|&s| !w.roads.segments.contains_key(s))) {
             return bad(format!("{id:?} has a bad lane or route"));
         }
-        if v.destination.is_some_and(|n| !w.roads.nodes.contains_key(n)) {
+        if !replans && v.destination.is_some_and(|n| !w.roads.nodes.contains_key(n)) {
             return bad(format!("{id:?} heads for a missing node"));
         }
         if let Some(m) = &v.junction {
@@ -615,7 +619,11 @@ pub(crate) fn walkers(
             return bad("an absurd party");
         }
     }
-    if walkers.len() > w.citizens.len() {
+    // A walker whose citizen has gone (left town, the house bulldozed) is
+    // dropped when it next looks (`walk::tick`, every 16 ticks): there may
+    // be more walkers than residents for a moment, never more than there
+    // have been citizens' slots.
+    if walkers.len() > 2 * w.citizens.slot_count() + 64 {
         return Err(Corruption::new(part, Damage::Walkers, "more walkers than residents"));
     }
     Ok(())
