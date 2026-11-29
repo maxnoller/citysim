@@ -405,7 +405,11 @@ fn junction_entries(
     }
     let mut order: Vec<usize> = (0..fronts.len()).collect();
     // Each front's class and batch, worked out once for the sort.
-    let keys: Vec<(u8, bool)> = fronts.iter().map(|f| (class(j, f), in_batch(f))).collect();
+    let keys: Vec<(u8, bool)> = if all_way || j.arms.len() < 3 {
+        Vec::new()
+    } else {
+        fronts.iter().map(|f| (class(j, f), in_batch(f))).collect()
+    };
     order.sort_by(|&x, &y| {
         let (fx, fy) = (&fronts[x], &fronts[y]);
         if all_way {

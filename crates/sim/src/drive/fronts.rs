@@ -100,15 +100,23 @@ pub(super) fn gather(
                 .map_or(0, |p| (p[usize::from(!v.forward)] / balance::VEHICLE_SPACING_M) as u16),
         });
     }
-    // By node, then lane order (a distinct key per front: the records are
-    // large, so the keys are sorted and the records copied once).
-    let mut keys: Vec<(u64, u32)> = fronts
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (((key_index(f.node) as u64) << 32) | f.idx as u64, i as u32))
-        .collect();
-    keys.sort_unstable();
-    let fronts: Vec<Front> = keys.iter().map(|&(_, i)| fronts[i as usize]).collect();
+    // By node, then lane order: the fronts were found in lane order, so a
+    // count of them by node puts them in place (the records are large: each
+    // is copied once).
+    let mut start = vec![0u32; roads.nodes.slot_count() + 1];
+    for f in &fronts {
+        start[key_index(f.node) + 1] += 1;
+    }
+    for k in 1..start.len() {
+        start[k] += start[k - 1];
+    }
+    let mut place = vec![0u32; fronts.len()];
+    for (i, f) in fronts.iter().enumerate() {
+        let at = &mut start[key_index(f.node)];
+        place[*at as usize] = i as u32;
+        *at += 1;
+    }
+    let fronts: Vec<Front> = place.iter().map(|&i| fronts[i as usize]).collect();
     let mut front_of = vec![usize::MAX; cars.len()];
     for (p, f) in fronts.iter().enumerate() {
         front_of[f.idx] = p;
