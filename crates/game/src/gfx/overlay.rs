@@ -388,7 +388,7 @@ fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: 
         }
         let col = match services::road_network(world, s, id) {
             Some(n) if n.supply + n.stored <= 0.0 && n.import <= 0.0 => grey,
-            Some(n) if n.short > 0 => palette::TRAFFIC_BUSY,
+            Some(n) if n.short > 0 => mix(palette::TRAFFIC_JAM, palette::TRAFFIC_BUSY, 0.35),
             Some(_) => ok,
             None => grey,
         };

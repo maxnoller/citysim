@@ -232,6 +232,11 @@ impl Services {
         self.supply.get(b).map_or(Lack::default(), |s| s.lack)
     }
 
+    /// The buildings going without `s` now.
+    pub fn short_of(&self, s: Service) -> impl Iterator<Item = BuildingId> + '_ {
+        self.supply.iter().filter(move |(_, x)| x.lack.has(s)).map(|(k, _)| k)
+    }
+
     /// Forget a building that went.
     pub(crate) fn forget(&mut self, b: BuildingId) {
         self.supply.remove(b);
