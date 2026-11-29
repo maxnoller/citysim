@@ -544,49 +544,272 @@ pub fn town_centre(w: &mut World, mixed: bool) {
     });
 }
 
-/// A European town (pre-built) on the grid of [`town_centre`]: a town
-/// centre (shops below, flats above) in the middle, along the main road,
-/// town housing round it, houses on the west and south edges, one block of
-/// shops and offices, workshops at the east end. The demo
-/// `CITYSIM_DEMO=european` and the headless scenario `european`.
-pub fn european(w: &mut World) {
-    // Narrow streets through the housing, streets in the centre and to the
-    // workshops, a pedestrian shopping street through the centre with a
-    // square beside it. The main roads are avenues: the one from the
-    // highway (y = 128), two beside it (y = 118 and 138, joined to it west
-    // of the town) and two across (x = 50 through the centre, x = 70 before
-    // the workshops), so the narrow streets carry only their own traffic.
-    let kind = |a: (i32, i32), b: (i32, i32)| {
-        let (x0, x1, y0, y1) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
-        if y0 == 123 && y1 == 123 && (30..=50).contains(&x0) && x1 <= 50 {
-            RoadKind::Pedestrian
-        } else if (y0 == y1 && (y0 == 118 || y0 == 138)) || (x0 == x1 && (x0 == 50 || x0 == 70)) {
-            RoadKind::Avenue
-        } else if x1 > 70
-            || ((30..=60).contains(&x0)
-                && (30..=60).contains(&x1)
-                && (118..=138).contains(&y0)
-                && (118..=138).contains(&y1))
-        {
-            RoadKind::Street
-        } else {
-            RoadKind::Narrow
+// --------------------------------------------------------------- european ----
+
+/// The middle of the European town's old core (sim metres): on the line of
+/// the highway, 44 cells east of its end.
+pub const OLD_TOWN: [f32; 2] = [440.0, 1028.0];
+
+/// The line of the old town wall, which the ring road follows: its distance
+/// from [`OLD_TOWN`] every 45°, from the east (sim angles: 90° is south).
+/// Not a circle: a wall followed the lie of the land.
+const WALL_R: [f32; 8] = [118.0, 104.0, 96.0, 104.0, 122.0, 108.0, 92.0, 106.0];
+
+/// Depth of the 19th-century blocks outside the ring (ring to the outer
+/// street, centre lines).
+const BELT_M: f32 = 72.0;
+
+/// How far the houses' loops reach out beyond the outer avenue.
+const LOOP_M: f32 = 48.0;
+
+/// The wall's distance from the middle at `deg`, between its knots.
+fn wall_r(deg: f32) -> f32 {
+    let t = deg.rem_euclid(360.0) / 45.0;
+    let k = t.floor();
+    let f = t - k;
+    let k = k as usize % 8;
+    WALL_R[k] * (1.0 - f) + WALL_R[(k + 1) % 8] * f
+}
+
+/// The point `r` metres from the old town's middle at `deg`.
+fn polar(deg: f32, r: f32) -> [f32; 2] {
+    add(OLD_TOWN, dir_deg(deg), r)
+}
+
+/// Angle (degrees, 0..360) and distance of `p` from the old town's middle.
+fn polar_of(p: [f32; 2]) -> (f32, f32) {
+    let d = crate::geom::sub(p, OLD_TOWN);
+    let deg = libm::atan2f(d[1], d[0]).to_degrees().rem_euclid(360.0);
+    (deg, libm::sqrtf(d[0] * d[0] + d[1] * d[1]))
+}
+
+/// A smooth line through `pts[1..n-1]` (Catmull-Rom; the first and last
+/// points only steer the ends), one curve per stretch between points.
+fn spline(pts: &[[f32; 2]]) -> Vec<crate::Curve> {
+    (1..pts.len().saturating_sub(2))
+        .map(|i| {
+            let (p0, p1, p2, p3) = (pts[i - 1], pts[i], pts[i + 1], pts[i + 2]);
+            let t1 = crate::geom::sub(p2, p0);
+            let t2 = crate::geom::sub(p3, p1);
+            crate::Curve::new(p1, add(p1, t1, 1.0 / 6.0), add(p2, t2, -1.0 / 6.0), p2)
+        })
+        .collect()
+}
+
+/// A curve from `a` leaving at heading `da` (degrees) to `b`, arriving at
+/// heading `db`, its handles a third of the way.
+fn bend(a: [f32; 2], da: f32, b: [f32; 2], db: f32) -> crate::Curve {
+    let d = crate::geom::sub(b, a);
+    let l = libm::sqrtf(d[0] * d[0] + d[1] * d[1]) / 3.0;
+    crate::Curve::new(a, add(a, dir_deg(da), l), add(b, dir_deg(db), -l), b)
+}
+
+/// The point `share` of the way along `c`.
+fn along(c: &crate::Curve, share: f32) -> [f32; 2] {
+    c.point_at(c.length() * share, 0.0)
+}
+
+/// Zone every usable empty cell whose centre `keep` accepts.
+fn zone_where(w: &mut World, z: Zone, keep: impl Fn([f32; 2]) -> bool) {
+    let cells: Vec<crate::CellRef> = w
+        .zoning
+        .cells()
+        .filter(|(_, cd)| cd.usable() && cd.building.is_none())
+        .map(|(c, _)| c)
+        .filter(|&c| w.zoning.cell_center(c).is_some_and(&keep))
+        .collect();
+    let _ = w.apply(Command::ZoneCells { cells, zone: Some(z) });
+}
+
+/// A European town (pre-built), grown round an old core like a German
+/// town. The old town inside a ring road on the line of its wall: a curved
+/// main street from the west gate to the east gate, a market square where
+/// five streets meet at odd angles, a pedestrian shopping street from the
+/// south-east gate to it, narrow lanes, all of it town centre (shops below,
+/// flats above). Outside the ring to the north and east, 19th-century
+/// blocks of town housing between the ring and a curved outer street, on
+/// streets running out from the gates; to the south and beyond the outer
+/// street, houses on curving narrow streets. The road from the highway
+/// splits into three avenues (a goose foot) to the west, north-west and
+/// south-west gates; workshops lie between them by the highway, shops and
+/// offices outside the west gate. The demo `CITYSIM_DEMO=european` and the
+/// headless scenario `european`. Returns the road commands that were
+/// refused, with why (empty when the layout is sound).
+pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
+    use crate::Curve;
+    let mut refused = Vec::new();
+    let mut road = |w: &mut World, c: Curve, k: RoadKind| {
+        if let Err(e) = w.apply(Command::BuildCurve { curve: c, kind: k }) {
+            refused.push((c, e));
         }
     };
-    // Workshops along the east edge and the north row: work for a town that
-    // fills with flats (with fewer jobs its income fell as it grew).
-    grid_town(w, kind, |col, row| match (col, row) {
-        (5, _) | (1..=4, 0) => Zone::Industrial,
-        (2, 1) => Zone::Square,
-        (1..=3, 1..=4) => Zone::Mixed,
-        (4, 1) => Zone::Commercial,
-        (0, _) | (_, 5) => Zone::Houses,
-        _ => Zone::Residential,
-    });
-    for y in [118, 138] {
-        road_of(w, (15, 128), (15, y), RoadKind::Avenue);
-        road_of(w, (15, y), (20, y), RoadKind::Avenue);
+    let (av, st, nar, ped) = (
+        RoadKind::Avenue,
+        RoadKind::Street,
+        RoadKind::Narrow,
+        RoadKind::Pedestrian,
+    );
+    let gate = |k: usize| polar(45.0 * (k % 8) as f32, WALL_R[k % 8]);
+
+    // The ring road on the wall line, an avenue; gate k at 45k°. `ring[k]`
+    // runs from gate k to gate k + 1.
+    let knots: Vec<[f32; 2]> = (0..11).map(|k| gate(k + 7)).collect();
+    let ring = spline(&knots);
+    for c in &ring {
+        road(w, *c, av);
     }
+
+    // The old town: a curved main street from the west gate to the east
+    // gate through the market; the shopping street up to the market from
+    // the ring in the south-east; lanes to the north gate (with a lane from
+    // the north-west gate joining it), and from the south and north-east
+    // gates to the main street.
+    let market = add(OLD_TOWN, [-6.0, -10.0], 1.0);
+    let main_w = bend(gate(4), 8.0, market, -10.0);
+    let main_e = bend(market, -10.0, gate(0), 20.0);
+    road(w, main_w, st);
+    road(w, main_e, st);
+    let shopping = bend(along(&ring[1], 0.28), 245.0, market, 230.0);
+    road(w, shopping, ped);
+    let n_lane = bend(market, 264.0, gate(6), 284.0);
+    road(w, n_lane, nar);
+    road(w, bend(gate(5), 45.0, along(&n_lane, 0.5), 5.0), nar);
+    road(w, bend(gate(2), 250.0, along(&main_w, 0.55), 290.0), nar);
+    road(w, bend(gate(7), 120.0, along(&main_e, 0.45), 100.0), nar);
+
+    // From the highway: the main road to the west gate, and at the edge of
+    // the town avenues north and south to the outer avenue. The workshops
+    // between them on straight streets (the east street stops short of the
+    // main road: a junction there would be too near the gate).
+    let start = World::highway_entry_cell()
+        .offset(crate::balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    let y0 = start[1];
+    let (x0, x1, x2) = (164.0, 224.0, 284.0);
+    let foot = [x0, y0];
+    road(w, Curve::straight(start, foot), av);
+    road(w, Curve::straight(foot, gate(4)), av);
+    for dy in [-80.0f32, 80.0] {
+        road(w, Curve::straight(foot, [x0, y0 + dy]), av);
+        road(w, Curve::straight([x0, y0 + dy], [x2, y0 + dy]), av);
+        road(w, Curve::straight([x0, y0 + dy / 2.0], [x2, y0 + dy / 2.0]), st);
+        road(w, Curve::straight([x2, y0 + dy / 2.0], [x2, y0 + dy]), st);
+    }
+    road(w, Curve::straight([x1, y0 - 80.0], [x1, y0 + 80.0]), st);
+
+    // The outer avenue round the town, from the north avenue where the
+    // workshops' east street meets it, the belt's depth outside the ring,
+    // round to the south avenue. `outer[j]` (0 < j < 7) runs from
+    // 180 + 45j° to 225 + 45j°.
+    let mut outer_knots = vec![[x2, y0], [x2, y0 - 80.0]];
+    outer_knots.extend((0..7).map(|j| {
+        let deg = 225.0 + 45.0 * j as f32;
+        polar(deg, wall_r(deg) + BELT_M)
+    }));
+    outer_knots.extend([[x2, y0 + 80.0], [x2, y0]]);
+    let outer = spline(&outer_knots);
+    for c in &outer {
+        road(w, *c, av);
+    }
+
+    // The 19th-century blocks north and east of the ring: streets from the
+    // gates and from between them out to the outer avenue, those between
+    // a little askew.
+    let mut belt_ends = Vec::new();
+    for (j, skew) in [0.08f32, -0.06, 0.05, -0.08].into_iter().enumerate() {
+        let b = along(&outer[j + 1], 0.5 + skew);
+        road(w, Curve::straight(along(&ring[(5 + j) % 8], 0.5), b), st);
+        road(w, Curve::straight(gate(6 + j), outer[j + 1].end()), st);
+        belt_ends.extend([b, outer[j + 1].end()]);
+    }
+    // Houses to the south between the ring and the avenue, on narrow
+    // streets bending out from the ring.
+    let south = [along(&outer[5], 0.4), outer[5].end(), along(&outer[6], 0.6)];
+    road(w, bend(along(&ring[1], 0.5), 79.5, south[0], 55.5), nar);
+    road(w, bend(gate(2), 100.0, south[1], 80.0), nar);
+    road(w, bend(along(&ring[2], 0.5), 124.5, south[2], 100.5), nar);
+    // Beyond the avenue to the north and south: houses on a narrow loop
+    // out from the streets.
+    let out = |p: [f32; 2], m: f32| {
+        let (deg, r) = polar_of(p);
+        polar(deg, r + m)
+    };
+    let north = [belt_ends[0], belt_ends[1], belt_ends[2]];
+    for (spokes, (d0, d1)) in [(north, (225.0f32, 315.0f32)), (south, (45.0, 135.0))] {
+        let tips = spokes.map(|p| out(p, LOOP_M));
+        let mid = out(spokes[1], LOOP_M + 10.0);
+        for (p, q) in spokes.iter().zip([tips[0], mid, tips[2]]) {
+            road(w, Curve::straight(*p, q), nar);
+        }
+        let ends = [d0, d1].map(|deg| polar(deg, wall_r(deg) + BELT_M + LOOP_M));
+        for c in spline(&[ends[0], tips[0], mid, tips[2], ends[1]]) {
+            road(w, c, nar);
+        }
+    }
+    // Workshops to the east, beyond the avenue on the main street's line,
+    // on straight streets.
+    let east = outer[4].start();
+    let x3 = east[0] + 96.0;
+    road(w, Curve::straight(east, [x3, y0]), st);
+    for dy in [-48.0f32, 48.0] {
+        if let Some(q) = first_hit(w, [x3, y0 + dy], [-1.0, 0.0], 200.0) {
+            road(w, Curve::straight(q, [x3, y0 + dy]), st);
+        }
+    }
+    road(w, Curve::straight([x3, y0 - 48.0], [x3, y0 + 48.0]), st);
+
+    // Zoning, broadest first (later zones take over the cells they name).
+    let beyond = |p: [f32; 2]| {
+        let (deg, r) = polar_of(p);
+        (deg, r - wall_r(deg))
+    };
+    let all_round = |deg: f32| !(135.0..225.0).contains(&deg);
+    // Houses: the south inside the avenue, and the loops.
+    zone_where(w, Zone::Houses, |p| {
+        let (deg, d) = beyond(p);
+        let lobe = [247.5f32, 67.5].iter().any(|&a| (deg - a).rem_euclid(360.0) <= 45.0);
+        let limit = if lobe {
+            BELT_M + LOOP_M
+        } else if (45.0..=135.0).contains(&deg) {
+            BELT_M
+        } else {
+            0.0
+        };
+        p[0] > x2 && d > 0.0 && d < limit
+    });
+    // Town housing in the blocks.
+    zone_where(w, Zone::Residential, |p| {
+        let (deg, d) = beyond(p);
+        (deg >= 225.0 || deg <= 45.0) && d > 0.0 && d < BELT_M
+    });
+    // Outside the west gate shops and offices north of the main road, the
+    // town centre south of it; workshops west and east.
+    let west_gate = |p: [f32; 2]| (p[1] - y0).abs() < 84.0 && p[0] > x2 && p[0] < OLD_TOWN[0] && beyond(p).1 > 0.0;
+    zone_where(w, Zone::Commercial, |p| west_gate(p) && p[1] < y0);
+    zone_where(w, Zone::Mixed, |p| west_gate(p) && p[1] > y0);
+    zone_where(w, Zone::Industrial, |p| {
+        let dy = (p[1] - y0).abs();
+        (dy < 84.0 && p[0] > x0 && p[0] < x2) || (dy < 72.0 && p[0] > east[0] && p[0] < x3 + 28.0)
+    });
+    // Shops below flats along the main road through the workshops, corner
+    // buildings where the workshops' street crosses it.
+    zone_where(w, Zone::Mixed, |p| (p[1] - y0).abs() < 22.0 && p[0] > x0 && p[0] < x2);
+    // The town centre: the old town, the ring's outer side and the outer
+    // avenue's, where the main roads are lined with shops below flats.
+    zone_where(w, Zone::Mixed, |p| {
+        let (deg, d) = beyond(p);
+        d < 0.0 || (p[0] > x2 && all_round(deg) && (d < 26.0 || (d > BELT_M && d < BELT_M + 18.0)))
+    });
+    // The market square, in the wedge between the main street and the
+    // shopping street.
+    let sq = [
+        market,
+        along(&main_w, 0.62),
+        add(market, dir_deg(105.0), 52.0),
+        along(&shopping, 0.66),
+    ];
+    zone_quad(w, sq, Zone::Square);
+    refused
 }
 
 /// The grid of 6 x 6 blocks (10 x 5 cells) from `x = 20`, `y = 113`, the

@@ -98,7 +98,11 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
         }
         DemoKind::European => {
             let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(5_000);
-            scenarios::prebuilt(&mut w, scenarios::european);
+            let mut refused = Vec::new();
+            scenarios::prebuilt(&mut w, |w| refused = scenarios::european(w));
+            for (c, e) in refused {
+                warn!("European demo: refused {e}: {c:?}");
+            }
             while w.stats.population < target && w.time.day <= MAX_DAYS {
                 w.step();
             }
