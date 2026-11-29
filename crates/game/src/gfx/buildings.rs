@@ -531,6 +531,7 @@ impl Plugin for BuildingsPlugin {
                     advance_sites,
                     animate_buildings,
                     swap_near,
+                    brownout,
                 )
                     .chain()
                     .in_set(GameSet::Render)
@@ -906,6 +907,58 @@ fn animate_buildings(
             t.scale = Vec3::new(1.0 - 0.1 * k, y, 1.0 - 0.1 * k);
         }
     }
+}
+
+/// `MeshTag` bit of a building's models: it has no power, so its windows, shop fronts, signs and lamps stay dark
+/// at night (`city.wesl`).
+pub const TAG_DARK: u32 = 2;
+
+/// Buildings that go without power: their models (middle, far and near, however often they are rebuilt) carry
+/// `TAG_DARK`; the others none. Only the buildings whose state changed, or whose entities are new, are touched.
+#[allow(clippy::too_many_arguments)]
+fn brownout(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    entities: Res<BuildingEntities>,
+    children: Query<&Children>,
+    tags: Query<Option<&bevy::mesh::MeshTag>>,
+    mut dark: Local<HashMap<BuildingId, Entity>>,
+    mut last: Local<Option<(u64, u64)>>,
+    mut frames: Local<u32>,
+) {
+    let w = &sim.world;
+    let key = (sim.generation, w.services.version);
+    // (Every few frames anyway: near models come and go with the camera.)
+    *frames += 1;
+    if *last == Some(key) && !entities.is_changed() && !frames.is_multiple_of(20) {
+        return;
+    }
+    *last = Some(key);
+    let mut now: HashMap<BuildingId, Entity> = HashMap::new();
+    for id in w.services.short_of(citysim_sim::Service::Power) {
+        if let Some(&(e, _, _)) = entities.0.get(&id) {
+            now.insert(id, e);
+        }
+    }
+    let set = |commands: &mut Commands, root: Entity, on: bool| {
+        let Ok(kids) = children.get(root) else { return };
+        for k in kids.iter() {
+            let want = if on { TAG_DARK } else { 0 };
+            let has = tags.get(k).ok().flatten().map_or(0, |t| t.value);
+            if has != want {
+                commands.entity(k).insert(bevy::mesh::MeshTag::new(want));
+            }
+        }
+    };
+    for (id, &e) in dark.iter() {
+        if now.get(id) != Some(&e) {
+            set(&mut commands, e, false);
+        }
+    }
+    for &e in now.values() {
+        set(&mut commands, e, true);
+    }
+    *dark = now;
 }
 
 #[cfg(test)]

@@ -205,6 +205,7 @@ fn gas_plant(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, drive: f32) {
     for (i, x) in [hrsg.x0 + 2.0, hrsg.x1 - 2.0].into_iter().enumerate() {
         let c = Vec3::new(x, 0.0, hrsg.z0 + 2.2 + i as f32 * 0.4);
         m.cylinder(c, 1.1, 24.0, 12, WHITE_PAINT, shade(STEEL, 0.5));
+        m.emitters.push(c + Vec3::Y * 24.2);
         for y in [19.5, 22.0] {
             m.cylinder(c + Vec3::Y * y, 1.14, 1.0, 12, STACK_RED, STACK_RED);
         }
@@ -395,6 +396,7 @@ fn coal_plant(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, drive: f32) {
         m.cylinder(ch + Vec3::Y * (4.0 + k as f32 * 8.0), r, 8.05, 14, CONCRETE, CONCRETE);
     }
     m.cylinder(ch + Vec3::Y * 50.0, 1.2, 1.2, 14, STACK_RED, COAL);
+    m.emitters.push(ch + Vec3::Y * 51.4);
     // The cooling tower: a waisted shell of rings.
     let ct = Vec3::new(lot.x1 - 11.0, 0.0, lot.z0 + 11.0);
     let profile = [

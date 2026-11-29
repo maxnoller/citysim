@@ -316,7 +316,12 @@ fn plain_road_commands_still_refuse_and_clearing_wraps_only_roads() {
         Err(CommandError::NotARoadCommand)
     );
     // Every building grown on zoned land gives way.
-    assert!(w.buildings.values().all(|b| b.gives_way_to_roads()));
+    assert!(
+        w.buildings
+            .values()
+            .filter(|b| !b.is_placed())
+            .all(|b| b.gives_way_to_roads())
+    );
 }
 
 #[test]

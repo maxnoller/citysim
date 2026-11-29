@@ -388,7 +388,7 @@ fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: 
         }
         let col = match services::road_network(world, s, id) {
             Some(n) if n.supply + n.stored <= 0.0 && n.import <= 0.0 => grey,
-            Some(n) if n.short > 0 => palette::TRAFFIC_BUSY,
+            Some(n) if n.short > 0 => mix(palette::TRAFFIC_JAM, palette::TRAFFIC_BUSY, 0.35),
             Some(_) => ok,
             None => grey,
         };
@@ -414,13 +414,16 @@ fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: 
     m
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+/// What the service map was last drawn for: world, roads, sharing-out, service.
+type ServiceKey = (u64, u64, u64, Option<citysim_sim::Service>);
+
+#[allow(clippy::too_many_arguments)]
 fn draw_service(
     mut commands: Commands,
     mode: Res<OverlayMode>,
     sim: Res<SimWorld>,
     shared: Res<super::roads::SharedLayout>,
-    mut last: Local<Option<(u64, u64, u64, Option<citysim_sim::Service>)>>,
+    mut last: Local<Option<ServiceKey>>,
     mut layout: Local<Option<((u64, u64), RoadLayout)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Visibility), With<ServicePatches>>,

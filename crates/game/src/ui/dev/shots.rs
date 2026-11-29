@@ -833,6 +833,29 @@ fn steps() -> Vec<Step> {
         // A dense district's parking map before and after a garage is
         // placed there and the town has lived with it for two hours
         // (best on `european`).
+        // Power: the stations by the highway; the town short of power (every
+        // station at half funding) on the power map, from above (at night with
+        // `CITYSIM_DEMO_HOUR=21`: the brown-out), and the budget's lines.
+        Step {
+            name: "power-plants",
+            wait: 2.0,
+            setup: |w| power_shot(w, 0),
+        },
+        Step {
+            name: "power-short",
+            wait: 2.0,
+            setup: |w| power_shot(w, 1),
+        },
+        Step {
+            name: "power-dark",
+            wait: 2.0,
+            setup: |w| power_shot(w, 2),
+        },
+        Step {
+            name: "power-budget",
+            wait: 2.0,
+            setup: |w| power_shot(w, 3),
+        },
         Step {
             name: "carpark-before",
             wait: 2.0,
@@ -2162,4 +2185,93 @@ fn carpark_shot(w: &mut World, after: bool) {
         pitch: 0.85,
         distance: 170.0,
     });
+}
+
+/// Power pictures (`which`): 0 the stations by the highway (a wind turbine, a solar field and a coal station added
+/// beside the town's gas stations); 1 the power map with every station at half funding; 2 the same town from high
+/// above without the map; 3 the budget page.
+fn power_shot(w: &mut World, which: u8) {
+    use citysim_sim::{Facility, Service, services};
+    reset(w);
+    stash_world(w);
+    {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(500_000);
+        if which == 0 {
+            for f in [
+                Facility::WindTurbine,
+                Facility::WindTurbine,
+                Facility::SolarField,
+                Facility::CoalPlant,
+            ] {
+                let _ = citysim_sim::scenarios::place_near_highway(world, f);
+            }
+        } else if which <= 2 {
+            let ids: Vec<_> = world
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.is_placed())
+                .map(|(k, _)| k)
+                .collect();
+            for b in ids {
+                let _ = world.apply(Command::SetFunding {
+                    building: b,
+                    percent: 50,
+                });
+            }
+        }
+        for _ in 0..(services::ROUND_TICKS + 1) {
+            world.step();
+        }
+        let _ = services::totals(world, Service::Power);
+    }
+    let s = sim(w);
+    let plants: Vec<[f32; 2]> = s
+        .buildings
+        .values()
+        .filter(|b| {
+            b.placed
+                .and_then(|p| p.spec().provides)
+                .is_some_and(|p| p.0 == Service::Power)
+        })
+        .map(|b| b.center())
+        .collect();
+    let mid = if plants.is_empty() {
+        town_focus(w)
+    } else {
+        let n = plants.len() as f32;
+        [
+            plants.iter().map(|p| p[0]).sum::<f32>() / n,
+            plants.iter().map(|p| p[1]).sum::<f32>() / n,
+        ]
+    };
+    match which {
+        0 => {
+            w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+                focus: Vec3::new(mid[0] + 20.0, 0.0, mid[1]),
+                yaw: 0.9,
+                pitch: 0.6,
+                distance: 150.0,
+            });
+        }
+        1 => {
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(Service::Power);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            let f = town_focus(w);
+            look(w, f, 900.0);
+        }
+        2 => {
+            let f = town_focus(w);
+            w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+                focus: Vec3::new(f[0], 0.0, f[1]),
+                yaw: 0.5,
+                pitch: 1.2,
+                distance: 700.0,
+            });
+        }
+        _ => {
+            w.resource_mut::<UiState>().window = Some(crate::ui::CityPage::Budget);
+        }
+    }
 }
