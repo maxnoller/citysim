@@ -16,22 +16,127 @@ use crate::{Building, BuildingId, HouseholdId, World, balance};
 pub(crate) fn consumes(b: &Building, s: Service) -> bool {
     match b.placed {
         Some(p) => p.spec().needs.iter().any(|n| n.0 == s),
-        None => false,
+        None => s == Service::Power && !b.uses.is_empty(),
     }
 }
 
-/// What `b` needs of `s` now (`Service::unit`), at `hour` of the day. Sewage
-/// comes on top of what follows from the water a building got.
-pub fn need(_world: &World, b: &Building, s: Service, _hour: f32) -> f32 {
-    match b.placed {
-        Some(p) => p.spec().needs.iter().filter(|n| n.0 == s).map(|n| n.1).sum(),
-        None => 0.0,
+/// A day's curve through `(hour, share)` points, linear between them.
+fn curve(points: &[(f32, f32)], hour: f32) -> f32 {
+    let h = hour.rem_euclid(24.0);
+    for w in points.windows(2) {
+        let ((h0, a), (h1, b)) = (w[0], w[1]);
+        if h >= h0 && h <= h1 {
+            return a + (b - a) * (h - h0) / (h1 - h0).max(1e-3);
+        }
     }
+    points.last().map_or(1.0, |p| p.1)
+}
+
+/// How much of its power a use draws at `hour`: homes low at night, a bump
+/// at breakfast, the evening peak; shops and offices in opening hours;
+/// works through two shifts, less at night.
+pub fn day_curve(u: crate::Use, hour: f32) -> f32 {
+    use crate::Use;
+    match u {
+        Use::Homes => curve(
+            &[
+                (0.0, 0.45),
+                (5.0, 0.35),
+                (7.0, 0.9),
+                (9.0, 0.7),
+                (12.0, 0.6),
+                (17.0, 0.8),
+                (19.0, 1.4),
+                (21.0, 1.3),
+                (23.0, 0.7),
+                (24.0, 0.45),
+            ],
+            hour,
+        ),
+        Use::Shops => curve(
+            &[
+                (0.0, 0.2),
+                (7.0, 0.2),
+                (8.0, 1.0),
+                (20.0, 1.0),
+                (21.0, 0.2),
+                (24.0, 0.2),
+            ],
+            hour,
+        ),
+        Use::Offices => curve(
+            &[
+                (0.0, 0.15),
+                (7.0, 0.15),
+                (8.0, 1.0),
+                (18.0, 1.0),
+                (19.0, 0.15),
+                (24.0, 0.15),
+            ],
+            hour,
+        ),
+        Use::Industry => curve(
+            &[
+                (0.0, 0.6),
+                (5.5, 0.6),
+                (6.5, 1.0),
+                (21.5, 1.0),
+                (22.5, 0.6),
+                (24.0, 0.6),
+            ],
+            hour,
+        ),
+    }
+}
+
+/// What `b` needs of `s` now (`Service::unit`), at `hour` of the day: power
+/// by its uses (residents at home, job places at work), its level and the
+/// time of day; a placed building its catalogue `needs`. Sewage comes on top
+/// of what follows from the water a building got.
+pub fn need(_world: &World, b: &Building, s: Service, hour: f32) -> f32 {
+    if let Some(p) = b.placed {
+        return p.spec().needs.iter().filter(|n| n.0 == s).map(|n| n.1).sum();
+    }
+    if s != Service::Power {
+        return 0.0;
+    }
+    let level = 1.0 + balance::POWER_PER_LEVEL * (b.level.max(1) - 1) as f32;
+    let mut kw = 0.0;
+    for u in b.uses.iter() {
+        let (per, n) = match u.kind {
+            crate::Use::Homes => (balance::POWER_KW_PER_RESIDENT, u.occupied),
+            crate::Use::Shops => (balance::POWER_KW_PER_SHOP_JOB, u.capacity),
+            crate::Use::Offices => (balance::POWER_KW_PER_OFFICE_JOB, u.capacity),
+            crate::Use::Industry => (balance::POWER_KW_PER_INDUSTRY_JOB, u.capacity),
+        };
+        kw += per * n as f32 * day_curve(u.kind, hour);
+    }
+    kw * level / 1000.0
+}
+
+/// The wind now, 0.05..1 of a turbine's most (smooth, from the clock and
+/// the world's seed: no random draw).
+pub fn wind(world: &World) -> f32 {
+    let h = world.time.day as f32 * 24.0 + world.time.hour();
+    let phase = (world.seed % 1000) as f32 * 0.37;
+    let w = 0.5 + 0.3 * libm::sinf(h / 7.3 + phase) + 0.2 * libm::sinf(h / 2.9 + 1.7 * phase);
+    w.clamp(0.05, 1.0)
+}
+
+/// The sun now, 0..1 of a solar field's most: from 6:00 to 20:00, highest at
+/// 13:00, a little less under cloud (when the wind is up).
+pub fn sun(world: &World) -> f32 {
+    let h = world.time.hour();
+    if !(6.0..20.0).contains(&h) {
+        return 0.0;
+    }
+    let s = libm::sinf(std::f32::consts::PI * (h - 6.0) / 14.0).max(0.0);
+    s * (0.85 + 0.15 * (1.0 - wind(world)))
 }
 
 /// What placed provider `b` can give of `s` now: its capacity at its
 /// funding; nothing while it goes without the power it runs on.
-pub(crate) fn available(_world: &World, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
+pub(crate) fn available(world: &World, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
     let Some(p) = b.placed else { return 0.0 };
     let spec = p.spec();
     let Some((what, amount)) = spec.provides else {
@@ -43,7 +148,12 @@ pub(crate) fn available(_world: &World, b: &Building, s: Service, _hour: f32, la
     if spec.needs.iter().any(|n| lack.has(n.0)) {
         return 0.0;
     }
-    amount * p.share()
+    let weather = match p.facility {
+        crate::Facility::WindTurbine => wind(world),
+        crate::Facility::SolarField => sun(world),
+        _ => 1.0,
+    };
+    amount * p.share() * weather
 }
 
 /// The city's connection at the highway: what it can bring in of `s`.

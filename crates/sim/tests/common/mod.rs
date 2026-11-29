@@ -178,7 +178,10 @@ pub fn check_consistency(w: &World, after_step: bool) {
         for cell in b.footprint.cells() {
             let cd = w.zoning.cell(cell).expect("footprint cell exists");
             assert_eq!(cd.building, Some(bid), "tick {tick}: {cell:?}");
-            assert_eq!(cd.zone, Some(b.zone), "tick {tick}: {cell:?} zone under {bid:?}");
+            // (A building the player placed stands on whatever land it was placed on.)
+            if !b.is_placed() {
+                assert_eq!(cd.zone, Some(b.zone), "tick {tick}: {cell:?} zone under {bid:?}");
+            }
         }
     }
     // Every building cell belongs to a live building.

@@ -8,7 +8,7 @@ use common::*;
 
 /// Every building fronts a road with its facing side.
 fn assert_frontage(w: &World) {
-    for (id, b) in w.buildings.iter() {
+    for (id, b) in w.buildings.iter().filter(|(_, b)| !b.is_placed()) {
         assert!(
             growth::has_frontage(w, &b.footprint, b.facing),
             "{id:?} {:?} facing {:?} has no frontage",

@@ -234,9 +234,11 @@ fn placed_buildings_and_their_funding_survive_a_save() {
 #[test]
 fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
     let mut w = strip();
+    road(&mut w, (13, 96), (13, 60));
+    zone(&mut w, (8, 61), (12, 95), Zone::Residential);
     // River sites: west of the street at x = 13.
     let mut ids = Vec::new();
-    for y in [124, 118, 112, 106, 100] {
+    for y in [124, 118, 112, 106, 100, 94, 88, 82, 76, 70] {
         place_at(&mut w, Facility::WaterPump, 11, y).unwrap();
         let id = w
             .buildings
@@ -250,13 +252,17 @@ fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
     for _ in 0..services::ROUND_TICKS + 1 {
         w.step();
     }
-    // Each needs 0.4 MW; the highway brings 1.5: the three nearest run.
+    // Each needs 0.4 MW; the highway brings 3: the seven nearest run.
     let lack: Vec<bool> = ids.iter().map(|&b| w.services.lack(b).has(Service::Power)).collect();
-    assert_eq!(lack, [false, false, false, true, true], "nearest first");
+    assert_eq!(
+        lack,
+        [false, false, false, false, false, false, false, true, true, true],
+        "nearest first"
+    );
     let p = services::totals(&w, Service::Power);
-    assert!((p.import - 1.2).abs() < 1e-3, "{p:?}");
+    assert!((p.import - 2.8).abs() < 1e-3, "{p:?}");
     assert!(p.connected);
-    let v = services::facility_view(&w, ids[4]).unwrap();
+    let v = services::facility_view(&w, ids[9]).unwrap();
     assert_eq!(v.output.available, 0.0, "a pump without power pumps nothing");
     let v = services::facility_view(&w, ids[0]).unwrap();
     assert!(v.output.available > 100.0);
@@ -267,11 +273,11 @@ fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
     }
     assert!(ids.iter().all(|&b| !w.services.lack(b).has(Service::Power)));
     let p = services::totals(&w, Service::Power);
-    assert!(p.import == 0.0 && p.served > 1.9, "{p:?}");
+    assert!(p.import == 0.0 && p.served > 3.9, "{p:?}");
     // Its running costs are budget lines.
     let costs = economy::running_costs(&w);
-    assert!(costs.lines.upkeep[Service::Power.index()] >= 500);
-    assert!(costs.lines.upkeep[Service::Water.index()] >= 5 * 260);
+    assert!(costs.lines.upkeep[Service::Power.index()] >= 150);
+    assert!(costs.lines.upkeep[Service::Water.index()] >= 10 * 260);
     assert!(costs.services() >= costs.services_per_resident() + costs.lines.costs());
 }
 
@@ -286,4 +292,89 @@ fn coverage_by_road_and_by_area() {
     assert!(!services::coverage_by_road(&w, &from, far, 100.0));
     assert!(services::coverage_by_area(&[near], far, 1000.0));
     assert!(!services::coverage_by_area(&[near], far, 10.0));
+}
+
+#[test]
+fn homes_draw_most_power_in_the_evening_and_works_by_day() {
+    use citysim_sim::Use;
+    assert!(services::day_curve(Use::Homes, 19.5) > 2.0 * services::day_curve(Use::Homes, 3.0));
+    assert!(services::day_curve(Use::Shops, 12.0) > 3.0 * services::day_curve(Use::Shops, 2.0));
+    assert!(services::day_curve(Use::Industry, 12.0) > services::day_curve(Use::Industry, 2.0));
+    let w = town();
+    let (id, b) = w.buildings.iter().find(|(_, b)| b.residents() > 0).unwrap();
+    let evening = services::need(&w, b, Service::Power, 19.5);
+    let night = services::need(&w, b, Service::Power, 3.0);
+    assert!(evening > 2.0 * night && night > 0.0, "{evening} {night}");
+    // A level more draws more.
+    let mut up = b.clone();
+    up.level += 1;
+    assert!(services::need(&w, &up, Service::Power, 19.5) > evening);
+    assert!(services::consumes(&w, id, Service::Power));
+    // (A prebuilt town has its power stations by the highway.)
+    assert!(
+        w.buildings
+            .values()
+            .any(|b| b.placed.is_some_and(|p| p.facility == Facility::GasPlant))
+    );
+    assert_eq!(services::totals(&w, Service::Power).short, 0);
+}
+
+#[test]
+fn the_sun_sets_on_solar_fields_and_the_wind_varies() {
+    let mut w = World::new(3);
+    let mut sun = Vec::new();
+    let mut wind = Vec::new();
+    for _ in 0..(DAY / 200) {
+        for _ in 0..200 {
+            w.step();
+        }
+        sun.push((w.time.hour(), services::sun(&w)));
+        wind.push(services::wind(&w));
+    }
+    assert!(sun.iter().all(|&(h, s)| (6.0..20.0).contains(&h) || s == 0.0));
+    assert!(sun.iter().any(|&(_, s)| s > 0.8));
+    let (lo, hi) = wind.iter().fold((1.0f32, 0.0f32), |a, &x| (a.0.min(x), a.1.max(x)));
+    assert!(hi - lo > 0.2 && lo >= 0.05 && hi <= 1.0, "{lo}..{hi}");
+}
+
+/// A town that builds no power station outgrows the highway connection: buildings go without, furthest first,
+/// and its figures show it.
+#[test]
+fn a_town_without_power_stations_goes_short() {
+    let mut w = World::new(7);
+    let mut p = scenarios::GridPlayer::new(&Zone::APART);
+    p.no_services = true;
+    let mut short_seen = 0;
+    while w.time.tick < 4 * DAY {
+        p.act(&mut w);
+        w.step();
+        if w.time.tick % 200 == 1 {
+            short_seen = short_seen.max(services::totals(&w, Service::Power).short);
+        }
+    }
+    assert!(!w.buildings.values().any(|b| b.is_placed()));
+    let t = services::totals(&w, Service::Power);
+    eprintln!(
+        "pop {} short {short_seen} unmet {:?} import {}",
+        w.stats.population, w.services.unmet, t.import
+    );
+    assert!(short_seen > 20, "{short_seen}");
+    assert!((t.import - balance::IMPORT_CAPACITY[0]).abs() < 0.01 || t.short > 0);
+    // The power bought in is a budget line.
+    assert!(w.economy.last_day_costs.lines.import[0] > 0);
+}
+
+#[test]
+fn spare_power_is_sold_at_the_highway() {
+    let mut w = strip();
+    place_at(&mut w, Facility::WindTurbine, 16, 104).unwrap();
+    place_at(&mut w, Facility::WindTurbine, 16, 116).unwrap();
+    for _ in 0..(HOUR * 4) {
+        w.step();
+    }
+    let p = services::totals(&w, Service::Power);
+    assert!(p.export > 0.0, "{p:?}");
+    assert!(w.services.today.export > 0.0);
+    assert!(economy::running_costs(&w).lines.export > 0);
+    assert!(economy::budget_now(&w).services_income > 0);
 }

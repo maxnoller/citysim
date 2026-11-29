@@ -863,6 +863,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     let mut walking: Option<ExtensionV6> = None;
     let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     let mut classes = false;
+    let mut had_services = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -979,12 +980,26 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                     day_lines,
                 }
                 .restore_own(&mut world);
+                had_services = true;
             }
             _ => {}
         }
     }
     if !classes {
         restore_classes(&mut world);
+    }
+    if !had_services {
+        // A newer build's placed buildings read through an older block: empty
+        // buildings no zone grows. The town is one without placed buildings.
+        let empty: Vec<BuildingId> = world
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_none() && b.uses.iter().all(|u| u.capacity == 0))
+            .map(|(id, _)| id)
+            .collect();
+        if !empty.is_empty() {
+            crate::growth::remove_buildings(&mut world, &empty);
+        }
     }
     drop(ext);
     {

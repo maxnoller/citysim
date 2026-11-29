@@ -767,7 +767,11 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             for (c, name, what) in [
                 (t::POSITIVE, "Served", "has what it needs"),
                 (t::NEGATIVE, "Without", "goes without: furthest first"),
-                (t::WARNING, "Short", "a network that cannot serve all"),
+                (
+                    t::alpha(t::NEGATIVE, 0.7),
+                    "Short",
+                    "roads of a network that cannot serve all",
+                ),
             ] {
                 l.spawn((
                     layout(Node {
