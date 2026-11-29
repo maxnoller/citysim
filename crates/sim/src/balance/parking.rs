@@ -81,3 +81,6 @@ pub const CAR_WALK_SHARE_LARGE: f32 = 0.3;
 /// gone taken away, cars left out of sight brought back to a free space near
 /// home) every this many ticks.
 pub const CAR_SWEEP_TICKS: u64 = 400;
+/// ... a part of the households at a time (by slot), so no one step looks
+/// after all of them.
+pub const CAR_SWEEP_PARTS: usize = 16;

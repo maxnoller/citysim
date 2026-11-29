@@ -1064,40 +1064,49 @@ pub(crate) fn ensure_household(world: &mut World, hid: HouseholdId) {
     }
 }
 
-/// Every `CAR_SWEEP_TICKS`: cars of every household as it owns them; cars of households gone taken away; cars of a
-/// vehicle no longer on the road out of sight.
-fn sweep(world: &mut World) {
-    let hids: Vec<HouseholdId> = world.households.keys().collect();
-    for h in hids {
+/// The households (by slot, `part` of `balance::CAR_SWEEP_PARTS`) looked after now: their cars as they own them;
+/// cars of households gone taken away; cars of a vehicle no longer on the road out of sight; cars left out of sight
+/// brought back near home. Every household is looked after once every `CAR_SWEEP_TICKS`, a part at a time (#29).
+fn sweep(world: &mut World, part: usize) {
+    let parts = balance::CAR_SWEEP_PARTS;
+    let hids: Vec<HouseholdId> = world
+        .households
+        .keys()
+        .filter(|&h| key_index(h) % parts == part)
+        .collect();
+    for &h in &hids {
         ensure_household(world, h);
     }
-    let orphans: Vec<CarKey> = world
-        .parking
-        .cars
-        .keys()
-        .filter(|k| !world.households.contains_key(k.0))
-        .copied()
-        .collect();
-    for k in orphans {
-        put(world, k, CarAt::Away);
-        world.parking.cars.remove(&k);
-    }
-    let lost: Vec<CarKey> = world
-        .parking
-        .cars
-        .iter()
-        .filter(|(_, c)| matches!(c.at, CarAt::Road(v) if !world.vehicles.contains_key(v)))
-        .map(|(&k, _)| k)
-        .collect();
-    for k in lost {
-        put(world, k, CarAt::Away);
+    if part == 0 {
+        // Once a round, over all cars: those of households gone, those of a
+        // vehicle no longer on the road.
+        let orphans: Vec<CarKey> = world
+            .parking
+            .cars
+            .keys()
+            .filter(|k| !world.households.contains_key(k.0))
+            .copied()
+            .collect();
+        for k in orphans {
+            put(world, k, CarAt::Away);
+            world.parking.cars.remove(&k);
+        }
+        let lost: Vec<CarKey> = world
+            .parking
+            .cars
+            .iter()
+            .filter(|(_, c)| matches!(c.at, CarAt::Road(v) if !world.vehicles.contains_key(v)))
+            .map(|(&k, _)| k)
+            .collect();
+        for k in lost {
+            put(world, k, CarAt::Away);
+        }
     }
     // Cars left out of sight while nobody has them out (no space was free
     // when they came home): back to a space near home once one is free.
-    let unseen: Vec<(CarKey, BuildingId)> = world
-        .parking
-        .cars
+    let unseen: Vec<(CarKey, BuildingId)> = hids
         .iter()
+        .flat_map(|&h| world.parking.cars.range((h, 0)..=(h, u8::MAX)))
         .filter(|(_, c)| c.at == CarAt::Away)
         .filter_map(|(&k, c)| {
             let home = world.households.get(k.0)?.home;
@@ -1117,11 +1126,21 @@ fn sweep(world: &mut World) {
     }
 }
 
+/// Every part of the households looked after at once (tests).
+#[cfg(test)]
+pub(crate) fn sweep_all(world: &mut World) {
+    for part in 0..balance::CAR_SWEEP_PARTS {
+        sweep(world, part);
+    }
+}
+
 /// Per tick, after the cars moved: spaces up to date, cars looked after now and then.
 pub(crate) fn tick(world: &mut World) {
     ensure(world);
-    if world.time.tick.is_multiple_of(balance::CAR_SWEEP_TICKS) {
-        sweep(world);
+    let every = balance::CAR_SWEEP_TICKS / balance::CAR_SWEEP_PARTS as u64;
+    // (Half a part's interval off the hour, the day and the services' rounds.)
+    if world.time.tick % every == every / 2 {
+        sweep(world, (world.time.tick / every) as usize % balance::CAR_SWEEP_PARTS);
     }
 }
 

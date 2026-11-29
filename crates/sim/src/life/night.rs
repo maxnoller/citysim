@@ -27,7 +27,6 @@ pub(crate) fn night(world: &mut World) {
             pl.sold_yesterday = pl.sold_today;
             pl.sold_today = 0.0;
         }
-        world.people.night = world.households.keys().collect();
         let s = &world.people.stats;
         let day = crate::people::PeopleDay {
             day: world.time.day.saturating_sub(1),
@@ -44,6 +43,11 @@ pub(crate) fn night(world: &mut World) {
     // The review, payday included, runs in the ticks after midnight
     // (midnight itself books the budget and checks abandonment).
     let chunks = balance::NIGHT_CHUNKS;
+    if tod == 1 {
+        // Tonight's households (gathered after midnight's step, which only
+        // books the day).
+        world.people.night = world.households.keys().collect();
+    }
     if tod == 0 || tod > chunks || world.people.night.is_empty() {
         return;
     }

@@ -424,7 +424,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
   after one warm-up edit reported as `first_edit`; each on a clone, `World::apply` by phase plus what the next step
   costs beyond a step without the edit), times the morning rush (06:00-08:00, mean and 99th percentile by phase) and
-  the midnight step (night snapshot, best of 3), and writes `measure.csv`
+  the midnight step (a day after the night snapshot, best of 3), and writes `measure.csv`
   (`city,population,citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`). Phases are
   `citysim_sim::prof` spans (`step.*`, `traffic.*`, `households.*`, `day.*`, `edit.*`, `roads.*`, `blocks.*`,
   `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:

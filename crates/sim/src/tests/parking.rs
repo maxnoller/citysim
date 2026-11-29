@@ -38,7 +38,9 @@ fn every_car_stands_in_one_place_and_never_on_another() {
         }
     }
     w.check_sim_invariants().unwrap();
-    // Every household owns its cars, each car once.
+    // Every household owns its cars, each car once (once looked after: the
+    // newest households' cars come at their part of the round).
+    parking::sweep_all(&mut w);
     let owned: u32 = w.households.values().map(|h| h.cars as u32).sum();
     assert_eq!(w.parking.cars.len() as u32, owned);
     assert!(
@@ -307,6 +309,9 @@ fn an_old_save_gets_its_cars_parked_near_home() {
         w.step();
     }
     parking::check(&w).unwrap();
+    // (Households arrived within the round get theirs at their part of the
+    // next.)
+    parking::sweep_all(&mut w);
     let owned: u32 = w.households.values().map(|h| h.cars as u32).sum();
     assert_eq!(w.parking.cars.len() as u32, owned);
     // Cars at home stand near it.

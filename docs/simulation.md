@@ -700,7 +700,8 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
   stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
   draw, if the way is within how far they ever walk (`parking::car_walk`). A household's cars are made, parked near home,
-  as it gets them, and go with it (every `CAR_SWEEP_TICKS`); a car left out of sight while nobody has it out comes
+  as it gets them, and go with it (every `CAR_SWEEP_TICKS`, a `CAR_SWEEP_PARTS` part of the households at a time,
+  by slot, never on the hour); a car left out of sight while nobody has it out comes
   back to a free space near home at the next sweep. How many cars a household owns follows where it lives
   (`CAR_SHARES`, "Citizens and households"): about 0.6 a household in the town centre, 0.75 in flats, 1.1-1.4 in
   houses. In the scripted cities at 20,000-22,000 residents about 5 % of cars stand out of sight at the busiest hour
@@ -796,7 +797,8 @@ for what going without does.
     now. The hook for the pollution and land-value fields (#43, #44), which are not on `main` yet: nothing reads it.
   - Derived, never saved: networks, road connections and distances are worked out again only when the roads or the
     placed buildings change, the consumers' order when the buildings change (version counters). Supply is shared out
-    every `ROUND_TICKS` (200 ticks, a quarter of an in-game hour): `services::tick` after the hourly money.
+    every `ROUND_TICKS` (200 ticks, a quarter of an in-game hour), half a round off the hour (so never on the step at
+    midnight): `services::tick` after the hourly money.
 - **What going without does** (`services::effects`, the one place): a building that lacks anything does not level up
   (`can_upgrade`); a shop floor without power has no customers (`open_for_customers`, in `day::destination`); a home
   without power, water or sewers, or with dirty water, loses housing happiness (`LACK_COMFORT` [0.6, 0.7, 0.5],
@@ -957,7 +959,7 @@ for what going without does.
   `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
   residential demand); it grows at 48 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
-- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([60, 22, 22] an in-game
+- Growth: every `GROWTH_INTERVAL_TICKS` (half an interval off the hour) each zone accumulates `demand × GROWTH_PER_HOUR` ([60, 22, 22] an in-game
   hour at demand 1: as many residents and jobs an hour as when buildings held two to three times as many); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
   no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
   each use growing to the new level's capacity and never shrinking; levels up to
@@ -973,8 +975,8 @@ for what going without does.
   before), and a town of 10,000 stands on 38 ha of housing lots (11 ha before). A building keeps the capacity it was
   built with: the homes of an older save keep their residents.
 - Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
-  checked every in-game hour, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS` (2)
-  consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
+  checked every in-game hour at half past, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS`
+  (2) consecutive daily counts (at 00:30) is removed; the zoning stays. Reconnecting in time resets the clock.
 - Helpers: `lots::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
   id)` (marks a hand-inserted building's cells; also re-exported from `growth`). `derived::rect_center(footprint)` is the footprint's centre.
 
@@ -1047,7 +1049,8 @@ for what going without does.
   are used up, everyone ages, stages change, people over 70 may die, couples may have a child if there is room, money
   and city services allow, grown-up children move out when a home is free, singles may pair up. The nightly review,
   payday first (`life::payday_of`), is spread over `NIGHT_CHUNKS` ticks after midnight (#29: the step at midnight only
-  books the city's budget, whose residential tax is the tax rate times the wages of everyone employed then,
+  books the city's budget (growth, abandonment, the services' rounds and the parking sweep keep off it; tonight's
+  households are gathered at the first tick after it), whose residential tax is the tax rate times the wages of everyone employed then,
   `people::residential_tax`; each household's own tax, rounded on its wages, can differ by a few dollars).
 - Happiness parts `[employment, commute, affordability, access, taxes, finances, housing]`, weights
   `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04]. Commute happiness is the worse of its length

@@ -90,15 +90,15 @@ fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
 }
 
 pub(crate) fn tick(world: &mut World) {
-    if world.time.tick_of_day == 0
-        || world
-            .time
-            .tick
-            .is_multiple_of(balance::REACHABILITY_CHECK_INTERVAL_TICKS)
-    {
+    // Every hour at half past (the day's count at 00:30: the step at
+    // midnight only books the day, #29).
+    let every = balance::REACHABILITY_CHECK_INTERVAL_TICKS;
+    if world.time.tick % every == every / 2 {
         abandon(world);
     }
-    if !world.time.tick.is_multiple_of(balance::GROWTH_INTERVAL_TICKS) {
+    // (Half an interval off the hour: the step at midnight only books the
+    // day.)
+    if world.time.tick % balance::GROWTH_INTERVAL_TICKS != balance::GROWTH_INTERVAL_TICKS / 2 {
         return;
     }
     world.cache.ensure_roads(&world.roads, world.versions.roads);
@@ -399,13 +399,13 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
 }
 
 /// Every hour: track road access and abandon buildings cut off for longer
-/// than the grace period. At midnight also count empty / unreachable days
-/// and abandon buildings that stayed empty too long.
+/// than the grace period. At half past midnight also count empty /
+/// unreachable days and abandon buildings that stayed empty too long.
 fn abandon(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let now = world.time.tick;
-    let midnight = world.time.tick_of_day == 0;
+    let midnight = world.time.tick_of_day as u64 == balance::REACHABILITY_CHECK_INTERVAL_TICKS / 2;
     let mut doomed = Vec::new();
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     for id in ids {

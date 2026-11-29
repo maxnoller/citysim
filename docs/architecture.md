@@ -80,10 +80,12 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  0  roads edited directly since the last step?  -> blocks::sync, growth::remove_buildings
  1  time.advance()                                   (new day? hour?)
  2  demand::tick            every 20 ticks
- 3  growth::tick            abandonment; every 10 ticks spawn / upgrade buildings (RNG)
- 4  economy::end_of_day     only on a new day: stats, payday, the day's budget, fiscal state (RNG)
+ 3  growth::tick            abandonment (hourly at half past); every 10 ticks, off by 5, spawn / upgrade (RNG)
+ 4  economy::end_of_day     only on a new day: stats, the day's budget, fiscal state (RNG); payday is in
+                            each household's night review (phase 6), the step at midnight only books (#29)
  5  economy::hourly         a 24th of yesterday's net each hour
-    services::tick          every ROUND_TICKS: service networks up to date, supply shared out (nearest first)
+    services::tick          every ROUND_TICKS, half a round off the hour: service networks up to date, supply
+                            shared out (nearest first)
     parking::ensure         kerb spaces for these roads, lot spaces of changed buildings, occupancy
  6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
                             day::tick (each citizen's next step), inspect::gather (city stats)
@@ -92,7 +94,8 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  9  traffic::tick           sync with the road graph, drive::step (cars move), re-plans,
                             departures, segment loads, trips that ended
 10  walk::tick              walkers move, cross, arrive
-    day::parking_tick       cars looked after (every CAR_SWEEP_TICKS), drivers who turned back look for a space
+    day::parking_tick       cars looked after (a sixteenth of the households every CAR_SWEEP_TICKS / 16, never on
+                            the hour), drivers who turned back look for a space
 11  stats::update           HUD figures
 ```
 
