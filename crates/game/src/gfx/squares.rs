@@ -38,7 +38,13 @@ pub struct SquaresPlugin;
 impl Plugin for SquaresPlugin {
     fn build(&self, app: &mut App) {
         super::follow::needed(app);
-        app.add_systems(Update, update_squares.in_set(GameSet::Render).in_set(Rebuild::Squares));
+        app.add_systems(
+            Update,
+            update_squares
+                .in_set(GameSet::Render)
+                .in_set(Rebuild::Squares)
+                .after(super::land::LandUpdate),
+        );
     }
 }
 
@@ -75,6 +81,7 @@ fn update_squares(
     mut state: Local<SquareChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
     (changes, budget): (Res<WorldChanges>, Res<RebuildBudget>),
+    edges: Res<super::land::RoadEdges>,
 ) {
     use citysim_sim::changes::Kind;
     let world = &sim.world;
@@ -118,7 +125,7 @@ fn update_squares(
         };
         // In one order however they were found (the same mesh).
         cells.sort_unstable();
-        let mesh = square_mesh(world, &cells);
+        let mesh = square_mesh(world, &edges, &cells);
         match (mesh, state.chunks.get(&c)) {
             (Some(mesh), Some(&e)) => {
                 commands
@@ -146,8 +153,10 @@ fn update_squares(
     }
 }
 
-/// Cells of a square with at least this many (in one chunk) get a fountain or a market cross in the middle.
+/// A square of at least this many cells gets a market cross in the middle, of [`FOUNTAIN_CELLS`] or more a
+/// fountain.
 const FEATURE_CELLS: usize = 6;
+const FOUNTAIN_CELLS: usize = 24;
 
 /// The whole square `c` belongs to: the square cells joined to it side by side in its lattice (in any chunk).
 fn square_of(world: &World, c: CellRef) -> Vec<CellRef> {
@@ -195,7 +204,7 @@ fn feature_cell(world: &World, square: &[CellRef]) -> Option<CellRef> {
 
 /// The paving, trees, benches, lanterns and bollards of these square cells, and a fountain or a market cross in
 /// the middle of a larger square.
-fn square_mesh(world: &World, cells: &[CellRef]) -> Option<Mesh> {
+fn square_mesh(world: &World, edges: &super::land::RoadEdges, cells: &[CellRef]) -> Option<Mesh> {
     use citysim_sim::Facing;
     let mut m = MeshBuilder::new();
     let stone = lin(palette::PAVING);
@@ -230,16 +239,17 @@ fn square_mesh(world: &World, cells: &[CellRef]) -> Option<Mesh> {
         };
         features.push(k);
         let p = rings[k].2.with_y(Y_PAVING);
-        if noise::hash2(at.i, at.j, 0xF0A7).is_multiple_of(3) {
-            market_cross(&mut m, p);
-        } else {
+        if square.len() >= FOUNTAIN_CELLS {
             fountain(&mut m, p);
+        } else {
+            market_cross(&mut m, p);
         }
     }
     for (k, (c, ring, centre)) in rings.iter().enumerate() {
         let c = *c;
         let ground = centre.with_y(Y_PAVING);
-        // Bollards along the edges that face a road, a little in from the edge.
+        // Bollards along the edges that face a road, just clear of the drawn
+        // pavement (the cell reaches under it).
         if let Some(cell) = world.zoning.cell(c) {
             for (f, (a, b)) in [
                 (Facing::MinusY, (0, 1)),
@@ -251,11 +261,17 @@ fn square_mesh(world: &World, cells: &[CellRef]) -> Option<Mesh> {
                     continue;
                 }
                 let (a, b) = (ring[a], ring[b]);
+                let mid = (a + b) * 0.5;
+                let inward = (ground - mid).with_y(0.0).normalize_or_zero();
+                let clear = edges.clearance(Vec2::new(mid.x, mid.z));
+                let inset = 0.4 + (super::land::ROAD_CLEARANCE - clear).max(0.0);
+                if inset > 5.0 {
+                    continue;
+                }
                 let len = a.distance(b);
                 let n = (len / 2.0).floor().max(1.0) as usize;
                 for i in 0..n {
-                    let q = a.lerp(b, (i as f32 + 0.5) / n as f32);
-                    let q = q + (ground - q).normalize_or_zero() * 0.4;
+                    let q = a.lerp(b, (i as f32 + 0.5) / n as f32) + inward * inset;
                     road_geom::bollard(&mut m, q.with_y(Y_PAVING));
                 }
             }

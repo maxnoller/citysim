@@ -93,8 +93,8 @@ z-fight. Tests live in files of their own:
   markings, no asphalt patches; a junction of pedestrian streets only is paved too, `surface::setts_fan`). Squares are
   drawn by `squares.rs` in 128 m chunks that follow the zoning and road changes (48 m reach): setts in world
   coordinates, trees in grates, benches with bins, lanterns, cycle stands, bollards along the cell edges that front a
-  road, and in the middle of a square of six cells or more (the whole square, found side by side in its lattice) a
-  fountain or, by a hash of that cell, a market cross.
+  road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross from six
+  cells, a fountain from 24.
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
   big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
   render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
@@ -203,8 +203,8 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light pools,
   sign gantries (blue boards), guardrails; along pavements benches, bins, cycle stands, advertising columns,
   bollards, avenue trees in square cast-iron grates; a pedestrian street's benches, bins, cycle stands and small trees;
-  a parking sign at the start of each run of kerb bays; bus stops (`bus_stop`: about one long street or avenue in
-  four, by the segment's seed: a glass shelter with a bench and a lit poster, and the green and yellow "H" sign, kept
+  a parking sign at the start of each run of kerb bays; bus stops (`bus_stop`: about one street or avenue of 50 m
+  or more in four, by the segment's seed: a glass shelter with a bench and a lit poster, and the green and yellow "H" sign, kept
   for public transport to come). Signs are drawn at every quality, the rest follows `furniture` (the quality).
   - Lamps by road kind (`lamp_style`): 8.5 m masts with arms over the road on avenues (double-armed on the median,
     else on the pavement), 5.6 m arm lamps on streets, 3.3 m post-top lanterns (`lantern`) on narrow and pedestrian

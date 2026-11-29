@@ -563,7 +563,13 @@ pub fn bike_stands(m: &mut MeshBuilder, p: Vec3, d: Vec2, n: usize) {
 
 /// A cast-iron bollard with a light cap at `p`.
 pub fn bollard(m: &mut MeshBuilder, p: Vec3) {
-    m.cylinder(p, 0.08, 0.85, 5, palette::CAST_IRON, palette::GUARDRAIL);
+    m.box_yaw(
+        p,
+        Vec3::new(0.15, 0.85, 0.15),
+        0.0,
+        palette::CAST_IRON,
+        palette::GUARDRAIL,
+    );
 }
 
 /// A tree's square cut-out in the pavement at `p` (the street running along `d`): dark soil under a cast-iron
@@ -593,10 +599,9 @@ pub fn tree_grate(m: &mut MeshBuilder, p: Vec2, d: Vec2) {
 /// cast-iron post and a glazed lantern under a pointed cap.
 pub fn lantern(m: &mut MeshBuilder, p: Vec3) {
     let iron = palette::LANTERN;
-    m.cylinder(p, 0.12, 0.5, 6, iron, iron);
-    m.cylinder(p + Vec3::Y * 0.5, 0.055, 2.75, 6, iron, iron);
+    m.box_yaw(p, Vec3::new(0.22, 0.5, 0.22), 0.0, iron, iron);
+    m.box_yaw(p + Vec3::Y * 0.5, Vec3::new(0.1, 2.8, 0.1), 0.0, iron, iron);
     let top = p + Vec3::Y * LANTERN_Y;
-    m.box_yaw(top - Vec3::Y * 0.06, Vec3::new(0.3, 0.06, 0.3), 0.0, iron, iron);
     m.glow(Glow::Lamp, 0.0, |m| {
         m.box_yaw(
             top,
@@ -698,7 +703,7 @@ pub struct BusStop {
     pub side: f32,
 }
 
-/// The bus stop of a segment, if it has one: about one long street or avenue in four (by the segment's own seed,
+/// The bus stop of a segment, if it has one: about one street or avenue of 50 m or more in four (by the segment's own seed,
 /// so it stays), half way along on a side picked by the seed, clear of driveways. Kept for public transport to
 /// come; for now a shelter and the stop's sign.
 pub fn bus_stop(s: &SegLayout) -> Option<BusStop> {
@@ -706,7 +711,7 @@ pub fn bus_stop(s: &SegLayout) -> Option<BusStop> {
         return None;
     }
     let (t0, t1) = s.span();
-    if t1 - t0 < 70.0 {
+    if t1 - t0 < 50.0 {
         return None;
     }
     let h = crate::gfx::noise::hash2(seg_seed(s) as i32, 17, 0xB05);
