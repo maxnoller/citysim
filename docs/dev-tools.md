@@ -259,6 +259,7 @@ about 0.3 s in release: record long flights in pieces of about 400 frames. Join 
 | `CITYSIM_RECORD_PAUSE` | `a,b`: paused from a to b seconds | - |
 | `CITYSIM_RECORD_SAVE` | `0`: write no frames (measurements only) | on |
 | `CITYSIM_RECORD_UI` | `1`: the HUD in the frames | off |
+| `CITYSIM_RECORD_OVERLAY` | `zones`, `traffic`, `parking`, `power`, `water` or `sewage`: that map over the recording | none |
 | `CITYSIM_RECORD_LOG` | per-frame CSV of the follow marks and camera focus (below) | - |
 | `CITYSIM_RECORD_FOLLOW_DIST` | camera distance once following (m) | 70 |
 | `CITYSIM_RECORD_SECONDS` | seconds recorded from the start of a follow | 15 |

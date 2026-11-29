@@ -1739,7 +1739,7 @@ fn steps() -> Vec<Step> {
             name: "tight-roads",
             wait: 2.0,
             setup: |w| {
-                window_at(w, 1650, 928, 1);
+                window_at(w, 1830, 1029, 1);
                 avenue_curve(w);
             },
         },
@@ -1747,7 +1747,7 @@ fn steps() -> Vec<Step> {
             name: "tight-zones",
             wait: 1.5,
             setup: |w| {
-                window_at(w, 1650, 928, 1);
+                window_at(w, 1830, 1029, 1);
                 zone_fill(w);
             },
         },

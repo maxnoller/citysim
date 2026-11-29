@@ -32,6 +32,7 @@
 //! * `CITYSIM_RECORD_FRAMES=a,b`: write only video frames `a..=b`; the frames
 //!   before run without the world drawn (a long video in pieces);
 //! * `CITYSIM_RECORD_UI=1`: the interface is drawn into the frames;
+//! * `CITYSIM_RECORD_OVERLAY=zones|traffic|parking|power|water|sewage`: that map over the recording;
 //! * `CITYSIM_RECORD_LOG=file.csv`: per frame, the followed car's drawn
 //!   body, the sim's point for it, the ring, the diamond, the off-map
 //!   traveller's marker, the camera focus, and where they are on a 1920x1080
@@ -194,9 +195,29 @@ impl Plugin for RecordPlugin {
                 ui: std::env::var("CITYSIM_RECORD_UI").is_ok_and(|v| v == "1"),
                 log,
             })
-            .add_systems(Update, record.in_set(GameSet::Input))
+            .add_systems(Update, (record, record_overlay).in_set(GameSet::Input))
             .add_systems(Last, (log_frame, next_dt).chain());
     }
+}
+
+/// `CITYSIM_RECORD_OVERLAY=zones|traffic|parking|power|water|sewage`: that map over the whole recording.
+fn record_overlay(mut overlay: ResMut<crate::shared::OverlayMode>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    *done = true;
+    use crate::shared::OverlayMode as O;
+    use citysim_sim::Service as S;
+    let mode = match std::env::var("CITYSIM_RECORD_OVERLAY").as_deref() {
+        Ok("zones") => O::Zones,
+        Ok("traffic") => O::Traffic,
+        Ok("parking") => O::Parking,
+        Ok("power") => O::Service(S::Power),
+        Ok("water") => O::Service(S::Water),
+        Ok("sewage") => O::Service(S::Sewage),
+        _ => return,
+    };
+    *overlay = mode;
 }
 
 fn parse_keys(s: &str) -> Vec<Key> {
