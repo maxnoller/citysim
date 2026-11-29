@@ -9,8 +9,8 @@
 //! Also the city's people (the People page of the city window) and following:
 //! the camera stays on whoever is followed (`CameraFollow`).
 //!
-//! Thin widgets: everything shown comes from `people.rs` sheets and
-//! `context.rs` cards.
+//! Thin widgets: everything shown comes from `people/` sheets and
+//! `context/` cards.
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
@@ -19,14 +19,13 @@ use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use citysim_sim::{Command, JunctionSetting, junction};
 
-use super::people::{self, FoldKey, Item, Portrait, Sheet, SheetKind, Target};
+use super::people::{self, FoldKey, Item, LinkKind, Portrait, Sheet, SheetKind, Target};
 use super::plate::{PlateCache, PlateMaterial, PlateStyle};
-use super::readout::Tone;
 use super::theme::{self as t, UiFonts, icon};
 use super::toasts::{Toast, ToastKind};
 use super::widgets::{
-    ButtonFg, ButtonKind, Tooltip, UiAction, UiButton, approach, caps, figure, hrule, label, layout, paragraph,
-    plate_node, plate_shadow, spawn_button, spawn_key,
+    ButtonFg, ButtonKind, Ellipsis, Tooltip, UiAction, UiButton, approach, caps, figure, hrule, label, layout,
+    paragraph, plate_node, plate_shadow, spawn_button, spawn_key,
 };
 use super::{CityPage, UiState};
 use crate::shared::{
@@ -41,7 +40,7 @@ mod leader;
 mod sheet;
 mod spawn;
 use draw::*;
-pub use ellipsis::*;
+use ellipsis::*;
 use input::*;
 use leader::*;
 use sheet::*;
@@ -52,6 +51,9 @@ use spawn::*;
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct PeopleView {
     pub stack: Vec<Target>,
+    /// The world the targets belong to (`SimWorld::generation`): a new world closes the panel, as its ids name
+    /// other things there.
+    pub generation: u64,
 }
 
 impl PeopleView {
@@ -117,7 +119,6 @@ impl Plugin for PanelPlugin {
                     follow,
                     draw_sheets,
                     add_ellipsis,
-                    fit_ellipsis,
                     slide_panel,
                     scroll_bodies,
                 )

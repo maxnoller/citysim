@@ -2,10 +2,9 @@
 //! scale, edge scrolling, lot markers for zoned-but-empty land, the
 //! performance panel; and the key reference plate. Display settings gfx honours live in `shared::DisplaySettings`.
 //!
-//! The choices persist between sessions in `settings.cfg` in the platform
-//! config directory (`$XDG_CONFIG_HOME/citysim`, default `~/.config/citysim`
-//! on Linux, `~/Library/Application Support/CitySim` on macOS,
-//! `%APPDATA%\CitySim` on Windows; `CITYSIM_CONFIG_DIR` overrides it).
+//! The choices persist between sessions in `settings.cfg` in the folder `shared::SettingsFile` names (the platform
+//! config directory, or `CITYSIM_CONFIG_DIR`). Windowless and scripted development runs have none: they start from
+//! the defaults and never write the player's file.
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
@@ -18,7 +17,7 @@ use super::theme::{self as t, UiFonts, icon};
 use super::widgets::{
     ButtonKind, UiAction, UiButton, approach, caps, label, layout, plate_node, plate_shadow, spawn_button, spawn_key,
 };
-use crate::shared::{DisplaySettings, GameSet, GraphicsQuality, PerfDetail};
+use crate::shared::{DisplaySettings, GameSet, GraphicsQuality, PerfDetail, SettingsFile};
 
 pub struct SettingsPlugin;
 
@@ -39,29 +38,6 @@ pub struct Saved {
     pub edge_scroll: bool,
     pub lot_markers: bool,
     pub perf: PerfDetail,
-}
-
-/// Directory of the settings file.
-pub fn config_dir() -> std::path::PathBuf {
-    use std::path::PathBuf;
-    if let Some(dir) = std::env::var_os("CITYSIM_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "windows") {
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("CitySim");
-        }
-    } else if cfg!(target_os = "macos") {
-        if let Some(h) = home() {
-            return h.join("Library/Application Support/CitySim");
-        }
-    } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
-        return PathBuf::from(xdg).join("citysim");
-    } else if let Some(h) = home() {
-        return h.join(".config/citysim");
-    }
-    PathBuf::from(".")
 }
 
 const SETTINGS_FILE: &str = "settings.cfg";
@@ -123,13 +99,6 @@ impl Saved {
     }
 }
 
-/// Dev captures drive the settings themselves: never write the player's file.
-fn persistence_enabled() -> bool {
-    ["CITYSIM_UI_SHOTS", "CITYSIM_UI_TOUR", "CITYSIM_AUTOSHOT"]
-        .iter()
-        .all(|k| std::env::var_os(k).is_none_or(|v| v.is_empty()))
-}
-
 fn current(quality: GraphicsQuality, state: &UiState, display: &DisplaySettings) -> Saved {
     Saved {
         quality,
@@ -141,6 +110,7 @@ fn current(quality: GraphicsQuality, state: &UiState, display: &DisplaySettings)
 }
 
 fn load_settings(
+    file: Res<SettingsFile>,
     mut quality: ResMut<GraphicsQuality>,
     mut state: ResMut<UiState>,
     mut display: ResMut<DisplaySettings>,
@@ -154,10 +124,10 @@ fn load_settings(
     if let Some(i) = forced_scale {
         state.ui_scale = i;
     }
-    if !persistence_enabled() {
+    let Some(dir) = &file.dir else {
         return;
-    }
-    let Ok(text) = std::fs::read_to_string(config_dir().join(SETTINGS_FILE)) else {
+    };
+    let Ok(text) = std::fs::read_to_string(dir.join(SETTINGS_FILE)) else {
         return;
     };
     let s = current(*quality, &state, &display).read(&text);
@@ -170,11 +140,12 @@ fn load_settings(
     display.lot_markers = s.lot_markers;
     state.perf = s.perf;
     state.perf_choice = s.perf;
-    info!("settings loaded from {}", config_dir().display());
+    info!("settings loaded from {}", dir.display());
 }
 
 /// Write the file whenever a remembered choice changes (not at startup).
 fn save_settings(
+    file: Res<SettingsFile>,
     quality: Res<GraphicsQuality>,
     state: Res<UiState>,
     display: Res<DisplaySettings>,
@@ -186,12 +157,10 @@ fn save_settings(
         Some(prev) if prev == now => {}
         Some(_) => {
             *last = Some(now);
-            if !persistence_enabled() {
+            let Some(dir) = &file.dir else {
                 return;
-            }
-            let dir = config_dir();
-            let res =
-                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(SETTINGS_FILE), now.to_text()));
+            };
+            let res = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(dir.join(SETTINGS_FILE), now.to_text()));
             if let Err(e) = res {
                 warn!("cannot save settings to {}: {e}", dir.display());
             }

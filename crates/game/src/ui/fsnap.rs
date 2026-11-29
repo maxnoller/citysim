@@ -336,6 +336,14 @@ fn reach(rank: u8) -> f32 {
     }
 }
 
+/// Road ends and junctions reach at least this far (m), however close the camera: more than whole-cell rounding
+/// can move a point (half a cell), so a click where a road was meant to end finds that end (#84).
+pub const NODE_MIN_REACH_M: f32 = 5.0;
+
+fn node_reach(radius: f32) -> f32 {
+    (radius * reach(R_NODE)).max(NODE_MIN_REACH_M)
+}
+
 /// Snap `cursor` (sim metres). `radius` is the reach in metres (about 18
 /// screen pixels); `anchor` the previous point of the road being drawn.
 pub fn snap(world: &World, anchor: Option<Anchor>, cursor: [f32; 2], radius: f32, opts: &SnapOptions) -> Snapped {
@@ -348,7 +356,7 @@ pub fn snap(world: &World, anchor: Option<Anchor>, cursor: [f32; 2], radius: f32
                 continue;
             }
             let d = dist(node.pos, cursor);
-            if d <= radius * reach(R_NODE) {
+            if d <= node_reach(radius) {
                 let mut c = Cand::new(node.pos, SnapTarget::Node, R_NODE, cursor);
                 c.on = Some(OnNet::Node(n));
                 cands.push(c);
@@ -570,7 +578,14 @@ pub fn snap(world: &World, anchor: Option<Anchor>, cursor: [f32; 2], radius: f32
     }
     let best = cands
         .iter()
-        .filter(|c| c.dist <= radius * reach(c.rank))
+        .filter(|c| {
+            c.dist
+                <= if c.rank == R_NODE {
+                    node_reach(radius)
+                } else {
+                    radius * reach(c.rank)
+                }
+        })
         .min_by(|a, b| a.rank.cmp(&b.rank).then(a.dist.total_cmp(&b.dist)))
         .cloned();
     let mut out = match best {

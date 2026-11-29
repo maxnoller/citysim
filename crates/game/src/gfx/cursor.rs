@@ -6,8 +6,9 @@
 //! * a faint cell grid around the cursor while the road or zone tool is
 //!   active, on the same lattice (not for the bulldozer, which marks what
 //!   it would remove);
-//! * the tool ghost: a translucent road (red and hatched when invalid), or
-//!   the zone / bulldoze rectangle with its affected cells.
+//! * the tool ghost: the zone / bulldoze rectangle with its affected cells,
+//!   or the roundabout the junction tool would build (red when invalid).
+//!   A road's ghost is drawn by `road_tool.rs`, not here.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;

@@ -5,7 +5,7 @@
 //! live figures as large numerals.
 //!
 //! Pages: roads, zones, junctions, maps: the trays of tools (the pages of
-//! figures are in the city window, `city.rs`; the bulldozer has no drawer).
+//! figures are in the city window, `city/`; the bulldozer has no drawer).
 //! One page shows at a time; the drawer rises from behind the bar when it
 //! opens and sinks when it closes.
 //!
@@ -58,6 +58,7 @@ impl Plugin for TrayPlugin {
                     show_page,
                     slide_tray,
                     tray_shape,
+                    compact_tray,
                     update_figures,
                     update_conditions,
                     update_junction,
@@ -196,7 +197,7 @@ fn spawn_tray(
                         min_height: px(t::TRAY_H),
                         min_width: px(560),
                         max_width: percent(96),
-                        padding: UiRect::new(px(50), px(50), px(10), px(10)),
+                        padding: UiRect::new(px(TRAY_PAD[0]), px(TRAY_PAD[0]), px(10), px(10)),
                         align_items: AlignItems::Center,
                         ..default()
                     },

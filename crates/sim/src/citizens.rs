@@ -4,7 +4,7 @@
 //! compressed calendar (see `balance::DAYS_PER_YEAR`), a life stage, maybe a
 //! job of their own, and is always in exactly one place: inside a building
 //! ([`Location::In`]) or travelling ([`Location::Travelling`], on screen in a
-//! car or off screen with a known arrival time).
+//! car or on foot, or off screen with a known arrival time).
 //!
 //! The rules that move citizens around live in `day` (their daily
 //! activities and trips), `life` (ageing, life events, money, happiness,
@@ -187,10 +187,11 @@ pub enum TravelMode {
     Passenger,
     /// No car available: the trip happens off screen and takes
     /// `balance::CARLESS_TIME_FACTOR` times as long (a lift, a bus, a long
-    /// walk; pedestrians and transit come in stage 3).
+    /// walk; transit is not modelled, short trips are walked: `Walking`).
     NoCar,
-    /// A short trip on foot (within `balance::WALK_MAX_M`), off screen;
-    /// takes about as long as the drive would.
+    /// A short trip on foot (within `balance::WALK_MAX_M`): walked on the
+    /// map along the pavements while the walker budget allows
+    /// (`walk::walker_budget`), else timed off screen at walking pace.
     Walking,
 }
 
@@ -204,7 +205,8 @@ pub struct Journey {
     /// Building the trip goes to.
     pub to: BuildingId,
     pub mode: TravelMode,
-    /// For passengers: the household member driving.
+    /// For passengers: the household member driving. For children walking
+    /// with an adult: the adult leading them.
     pub driver: Option<CitizenId>,
     /// The car on the road carrying the citizen (driver or passenger), once
     /// it has started. `None` while the car waits to start, and for trips

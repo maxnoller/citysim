@@ -427,4 +427,5 @@ Still as described in section 2, for later rounds:
 - (Since done: one destination sampler, one mode choice and one off-map arrival rule in `day/choose.rs`, #75.)
 - gfx's per-module caches have no single dependency graph.
 - The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
-- ui decisions match label strings.
+- `LoadError::Corrupt(String)` and undo trimming an error's text (the interface's own decisions by label, colour
+  and message are typed since: `readout::Role`, `Tone`, `people::LinkKind`, `LoadFailure`).

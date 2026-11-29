@@ -179,8 +179,9 @@ pub const DESIGN_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 /// margins, and room between them; a larger interface size is held back
 /// to this).
 pub const MIN_LAYOUT: Vec2 = Vec2::new(1380.0, 700.0);
-/// Below this logical width the bar compacts (day strip and labels go).
-pub const COMPACT_W: f32 = 1660.0;
+/// Below this logical width the bar and the drawer compact (day strip and labels go; `tray::compact_tray`). The
+/// wide bar with four demand meters and the wide zones page need about 1,780.
+pub const COMPACT_W: f32 = 1800.0;
 
 // Spacing steps.
 pub const S2: f32 = 4.0;
@@ -313,6 +314,15 @@ impl FromWorld for UiFonts {
 }
 
 impl UiFonts {
+    /// Every face has loaded (texts can be shaped).
+    pub fn loaded(&self, assets: &AssetServer) -> bool {
+        self.text
+            .iter()
+            .chain(&self.figures)
+            .chain(std::iter::once(&self.icons))
+            .all(|h| assets.is_loaded(h))
+    }
+
     fn face(&self, weight: u16) -> Handle<Font> {
         let i = match weight {
             0..=449 => 0,

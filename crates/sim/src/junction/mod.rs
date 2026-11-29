@@ -1,6 +1,7 @@
-//! Junctions: geometry, movements, control (traffic lights or priority) and
-//! signal timing. Pure functions of the road graph plus a small serialised
-//! state per junction; vehicles (`traffic`) ask it who may enter.
+//! Junctions: geometry, movements, control (traffic lights, priority or a
+//! roundabout) and signal timing. Pure functions of the road graph plus a
+//! small serialised state per junction; vehicles (`traffic`) ask it who may
+//! enter.
 //!
 //! # Geometry
 //!
@@ -12,23 +13,28 @@
 //!
 //! A *movement* is a path through the box from one in-lane to one out-lane
 //! (a quadratic curve between the two lane points, control point where the
-//! lane lines meet). Two movements *conflict* when their paths cross or
-//! merge into the same out-lane; movements from the same in-lane follow
-//! each other instead. The crossing test is topological: the in- and
-//! out-lane points lie around the node, and two paths cross exactly when
-//! their end points interleave around it (U-turns conflict with
-//! everything). No trigonometry, so it is the same on every machine.
+//! lane lines meet). Two movements *conflict* when their paths cross,
+//! merge into the same out-lane, or come within `MOVEMENT_CLEARANCE_M` of
+//! each other (`NEIGHBOUR_CLEARANCE_M` for neighbouring lanes of one
+//! approach); movements from the same in-lane follow each other instead.
+//! The crossing test is topological: the in- and out-lane points lie
+//! around the node, and two paths cross exactly when their end points
+//! interleave around it (U-turns conflict with everything). No
+//! trigonometry, so it is the same on every machine.
 //!
 //! # Control
 //!
 //! Every node with three or more arms has a [`JunctionControl`]:
 //! * `Signal`: traffic lights with a phase plan built from the geometry
-//!   (opposite approaches share a phase; a protected left phase on avenues),
-//!   actuated timing (phases skip when nobody waits, end early when their
-//!   approaches empty, extend while a queue still discharges), and fixed
-//!   cycle offsets along avenues so a platoon meets green lights.
+//!   (opposite approaches share a phase; a protected left phase for
+//!   approaches with turn pockets, `POCKET_LEFT_PHASES`), actuated timing
+//!   (phases skip when nobody waits, end early when their approaches empty,
+//!   extend while a queue still discharges), and fixed cycle offsets along
+//!   avenues so a platoon meets green lights.
 //! * `Priority`: the major road (higher class, then the straight-through
 //!   pair) has right of way; the others give way and enter on a gap.
+//! * `Roundabout`: a junction with a ring (`JunctionState::ring`, built
+//!   with `Command::SetRoundabout`); entering traffic gives way to the ring.
 //!
 //! `JunctionSetting::Auto` picks signals where avenues (or an avenue and
 //! the highway) meet and where a junction was busy yesterday (vehicles let

@@ -155,23 +155,103 @@ pub(super) fn options(p: &mut ChildSpawnerCommands, f: impl FnOnce(&mut ChildSpa
     .with_children(f);
 }
 
+/// Gap between the drawer's figures: wide, compact.
+pub(super) const FIGURE_GAP: [f32; 2] = [18.0, 10.0];
+/// The drawer's padding left and right (clear of its slanted sides): wide, compact.
+pub(super) const TRAY_PAD: [f32; 2] = [50.0, 34.0];
+
+/// Width of a picture item: wide, compact.
+pub(super) const ITEM_W: [f32; 2] = [116.0, 98.0];
+
+/// A picture item (its width follows the compact drawer).
+#[derive(Component)]
+pub(super) struct TrayItem;
+
+/// Hidden in the compact drawer.
+#[derive(Component)]
+pub(super) struct TrayWide;
+
+/// The row of a page's figures.
+#[derive(Component)]
+pub(super) struct TrayFigures;
+
+/// The compact drawer (`UiState::compact`, a narrow window or a large interface size): less padding, narrower
+/// items, closer figures, no locked Highway item and only the zones page's cell count, so the widest page (roads, with a four-digit price) fits in
+/// `theme::MIN_LAYOUT`.
+#[allow(clippy::type_complexity)]
+pub(super) fn compact_tray(
+    ui: Res<UiState>,
+    mut wide: Query<&mut Node, (With<TrayWide>, Without<TrayFigures>, Without<TrayPlate>)>,
+    mut figures: Query<&mut Node, (With<TrayFigures>, Without<TrayWide>, Without<TrayPlate>)>,
+    mut plate: Query<&mut Node, (With<TrayPlate>, Without<TrayWide>, Without<TrayFigures>)>,
+    mut items: Query<
+        &mut Node,
+        (
+            With<TrayItem>,
+            Without<TrayPlate>,
+            Without<TrayWide>,
+            Without<TrayFigures>,
+        ),
+    >,
+    mut first: Local<bool>,
+) {
+    if !ui.is_changed() && *first {
+        return;
+    }
+    *first = true;
+    let k = ui.compact as usize;
+    for mut n in &mut wide {
+        let d = if ui.compact { Display::None } else { Display::Flex };
+        if n.display != d {
+            n.display = d;
+        }
+    }
+    for mut n in &mut figures {
+        let g = px(FIGURE_GAP[k]);
+        if n.column_gap != g {
+            n.column_gap = g;
+        }
+    }
+    for mut n in &mut items {
+        let w = px(ITEM_W[k]);
+        if n.width != w {
+            n.width = w;
+        }
+    }
+    for mut n in &mut plate {
+        let (l, r) = (px(TRAY_PAD[k]), px(TRAY_PAD[k]));
+        if n.padding.left != l || n.padding.right != r {
+            n.padding.left = l;
+            n.padding.right = r;
+        }
+    }
+}
+
 /// Three live figures, the last one in the accent colour (cost).
 pub(super) fn figures(p: &mut ChildSpawnerCommands, fonts: &UiFonts, which: Page) {
-    p.spawn(layout(Node {
-        column_gap: px(18),
-        margin: UiRect::left(px(6)),
-        ..default()
-    }))
+    p.spawn((
+        layout(Node {
+            column_gap: px(FIGURE_GAP[0]),
+            margin: UiRect::left(px(6)),
+            ..default()
+        }),
+        TrayFigures,
+    ))
     .with_children(|r| {
         for i in 0..3 {
-            r.spawn(layout(Node {
+            let mut col = r.spawn(layout(Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::End,
                 row_gap: px(5),
                 min_width: px(if i == 2 { 110.0 } else { 84.0 }),
                 ..default()
-            }))
-            .with_children(|c| {
+            }));
+            // The compact zones page keeps the cell count: the area is the cells times 64 m², and zoning is free
+            // (the page's subtitle says so).
+            if which == Page::Zone && i > 0 {
+                col.insert(TrayWide);
+            }
+            col.with_children(|c| {
                 c.spawn((
                     figure(fonts, "", if i == 2 { 30.0 } else { t::FONT_TITLE }, t::TEXT),
                     FigText(which, i, false),
@@ -198,7 +278,7 @@ pub(super) fn item(
         p,
         UiButton::new(action, ButtonKind::Item),
         Node {
-            width: px(116),
+            width: px(ITEM_W[0]),
             height: px(98),
             flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
@@ -275,6 +355,7 @@ pub(super) fn item(
     if locked.is_some() {
         p.commands().entity(id).insert(Disabled);
     }
+    p.commands().entity(id).insert(TrayItem);
     id
 }
 

@@ -57,7 +57,8 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     let from = ask.from;
     let (fp, tp) = (pos_of(world, from), pos_of(world, Some(to)));
     let Choice { mode, walk, free_s } = choice;
-    // Every car trip is a car on the road while the budget allows.
+    // A car trip is a car on the road when it is one of the car share's
+    // (`traffic::drawn_driver`, `drawn_lunch`) and the budget allows.
     let lunch = purpose == TripPurpose::Leisure && midday_visit(world.time.hour());
     let drawn = if lunch {
         traffic::drawn_lunch(world, id)

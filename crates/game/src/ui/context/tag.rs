@@ -91,7 +91,7 @@ pub(super) fn spawn_tag(mut commands: Commands, fonts: Res<UiFonts>) {
 pub(super) struct Tag {
     pub(super) title: String,
     pub(super) price: String,
-    pub(super) lines: Vec<(String, Color)>,
+    pub(super) lines: Vec<(String, Tone)>,
     pub(super) hint: String,
     pub(super) refused: bool,
     /// The bulldozer's card (red edge).
@@ -102,52 +102,46 @@ pub(super) struct Tag {
 /// read as "label value", the rest as sentences.
 pub(super) fn tag_of(card: &Card) -> Tag {
     let mut price = String::new();
-    let mut lines = Vec::new();
-    let mut title = card.title.clone();
+    let mut lines: Vec<(String, Tone)> = Vec::new();
+    let mut title = card.full_title();
     let mut measured = false;
     for r in &card.rows {
-        // The road's length and tightest bend join the title, as in
-        // "Avenue · curve · 212 m · radius 64 m".
-        if r.label == "Length" {
-            title = format!("{title} · {}", r.value.split(" · ").next().unwrap_or_default());
-            measured = true;
-            continue;
-        }
-        if r.label == "Tightest bend" {
-            let rad = r.value.split(" · ").next().unwrap_or_default();
-            title = format!("{title} · {rad}");
-            if r.color != t::TEXT {
-                lines.push((r.value.clone(), r.color));
+        match r.role {
+            // The road's length and tightest bend join the title, as in
+            // "Avenue · curve · 212 m · radius 64 m".
+            Role::Length => {
+                title = format!("{title} · {}", r.value);
+                measured = true;
             }
-            continue;
-        }
-        if r.label == "Price" && price.is_empty() && r.color != t::TEXT_MUTED {
-            price = r.value.split(" · ").next().unwrap_or_default().to_string();
-            if let Some(rest) = r.value.split_once(" · ") {
-                lines.push((rest.1.to_string(), t::TEXT_MUTED));
+            Role::Bend => {
+                title = format!("{title} · {}", r.value);
+                if r.tone != Tone::Normal {
+                    lines.push((r.text(), r.tone));
+                }
             }
-            continue;
+            Role::Price if price.is_empty() => {
+                price = r.value.clone();
+                if let Some(d) = &r.detail {
+                    lines.push((d.clone(), Tone::Muted));
+                }
+            }
+            Role::Plain | Role::Price => {
+                let text = if r.label.is_empty() {
+                    r.text()
+                } else {
+                    format!("{} · {}", r.label, r.text())
+                };
+                lines.push((text, r.tone));
+            }
         }
-        let text = if r.label.is_empty() {
-            r.value.clone()
-        } else {
-            format!("{} · {}", r.label, r.value)
-        };
-        let color = if r.color == t::TEXT { t::SLOT_INK } else { r.color };
-        lines.push((text, color));
     }
     // Refusals, snaps and warnings (what a road takes down) first: they
     // matter most at the cursor.
-    lines.sort_by_key(|(_, c)| {
-        if *c == t::NEGATIVE {
-            0
-        } else if *c == t::ACCENT_TEXT {
-            1
-        } else if *c == t::WARNING {
-            2
-        } else {
-            3
-        }
+    lines.sort_by_key(|(_, tone)| match tone {
+        Tone::Bad => 0,
+        Tone::Accent => 1,
+        Tone::Warn => 2,
+        _ => 3,
     });
     lines.truncate(TAG_LINES);
     Tag {
@@ -156,7 +150,7 @@ pub(super) fn tag_of(card: &Card) -> Tag {
         lines,
         // How to use the tool, until there is something to measure.
         hint: if measured { String::new() } else { card.hint.clone() },
-        refused: card.title_color == t::NEGATIVE,
+        refused: card.refused,
         demolish: false,
     }
 }
@@ -237,9 +231,15 @@ pub(super) fn update_tag(
                     !tag.price.is_empty(),
                 ),
                 TagPart::Line(i) => match tag.lines.get(i) {
-                    Some((l, c)) => (
+                    Some((l, tone)) => (
                         l.clone(),
-                        if tag.refused && *c == t::NEGATIVE { t::TEXT } else { *c },
+                        match tone {
+                            // The tag is red already: its reason reads in plain ink.
+                            Tone::Bad if tag.refused => t::TEXT,
+                            // Plain values in the tag's own ink.
+                            Tone::Normal => t::SLOT_INK,
+                            _ => t::tone_color(*tone),
+                        },
                         true,
                     ),
                     None => (String::new(), t::TEXT_MUTED, false),

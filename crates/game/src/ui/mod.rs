@@ -4,16 +4,16 @@
 //!
 //! The interface is a game HUD docked to the screen edges: the bottom bar
 //! (`bar.rs`: money, residents, demand, tool slots, clock, speed), the
-//! build tray standing on it (`tray.rs`), the city window with its pages
-//! of figures (`city.rs`, `chart.rs`, `budget.rs`), the right-edge
-//! selection panel (`panel.rs`) and the selected trip's route (`route.rs`),
+//! build tray standing on it (`tray/`), the city window with its pages
+//! of figures (`city/`, `chart.rs`, `budget.rs`), the right-edge
+//! selection panel (`panel/`) and the selected trip's route (`route.rs`),
 //! the top edge (`top.rs`: city plate, alert ribbons, system buttons), the
-//! cursor readout (`context.rs`), menus.
+//! cursor readout (`context/`), menus.
 //! Colours, sizes and fonts live in `theme.rs`; angular plates in
 //! `plate.rs`; reusable pieces in `widgets.rs`.
-//! The performance panel (F3) is `perf.rs`.
+//! The performance panel (F3) is `perf/`.
 //! `CITYSIM_UI_SHOTS=dir` captures every UI state to `dir`; `CITYSIM_UI_TOUR=1`
-//! plays a scripted walk through the interface for videos (`shots.rs`).
+//! plays a scripted walk through the interface for videos (`dev/shots.rs`).
 
 mod bar;
 mod budget;
@@ -62,7 +62,7 @@ pub enum InfoTray {
     Maps,
 }
 
-/// Pages of the city window (`city.rs`): figures and history, not tools.
+/// Pages of the city window (`city/`): figures and history, not tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CityPage {
     Stats,
@@ -126,7 +126,7 @@ pub struct UiState {
     /// The performance panel's form on screen (F3 and the panel's buttons
     /// set it). Normally the player's choice; the full panel steps down to
     /// its small form while the city window needs the room
-    /// (`city::perf_room`).
+    /// (`city::place::perf_room`).
     pub perf: crate::shared::PerfDetail,
     /// The form the player chose (remembered in the settings).
     pub perf_choice: crate::shared::PerfDetail,
@@ -283,6 +283,7 @@ mod tests {
             Vec2::new(1280.0, 720.0),
             Vec2::new(1366.0, 768.0),
             Vec2::new(1920.0, 1080.0),
+            Vec2::new(2560.0, 1440.0),
         ] {
             for (mult, _) in settings::UI_SCALES {
                 let s = final_scale(size, mult);
@@ -290,5 +291,18 @@ mod tests {
                 assert!(size.y / s >= theme::MIN_LAYOUT.y - 0.5, "{size} x{mult}");
             }
         }
+    }
+
+    #[test]
+    fn the_wide_layout_only_where_it_fits() {
+        // The wide bar and drawer need about 1,780 logical px (#25): at 1920x1080 and 115 % they used to overflow.
+        let logical = |w: f32, h: f32, i: usize| w / final_scale(Vec2::new(w, h), settings::UI_SCALES[i].0);
+        assert!(logical(1920.0, 1080.0, 1) >= theme::COMPACT_W, "1080p at 100 % is wide");
+        assert!(
+            logical(1920.0, 1080.0, 2) < theme::COMPACT_W,
+            "1080p at 115 % is compact"
+        );
+        assert!(logical(2560.0, 1440.0, 1) >= theme::COMPACT_W, "1440p at 100 % is wide");
+        assert!(logical(1280.0, 720.0, 0) >= theme::COMPACT_W, "720p at 85 % is wide");
     }
 }

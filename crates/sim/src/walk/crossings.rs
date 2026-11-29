@@ -319,8 +319,8 @@ pub(super) fn secs(s: f32) -> u64 {
 }
 
 /// What the cars are doing at crossing `ci` (after they moved this tick):
-/// (a car is over it or cannot stop short of it, a moving car reaches it
-/// within `PED_GAP_S`, a car stands waiting for the people on it). Looks
+/// (a car is over it or cannot stop short of it, seconds until the next
+/// moving car reaches it, a car stands waiting for the people on it). Looks
 /// only at the cars on its road and, at a junction, on the junction's
 /// arms and in its box (`Derived::walk_lanes` / `walk_boxed`, filled by
 /// the driving step).

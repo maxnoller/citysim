@@ -155,7 +155,7 @@ pub enum SnapTarget {
     Node,
     /// Onto the middle of an existing road (forms a T-junction).
     Road,
-    /// The nearest straight / 45-degree direction from the previous corner.
+    /// The nearest 15-degree step of direction from the previous point.
     Angle,
     /// Perpendicular to a nearby road.
     Perpendicular,

@@ -12,7 +12,7 @@
 //! sliding feet); people waiting at a kerb stand. Children walk beside the
 //! adult. Up close the detailed model, from `LOD_FAR` the simple one, beyond
 //! `CUT_OFF_M` nobody is drawn; at the door people step in and out (hidden
-//! in the last half metre, on the lot's ground on the door path).
+//! within `DOOR_HIDE_M` of the door, on the lot's ground on the door path).
 
 use std::collections::HashMap;
 

@@ -2,7 +2,7 @@
 //! `crate::shared`, Bevy input and the sim.
 //!
 //! Environment variables:
-//! * `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|jam` — a real town built by the sim's scripted
+//! * `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|rings|jam` — a real town built by the sim's scripted
 //!   players and fast-forwarded before the first frame (see `scenario`); `models` = the model sheet
 //!   (`sheet`: every generated model lined up, named views for `CITYSIM_STILLS_LIST`).
 //! * `CITYSIM_AUTOSHOT=out.png` (or `--autoshot out.png`) — screenshot and
@@ -13,6 +13,9 @@
 //! * `CITYSIM_LOG_FPS=1` — log frame time / FPS every second.
 //! * `CITYSIM_CONTROL=dir` — file control channel for scripted play-throughs
 //!   (`scripts/play.py`, see `control`).
+//!
+//! Every windowless or scripted run (`SCRIPTED_FLAGS`) starts from default settings and never writes the player's
+//! settings file; with `CITYSIM_CONFIG_DIR` it uses that folder instead.
 
 mod autoshot;
 mod control;
@@ -73,6 +76,45 @@ pub struct DevConfig {
     pub shot: Option<ShotConfig>,
     /// Control channel directory (`CITYSIM_CONTROL`).
     pub control: Option<std::path::PathBuf>,
+    /// A windowless or scripted run (`SCRIPTED_FLAGS`, or `--autoshot`): it starts from default settings and never
+    /// writes the player's settings file.
+    pub scripted: bool,
+}
+
+/// The flags that make a run windowless or scripted. Such a run must neither depend on the player's settings nor
+/// change them, so it reads and writes settings only in an explicit `CITYSIM_CONFIG_DIR`.
+pub const SCRIPTED_FLAGS: [&str; 11] = [
+    "CITYSIM_STILLS",
+    "CITYSIM_BENCH",
+    "CITYSIM_RECORD",
+    "CITYSIM_AUTOSHOT",
+    "CITYSIM_CONTROL",
+    "CITYSIM_UI_SHOTS",
+    "CITYSIM_UI_TOUR",
+    "CITYSIM_FOLLOW",
+    "CITYSIM_GFX_TOUR",
+    "CITYSIM_GFX_TOOLDEMO",
+    "CITYSIM_FRAME_STEP",
+];
+
+/// Whether any of `SCRIPTED_FLAGS` is on (set, not empty, not `0`), reading variables through `var`.
+pub fn scripted_by(var: impl Fn(&str) -> Option<String>) -> bool {
+    SCRIPTED_FLAGS
+        .iter()
+        .any(|k| var(k).is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// The settings folder of a run: the player's for play, only an explicit one (`explicit`) for a scripted run.
+pub fn settings_dir(
+    scripted: bool,
+    explicit: Option<std::path::PathBuf>,
+    player: impl FnOnce() -> std::path::PathBuf,
+) -> Option<std::path::PathBuf> {
+    if scripted {
+        explicit
+    } else {
+        Some(explicit.unwrap_or_else(player))
+    }
 }
 
 fn env_f32(name: &str) -> Option<f32> {
@@ -128,12 +170,14 @@ impl DevConfig {
                     _ => crate::shared::OverlayMode::None,
                 },
             });
+        let scripted = shot.is_some() || scripted_by(|k| std::env::var(k).ok());
         DevConfig {
             demo,
             shot,
             control: std::env::var_os("CITYSIM_CONTROL")
                 .filter(|d| !d.is_empty())
                 .map(Into::into),
+            scripted,
         }
     }
 }
@@ -145,6 +189,14 @@ pub struct DevPlugin {
 impl Plugin for DevPlugin {
     fn build(&self, app: &mut App) {
         let c = &self.config;
+        // Decided once, here, for every part that reads or writes settings.
+        app.insert_resource(crate::shared::SettingsFile {
+            dir: settings_dir(
+                c.scripted,
+                crate::shared::explicit_config_dir(),
+                crate::shared::player_config_dir,
+            ),
+        });
         if let Some(kind) = c.demo {
             app.add_plugins(scenario::ScenarioPlugin { kind });
         }
@@ -179,5 +231,34 @@ impl Plugin for DevPlugin {
                 demo: c.demo,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn every_scripted_mode_keeps_off_the_player_settings() {
+        for flag in SCRIPTED_FLAGS {
+            let on = |k: &str| (k == flag).then(|| "x".to_string());
+            assert!(scripted_by(on), "{flag} is a scripted run");
+            assert_eq!(settings_dir(true, None, || PathBuf::from("/player")), None);
+        }
+        let off = |k: &str| (k == "CITYSIM_STILLS").then(|| "0".to_string());
+        assert!(!scripted_by(off), "a flag set to 0 is off");
+        assert!(!scripted_by(|_| Some(String::new())), "an empty flag is off");
+    }
+
+    #[test]
+    fn an_explicit_folder_is_used_by_scripted_runs_and_play() {
+        let explicit = || Some(PathBuf::from("/tmp/cfg"));
+        assert_eq!(settings_dir(true, explicit(), || PathBuf::from("/player")), explicit());
+        assert_eq!(settings_dir(false, explicit(), || PathBuf::from("/player")), explicit());
+        assert_eq!(
+            settings_dir(false, None, || PathBuf::from("/player")),
+            Some(PathBuf::from("/player"))
+        );
     }
 }

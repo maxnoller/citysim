@@ -10,9 +10,10 @@
 //! compressed calendar (`balance::DAYS_PER_YEAR` days a year), a life stage,
 //! maybe a job of their own (workplace, wage by tier, shift), what they are
 //! doing and where they are (inside a building, or on a trip: in a car drawn
-//! on the road, waiting for it, or off screen), a leisure need, happiness
-//! with its components and a short journal. Households hold the members,
-//! money, rent, goods and one or two cars. The rules: `day` (each citizen's
+//! on the road, waiting for it, on foot on the pavements, or off screen), a
+//! leisure need, happiness with its components and a short journal.
+//! Households hold the members, money, rent, goods and one or two cars.
+//! The rules: `day` (each citizen's
 //! day: work shifts, shopping, leisure, sleep; their trips), `life`
 //! (payday, ageing, births, moving out, couples, deaths, happiness, leaving,
 //! the job search), `households` (arrivals by household type, leaving),

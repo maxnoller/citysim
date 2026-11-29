@@ -50,5 +50,5 @@ pub const ACCESS_SMALL_VENUE_M: f32 = 250.0;
 pub const PEOPLE_STATS_INTERVAL_TICKS: u64 = 100;
 pub const PEOPLE_STATS_CHUNKS: u64 = 20;
 /// The nightly household review is spread over this many ticks after
-/// midnight (~14 in-game minutes).
+/// midnight (~3.6 in-game minutes, 2.4 real seconds at 1x).
 pub const NIGHT_CHUNKS: u32 = 48;

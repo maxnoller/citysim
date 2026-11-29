@@ -64,7 +64,7 @@ autoshot counts its delay from it.
 |---|---|
 | `HoveredCell`, `HoveredPoint { pos, zone_cell }` | shared computes them from the `WorldCamera` ray against the ground: the map cell, the point in sim metres and the usable zone cell under it |
 | `PointerOverUi` | ui: the pointer is over the interface, so no world input |
-| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a drawer, so gfx's camera ignores the keys |
+| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a plate (the city window, a drawer or the side panel, F6), so gfx's camera ignores the keys |
 | `ScriptPointer(Option<Vec2>)` | dev scripts without a window (the benchmark) put the pointer here, in viewport pixels; shared's hover and ui's tools read it through `ScriptPointer::position` when there is no primary window |
 
 ## Tool feedback (`tools`)
@@ -155,7 +155,10 @@ or the car 2.5 m further on), and gfx draws it.
 - **`GraphicsQuality`:** low, medium or high.
 - **`DisplaySettings { edge_scroll, lot_markers }`:**
   - edge panning is off by default;
-  - empty zoned lots are marked only while zoning, unless the player picks "Always" (saved as `lot_markers_always`).
+  - empty zoned lots are marked only when the player picks "Always" (saved as `lot_markers_always`); otherwise they
+    show only in the zone overlay, which is on while zoning.
+- **`SettingsFile { dir }`:** written by dev at start-up, read by ui's settings: the folder of `settings.cfg`, `None`
+  for a windowless or scripted run (which then starts from the defaults and never writes the player's file).
 - **`PerfProbe { detail, render }`:** ui writes `detail`, the performance panel's size (`PerfDetail::{Off, Small,
   Full}`).
   - gfx fills `render` four times a second only while it is `Full`: GPU ms per top-level pass, render-thread CPU ms,

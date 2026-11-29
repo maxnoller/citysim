@@ -12,16 +12,19 @@
 //!   out for leisure when their need is high and they have time (choosing a
 //!   venue by distance and how well it restores the need; children come
 //!   along). Otherwise they stay in, and sleep at night.
-//! * Every trip by car is a car on the road while the vehicle budget allows
-//!   (`balance::MAX_VEHICLES`; beyond it the trip happens off screen and
-//!   takes the estimated drive time). Its driver and passengers are in the
+//! * The car share of the trips by car (`traffic::car_share`) is drawn as
+//!   cars on the road while the vehicle budget allows (at most
+//!   `balance::MAX_VEHICLES`); the others happen off screen and take the
+//!   estimated drive time. A drawn car's driver and passengers are in the
 //!   car from departure until it arrives, however long the drive takes on
 //!   the calendar; what they do next starts when they arrive. Workers leave
 //!   home early enough for the door-to-door time their last commute took.
 //!   Without a free car an adult rides with a member going to a workplace
 //!   nearby (car-sharing), or travels off screen for
-//!   `balance::CARLESS_TIME_FACTOR` times as long. Children only travel as
-//!   passengers; teens without a car travel off screen.
+//!   `balance::CARLESS_TIME_FACTOR` times as long. A short trip may be
+//!   walked instead (`walk_choice`), on the map while the walker budget
+//!   allows. Children only travel with an adult (in the car, or walking
+//!   beside them); teens may walk, or without a car travel off screen.
 
 use crate::citizens::{Activity, CitizenId, Journey, LifeStage, Location, TravelMode};
 use crate::derived::rect_center;

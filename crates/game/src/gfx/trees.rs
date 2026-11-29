@@ -2,9 +2,9 @@
 //!
 //! * Inside the map: woods and copses from a noise field, cleared from
 //!   zoned or built land (zoning cells of any lattice) and from the drawn
-//!   roads and their verges. Merged into one mesh per 256 m chunk; a chunk
-//!   is re-meshed only when the zoning or the roads in it change. Density
-//!   follows `GraphicsQuality`.
+//!   roads and their verges. Merged into a near and a far mesh per 256 m
+//!   chunk; a chunk is re-meshed only when the zoning or the roads in it
+//!   change. Density follows `GraphicsQuality`.
 //! * Around the map: cheaper trees in the countryside out to the fog, kept
 //!   clear of the highway corridor.
 //! * While a road is being drawn (`CurveToolView`), the trees its ghost
@@ -101,13 +101,15 @@ pub struct TreesPlugin;
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
         crate::gfx::follow::needed(app);
-        app.init_resource::<TreeCount>().add_systems(
-            Update,
-            (rebuild_trees.in_set(super::follow::Rebuild::Trees), rebuild_outside)
-                .in_set(GameSet::Render)
-                .after(super::land::LandUpdate)
-                .after(GreensUpdate),
-        );
+        app.init_resource::<TreeCount>()
+            .init_resource::<super::budget::SharedRemesh>()
+            .add_systems(
+                Update,
+                (rebuild_trees.in_set(super::follow::Rebuild::Trees), rebuild_outside)
+                    .in_set(GameSet::Render)
+                    .after(super::land::LandUpdate)
+                    .after(GreensUpdate),
+            );
     }
 }
 
@@ -414,6 +416,10 @@ fn rebuild_trees(
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
     (changes, rebuild): (Res<WorldChanges>, Res<RebuildBudget>),
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let _t = crate::gfx::dev::systimes::time("trees::rebuild_trees");
     {
@@ -533,7 +539,7 @@ fn rebuild_trees(
         &*full.get_or_insert_with(|| Taken::new(world))
     };
     let share = rebuild.share();
-    let mut budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let mut budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     // Chunks whose land changed first (nearest the change of the road
     // being drawn or built), then those of another quality; at least one a
@@ -641,6 +647,7 @@ fn rebuild_trees(
             state.chunks.insert(c, (hash, ents, placed, quality));
         }
     }
+    remesh.end(&budget);
     count.0 = state.chunks.values().map(|(_, _, n, _)| n).sum();
     // Kept only while chunks wait for the new quality.
     if state.stale {
@@ -656,6 +663,10 @@ fn rebuild_outside(
     mats: Res<WorldMaterials>,
     mut state: Local<TreeChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
@@ -679,7 +690,7 @@ fn rebuild_outside(
         state.outside_entry = entry_key;
     }
     let dens = quality_settings(quality).tree_density * 0.55;
-    let budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     let mut done = true;
     for j in 0..n {
@@ -758,6 +769,7 @@ fn rebuild_outside(
             }
         }
     }
+    remesh.end(&budget);
     if done {
         state.outside_key = Some(key);
     }

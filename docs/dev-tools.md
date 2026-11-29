@@ -6,6 +6,12 @@ and the simulation's examples. Times are measured on the owner's 12-core desktop
 Set variables before the game starts. A flag that switches something on is off when unset, empty or `0`. Sizes are
 `WxH` in pixels. A camera pose is `x,z,yaw,pitch,dist`: focus in sim metres, angles in radians, distance in metres.
 
+**Settings in development runs.** A windowless or scripted run (stills, the benchmark, the recorder, autoshot, the
+control channel, UI shots and the UI tour, the follow demos, the camera tour, the tool demos, `CITYSIM_FRAME_STEP`;
+the list is `dev::SCRIPTED_FLAGS`) starts from the default settings and never writes the player's `settings.cfg`.
+With `CITYSIM_CONFIG_DIR` it reads and writes that folder instead (`scripts/perf-check.sh` gives each run its own).
+The `CITYSIM_GFX_QUALITY`, `CITYSIM_UI_SCALE` and `CITYSIM_PERF` flags still set their choice over either.
+
 Where the code lives:
 
 - `crates/game/src/dev/`: tooling owned by neither gfx nor ui. `scenario.rs` (demo towns, their cache), `shapes.rs`
@@ -134,12 +140,15 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
   `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
-  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`.
+  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`,
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
+  (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
+  `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
+  130 %). The last four resize the window themselves.
 - `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
 - `CITYSIM_UI_TOUR=1`: instead of shots, a scripted walk through the tools for videos (a curved avenue drawn across
   open land, zoning beside it, a building selected).
-- UI shots, the UI tour and autoshot never read or write the settings file.
 
 ## Autoshot: `CITYSIM_AUTOSHOT`
 
@@ -351,17 +360,17 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_PERF=off\|small\|full` | the performance panel's starting size, over the saved one |
 | `CITYSIM_UI_SCALE=0..3` | interface size 85 / 100 / 115 / 130 %, over the saved one |
 | `CITYSIM_SEED=n` | world seed (default 1) |
-| `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`) |
+| `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`); the only one a scripted run uses |
 | `CITYSIM_SAVE_DIR=dir` | save folder (keeps scripts off the player's quick save) |
 | `CITYSIM_LOG_FPS=1` | log frame time and FPS every second (meaningless under Xvfb: use `CITYSIM_BENCH`) |
 | `CITYSIM_FRAME_STEP=fps` | every frame advances exactly 1/fps of game time (smooth video of play on a slow renderer) |
 | `CITYSIM_ROUTE_STATS=1` | log route searches per second (`ui/route.rs`) |
 | `CITYSIM_PLANNER_DELAY_MS=n` | every plan check takes n ms longer (a slow machine: stale previews, waiting clicks) |
 
-The performance panel (F3, `ui/perf.rs`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
+The performance panel (F3, `ui/perf/`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
 worker thread, once a second); its graph is a `UiMaterial` (`assets/ui/shaders/perf_graph.wesl`). `UiState::perf` is
 the form on screen, `perf_choice` the player's: the full panel shows as its strip while the city window is open and
-fewer than 880 px remain beside it (`city::perf_room`).
+fewer than 880 px remain beside it (`city::place::perf_room`).
 
 ## Running with a display: Xvfb and software rendering
 

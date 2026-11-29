@@ -306,7 +306,7 @@ pub fn pending(
                     }
                 }
                 ZoneMode::Fill => {
-                    let cells = state.fill.cells(world, c);
+                    let cells = state.fill.cells(world, state.generation, c);
                     if cells.is_empty() {
                         return no_zone(zone, "No zoning land here: point between roads");
                     }
