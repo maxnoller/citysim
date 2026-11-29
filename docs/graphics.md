@@ -23,7 +23,8 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
 - `buildings`, `building_gen`, `building_res`, `building_com`, `building_ind`, `lot_props`, `props`, `smoke`:
   buildings, sites, their models, small props, chimney smoke.
-- `vehicles`, `vehicle_gen`, `people`, `person_gen`, `motion`: cars, trucks and people on foot.
+- `vehicles`, `vehicle_gen` (cars, the panel van, number plates), `lorry_gen` (removal vans, rigid and articulated
+  lorries), `people`, `person_gen`, `motion`: cars, vans, lorries and people on foot.
 - `parked`: the household cars standing on parking spaces.
 - `cursor`, `guides`, `road_tool`: tool feedback, highlights, selection marks.
 - `route`: the selected trip's line, its ends, the off-map traveller's marker.
@@ -98,9 +99,23 @@ z-fight. Tests live in files of their own:
   hipped roof); and the houses zone's detached houses and semi-detached pairs (`terrace`) at every level; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
-- **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a
-  side profile, delivery trucks of three (box, tipper, flatbed), moving vans, long-distance lorries of five. Local
-  frame: along `+x`, centred, wheels on `y = 0`.
+- **Vehicles** (`vehicle_gen`, `lorry_gen`): the types of a Western European street. Cars lofted from a side profile
+  (`vehicle_gen::car_model`, `SHAPES`): the compact hatchback, the saloon, the five-door liftback, the compact
+  crossover, the estate, the people carrier, and the panel van (high roof, short sloping bonnet, sliding side door;
+  `panel_van` / `delivery_van` add a firm's band and name). `lorry_gen`: the removal van (a van's cab with a box over
+  it, a removal firm's livery), the rigid lorry (a cab-over cab; box with a tail lift on some, curtain-side, or
+  dropside with pallets) and the articulated lorry (a cab-over tractor with a sleeper roof and wind deflector; a
+  curtain-side, box, tanker, flatbed with coils, timber or pallets, or container semi-trailer). Paints in a European
+  street's shares (`palette::CAR_BODIES`, `vehicle_gen::paint`: silver, grey, white, black, dark blue the bulk, bright
+  ones rare); liveries plain and muted. Number plates of the invented country front and back
+  (`vehicle_gen::plate_text`: `LH-K 482`; white, a teal band with a white diamond at the left), their characters in
+  the built-in lettering (`glyphs`) on the near model only, a plain plate in the middle one, none far; vans and
+  lorries carry an invented firm's name (`names::haulier_name`, `removal_name`, `shop_name`, `works_name`) near the
+  camera. The models draw no random numbers: what varies comes from their arguments (plate and firm seeds), so every
+  level of detail is the same vehicle. Near only the plates' and names' characters differ, so `vehicles` shares the
+  middle and distant meshes of a body and paint (`VModel::shared`). `vehicle_gen::tests::triangle_budgets` prints the
+  triangles per type and level and keeps the middle and distant models within 10 % of the old ones. Local frame:
+  along `+x`, centred, wheels on `y = 0`.
 - **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 9 poses (8 walk phases, `WALK_POSES`, then
   standing). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
   Colours are per person through `MeshTag` (below). Children and the old are the same models, scaled and slowed.
@@ -292,11 +307,13 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   plus what is left of a lane change, the nose turned the way it is moving over; in a box along the movement, the
   rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
   its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
-- **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback, a car a
-  saloon or SUV, an estate an estate, people carrier or pickup (`car_for(class, seed)`: the household car's own looks seed, so a
-  car is the same all day, driving and parked); a `Van` a box van (households moving, small deliveries); a `Lorry` a delivery truck (box or flatbed); a
-  `LongLorry` a long-distance lorry of five kinds. Every model is built at its class's body size
-  (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`, `TRUCK_LEN`, `LORRY_LEN`, `MOVING_VAN_SIZE`), so what is drawn
+- **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback; a car
+  a saloon, a liftback or (a few) a compact crossover; an estate an estate or a people carrier (`car_for(class, seed)`:
+  the household car's own looks seed, so a car is the same all day, driving and parked, plates and all); a `Van` a
+  panel van in a firm's livery (small deliveries) or, for a household moving, mostly a removal van and some a hired
+  panel van; a `Lorry` a rigid lorry; a `LongLorry` an articulated lorry, and a `Bus` (not used yet) the same at its
+  own length. Every model is built at its class's body size (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`,
+  `lorry_gen::TRUCK_LEN`, `LORRY_LEN`, `BUS_LEN`, `MOVING_VAN_SIZE`), so what is drawn
   is what the rules space. ui's vehicle sheet names them the same way. Brake lights come on when the sim says the car
   brakes or stands.
 - **Parked cars** (`parked`): every car `parking::parked` lists (at the kerb or on a lot), as the model it drives as
