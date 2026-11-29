@@ -22,10 +22,11 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   traffic lights and road signs.
 - `land/`: where the drawn roads are, and land fitted clear of them.
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
-- `buildings`, `building_gen`, `building_res`, `building_com`, `building_house`, `building_slab`, `building_work`,
-  `building_ind`, `building_svc`, `building_town`, `building_facade`, `lot_props`, `props`, `smoke`: buildings, sites, their models (`building_svc`: the
-  buildings the player places, keyed by `ModelKey::facility`, drawn over their whole lot, no yard, no construction
-  site), small props, chimney smoke.
+- `buildings`, `building_gen`, `building_res`, `building_com`, `building_town`, `building_facade`, `building_house`,
+  `building_slab`, `building_work`, `building_ind`, `building_svc`, `lot_props`, `props`, `smoke`: buildings, sites,
+  their models (`building_svc`: the buildings the player places, keyed by `ModelKey::facility`, drawn over their
+  whole lot, no yard, no construction site), small props, chimney smoke. `glyphs` (a 5 x 7 lettering face drawn as
+  runs of quads) and `names` (invented shop, office, works and haulier names) give signs and plates real words.
 - `vehicles`, `vehicle_gen` (cars, the panel van, number plates), `lorry_gen` (removal vans, rigid and articulated
   lorries), `people`, `person_gen`, `motion`: cars, vans, lorries and people on foot.
 - `parked`: the household cars standing on parking spaces.
