@@ -386,6 +386,7 @@ fn rebuild_trees(
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("trees::rebuild_trees");
     state.since_ghost += time.delta_secs();
     let quality = drawn_quality(applied.as_deref(), *requested);
     let ghost = view.map(|v| Ghost::of(&v)).unwrap_or_default();

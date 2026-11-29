@@ -104,6 +104,7 @@ pub struct SharedLayout {
 }
 
 fn update_layout(sim: Res<SimWorld>, mut shared: ResMut<SharedLayout>) {
+    let _t = crate::gfx::dev::systimes::time("roads::update_layout");
     let key = sim.key(sim.world.versions.roads);
     if shared.key != Some(key) {
         shared.layout = std::sync::Arc::new(road_geom::layout(&sim.world));
@@ -134,6 +135,7 @@ fn rebuild_roads(
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("roads::rebuild_roads");
     let quality = drawn_quality(applied.as_deref(), *requested);
     let roads_key = sim.key(sim.world.versions.roads);
     let key = (roads_key, mouths.version);

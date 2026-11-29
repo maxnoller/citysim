@@ -34,6 +34,9 @@ pub enum ScriptKind {
     Actions,
     /// Only the tool acts of `actions` ([`TOOL_ACTIONS`]).
     Tools,
+    /// Road edits of three sizes, each followed for a while, with the CPU
+    /// time of every gfx system that follows the world ([`EDITS`]).
+    Edits,
 }
 
 impl ScriptKind {
@@ -42,9 +45,10 @@ impl ScriptKind {
             Ok("quality") => Some(ScriptKind::Quality),
             Ok("actions") => Some(ScriptKind::Actions),
             Ok("tools") => Some(ScriptKind::Tools),
+            Ok("edits") => Some(ScriptKind::Edits),
             Ok("" | "0") | Err(_) => None,
             Ok(other) => {
-                warn!("unknown CITYSIM_BENCH_SCRIPT={other:?} (quality, actions or tools)");
+                warn!("unknown CITYSIM_BENCH_SCRIPT={other:?} (quality, actions, tools or edits)");
                 None
             }
         }
@@ -109,6 +113,10 @@ pub enum Act {
     Save,
     Load,
     RemoveRoad,
+    /// Every street of the site's grid built in one frame.
+    Grid,
+    /// The site's district bulldozed in one command.
+    District,
     /// A step of the tool acts.
     Tool(ToolAct),
     End,
@@ -145,6 +153,20 @@ pub const ACTIONS: [(u32, &str, Act); 22] = [
     (2360, "end", Act::End),
 ];
 
+/// The `edits` script: one street, a grid of `EDIT_GRID` x `EDIT_GRID`
+/// blocks committed in one frame, a district bulldozed; each followed for
+/// 240 frames (the work spread over frames included).
+pub const EDITS: [(u32, &str, Act); 5] = [
+    (0, "idle", Act::Speed(0)),
+    (60, "build a street", Act::BuildRoad),
+    (300, "a 10 x 10 grid at once", Act::Grid),
+    (540, "bulldoze a district", Act::District),
+    (780, "end", Act::End),
+];
+
+/// Blocks along each side of the `edits` script's grid.
+pub const EDIT_GRID: u32 = 10;
+
 /// The acts a script plays, in order: (frame, name, action). `actions`:
 /// [`ACTIONS`] up to its end, then the tool acts from there.
 pub fn acts(kind: ScriptKind) -> Vec<(u32, &'static str, Act)> {
@@ -152,6 +174,7 @@ pub fn acts(kind: ScriptKind) -> Vec<(u32, &'static str, Act)> {
     match kind {
         ScriptKind::Quality => Vec::new(),
         ScriptKind::Tools => tools.collect(),
+        ScriptKind::Edits => EDITS.to_vec(),
         ScriptKind::Actions => {
             let base = ACTIONS[ACTIONS.len() - 1].0;
             ACTIONS[..ACTIONS.len() - 1]
@@ -425,7 +448,7 @@ impl ToolSite {
         }
     }
 
-    fn streets(&self) -> Vec<Curve> {
+    pub fn streets(&self) -> Vec<Curve> {
         let mut out = Vec::new();
         for j in 0..=self.nv {
             let s = self.at(0.0, j as f32);

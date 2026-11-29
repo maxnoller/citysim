@@ -303,6 +303,7 @@ fn sync_junctions(
     time: Res<Time<Real>>,
     shared: Res<super::roads::SharedLayout>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("signals::sync_junctions");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
     let roads_changed = state.roads_key != Some(key);

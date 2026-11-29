@@ -99,6 +99,7 @@ impl FitCache {
 
 /// Fill the [`FitCache`] for every usable cell, [`WARM_MS`] a frame.
 pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: ResMut<FitCache>) {
+    let _t = crate::gfx::dev::systimes::time("cells::warm_fits");
     let world = &sim.world;
     if cache.key == edges.key && cache.pending.as_ref().is_some_and(Vec::is_empty) {
         return;

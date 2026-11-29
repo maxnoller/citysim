@@ -214,6 +214,7 @@ fn rebuild_yards(
     mut meshes: ResMut<Assets<Mesh>>,
     edges: Res<RoadEdges>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("yards::rebuild_yards");
     let world = &sim.world;
     let key = [
         sim.key(world.versions.buildings),

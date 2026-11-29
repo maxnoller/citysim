@@ -207,6 +207,7 @@ fn spawn_models(
     (mid, far): &(Handle<Mesh>, Handle<Mesh>),
     mats: &WorldMaterials,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::spawn_models");
     p.spawn((
         model_tf,
         Mesh3d(mid.clone()),
@@ -241,6 +242,7 @@ fn swap_near(
     mut meshes: ResMut<Assets<Mesh>>,
     mut parts: Query<(&GlobalTransform, &mut BuildingDetail, &mut Mesh3d)>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::swap_near");
     let Ok(cam) = cams.single() else { return };
     let cam = cam.translation();
     let near_m = near_distance(super::scene::drawn_quality(applied.as_deref(), *requested));
@@ -492,6 +494,7 @@ fn sync_buildings(
     mut doors: ResMut<BuildingDoors>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::sync_buildings");
     let key = (sim.key(sim.world.versions.buildings), sim.key(sim.world.versions.roads));
     if spawned.key == Some(key) && !spawned.filling {
         return;
@@ -672,6 +675,7 @@ fn advance_sites(
     mut meshes: ResMut<Assets<Mesh>>,
     mut sites: Query<(Entity, &mut Site, &mut Transform, &Children), Without<Shrinking>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::advance_sites");
     let world = &sim.world;
     for (e, mut site, mut tf, children) in &mut sites {
         if !world.buildings.contains_key(site.id) {

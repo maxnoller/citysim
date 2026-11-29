@@ -711,6 +711,7 @@ fn draw_route(
     mut shape: ResMut<RouteShape>,
     mut drawn: Local<Drawn>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("route::draw_route");
     let key = sim.key(sim.world.versions.buildings);
     // Wider from afar (in steps, so zooming rebuilds it only now and then).
     let k = camera

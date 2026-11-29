@@ -162,6 +162,7 @@ fn rebuild_zones(
     edges: Res<RoadEdges>,
     mut fits: ResMut<land::FitCache>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("zones::rebuild_zones");
     let show = full_overlay(*mode, *tool);
     if show != state.shown {
         state.shown = show;
