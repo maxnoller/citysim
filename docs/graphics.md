@@ -342,9 +342,13 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   (`inspect::vehicle_path`, `Walker::ahead`, read every `WAY_EVERY_S`; the small seam between two readings dies
   away). On a straight run that is the body itself; a turn is spread over twice the window and the bend, starting
   before the body turns. Then a spring that also takes on that point's velocity (`SMOOTH_W`) spreads stops over
-  about 0.3 s. `follow_tests.rs` checks both, a car's and a person's turns at 12x at the normal zoom (70 m: round a
-  car's turns the view's velocity changes by up to 11 m/s a frame and its acceleration by up to 245 m/s² a frame,
-  against 17 and 767 with the spring alone), and that a glide over 300 m starts gently.
+  about 0.3 s. The velocity it takes on is the median of the last three frames' (`median_vel`): a drawn figure can
+  hop a metre in a frame (back from the kerb as it stops to wait, up to it as it crosses; its sideways place turned
+  on a corner's short legs), and that one frame's velocity would kick the view; a change of speed that lasts comes
+  through a frame late. `follow_tests.rs` checks both, cars' and people's turns at 12x at the normal zoom in three
+  towns (70 m: round a car's turns the view's velocity changes by up to 12 m/s a frame and its acceleration by up to
+  243 m/s² a frame, against 17 and 767 with the spring alone; round a person's 2.7 m/s and 100 m/s², against 4.1
+  and 358 when the spring took on each frame's velocity), and that a glide over 300 m starts gently.
 
 ## Camera
 
