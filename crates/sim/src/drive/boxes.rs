@@ -242,7 +242,7 @@ fn move_ring(
 /// How much further than its front on the path a turning body's corner
 /// reaches, at most (metres): cars waiting short of a zebra inside a box
 /// keep this much more room.
-const TURNING_CORNER_M: f32 = 0.5;
+const TURNING_CORNER_M: f32 = 1.2;
 
 /// The cars on one movement of an ordinary junction, furthest in first:
 /// each follows the one ahead on it, the first the rear of its out-lane.

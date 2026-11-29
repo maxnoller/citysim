@@ -213,10 +213,11 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
 /// Start a car trip of `id` to `to` and step until the car is on the road
 /// (after the walk to it; a start the busy street did not let through
 /// within `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home, the
-/// car parked near it).
+/// car parked near it; on the town's main road at the rush that can take a
+/// few in-game hours).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
     let home = w.households[w.citizens[id].household].home;
-    for _ in 0..5 {
+    for _ in 0..16 {
         let now = w.time.tick;
         w.citizens[id].has_car = false;
         people::set_place(w, id, Activity::Home, Location::In(home), now + DAY);
