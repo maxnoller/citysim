@@ -6,17 +6,8 @@ use super::*;
 
 /// How far before a stop line a waiting vehicle's centre stands: half its
 /// body plus `STOP_LINE_M` (the front bumper stays behind the line).
-pub fn stop_back_m(truck: bool) -> f32 {
-    let body = if truck {
-        balance::TRUCK_BODY_M[0]
-    } else {
-        balance::CAR_BODY_M[0]
-    };
-    body * 0.5 + balance::STOP_LINE_M
-}
-
-pub(super) fn is_truck(trip: Option<&traffic::Trip>) -> bool {
-    trip.is_some_and(|t| t.purpose == traffic::TripPurpose::Goods)
+pub fn stop_back_m(class: traffic::VehicleClass) -> f32 {
+    class.dims()[0] * 0.5 + balance::STOP_LINE_M
 }
 
 /// Bits of a float that sort like the float (`total_cmp` order).
@@ -25,8 +16,11 @@ pub(super) fn ordered_bits(x: f32) -> u32 {
     if b >> 31 == 1 { !b } else { b | 0x8000_0000 }
 }
 
-pub(super) fn follow_speed(gap: f32, headway: f32) -> f32 {
-    ((gap - balance::MIN_GAP_M) / headway).max(0.0)
+/// Speed allowed behind a vehicle whose rear bumper is `bumpers` metres
+/// ahead of this one's front: closing to `BUMPER_GAP_M` at the time
+/// headway.
+pub(super) fn follow_speed(bumpers: f32, headway: f32) -> f32 {
+    ((bumpers - balance::BUMPER_GAP_M) / headway).max(0.0)
 }
 
 /// Time headway drivers keep on a road of this kind
@@ -46,25 +40,24 @@ pub(super) fn stop_speed(d: f32) -> f32 {
     (2.0 * balance::BRAKING * d).sqrt().min(d / DT)
 }
 
-pub(super) fn turn_speed(turn: Turn, exit_limit: f32) -> f32 {
+pub(super) fn turn_speed(turn: Turn, exit_limit: f32, class: traffic::VehicleClass) -> f32 {
     match turn {
         Turn::Straight => exit_limit,
-        Turn::Right | Turn::Left => balance::JUNCTION_SPEED,
-        Turn::UTurn => balance::UTURN_SPEED,
+        Turn::Right | Turn::Left => balance::JUNCTION_SPEED * class.turn_factor(),
+        Turn::UTurn => balance::UTURN_SPEED * class.turn_factor(),
     }
 }
 
 /// [`arrival_s`] for the ring's rules.
-pub(crate) fn arrival_time(d: f32, v: f32, vmax: f32) -> f32 {
-    arrival_s(d, v, vmax)
+pub(crate) fn arrival_time(d: f32, v: f32, vmax: f32, a: f32) -> f32 {
+    arrival_s(d, v, vmax, a)
 }
 
-/// Seconds to cover `d` metres starting at `v` m/s, accelerating up to
-/// `vmax` (a car pulling away in a queue gets there sooner than its speed
-/// says).
-pub(super) fn arrival_s(d: f32, v: f32, vmax: f32) -> f32 {
+/// Seconds to cover `d` metres starting at `v` m/s, accelerating at `a` up
+/// to `vmax` (a car pulling away in a queue gets there sooner than its
+/// speed says).
+pub(super) fn arrival_s(d: f32, v: f32, vmax: f32, a: f32) -> f32 {
     let d = d.max(0.0);
-    let a = balance::ACCELERATION;
     let vmax = vmax.max(v).max(0.1);
     let ta = (vmax - v) / a;
     let da = (v + vmax) * 0.5 * ta;
@@ -143,6 +136,19 @@ pub(super) fn next_turn(
     let pocket = pockets
         .get(key_index(s))
         .is_some_and(|p| p[usize::from(!v.forward)] > 0.0);
+    if pocket && v.class.is_lorry() {
+        // Lorries turn left from the inner lane (not the pocket).
+        let (turn, mask) = turn_lanes(j, a, b, true)?;
+        let inner = j.arms[a].lanes_in.saturating_sub(1).min(7);
+        return Some((
+            turn,
+            if mask & !((1u8 << (inner + 1)) - 1) != 0 {
+                1 << inner
+            } else {
+                mask
+            },
+        ));
+    }
     turn_lanes(j, a, b, pocket)
 }
 
@@ -156,8 +162,19 @@ pub(super) struct Front {
     pub(super) movement: usize,
     pub(super) turn: Turn,
     pub(super) d_line: f32,
-    /// Where this vehicle stops before the line (`stop_back_m`).
+    /// Where this vehicle's centre stops before the line (`stop_back_m`,
+    /// further where the line is set back: `JunctionState::lane_hold`).
     pub(super) back: f32,
+    /// Half its body.
+    pub(super) half: f32,
+    /// Its class; half its body plus a bumper gap (what it needs behind
+    /// the car ahead up to its centre); its body plus a bumper gap (the room
+    /// it takes in a queue).
+    pub(super) class: traffic::VehicleClass,
+    pub(super) room_m: f32,
+    pub(super) len_m: f32,
+    /// Its junction table tier (`Body::tier`).
+    pub(super) tier: u8,
     pub(super) speed: f32,
     pub(super) eta: f32,
     pub(super) wait: u32,
@@ -258,31 +275,63 @@ pub(super) fn exit_room(
     f: &Front,
     movement_len: f32,
     rear: &[f32],
+    rear_half: &[f32],
     rear_speed: &[f32],
     on_lane: &[u16],
-    inbox: &[u8],
+    inbox: &[f32],
 ) -> bool {
     let room = rear[f.exit_key] - f.exit_start;
-    let ahead = balance::VEHICLE_SPACING_M * inbox[f.exit_key] as f32;
+    // Room the cars in the box heading there take (body and bumper gap
+    // each), and this one up to its centre at the box edge.
+    let ahead = inbox[f.exit_key];
+    let need = rear_half[f.exit_key] + ahead + f.room_m;
     let empty = rear[f.exit_key].is_infinite();
     if empty {
-        return inbox[f.exit_key] == 0 || roads.segments[f.to].length > ahead + balance::MIN_GAP_M;
+        return ahead == 0.0 || roads.segments[f.to].length > need;
     }
-    if room >= ahead + balance::MIN_GAP_M {
+    if room >= need {
         return true;
     }
     let v = rear_speed[f.exit_key];
     // Storage left on the out-lane once everyone on it and in the box
-    // heading there stands in a queue, and this car too, with a margin: a
+    // heading there stands in a queue, and this one too, with a margin: a
     // short block that could fill up needs the room now (a car stuck in the
     // box blocks every crossing movement).
     let long = f.exit_stop - f.exit_start
-        > (on_lane[f.exit_key] as f32 + inbox[f.exit_key] as f32 + 1.0 + balance::EXIT_STORAGE_MARGIN_CARS)
-            * balance::VEHICLE_SPACING_M;
+        > (on_lane[f.exit_key] as f32 + balance::EXIT_STORAGE_MARGIN_CARS) * balance::VEHICLE_SPACING_M + need;
     if v <= balance::WAIT_SPEED || !long {
         return false;
     }
     // Seconds until this car reaches the box exit.
     let t = ((f.d_line + movement_len) / f.speed.max(2.0)).clamp(0.5, balance::EXIT_LOOKAHEAD_S);
-    room + v * t >= ahead + balance::MIN_GAP_M
+    room + v * t >= need
+}
+
+/// On a carriageway too narrow for two vehicles side by side (a narrow or
+/// pedestrian street: its lane centres closer than two of the widest
+/// bodies): may a vehicle `half_w` wide drive onto `to` (`to_forward`), or is
+/// an oncoming vehicle on it (or heading onto it) too wide to pass? It waits
+/// before the street, as drivers do at a narrowing.
+pub(super) fn passes_oncoming(roads: &RoadNetwork, wide: &[f32], to: SegmentId, to_forward: bool, half_w: f32) -> bool {
+    let Some(seg) = roads.segments.get(to) else {
+        return true;
+    };
+    let room = 2.0 * seg.kind.lane_offset_m(0);
+    let widest = balance::VEHICLE_BODY_M.iter().fold(0.0f32, |a, b| a.max(b[1]));
+    if room >= widest {
+        return true;
+    }
+    let other = wide
+        .get(key_index(to) * 2 + RoadSegment::dir(!to_forward))
+        .copied()
+        .unwrap_or(0.0);
+    other == 0.0 || other + half_w <= room
+}
+
+/// A vehicle let onto `to` (`to_forward`): oncoming ones see it there
+/// (`passes_oncoming`).
+pub(super) fn claim_way(wide: &mut [f32], to: SegmentId, to_forward: bool, half_w: f32) {
+    if let Some(x) = wide.get_mut(key_index(to) * 2 + RoadSegment::dir(to_forward)) {
+        *x = x.max(half_w);
+    }
 }

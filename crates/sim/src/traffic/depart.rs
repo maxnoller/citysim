@@ -3,9 +3,13 @@
 
 use super::*;
 
+/// A vehicle on a lane, for the driveway checks: lane, progress, standing,
+/// half its length, half its width.
+type OnLane = (usize, f32, bool, f32, f32);
+
 pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<Ended>) {
     let mut tries = world.traffic.pending.len().min(balance::DEPARTURES_PER_TICK);
-    let mut lanes: Option<Vec<(usize, f32, bool)>> = None;
+    let mut lanes: Option<Vec<OnLane>> = None;
     let mut marks = std::mem::take(&mut world.cache.depart_marks);
     let mut marked: Vec<usize> = Vec::new();
     while tries > 0 && *budget > 0 {
@@ -52,21 +56,31 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             for &i in &marked {
                 marks[i] = true;
             }
-            let mut l: Vec<(usize, f32, bool)> = world
+            let mut l: Vec<OnLane> = world
                 .vehicles
                 .values()
                 .filter_map(|v| {
                     let s = v.segment?;
-                    marks
-                        .get(key_index(s))
-                        .copied()
-                        .unwrap_or(false)
-                        .then(|| (lane_of(s, v.forward), v.progress, v.stopped()))
+                    marks.get(key_index(s)).copied().unwrap_or(false).then(|| {
+                        (
+                            lane_of(s, v.forward),
+                            v.progress,
+                            v.stopped(),
+                            v.class.dims()[0] * 0.5,
+                            v.class.dims()[1] * 0.5,
+                        )
+                    })
                 })
                 .collect();
             l.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
             l
         });
+        // The vehicle that would go (a household's own car, a van, a lorry;
+        // chosen by the trip, so trying again later chooses the same).
+        let class_seed = (dep.requested_tick as u32).wrapping_mul(0x9e37_79b9) ^ from.from_a.to_bits();
+        let class = class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, class_seed);
+        let my_half = class.dims()[0] * 0.5;
+        let my_half_w = class.dims()[1] * 0.5;
         // Where the car would start in direction `fwd`: at its access point,
         // but on the road, not inside a junction box.
         let setbacks_ok = world.cache.setbacks_key == Some(world.traffic.junctions_version);
@@ -81,15 +95,13 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
                 let (lo, hi) = crate::drive::lane_range(setbacks, from.segment, fwd, from_seg.length);
                 // Not with its nose over the stop line either.
                 let hi = if hi < from_seg.length - 0.01 {
-                    (hi - crate::drive::stop_back_m(dep.purpose == TripPurpose::Goods)).max(lo.min(hi))
+                    (hi - my_half - balance::STOP_LINE_M).max(lo.min(hi))
                 } else {
                     hi
                 };
-                let lo = if lo > 0.0 {
-                    (lo + balance::NO_LANE_CHANGE_AFTER_BOX_M).min(hi)
-                } else {
-                    lo
-                };
+                // Clear of the first metres of the lane, where cars coming
+                // out of the box (or over a join) are.
+                let lo = (lo + balance::NO_LANE_CHANGE_AFTER_BOX_M).min(hi);
                 p.clamp(lo, hi)
             } else {
                 p
@@ -102,14 +114,25 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let blocked = |fwd: bool| {
             let lane = lane_of(from.segment, fwd);
             let progress = if fwd { start_fwd } else { start_back };
-            let start = lanes.partition_point(|&(l, _, _)| l < lane);
-            lanes[start..]
+            let start = lanes.partition_point(|&(l, _, _, _, _)| l < lane);
+            let in_lane =
+                lanes[start..]
+                    .iter()
+                    .take_while(|&&(l, _, _, _, _)| l == lane)
+                    .any(|&(_, p, stopped, h, _)| {
+                        (p - progress).abs() < balance::SPAWN_CLEARANCE_M + (h + my_half - balance::CAR_BODY_M[0])
+                            || (stopped && p > progress && p - progress < balance::SPAWN_QUEUE_M)
+                    });
+            // On a carriageway too narrow for two side by side: nobody
+            // oncoming too wide to pass (`drive::rules::passes_oncoming`).
+            let room = 2.0 * from_seg.kind.lane_offset_m(0);
+            let back = lane_of(from.segment, !fwd);
+            let at = lanes.partition_point(|&(l, _, _, _, _)| l < back);
+            let oncoming = lanes[at..]
                 .iter()
-                .take_while(|&&(l, _, _)| l == lane)
-                .any(|&(_, p, stopped)| {
-                    (p - progress).abs() < balance::SPAWN_CLEARANCE_M
-                        || (stopped && p > progress && p - progress < balance::SPAWN_QUEUE_M)
-                })
+                .take_while(|&&(l, _, _, _, _)| l == back)
+                .any(|&(_, _, _, _, w)| w + my_half_w > room);
+            in_lane || oncoming
         };
         if blocked(true) && blocked(false) {
             world.traffic.pending.push_back(dep);
@@ -119,30 +142,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let (forward, route, last) = if from.segment == to.segment {
             (to.from_a >= from.from_a, Vec::new(), None)
         } else {
-            let sources: Vec<(NodeId, f32)> = match dep.from {
-                Place::Entry => {
-                    let fwd = from.from_a == 0.0;
-                    let end = if fwd { from_seg.b } else { from_seg.a };
-                    vec![(end, path::drive_time(&from_seg, fwd, from_seg.length))]
-                }
-                Place::At(_) => vec![
-                    (from_seg.a, path::drive_time(&from_seg, false, from.from_a)),
-                    (
-                        from_seg.b,
-                        path::drive_time(&from_seg, true, from_seg.length - from.from_a),
-                    ),
-                ],
-            };
-            let cache = &mut world.cache;
-            match cache.path.search(
-                &world.roads,
-                &cache.route_delay,
-                &cache.route_turns,
-                &sources,
-                Target::Access(to),
-                cache.route_bound,
-                budget,
-            ) {
+            let mut scratch = std::mem::take(&mut world.cache.path);
+            let found = search_route(&world.roads, &world.cache, &mut scratch, from, dep.from, to, budget);
+            world.cache.path = scratch;
+            match found {
                 Some(found) => (found.first == from_seg.b, found.segments, Some(found.last_node)),
                 None => {
                     ended.push(gone(TripEnd::NoRoute));
@@ -161,8 +164,8 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             continue;
         }
         let lane = lane_of(from.segment, forward);
-        let pos = lanes.partition_point(|&(l, p, _)| l < lane || (l == lane && p < progress));
-        lanes.insert(pos, (lane, progress, true));
+        let pos = lanes.partition_point(|&(l, p, _, _, _)| l < lane || (l == lane && p < progress));
+        lanes.insert(pos, (lane, progress, true, my_half, my_half_w));
         let seed = world.rng.next_u64() as u32;
         let mut v = Vehicle {
             pos: [0.0; 2],
@@ -175,6 +178,7 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             destination: last,
             household: dep.household,
             seed,
+            class,
             ..Vehicle::default()
         };
         set_pose(&world.roads, &mut v);

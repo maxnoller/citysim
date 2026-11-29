@@ -351,7 +351,7 @@ fn check_smooth(what: &str, sm: Smooth) {
 fn a_followed_car_holds_still_with_its_marks_on_it() {
     // (At 3x and up a car may arrive within a few seconds: then the next
     // one is followed, and each gets its glide in first.)
-    for (speed, frames, pause) in [(0, 400, 200..260), (3, 700, 0..0)] {
+    for (speed, frames, pause) in [(0, 400, 200..260), (3, 1500, 0..0)] {
         let (checked, mark, moved, smooth) = follow(speed, frames, pause, false);
         println!("speed {speed}: {checked} frames, marks {mark:.5} m off, body moved {moved:.5} m in view");
         assert!(checked > 100, "speed {speed}: only {checked} frames followed");

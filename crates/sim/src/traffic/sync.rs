@@ -303,6 +303,30 @@ pub(crate) fn sync_junctions(world: &mut World) {
             gone.push((g.center, size.dims().reserve_r()));
         }
     }
+    // Roundabouts the edit leaves too little room: the largest size that
+    // still fits (decided on the junctions as they were), or none.
+    let mut shrunk: Vec<([f32; 2], f32)> = Vec::new();
+    let mut changes: Vec<crate::command::RoundaboutChange> = Vec::new();
+    let decided: Vec<(NodeId, crate::RoundaboutSize, Option<crate::RoundaboutSize>)> = states
+        .iter()
+        .filter_map(|(n, j)| Some((n, j.ring?)))
+        .map(|(n, size)| (n, size, crate::roundabout::size_after(roads, states, n, size)))
+        .filter(|x| Some(x.1) != x.2)
+        .collect();
+    for &(n, before, after) in &decided {
+        if let Some(j) = states.get_mut(n) {
+            j.ring = after;
+            j.ring_geom = junction::RingCache::default();
+        }
+        changes.push(crate::command::RoundaboutChange {
+            node: n,
+            before: Some(before),
+            after,
+        });
+        if let (Some(node), Some(_)) = (roads.nodes.get(n), after) {
+            shrunk.push((node.pos, before.dims().reserve_r()));
+        }
+    }
     states.retain_keys(|n| roads.nodes.contains_key(n));
     inputs.retain_keys(|n| roads.nodes.contains_key(n));
     let mut rebuilt = Vec::new();
@@ -327,7 +351,12 @@ pub(crate) fn sync_junctions(world: &mut World) {
             rebuilt.push(n);
         }
         // A road edit left no room for the ring: an ordinary junction again.
-        if let Some(size) = old.as_ref().and_then(|o| o.ring)
+        let was = decided
+            .iter()
+            .find(|d| d.0 == n)
+            .map(|d| d.1)
+            .or(old.as_ref().and_then(|o| o.ring));
+        if let Some(size) = was
             && fresh.ring.is_none()
         {
             gone.push((roads.nodes[n].pos, size.dims().reserve_r()));
@@ -335,6 +364,8 @@ pub(crate) fn sync_junctions(world: &mut World) {
         states.insert(n, fresh);
         inputs.insert(n, junction::JunctionInputs::of(roads, n));
     }
+    gone.extend(shrunk);
+    world.cache.ring_resizes.extend(changes);
     // A junction whose arms or turns came out different (its roads changed:
     // a curve, a kind, an arm) is part of what the edit changed for the
     // cars: those in its box, on its arms or routed through it look again

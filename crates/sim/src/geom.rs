@@ -148,3 +148,29 @@ pub fn add2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 pub fn scale2(a: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] * k, a[1] * k]
 }
+
+/// Do two oriented rectangles `(centre, unit dir, half length, half width)`
+/// overlap? (Separating axes: only products and sums.)
+pub fn boxes_overlap(a: ([f32; 2], [f32; 2], f32, f32), b: ([f32; 2], [f32; 2], f32, f32)) -> bool {
+    let t = sub(b.0, a.0);
+    for &axis in &[a.1, [-a.1[1], a.1[0]], b.1, [-b.1[1], b.1[0]]] {
+        let proj = |bx: &([f32; 2], [f32; 2], f32, f32)| {
+            let r = [-bx.1[1], bx.1[0]];
+            bx.2 * dot(bx.1, axis).abs() + bx.3 * dot(r, axis).abs()
+        };
+        if dot(t, axis).abs() > proj(&a) + proj(&b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The unit vector along `d` (`fallback` when `d` is about zero).
+pub fn unit_or(d: [f32; 2], fallback: [f32; 2]) -> [f32; 2] {
+    let l2 = dot(d, d);
+    if l2 < 1e-8 {
+        return fallback;
+    }
+    let l = l2.sqrt();
+    [d[0] / l, d[1] / l]
+}

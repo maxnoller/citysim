@@ -172,11 +172,27 @@ pub(crate) fn build_state(
         ring = Some(size);
         ring_geom = RingCache(Some(g));
     }
-    let conflicts = if ring.is_some() {
-        vec![0; movements.len().min(128)]
+    let (conflicts, clear_after) = if ring.is_some() {
+        (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        build_conflicts(roads.nodes[n].pos, &movements)
+        let pairs = build_tables(&movements);
+        let lanes_in: Vec<u8> = arms.iter().map(|a| a.lanes_in).collect();
+        let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &lanes_in);
+        let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
+        let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);
+        (
+            pairs[0].0.clone(),
+            ClearTable {
+                pairs,
+                wait_lanes,
+                wait_limits,
+                lane_holds,
+                long_makes: makes,
+                sweep_holds,
+            },
+        )
     };
+
     let deg = arms.len();
     let setting = old.map_or(JunctionSetting::Auto, |o| o.setting);
     let busy = old.is_some_and(|o| o.busy);
@@ -199,11 +215,7 @@ pub(crate) fn build_state(
         control,
         queue: vec![0; deg],
         arms,
-        clear_after: ClearTable(if ring.is_some() {
-            Vec::new()
-        } else {
-            build_clear(&movements, &conflicts)
-        }),
+        clear_after,
         movements,
         conflicts,
         plan,

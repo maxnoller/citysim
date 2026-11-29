@@ -70,6 +70,10 @@ pub struct Ring {
     /// `my` where its path passes conflict point `c` of `mx` (infinite if
     /// it never does).
     pub(crate) passes: Vec<f32>,
+    /// `arm_clear[mx * n + my]` for movements from neighbouring lanes of one
+    /// arm whose entries cross or squeeze: how far along `mx` a car must be
+    /// before a car may enter on `my` (0: never in its way).
+    pub(crate) arm_clear: Vec<f32>,
     /// Movements.
     pub(crate) n: usize,
     /// What the geometry was built from (reused while unchanged).
@@ -87,7 +91,24 @@ impl PartialEq for Ring {
 pub(crate) const MAX_POINTS: usize = 3;
 
 impl Ring {
+    /// How far along `mx` a car must be before one may enter on `my` from
+    /// a neighbouring lane of the same arm (0: never in its way).
+    pub(crate) fn arm_clear(&self, mx: usize, my: usize) -> f32 {
+        if mx >= self.n || my >= self.n {
+            return 0.0;
+        }
+        self.arm_clear.get(mx * self.n + my).copied().unwrap_or(0.0)
+    }
+
+    /// [`Ring::arm_clear`] (diagnostics).
+    pub fn debug_arm_clear(&self, mx: usize, my: usize) -> f32 {
+        self.arm_clear(mx, my)
+    }
+
     pub(crate) fn passes(&self, mx: usize, c: usize, my: usize) -> f32 {
+        if mx >= self.n || my >= self.n {
+            return f32::INFINITY;
+        }
         self.passes
             .get((mx * MAX_POINTS + c) * self.n + my)
             .copied()
@@ -116,6 +137,27 @@ pub fn sizes(world: &World, n: NodeId) -> Vec<(RoundaboutSize, Result<(), RingPr
         .iter()
         .map(|&s| (s, fit(&world.roads, &world.traffic.junction_states, n, s).map(|_| ())))
         .collect()
+}
+
+/// The size a roundabout of `size` at node `n` keeps after a road edit
+/// (`roads` as they are now, `states` the junctions as they were): its own
+/// if it still fits, else the largest smaller size that does, else none (an
+/// ordinary junction again).
+pub(crate) fn size_after(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, crate::junction::JunctionState>,
+    n: NodeId,
+    size: RoundaboutSize,
+) -> Option<RoundaboutSize> {
+    if !roads.nodes.contains_key(n) {
+        return None;
+    }
+    RoundaboutSize::ALL
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&s| s <= size)
+        .find(|&s| fit(roads, states, n, s).is_ok())
 }
 
 /// The ring of `size` at node `n` as it would be built, for the tool's
@@ -183,18 +225,21 @@ pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
     });
     let mut lane: Option<(SegmentId, bool, u8)> = None;
     let mut room = 0.0f32;
-    let mut lifted = Vec::new();
+    let mut back = Vec::new();
     for (s, fwd, l, progress, id) in on_arms {
+        // `room`: where the next car's front may be at most.
         if lane != Some((s, fwd, l)) {
             lane = Some((s, fwd, l));
-            room = crate::drive::drivable_range(world, s, fwd).map_or(f32::INFINITY, |r| r.1);
+            room = crate::drive::drivable_range(world, s, fwd).map_or(f32::INFINITY, |r| r.1 - balance::STOP_LINE_M);
         }
-        if progress > room && room < balance::VEHICLE_SPACING_M * 0.5 {
-            // No room left on the arm: off the road (as when a road goes).
-            lifted.push(id);
+        let lo = crate::drive::drivable_range(world, s, fwd).map_or(0.0, |r| r.0);
+        let half = crate::drive::vehicle_body(world, id).half_len;
+        if progress + half > room && room - half < lo + balance::MIN_GAP_M {
+            // No room left on the arm: back along its way.
+            back.push((s, id));
             continue;
         }
-        let to = progress.min(room).max(0.0);
+        let to = progress.min(room - half).max(0.0);
         if world.vehicles[id].lane != l {
             let v = &mut world.vehicles[id];
             v.lane = l;
@@ -206,13 +251,106 @@ pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
             v.speed = 0.0;
             crate::traffic::set_pose(&world.roads, v);
         }
-        room = to - balance::VEHICLE_SPACING_M;
+        room = to - half - (balance::MIN_GAP_M - balance::CAR_BODY_M[0]);
     }
-    let mut ended = Vec::new();
-    for id in lifted {
-        crate::traffic::remove_vehicle(world, id, crate::traffic::TripEnd::Vanished, &mut ended);
+    for (s, id) in back {
+        if !move_back(world, n, s, id) {
+            // Nowhere at all (a lone arm): off the road, as when a road goes.
+            let mut ended = Vec::new();
+            crate::traffic::remove_vehicle(world, id, crate::traffic::TripEnd::Vanished, &mut ended);
+            crate::day::end_trips(world, ended);
+        }
     }
-    crate::day::end_trips(world, ended);
+    clear_out_lanes(world, n, &arms);
+}
+
+/// A car on arm `s` of ring `n` with no room left there: to the nearest
+/// free place on a road leading into the arm's far end (the last place of
+/// its kerb lane's queue), with the arm put back at the head of its route.
+/// False when there is none.
+fn move_back(world: &mut World, n: NodeId, s: SegmentId, id: crate::VehicleId) -> bool {
+    let Some(seg) = world.roads.segments.get(s) else {
+        return false;
+    };
+    let far = if seg.a == n { seg.b } else { seg.a };
+    let half = crate::drive::vehicle_body(world, id).half_len;
+    let mut best: Option<(f32, SegmentId, bool, f32)> = None;
+    for &t in &world.roads.nodes[far].segments {
+        if t == s {
+            continue;
+        }
+        let tseg = &world.roads.segments[t];
+        let fwd = tseg.b == far;
+        let Some((lo, hi)) = crate::drive::drivable_range(world, t, fwd) else {
+            continue;
+        };
+        // Behind the last car of its kerb lane.
+        // (Where the last car's rear bumper is.)
+        let rear = world
+            .vehicles
+            .values()
+            .filter(|v| v.junction.is_none() && v.segment == Some(t) && v.forward == fwd && v.lane == 0)
+            .map(|v| v.progress - v.class.dims()[0] * 0.5)
+            .fold(f32::INFINITY, f32::min);
+        let at = if rear.is_finite() {
+            rear - balance::BUMPER_GAP_M - half
+        } else {
+            hi - half - balance::STOP_LINE_M
+        };
+        let spare = at - lo - half;
+        if spare >= 0.0 && best.is_none_or(|b| spare > b.0) {
+            best = Some((spare, t, fwd, at));
+        }
+    }
+    let Some((_, t, fwd, at)) = best else {
+        return false;
+    };
+    let v = &mut world.vehicles[id];
+    v.segment = Some(t);
+    v.forward = fwd;
+    v.lane = 0;
+    v.lane_shift = 0.0;
+    v.progress = at;
+    v.speed = 0.0;
+    v.junction = None;
+    v.route.insert(0, s);
+    crate::traffic::set_pose(&world.roads, v);
+    true
+}
+
+/// Cars on the ring's arms driving away from it that are now inside its
+/// land (short of the new box edge): to the box edge, one behind another.
+fn clear_out_lanes(world: &mut World, n: NodeId, arms: &[SegmentId]) {
+    for &s in arms {
+        let Some(seg) = world.roads.segments.get(s) else {
+            continue;
+        };
+        let fwd = seg.a == n;
+        let Some((lo, _)) = crate::drive::drivable_range(world, s, fwd) else {
+            continue;
+        };
+        for l in 0..seg.lane_count() {
+            let mut cars: Vec<(f32, crate::VehicleId, f32)> = world
+                .vehicles
+                .iter()
+                .filter(|(_, v)| v.junction.is_none() && v.segment == Some(s) && v.forward == fwd && v.lane == l)
+                .map(|(id, v)| (v.progress, id, v.class.dims()[0] * 0.5))
+                .collect();
+            cars.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            // (The rear bumper of the car ahead.)
+            let mut ahead = f32::INFINITY;
+            for (p, id, half) in cars {
+                let want = p.max(lo).min(ahead - balance::BUMPER_GAP_M - half);
+                if want > p + 1e-3 {
+                    let v = &mut world.vehicles[id];
+                    v.progress = want;
+                    v.speed = 0.0;
+                    crate::traffic::set_pose(&world.roads, v);
+                }
+                ahead = want.max(p.min(want)) - half;
+            }
+        }
+    }
 }
 
 // -------------------------------------------------------------- driving ----

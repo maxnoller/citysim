@@ -195,6 +195,11 @@ impl Evaluated {
         out
     }
 
+    /// Roundabouts the plan leaves too little room: shrunk or gone.
+    pub fn rings(&self) -> Vec<citysim_sim::command::RoundaboutChange> {
+        self.previews().flat_map(|p| p.rings.iter().copied()).collect()
+    }
+
     /// Buildings demolished (bulldozed, or in the way of a road).
     /// The buildings a click would take down: those of `buildings` when every step passes, else none (a plan is
     /// sent whole or not at all, so a refused piece anywhere means nothing goes). The marks on the map and the

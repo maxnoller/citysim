@@ -158,7 +158,24 @@ fn person_trip_of(world: &World, id: CitizenId, p: &inspect::DayPlan) -> Option<
         if let Some(car) = t.vehicle.filter(|c| world.vehicles.contains_key(*c)) {
             return vehicle_trip(world, car);
         }
-        let from = t.from?;
+        let Some(from) = t.from else {
+            // In from the highway (moving in): the route the car will take.
+            let r = inspect::planned_route_between(
+                world,
+                Place::Entry,
+                Place::At(world.buildings.get(t.to)?.footprint.center),
+            )?;
+            return Some(Trip {
+                state: RouteState::Unseen,
+                points: planned_path(world, &r),
+                origin: place_end(world, Place::Entry, None),
+                destination: building_end(world, t.to),
+                vehicle: None,
+                at: None,
+                at_tick: 0,
+                pace: 0.0,
+            });
+        };
         return planned_trip(world, RouteState::Unseen, from, t.to).or_else(|| {
             Some(Trip {
                 state: RouteState::Unseen,

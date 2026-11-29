@@ -287,11 +287,16 @@ fn junction_boxes_never_hold_conflicting_cars_and_lanes_never_overlap() {
         w.step();
         // Conflicting movements share a box only once one car is past
         // where their paths meet (never both still in each other's way).
-        let mut boxed: Vec<(NodeId, usize, f32)> = Vec::new();
+        let mut boxed: Vec<(NodeId, usize, f32, u8)> = Vec::new();
         let mut now_in: Vec<(VehicleId, NodeId)> = Vec::new();
         for (id, v) in w.vehicles.iter() {
             if let Some(jm) = v.junction {
-                boxed.push((jm.node, jm.movement as usize, jm.distance));
+                boxed.push((
+                    jm.node,
+                    jm.movement as usize,
+                    jm.distance,
+                    drive::vehicle_body(&w, id).tier(),
+                ));
                 now_in.push((id, jm.node));
                 if !was_in.contains(&(id, jm.node)) {
                     entered += 1;
@@ -312,7 +317,7 @@ fn junction_boxes_never_hold_conflicting_cars_and_lanes_never_overlap() {
                         .or_else(|| w.traffic.junction_states.get(a.0))
                         .unwrap();
                     assert!(
-                        !(j.blocks(a.1, a.2, b.1) && j.blocks(b.1, b.2, a.1)),
+                        !(j.blocks(a.1, a.2, b.1, a.3, b.3) && j.blocks(b.1, b.2, a.1, b.3, a.3)),
                         "tick {t}: {:?} and {:?} conflict in {:?}",
                         j.movements[a.1],
                         j.movements[b.1],

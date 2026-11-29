@@ -38,11 +38,31 @@ pub(super) fn lane_changes(world: &mut World) {
             (seg.lane_count() >= 2).then(|| (lane_key(s, v.forward, v.lane) as u32, v.progress, v.speed, id))
         })
         .collect();
+    // A car still easing out of a lane is in it too: nobody moves into the
+    // room it is leaving before it has left.
+    let easing: Vec<(u32, f32, f32, VehicleId)> = lanes
+        .iter()
+        .filter_map(|&(_, p, speed, id)| {
+            let v = &vehicles[id];
+            if v.junction.is_some() || v.lane_shift.abs() <= 0.05 {
+                return None;
+            }
+            let old = if v.lane_shift > 0.0 {
+                v.lane.saturating_add(1)
+            } else {
+                v.lane.saturating_sub(1)
+            };
+            Some((lane_key(v.segment?, v.forward, old) as u32, p, speed, id))
+        })
+        .collect();
+    lanes.extend(easing);
     if lanes.is_empty() {
         return;
     }
     lanes.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.3.cmp(&b.3)));
-    // (leader gap, leader speed) and follower gap/speed in lane `key` around `p`.
+    let half_of = |id: VehicleId| vehicles[id].class.dims()[0] * 0.5;
+    // (leader gap, leader speed) and follower gap/speed in lane `key` around
+    // `p` for car `me`: the room between bumpers.
     let around = |key: u32, p: f32, me: VehicleId| -> (f32, f32, f32, f32) {
         let start = lanes.partition_point(|x| x.0 < key);
         let end = lanes.partition_point(|x| x.0 <= key);
@@ -50,15 +70,16 @@ pub(super) fn lane_changes(world: &mut World) {
         let pos = run.partition_point(|x| x.1 < p || (x.1 == p && x.3 < me));
         let mut ahead = (f32::INFINITY, f32::INFINITY);
         let mut behind = (f32::INFINITY, 0.0);
+        let mine = half_of(me);
         for x in &run[pos..] {
             if x.3 != me {
-                ahead = (x.1 - p, x.2);
+                ahead = (x.1 - p - half_of(x.3) - mine, x.2);
                 break;
             }
         }
         for x in run[..pos].iter().rev() {
             if x.3 != me {
-                behind = (p - x.1, x.2);
+                behind = (p - x.1 - half_of(x.3) - mine, x.2);
                 break;
             }
         }
@@ -80,7 +101,9 @@ pub(super) fn lane_changes(world: &mut World) {
             continue;
         }
         // The turn pocket of this approach: open from `p0` on.
-        let pocket_from = pocket_start(pockets, s, v.forward, stop);
+        // (Lorries do not use turn pockets: beside a lorry in the inner
+        // lane there is no room.)
+        let pocket_from = pocket_start(pockets, s, v.forward, stop).filter(|_| !v.class.is_lorry());
         let lanes_here = if pocket_from.is_some_and(|p0| p >= p0) {
             n + 1
         } else {
@@ -96,8 +119,12 @@ pub(super) fn lane_changes(world: &mut World) {
         if d_line < 2.0 * balance::LANE_PREPARE_M
             && let Some(st) = next_step(roads, s, v.forward, &v.route)
             && let Some(j) = traffic.junction_states.get(st.node)
-            && let (Some(a), Some(b)) = (j.arm_of(s), j.arm_of(st.to))
-            && let Some((_, ok)) = turn_lanes(j, a, b, pocket_from.is_some())
+            && let (Some(_), Some(b)) = (j.arm_of(s), j.arm_of(st.to))
+            && let Some((_, ok)) = if v.class.is_lorry() {
+                next_turn(roads, traffic, pockets, v)
+            } else {
+                turn_lanes(j, j.arm_of(s).unwrap_or(0), b, pocket_from.is_some())
+            }
             && ok != u8::MAX
             && (d_line < balance::LANE_PREPARE_M || ok & !all != 0)
         {
@@ -135,7 +162,7 @@ pub(super) fn lane_changes(world: &mut World) {
                 }
                 // The car ahead in this lane is the next entry of the list.
                 let (g_me, s_me) = match lanes.get(i + 1) {
-                    Some(x) if x.0 == key => (x.1 - p, x.2),
+                    Some(x) if x.0 == key => (x.1 - p - half_of(x.3) - half_of(id), x.2),
                     _ => (f32::INFINITY, f32::INFINITY),
                 };
                 let okey = lane_key(s, v.forward, other) as u32;
@@ -154,7 +181,16 @@ pub(super) fn lane_changes(world: &mut World) {
                                     t.0 == Turn::Left && (t.1 & (1 << (n - 1).min(7)) != 0 || vehicles[x.3].speed < 2.0)
                                 })
                         });
-                    if (g_o > g_me + 12.0 && g_me < 60.0) || (ahead_turns_left && g_o >= g_me - 6.0) {
+                    // Nor behind a lorry: it is slow away from the line
+                    // (`VEHICLE_ACCELERATION`, `VEHICLE_TURN_SPEED`). A lorry
+                    // itself keeps its lane (to the kerb, as lorries do).
+                    let ahead_lorry = !v.class.is_lorry()
+                        && g_me < 40.0
+                        && lanes
+                            .get(i + 1)
+                            .is_some_and(|x| x.0 == key && vehicles[x.3].class.is_lorry());
+                    let emptier = g_o > g_me + 12.0 && g_me < 60.0 && !v.class.is_lorry();
+                    if emptier || ((ahead_turns_left || ahead_lorry) && g_o >= g_me - 6.0) {
                         other
                     } else {
                         continue;
@@ -196,26 +232,27 @@ pub(super) fn lane_changes(world: &mut World) {
         }
         let tkey = lane_key(s, v.forward, want) as u32;
         let (ga, _, gb, sb) = around(tkey, p, id);
-        let safe_ahead = ga >= balance::MIN_GAP_M + 1.0 + 0.3 * speed;
-        let safe_behind = gb >= balance::MIN_GAP_M + 1.0 + 0.6 * sb;
+        let safe_ahead = ga >= balance::BUMPER_GAP_M + 1.0 + 0.3 * speed;
+        let safe_behind = gb >= balance::BUMPER_GAP_M + 1.0 + 0.6 * sb;
         if safe_ahead && safe_behind {
             changes.push((id, want));
         }
     }
     // Two cars may not take the same gap: keep the first per target lane
     // within a car spacing of each other.
-    let mut taken: Vec<(u32, f32)> = Vec::new();
+    let mut taken: Vec<(u32, f32, f32)> = Vec::new();
     for (id, want) in changes {
         let v = &vehicles[id];
         let s = v.segment.expect("listed");
         let tkey = lane_key(s, v.forward, want) as u32;
+        let half = v.class.dims()[0] * 0.5;
         if taken
             .iter()
-            .any(|&(k, p)| k == tkey && (p - v.progress).abs() < balance::MIN_GAP_M + 1.0)
+            .any(|&(k, p, h)| k == tkey && (p - v.progress).abs() < h + half + balance::BUMPER_GAP_M + 1.0)
         {
             continue;
         }
-        taken.push((tkey, v.progress));
+        taken.push((tkey, v.progress, half));
         let v = &mut vehicles[id];
         v.lane_shift = v.lane as f32 - want as f32;
         v.lane = want;

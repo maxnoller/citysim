@@ -50,35 +50,19 @@ pub fn destination_pos(world: &World, id: VehicleId) -> Option<[f32; 2]> {
     access_pos(&world.roads, d)
 }
 
-/// Every car's body as an oriented rectangle at its exact drawing pose
-/// (`drive::vehicle_pose`), corners in order.
+/// Every vehicle's body as an oriented rectangle at its exact pose
+/// (`drive::body_pose`, `drive::vehicle_body`), corners in order.
 pub fn car_bodies(world: &World) -> Vec<(VehicleId, [[f32; 2]; 4])> {
     world
         .vehicles
         .iter()
         .map(|(id, v)| {
-            let (p, d) = crate::drive::vehicle_pose(world, v);
-            let truck = world
-                .traffic
-                .trips
-                .get(id)
-                .is_some_and(|t| t.purpose == TripPurpose::Goods);
-            let [l, w] = if truck {
-                balance::TRUCK_BODY_M
-            } else {
-                balance::CAR_BODY_M
-            };
+            let (p, d) = crate::drive::body_pose(world, v);
+            let b = crate::drive::body_of(v.class);
+            let (l, w) = (b.half_len, b.half_w);
             let r = [-d[1], d[0]];
             let c = |a: f32, b: f32| [p[0] + d[0] * a + r[0] * b, p[1] + d[1] * a + r[1] * b];
-            (
-                id,
-                [
-                    c(l / 2.0, -w / 2.0),
-                    c(l / 2.0, w / 2.0),
-                    c(-l / 2.0, w / 2.0),
-                    c(-l / 2.0, -w / 2.0),
-                ],
-            )
+            (id, [c(l, -w), c(l, w), c(-l, w), c(-l, -w)])
         })
         .collect()
 }
@@ -135,4 +119,24 @@ pub fn overlapping_bodies(bodies: &[(VehicleId, [[f32; 2]; 4])], tol: f32) -> Ve
         }
     }
     out
+}
+
+/// Put a car with no trip on segment `s` (driving `forward`) at `progress`,
+/// standing (tests).
+pub fn debug_place(world: &mut World, s: SegmentId, forward: bool, progress: f32) -> VehicleId {
+    let mut v = Vehicle {
+        segment: Some(s),
+        forward,
+        progress,
+        seed: world.vehicles.len() as u32,
+        ..Default::default()
+    };
+    set_pose(&world.roads, &mut v);
+    world.vehicles.insert(v)
+}
+
+/// Queue a household-less trip between two places (tests, tools).
+pub fn debug_request_places(world: &mut World, from: Place, to: Place) {
+    crate::people::count_trip(world, TripPurpose::ToWork);
+    request(world, None, TripPurpose::ToWork, from, to);
 }

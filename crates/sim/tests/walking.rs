@@ -136,7 +136,11 @@ fn people_cross_signals_only_with_the_parallel_green_and_call_it() {
             .collect();
         waits += was_waiting.len();
     }
-    assert!(stepped >= 5, "people crossed at signals: {stepped}");
+    assert!(
+        stepped >= 5,
+        "people crossed at signals: {stepped} (waits {waits}, crossings {})",
+        signal_crossings.len()
+    );
     assert!(waits > 0);
 }
 
@@ -365,7 +369,9 @@ fn walks_start_and_end_at_the_models_doors() {
 /// on top of each other.
 #[test]
 fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
-    let mut w = organic_at(4, 2, 7);
+    // (At lunch, when most people are out on foot: how many happen to be
+    // out at 07:00 moves with every rule of the town's day.)
+    let mut w = organic_at(4, 2, 12);
     let mut crowded = 0;
     for _ in 0..3_000 {
         w.step();

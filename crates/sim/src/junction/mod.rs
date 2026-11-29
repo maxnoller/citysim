@@ -178,10 +178,56 @@ pub struct JunctionState {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RingCache(pub Option<std::sync::Arc<crate::roundabout::Ring>>);
 
+/// The set-back of each in-lane's stop line: the furthest the wait limit
+/// of any movement long vehicles make asks (`build_wait_limits`), at most
+/// `MAX_STOP_SETBACK_M`.
+pub(crate) fn lane_holds(lanes: &[(u8, u8)], limits: &[f32], makes: &[bool]) -> Vec<f32> {
+    (0..lanes.len())
+        .map(|li| {
+            (0..makes.len())
+                .filter(|&m| makes[m])
+                .filter_map(|m| limits.get(m * lanes.len() + li))
+                .fold(balance::STOP_LINE_M, |a, &b| a.max(b.min(balance::MAX_STOP_SETBACK_M)))
+        })
+        .collect()
+}
+
+/// Does the limit of any movement long vehicles do not make go beyond its
+/// lane's set-back stop line?
+pub(crate) fn sweeps_beyond(lanes: &[(u8, u8)], limits: &[f32], holds: &[f32], makes: &[bool]) -> bool {
+    let n = lanes.len();
+    n > 0
+        && limits
+            .iter()
+            .enumerate()
+            .any(|(i, &x)| !makes.get(i / n).copied().unwrap_or(true) && x > holds[i % n])
+}
+
 /// [`JunctionState::clear_after`]: a cache of the movements' geometry
-/// (always equal for comparisons; empty until first used after a load).
+/// (always equal for comparisons; empty until first used after a load):
+/// for conflicting movements `i`, `j` (index `i * n + j`) how far along `i`
+/// a car must be before it no longer blocks `j`, between cars and where a
+/// long vehicle is one of the two (with that case's conflicts).
 #[derive(Debug, Clone, Default)]
-pub struct ClearTable(pub(crate) Vec<f32>);
+pub struct ClearTable {
+    /// By the table tiers of the two vehicles (`drive::Body::tier`, the one
+    /// on the first movement times 3 plus the other's): conflict bits and
+    /// clear distances (`car` is tier 0 against tier 0).
+    pub(crate) pairs: Vec<(Vec<u128>, Vec<f32>)>,
+    /// `build_wait_limits`: the in-lanes and how far back their waiting
+    /// vehicles keep while a long vehicle is on each movement.
+    pub(crate) wait_lanes: Vec<(u8, u8)>,
+    pub(crate) wait_limits: Vec<f32>,
+    /// Per in-lane of `wait_lanes`: the furthest any movement's limit asks
+    /// (`lane_hold`).
+    pub(crate) lane_holds: Vec<f32>,
+    /// Per movement: long vehicles make it (`build_wait_limits`; the
+    /// set-back stop lines are laid out for these).
+    pub(crate) long_makes: Vec<bool>,
+    /// Some other movement's limit goes beyond the set-back stop line
+    /// (`JunctionState::sweep_hold`).
+    pub(crate) sweep_holds: bool,
+}
 
 impl PartialEq for ClearTable {
     fn eq(&self, _: &Self) -> bool {
@@ -200,25 +246,99 @@ impl JunctionState {
         self.ensure_clear();
     }
 
-    /// Fill [`JunctionState::clear_after`] if it is empty.
+    /// Fill [`JunctionState::clear_after`] (and the car conflicts it goes
+    /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
-        if self.clear_after.0.is_empty() && !self.movements.is_empty() {
-            self.clear_after = ClearTable(build_clear(&self.movements, &self.conflicts));
+        if self.clear_after.pairs.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
+            let pairs = build_tables(&self.movements);
+            self.conflicts = pairs[0].0.clone();
+            self.clear_after.pairs = pairs;
+        }
+        self.ensure_waits();
+    }
+
+    /// Fill the set-back stop lines of [`JunctionState::clear_after`] if
+    /// they are not there (cheap beside the pair tables; read for every
+    /// lane's front car).
+    pub(crate) fn ensure_waits(&mut self) {
+        let t = &mut self.clear_after;
+        if t.lane_holds.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
+            let lanes_in: Vec<u8> = self.arms.iter().map(|a| a.lanes_in).collect();
+            let (wait_lanes, wait_limits, makes) = build_wait_limits(&self.movements, &lanes_in);
+            t.lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
+            t.sweep_holds = sweeps_beyond(&wait_lanes, &wait_limits, &t.lane_holds, &makes);
+            t.long_makes = makes;
+            t.wait_lanes = wait_lanes;
+            t.wait_limits = wait_limits;
         }
     }
 
-    /// Does a car on movement `o`, `dist` metres along it, block a car
+    /// Does a vehicle on movement `o`, `dist` metres along it, block one
     /// that wants to enter on movement `m`? (They conflict and it has not
-    /// passed where their paths meet.)
-    pub fn blocks(&self, o: usize, dist: f32, m: usize) -> bool {
-        if !self.conflict(o, m) {
+    /// passed where their bodies could meet.) `to`, `tm`: their table tiers
+    /// (`drive::Body::tier`).
+    pub fn blocks(&self, o: usize, dist: f32, m: usize, to: u8, tm: u8) -> bool {
+        if !self.conflict_for(o, m, to, tm) {
             return false;
         }
         let n = self.movements.len().min(128);
-        match self.clear_after.0.get(o * n + m) {
+        let Some((_, clear)) = self.clear_after.pairs.get(to.min(2) as usize * 3 + tm.min(2) as usize) else {
+            return true;
+        };
+        match clear.get(o * n + m) {
             Some(&c) => dist < c,
             None => true,
         }
+    }
+
+    /// Do movements `a` and `b` conflict for vehicles of table tiers `ta`
+    /// and `tb` on them?
+    pub fn conflict_for(&self, a: usize, b: usize, ta: u8, tb: u8) -> bool {
+        match self.clear_after.pairs.get(ta.min(2) as usize * 3 + tb.min(2) as usize) {
+            Some((bits, _)) => a < 128 && b < 128 && bits.get(a).is_some_and(|c| c >> b & 1 == 1),
+            None => self.conflict(a, b),
+        }
+    }
+
+    /// How far behind its stop line the front of a vehicle waiting in lane
+    /// `lane` of arm `arm` stands: further back than usual where a long
+    /// vehicle's turn sweeps across the usual spot (a set-back stop line).
+    pub fn lane_hold(&self, arm: u8, lane: u8) -> f32 {
+        let t = &self.clear_after;
+        t.wait_lanes
+            .iter()
+            .position(|&l| l == (arm, lane))
+            .and_then(|li| t.lane_holds.get(li).copied())
+            .unwrap_or(balance::STOP_LINE_M)
+    }
+
+    /// How far behind its stop line the front of a vehicle waiting in lane
+    /// `lane` of arm `arm` must stay while a long vehicle is on movement `m`
+    /// (0: as usual).
+    pub fn wait_limit(&self, m: usize, arm: u8, lane: u8) -> f32 {
+        let t = &self.clear_after;
+        let Some(li) = t.wait_lanes.iter().position(|&l| l == (arm, lane)) else {
+            return 0.0;
+        };
+        t.wait_limits.get(m * t.wait_lanes.len() + li).copied().unwrap_or(0.0)
+    }
+
+    /// How far behind its stop line the front of a vehicle waiting in lane
+    /// `lane` of arm `arm` must stay while a long vehicle is on movement `m`
+    /// beyond the set-back line, when long vehicles do not make it (a lorry
+    /// that could not leave its lane; 0: no further than the line).
+    pub fn sweep_hold(&self, m: usize, arm: u8, lane: u8) -> f32 {
+        if !self.clear_after.sweep_holds || self.clear_after.long_makes.get(m).copied().unwrap_or(true) {
+            return 0.0;
+        }
+        let x = self.wait_limit(m, arm, lane);
+        if x > self.lane_hold(arm, lane) { x } else { 0.0 }
+    }
+
+    /// Does any long vehicle's movement here need cars to wait beyond the
+    /// set-back stop lines (`sweep_hold`)?
+    pub(crate) fn has_sweep_holds(&self) -> bool {
+        self.clear_after.sweep_holds
     }
 
     /// Index of the arm for segment `s`.

@@ -8,18 +8,14 @@
 //!   long-distance lorry (box, curtain-side, tipper, flatbed, tanker);
 //!   goods from industry to a shop in town: a delivery truck.
 //!
-//! The sim spaces goods vehicles by the truck length and everything else
-//! by the car length (`drive::stop_back_m`): moving vans are car length,
-//! lorries and delivery trucks within the truck length.
+//! Each vehicle has a class in the simulation (`VehicleClass`: compact,
+//! car, estate, van, lorry, long lorry) with a body length the rules space it
+//! by; its model is drawn for that class at that length.
 //!
-//! Placement follows the sim exactly. Its point for a vehicle is the front
-//! of the car (the sim stops that point at the stop line and lets the car
-//! into the junction box when the point reaches it), so the body is drawn
-//! behind it:
-//! * on a lane: the segment centre line at `progress`, offset to the sim's
-//!   lane (`lane` plus what is left of a lane change, `lane_shift`);
-//! * in a junction box: along the movement's curve (`JunctionMove`), the
-//!   rear on the approach lane while it is not yet in the box.
+//! Placement is the simulation's own body pose (`drive::body_pose`): the
+//! chord between the body's front and rear on its way (its lane with what is
+//! left of a lane change, its turn path in a junction box), so a car turning
+//! cuts a little inside and one changing lanes points where it goes.
 //!
 //! Samples are taken after every fixed update that moved the sim (at fast
 //! speeds a tick's steps are spread over several, so each is sampled) and
@@ -39,7 +35,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use citysim_sim::{RoadKind, TripPurpose, Vehicle, VehicleId, World};
+use citysim_sim::{TripPurpose, Vehicle, VehicleId, World};
 
 use bevy::mesh::MeshTag;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
@@ -51,7 +47,7 @@ use super::mesh_util::add_gpu;
 use super::motion::lerp_angle;
 use super::noise::hash;
 use super::palette;
-use super::road_geom::{ROAD_Y, lane_offset};
+use super::road_geom::ROAD_Y;
 use super::scene::{QualityApplied, WorldMaterials, drawn_quality};
 use super::vehicle_gen;
 use crate::shared::{
@@ -121,18 +117,26 @@ impl VModel {
     }
 }
 
-/// A private car body for a seed (the household's): mostly compact
-/// hatchbacks and estates, some saloons, small vans and SUVs, few pickups
-/// (a European town's car park).
-pub(super) fn car_for(seed: u32) -> VModel {
+/// A car body of `class` for a seed (the household's, so a family keeps its
+/// car): within the class, a shape by the seed (estates: mostly estates,
+/// some people carriers, few pickups; cars: saloons and SUVs).
+pub(super) fn car_for(class: citysim_sim::VehicleClass, seed: u32) -> VModel {
+    use citysim_sim::VehicleClass as C;
     let h = hash(seed ^ 0x51ED_270B);
-    let shape = match h % 20 {
-        0..=6 => 1,
-        7..=10 => 4,
-        11..=13 => 0,
-        14..=16 => 2,
-        17 | 18 => 5,
-        _ => 3,
+    let shape = match class {
+        C::Compact => 1,
+        C::Estate => match h % 10 {
+            0..=5 => 4,
+            6..=8 => 2,
+            _ => 3,
+        },
+        _ => {
+            if h.is_multiple_of(3) {
+                5
+            } else {
+                0
+            }
+        }
     };
     VModel::Car {
         shape,
@@ -140,43 +144,46 @@ pub(super) fn car_for(seed: u32) -> VModel {
     }
 }
 
-/// The model that tells a vehicle's trip (see the module docs).
+/// The model that tells a vehicle's trip (see the module docs): drawn for
+/// its class (`Vehicle::class`), at its length.
 pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
+    use citysim_sim::VehicleClass as C;
     let trip = world.traffic.trips.get(id);
     let h = hash(v.seed ^ 0x2C1B_3C6D);
-    match trip {
-        Some(t) if t.purpose == TripPurpose::Goods => {
-            let export = t.to == Place::Entry;
-            if export || t.from == Place::Entry {
-                // Exports leave in anything; imports come boxed or
-                // curtained (or on a flatbed).
-                let kind = if export {
-                    h % vehicle_gen::LORRY_KINDS
-                } else {
-                    [0, 3, 3, 0, 2][h as usize % 5]
-                };
-                VModel::Lorry {
-                    kind: kind as u8,
-                    livery: ((h / 8) as usize % vehicle_gen::LORRY_LIVERIES.len()) as u8,
-                }
+    let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
+    match v.class {
+        C::LongLorry | C::Bus => {
+            // Exports leave in anything; imports come boxed or curtained (or
+            // on a flatbed).
+            let export = trip.is_some_and(|t| t.to == Place::Entry);
+            let kind = if export {
+                h % vehicle_gen::LORRY_KINDS
             } else {
-                VModel::Delivery {
-                    kind: if h.is_multiple_of(5) { 2 } else { 0 },
-                    livery: ((h / 8) as usize % palette::TRUCK_LIVERIES.len()) as u8,
-                }
+                [0, 3, 3, 0, 2][h as usize % 5]
+            };
+            VModel::Lorry {
+                kind: kind as u8,
+                livery: ((h / 8) as usize % vehicle_gen::LORRY_LIVERIES.len()) as u8,
             }
         }
-        Some(t) if matches!(t.purpose, TripPurpose::MoveIn | TripPurpose::MoveOut) => {
-            let seed = household_seed(world, t).unwrap_or(v.seed);
+        C::Lorry => VModel::Delivery {
+            kind: if h.is_multiple_of(5) { 2 } else { 0 },
+            livery: ((h / 8) as usize % palette::TRUCK_LIVERIES.len()) as u8,
+        },
+        C::Van => {
+            let seed = if trip.is_some_and(|t| t.purpose == TripPurpose::Goods) {
+                v.seed
+            } else {
+                household
+            };
             VModel::Mover((hash(seed) % vehicle_gen::MOVING_LIVERIES.len() as u32) as u8)
         }
         // A household's own car: the one that stands parked when it is not
         // driving (`parked.rs` draws it there with the same model).
-        Some(t) => match citysim_sim::parking::car_on_road(world, id) {
-            Some((_, seed)) => car_for(seed),
-            None => car_for(household_seed(world, t).unwrap_or(v.seed)),
+        class => match citysim_sim::parking::car_on_road(world, id) {
+            Some((_, seed)) => car_for(class, seed),
+            None => car_for(class, household),
         },
-        None => car_for(v.seed),
     }
 }
 
@@ -255,7 +262,7 @@ fn braking(v: &Vehicle) -> bool {
 impl VehicleVisual {
     fn new(world: &World, id: VehicleId, v: &Vehicle) -> Self {
         let model = model_for(world, id, v);
-        let now = place(world, v, model.size().0 * 0.5);
+        let now = place(world, v);
         VehicleVisual {
             poses: [now; 3],
             shown: now,
@@ -282,7 +289,7 @@ impl VehicleVisual {
             return;
         }
         self.model = model_for(world, id, v);
-        let now = place(world, v, self.model.size().0 * 0.5);
+        let now = place(world, v);
         self.speed = v.speed;
         if self.poses[2].0.distance(now.0) > TELEPORT_M {
             self.poses = [now; 3];
@@ -404,41 +411,11 @@ pub(super) enum DrawnSet {
 #[derive(Resource, Default)]
 pub(super) struct VehicleEntities(pub HashMap<VehicleId, Entity>);
 
-/// Centre and heading of a vehicle's body whose front is at the sim's point.
-fn place(world: &World, v: &Vehicle, half: f32) -> (Vec2, f32) {
-    if let Some(jm) = &v.junction
-        && let Some(m) = world
-            .traffic
-            .junction_states
-            .get(jm.node)
-            .and_then(|j| j.movements.get(jm.movement as usize))
-    {
-        let d = jm.distance.min(m.length) - half;
-        let (p, dir) = if d >= 0.0 {
-            let (p, dir) = m.pose_at(d);
-            (Vec2::from(p), Vec2::from(dir))
-        } else {
-            // The rear is still on the approach lane.
-            let (p0, d0) = m.pose_at(0.0);
-            let d0 = Vec2::from(d0);
-            (Vec2::from(p0) + d0 * d, d0)
-        };
-        return (p, dir.y.atan2(dir.x));
-    }
-    if let Some(s) = v.segment
-        && let Some(seg) = world.roads.segments.get(s)
-    {
-        // Along the segment's curve, in the sim's lane; the rear of a car
-        // that has only just left a junction continues straight back.
-        let off = vehicle_offset(seg.kind, v);
-        let d = v.progress - half;
-        let pose = seg.pose_dir(v.forward, d.clamp(0.0, seg.length), off);
-        let dir = Vec2::from(pose.dir);
-        let p = Vec2::from(pose.pos) + dir * (d - d.clamp(0.0, seg.length));
-        return (p, dir.y.atan2(dir.x));
-    }
-    let dir = Vec2::from_angle(v.heading);
-    (Vec2::from(v.pos) - dir * half, v.heading)
+/// Centre and heading of a vehicle's body: the simulation's body pose
+/// (`drive::body_pose`), the one rule for where a body is.
+fn place(world: &World, v: &Vehicle) -> (Vec2, f32) {
+    let (p, d) = citysim_sim::drive::body_pose(world, v);
+    (Vec2::from(p), d[1].atan2(d[0]))
 }
 
 /// When the models were last prepared: (samples, vehicles).
@@ -466,22 +443,6 @@ impl Plugin for VehiclesPlugin {
                 (sync_vehicles, publish_drawn).chain().in_set(DrawnSet::Vehicles),
             );
     }
-}
-
-/// Lateral offset of a vehicle from the centre line (to the right of
-/// travel): its sim lane, plus what is left of a lane change.
-pub fn vehicle_offset(kind: RoadKind, v: &Vehicle) -> f32 {
-    let base = lane_offset(kind, v.lane);
-    if v.lane_shift.abs() < 1e-3 {
-        return base;
-    }
-    // Positive shift: it came from the lane to its left (higher index).
-    let other = if v.lane_shift > 0.0 {
-        lane_offset(kind, v.lane.saturating_add(1))
-    } else {
-        lane_offset(kind, v.lane.saturating_sub(1))
-    };
-    base + (other - base) * v.lane_shift.abs().min(1.0)
 }
 
 /// Oriented footprints `(centre, heading, half length, half width)`
@@ -720,9 +681,9 @@ mod tests {
         let mut w = World::new(1);
         w.economy.money = 1_000_000;
         for (a, b, kind) in [
-            ((11, 128), (40, 128), RoadKind::Avenue),
-            ((30, 110), (30, 150), RoadKind::Street),
-            ((40, 128), (55, 113), RoadKind::Street),
+            ((11, 128), (40, 128), citysim_sim::RoadKind::Avenue),
+            ((30, 110), (30, 150), citysim_sim::RoadKind::Street),
+            ((40, 128), (55, 113), citysim_sim::RoadKind::Street),
         ] {
             w.apply(Command::BuildRoad {
                 from: Cell::new(a.0, a.1),
@@ -744,7 +705,7 @@ mod tests {
         v.progress = 10.0;
         let (pa, pb) = w.roads.segment_ends(s);
         let dir = (Vec2::from(pb) - Vec2::from(pa)).normalize();
-        let (p, h) = place(&w, &v, 2.0);
+        let (p, h) = place(&w, &v);
         let on_line = Vec2::from(pa) + dir * 8.0;
         let side = p - on_line;
         assert!(side.dot(Vec2::new(-dir.y, dir.x)) > 1.0, "{side}");
@@ -766,7 +727,7 @@ mod tests {
                 .iter()
                 .map(|(id, v)| {
                     let (l, w) = model_for(world, id, v).size();
-                    let (p, h) = place(world, v, l * 0.5);
+                    let (p, h) = place(world, v);
                     (id, (p, h, l * 0.5, w * 0.5))
                 })
                 .collect();

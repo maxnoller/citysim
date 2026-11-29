@@ -98,7 +98,10 @@ fn a_priority_junction_lets_the_major_road_flow_and_the_side_road_in_on_gaps() {
     // holds its own lane back, as it does on a real street without a turn
     // lane: about 31.)
     assert!(r.main_per_minute > 28.0, "{}", r.main_per_minute);
-    assert!(r.cross_per_minute > 5.0, "side road starved: {}", r.cross_per_minute);
+    // (Queues on the major road keep real bumper gaps behind vehicles of
+    // their real lengths: fewer gaps for the side road than with 4.4 m cars
+    // spaced 5.5 m, about 5 a minute.)
+    assert!(r.cross_per_minute > 4.0, "side road starved: {}", r.cross_per_minute);
     assert!(r.main_per_minute > 2.0 * r.cross_per_minute);
 }
 
@@ -119,4 +122,59 @@ fn turning_traffic_costs_capacity_but_never_blocks_a_junction() {
             turning.by_arm
         );
     }
+}
+
+/// A moving queue is followed across a mid-block zebra: cars keep it clear
+/// only behind a car standing on or just past it (#55: holding every car
+/// short of the zebra until the one ahead was a body length past it broke
+/// the saturated avenue crossing's platoons, 158 to 146 cars a minute).
+#[test]
+fn a_moving_queue_is_not_held_at_a_mid_block_zebra() {
+    use citysim_sim::*;
+    let mut w = World::new(3);
+    w.economy.money = i64::MAX / 4;
+    w.apply(Command::BuildRoad {
+        from: Cell::new(30, 60),
+        to: Cell::new(30, 120),
+        kind: RoadKind::Avenue,
+    })
+    .unwrap();
+    w.step();
+    let (s, seg) = w
+        .roads
+        .segments
+        .iter()
+        .find(|(_, s)| s.kind == RoadKind::Avenue)
+        .unwrap();
+    let marks = walk::midblock_positions(&w, s);
+    assert!(!marks.is_empty(), "a mid-block zebra on {} m", seg.length);
+    let z = marks[0];
+    // Leader just past the zebra, follower before it, both at 8 m/s.
+    let lead = traffic::debug_place(&mut w, s, true, z + 3.0);
+    let follow = traffic::debug_place(&mut w, s, true, z - 12.0);
+    for id in [lead, follow] {
+        w.vehicles[id].speed = 8.0;
+    }
+    w.step();
+    assert!(
+        w.vehicles[follow].speed > 6.0,
+        "the follower kept going: {}",
+        w.vehicles[follow].speed
+    );
+    // Behind a car standing there it stops short of the zebra.
+    let mut w2 = w.clone();
+    w2.vehicles[lead].speed = 0.0;
+    w2.vehicles[lead].progress = z + 3.0;
+    w2.vehicles[follow].progress = z - 12.0;
+    for _ in 0..60 {
+        w2.vehicles[lead].speed = 0.0;
+        w2.vehicles[lead].progress = z + 3.0;
+        w2.step();
+    }
+    let f = &w2.vehicles[follow];
+    assert!(
+        f.progress < z - 1.0,
+        "held short of the zebra: {} (zebra at {z})",
+        f.progress
+    );
 }

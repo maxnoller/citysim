@@ -320,6 +320,20 @@ fn people(w: &World) -> Result<(), Corruption> {
         {
             return bad(format!("{b:?} lists someone missing"));
         }
+        if pl
+            .households
+            .iter()
+            .any(|&h| w.households.get(h).is_some_and(|h| h.home != b))
+        {
+            return bad(format!("{b:?} lists a household living elsewhere"));
+        }
+    }
+    // Every household is listed by its home (what removing a building
+    // relies on).
+    for (hid, h) in w.households.iter() {
+        if !p.places.get(h.home).is_some_and(|pl| pl.households.contains(&hid)) {
+            return bad(format!("{hid:?} is not listed by its home"));
+        }
     }
     // Who lives and who is inside where, as the buildings' lists say (the
     // upgrades of older formats remove buildings by these lists).

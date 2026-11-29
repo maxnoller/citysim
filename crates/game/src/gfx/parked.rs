@@ -1,5 +1,6 @@
 //! Parked cars: every household car that stands on a parking space (`citysim_sim::parking::parked`), at the kerb or on
-//! a lot, drawn as the same model the car drives as (`vehicles::car_for` of the car's own seed), lights off.
+//! a lot, drawn as the same model the car drives as (`vehicles::car_for` of the car's own seed and the class it gives,
+//! `traffic::private_car`), lights off.
 //!
 //! Cheap for thousands: each car is two entities sharing the models' meshes (the renderer batches them), the middle
 //! model near the camera and the distant one further out, cross-faded by `VisibilityRange`, nothing beyond
@@ -92,7 +93,7 @@ fn sync_parked(
         keep
     });
     for (k, (pos, heading, seed)) in now {
-        let model = car_for(seed);
+        let model = car_for(citysim_sim::traffic::private_car(seed), seed);
         // Kerb bays are at road level; lots a little above.
         let y = ROAD_Y + 0.005;
         let tf = Transform::from_xyz(pos.x, y, pos.y).with_rotation(Quat::from_rotation_y(-heading));

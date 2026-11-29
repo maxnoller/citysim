@@ -16,8 +16,9 @@ pub const AVENUE_LANES: u8 = 2;
 /// cars crawl below ~12 km/h.
 pub const VEHICLE_SPACING_M: f32 = 6.0;
 
-/// Distance between the centres of two stopped cars in a queue, metres.
-pub const MIN_GAP_M: f32 = 5.5;
+/// Distance between the centres of two stopped cars in a queue, metres (a
+/// car and its bumper gap; other classes: their half lengths and the gap).
+pub const MIN_GAP_M: f32 = super::CAR_BODY_M[0] + BUMPER_GAP_M;
 /// Time headway drivers keep to the car ahead: allowed speed is
 /// `(gap - MIN_GAP_M) / headway`. On avenues and the highway this one
 /// (a queue discharges at about 0.6 cars/s per lane, an empty lane carries
@@ -28,8 +29,27 @@ pub const FOLLOW_HEADWAY_S: f32 = 1.1;
 /// from a queue). 2.6 s made a small town of streets give up trips at its
 /// T junctions (queues backed up across them); 2.2 s keeps it as it was.
 pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.2;
-/// Acceleration, m/s².
+/// Acceleration of a car, m/s² (each class: `VEHICLE_ACCELERATION`).
 pub const ACCELERATION: f32 = 3.5;
+/// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s²
+/// (lorries about three quarters of a car's, a long lorry two thirds: town
+/// distribution lorries, mostly part loaded).
+pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 3.0, 2.7, 2.4, 1.6];
+/// Speed through turns and round rings by class, as a share of a car's.
+pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.95, 0.9, 0.85, 0.75];
+/// Room between a standing vehicle's front bumper and the rear of the one
+/// ahead, metres (cars queue `MIN_GAP_M` centre to centre).
+pub const BUMPER_GAP_M: f32 = 1.0;
+/// Household cars by class (compact, car, estate): shares of households
+/// whose car is each (a European town's car park: many compacts and
+/// estates, fewer saloons and SUVs).
+pub const PRIVATE_CAR_SHARES: [f32; 3] = [0.4, 0.3, 0.3];
+/// Goods within town (industry to shop) go in a van this often, else in a
+/// lorry (town deliveries are mostly vans).
+pub const DELIVERY_VAN_SHARE: f32 = 0.5;
+/// Goods to or from the highway: shares in a van and in a rigid lorry (the
+/// rest in a long lorry).
+pub const IMPORT_VAN_LORRY_SHARES: [f32; 2] = [0.3, 0.3];
 /// Comfortable braking used towards stop lines and junctions, m/s².
 pub const BRAKING: f32 = 4.0;
 /// Speed at which cars turn at junctions (degree >= 3), m/s. Straight-on
@@ -138,7 +158,8 @@ pub const POCKET_GAP_M: f32 = 6.0;
 pub const POCKET_ENTRY_M: f32 = 4.0;
 /// Offset of the pocket lane's centre from the centre line (right of
 /// travel), metres, and the avenue median's half-width (the pocket is cut
-/// into it).
+/// into it). Pockets are for cars and vans: a lorry beside a lorry in the
+/// inner lane would not fit, so lorries turn left from the inner lane.
 pub const POCKET_OFFSET_M: f32 = 0.0;
 pub const AVENUE_MEDIAN_HALF_M: f32 = 1.0;
 /// Signalled junctions give approaches with a turn pocket a protected left
@@ -167,3 +188,6 @@ pub const LANE_MERGE_TAPER_M: f32 = 14.0;
 /// A segment direction counts as jammed above this load / capacity (the
 /// statistics' jammed segments and the share of jammed roads).
 pub const JAMMED_CONGESTION: f32 = 0.8;
+/// Furthest a stop line is set back where a lorry's turn sweeps across the
+/// usual waiting spot, metres.
+pub const MAX_STOP_SETBACK_M: f32 = 6.0;

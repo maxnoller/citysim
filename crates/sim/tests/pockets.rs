@@ -92,7 +92,9 @@ fn turning_traffic_no_longer_chokes_an_avenue_crossing() {
         "avenue crossing straight {:.1}/min, 20 % turning {:.1}/min; street crossing 20 % turning {:.1}/min",
         straight.per_minute, turning.per_minute, street.per_minute
     );
-    assert!(turning.per_minute >= 105.0, "{}", turning.per_minute);
+    // (About 103 since vehicles have their real lengths; 114 with every
+    // vehicle a 4.4 m car.)
+    assert!(turning.per_minute >= 98.0, "{}", turning.per_minute);
     assert!(turning.per_minute > 2.5 * street.per_minute);
     // Turning still costs something (not free), and every arm moves.
     assert!(turning.per_minute < straight.per_minute);
@@ -165,14 +167,18 @@ fn left_turners_use_the_pocket_and_a_full_one_spills_back() {
         "lefts turn from the pocket: {lanes:?}"
     );
     assert!(pocket_full > 0 && waiting_at_entry > 0, "a full pocket spills back");
-    assert!(r.gave_up < 5, "{}", r.gave_up);
+    // (Saturated: a few of the longest waiters give up; lorries take more
+    // room since vehicles have their real lengths.)
+    assert!(r.gave_up < 10, "{}", r.gave_up);
 }
 
 #[test]
 fn straight_traffic_and_streets_are_unaffected() {
     // Pockets cost the through lanes nothing; streets have no pockets.
     let ave = run(&Bench::crossing(K::Avenue, K::Avenue, S::Signal), 7, 120, 300);
-    assert!(ave.per_minute > 140.0, "{}", ave.per_minute);
+    // (About 140 a minute since vehicles have their real lengths and keep
+    // bumper gaps; 146 before, with every vehicle a 4.4 m car.)
+    assert!(ave.per_minute > 132.0, "{}", ave.per_minute);
     let (w, _) = capacity::build(&Bench::crossing(K::Street, K::Street, S::Signal));
     assert!(pockets_of(&w).is_empty());
     let st = run(&Bench::crossing(K::Street, K::Street, S::Signal), 7, 120, 300);

@@ -61,8 +61,8 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore`, `undo` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; putting buildings back, exact undo of an action (`EditRecord`, `Command::Undo`) |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `lots`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
-| movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
-| views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
+| movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
+| views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `drive::body_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
 | persistence | `save/` (`mod`: format and extension blocks; `v3`, `v4`: frozen layouts of formats 3 and 4; `frozen`: their grid-era types) | the save format |
 | tooling in the library | `scenarios/` (`rings`), `capacity`, `balance/` (one file per topic, constants addressed as `balance::NAME`) | scripted players and towns for tests, examples and the game's demos; the junction bench; every tunable number |
 
@@ -92,6 +92,20 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
 10  walk::tick              walkers move, cross, arrive
     day::parking_tick       cars looked after (every CAR_SWEEP_TICKS), drivers who turned back look for a space
 11  stats::update           HUD figures
+```
+
+`drive::step` (phase 9) is itself a sequence of phases, one module each:
+
+```text
+ 0  lost cars leave; lane changes every other tick      lanes
+ 1  who is where: lanes front first, boxes, rears       queues
+ 2  the front car of each lane near its stop line       fronts
+ 3  signals advance (fronts, people waiting)            fronts, signals
+ 4  entry: who may enter which box (rings: give way)    entry
+ 5  cars in boxes move and hand off to their out-lane   boxes
+ 6  ghosts: cars easing out of a lane, zip-merge gaps   motion
+ 7  cars on lanes: target speed, advance, enter, arrive motion
+ 8  waits: re-plan, give up, box deadlocks              waits
 ```
 
 #### A command
@@ -124,13 +138,14 @@ The other derived state follows lazily, keyed on the version counters:
                                    | postcard((13, ExtensionV13)) optional; older readers ignore trailing bytes
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
+ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
   block 4 strips of curved roads          block 9 the town centre, trips by mode
   block 5 per-day traffic losses, advanced_today   block 10 where roads changed since the walkers found their way
   block 11 building forms, the houses zone             block 12 narrow and pedestrian streets, squares
-  block 13 household cars, where they stand, car trips
+  block 13 household cars, where they stand, car trips   block 14 vehicle classes, the zebras' cars
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
@@ -246,7 +261,6 @@ The save bytes are part of the pinned checksum, so field order in serialised typ
 4. **Layering leaks.**
    - `ui/plan.rs::scratch` builds a partial `World` field by field: "the parts commands read". If the sim adds a field that commands read, the copy silently breaks the guarantee that a preview equals the result.
    - `ui/route.rs` re-implements the sim's lane and movement choice from `traffic.junction_states`.
-   - `gfx/vehicles.rs` re-implements `drive::vehicle_pose`, with slightly different clamping.
    - `traffic.trips` is read directly in eight places of ui, gfx and dev.
    - About 3,100 lines of dev tooling live inside gfx:
      - the benchmark's timer is a parameter of four drawing systems;
@@ -423,13 +437,11 @@ Behaviour did not change. After every stage these were compared with recordings 
    - The reference material is in `docs/` by area; the old contract organised by round is replaced by
      `docs/simulation.md`.
 
-Still as described in section 2, for later rounds:
-- `drive::step` is one function of about 1,100 lines.
+Still as described in section 2, for later rounds (`drive::step` has since been split into phases):
 - Every road edit rebuilds the walking network (only the cars and walkers near the edit find their way again since
   the scale work; see `docs/performance.md`).
 - Previews scan only what is near (spatial indices since the scale work).
 - (Since done: one destination sampler, one mode choice and one off-map arrival rule in `day/choose.rs`, #75.)
 - gfx's per-module caches have no single dependency graph.
-- The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
 - `LoadError::Corrupt(String)` and undo trimming an error's text (the interface's own decisions by label, colour
   and message are typed since: `readout::Role`, `Tone`, `people::LinkKind`, `LoadFailure`).

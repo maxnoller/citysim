@@ -61,8 +61,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// where the roads changed since the walkers found their way; 11: version 10
 /// plus building forms and the houses zone; 12: version 11 plus narrow and
 /// pedestrian streets and squares; 13: version 12 plus the household cars,
-/// where they stand and the car trips under way.
-pub const EXTENSION_VERSION: u32 = 13;
+/// where they stand and the car trips under way; 14: version 13 plus the
+/// vehicles' classes and the cars people at zebras look at next.
+pub const EXTENSION_VERSION: u32 = 14;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -629,6 +630,61 @@ impl ExtensionV13 {
     }
 }
 
+/// Extension block, version 14: version 13 plus the class of every vehicle
+/// on the road (`traffic::VehicleClass`), and the cars people at zebras
+/// look at next (`Derived::walk_lanes`, `walk_boxed`: where the cars were
+/// when the last tick began, so a loaded world's walkers see what the
+/// running one's would).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV14 {
+    v13: ExtensionV13,
+    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+    walk_lanes: Vec<(u32, crate::VehicleId)>,
+    walk_boxed: Vec<(u32, crate::VehicleId)>,
+}
+
+impl ExtensionV14 {
+    pub(crate) fn of(w: &World) -> ExtensionV14 {
+        ExtensionV14 {
+            v13: ExtensionV13::of(w),
+            classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
+            walk_lanes: w.cache.walk_lanes.clone(),
+            walk_boxed: w.cache.walk_boxed.clone(),
+        }
+    }
+
+    /// The classes and the zebras' cars (the rest is block 13's).
+    fn restore_own(self, w: &mut World) {
+        for (id, class) in self.classes {
+            if let Some(v) = w.vehicles.get_mut(id) {
+                v.class = class;
+            }
+        }
+        // (Sorted by segment slot, as the walkers search them; cars no
+        // longer there are skipped when read.)
+        let sorted = |v: &[(u32, crate::VehicleId)]| v.windows(2).all(|p| p[0].0 <= p[1].0);
+        if sorted(&self.walk_lanes) && sorted(&self.walk_boxed) {
+            w.cache.walk_lanes = self.walk_lanes;
+            w.cache.walk_boxed = self.walk_boxed;
+        }
+    }
+}
+
+/// Saves from before vehicle classes: each vehicle on the road gets the
+/// class its trip would get now.
+fn restore_classes(w: &mut World) {
+    let ids: Vec<crate::VehicleId> = w.vehicles.keys().collect();
+    for id in ids {
+        let class = match w.traffic.trips.get(id) {
+            Some(t) => {
+                crate::traffic::class_for(w, t.purpose, t.from, t.to, t.citizen.or(t.owner), w.vehicles[id].seed)
+            }
+            None => crate::VehicleClass::Car,
+        };
+        w.vehicles[id].class = class;
+    }
+}
+
 /// Blocks before version 5 kept the traffic loss of the last booked day
 /// only (`Economy::last_day_traffic`): it goes to that day, the days
 /// before stay empty.
@@ -687,7 +743,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -715,7 +771,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         10 => postcard::to_stdvec(&(10u32, ExtensionV10::of(w))).ok(),
         11 => postcard::to_stdvec(&(11u32, ExtensionV11::of(w))).ok(),
         12 => postcard::to_stdvec(&(12u32, ExtensionV12::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(w))).ok(),
+        13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -762,6 +819,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     let ext = crate::prof::span("load.extension");
     let mut walking: Option<ExtensionV6> = None;
     let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
+    let mut classes = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -830,8 +888,29 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 walking = Some(e.v12.restore(&mut world, &mut walk_redo));
                 e.parking.restore(&mut world);
             }
+            14 => {
+                let ExtensionV14 {
+                    v13,
+                    classes: c,
+                    walk_lanes,
+                    walk_boxed,
+                } = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
+                walking = Some(v13.v12.restore(&mut world, &mut walk_redo));
+                v13.parking.restore(&mut world);
+                ExtensionV14 {
+                    v13: ExtensionV13::default(),
+                    classes: c,
+                    walk_lanes,
+                    walk_boxed,
+                }
+                .restore_own(&mut world);
+                classes = true;
+            }
             _ => {}
         }
+    }
+    if !classes {
+        restore_classes(&mut world);
     }
     drop(ext);
     {
@@ -987,8 +1066,10 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        11..=13 => {
-            let e = if version == 13 {
+        11..=14 => {
+            let e = if version == 14 {
+                postcard::from_bytes::<ExtensionV14>(bytes).map_err(read)?.v13.v12.v11
+            } else if version == 13 {
                 postcard::from_bytes::<ExtensionV13>(bytes).map_err(read)?.v12.v11
             } else if version == 12 {
                 postcard::from_bytes::<ExtensionV12>(bytes).map_err(read)?.v11

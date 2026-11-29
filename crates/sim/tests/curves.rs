@@ -405,7 +405,10 @@ fn a_version_6_town_with_curves_loads_onto_strips() {
         zone: Some(Zone::Residential),
     })
     .unwrap();
+    // (Demand held up: the lots are what is tested, not whether this small
+    // town wants more homes these two days.)
     for _ in 0..2 * balance::TICKS_PER_DAY {
+        w.demand.residential = w.demand.residential.max(0.5);
         w.step();
     }
     let after = w.buildings.values().filter(|b| on_strip(&w, b)).count();

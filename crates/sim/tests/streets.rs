@@ -111,13 +111,12 @@ fn squares_stay_open_draw_custom_and_saves_keep_the_new_kinds() {
             assert!(x.building.is_none(), "{cell:?}");
         }
     }
-    // The shops beside it face it.
-    let beside = w.buildings.iter().find(|(_, b)| {
-        b.zone == Zone::Mixed && {
-            let x = b.center()[0] / 8.0;
-            (28.0..30.0).contains(&x) || (41.0..43.0).contains(&x)
-        }
-    });
+    // The shops beside it face it (a lot touching it: one at cell 42 is a
+    // lot away).
+    let beside = w
+        .buildings
+        .iter()
+        .find(|(_, b)| b.zone == Zone::Mixed && (b.footprint.max[0] == 29 || b.footprint.min[0] == 41));
     if let Some((id, _)) = beside {
         assert!(inspect::faces_a_plaza(&w, id));
     }
