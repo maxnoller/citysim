@@ -74,10 +74,22 @@ pub enum Zone {
     Mixed,
     /// Low-density housing: detached and semi-detached houses.
     Houses,
+    /// A square: a paved public place; nothing grows on it, shops and cafés
+    /// facing it draw more customers.
+    Square,
 }
 
 impl Zone {
-    pub const ALL: [Zone; 5] = [
+    pub const ALL: [Zone; 6] = [
+        Zone::Residential,
+        Zone::Commercial,
+        Zone::Industrial,
+        Zone::Mixed,
+        Zone::Houses,
+        Zone::Square,
+    ];
+    /// The zones buildings grow on.
+    pub const GROWING: [Zone; 5] = [
         Zone::Residential,
         Zone::Commercial,
         Zone::Industrial,
@@ -115,7 +127,7 @@ impl From<ZoneBody> for Zone {
 impl From<Zone> for ZoneBody {
     fn from(z: Zone) -> ZoneBody {
         match z {
-            Zone::Residential | Zone::Mixed | Zone::Houses => ZoneBody::Residential,
+            Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => ZoneBody::Residential,
             Zone::Commercial => ZoneBody::Commercial,
             Zone::Industrial => ZoneBody::Industrial,
         }

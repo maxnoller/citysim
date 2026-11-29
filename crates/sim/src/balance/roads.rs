@@ -44,3 +44,28 @@ pub const LATTICE_OFFSET_TOL: f32 = 0.02;
 /// `MIN_GAP_M` between centres, so no body may be longer than that.
 pub const CAR_BODY_M: [f32; 2] = [4.4, 1.9];
 pub const TRUCK_BODY_M: [f32; 2] = [5.3, 2.2];
+
+/// The narrow residential street (`RoadKind::Narrow`): one narrow
+/// carriageway shared by both directions, 30 km/h, wide pavements, cheap;
+/// the default for housing. 2 x 2.25 m of carriageway and 1.75 m of
+/// pavement each side fill the same 4 m half reserve as a street.
+pub const NARROW_SPEED_LIMIT: f32 = 8.33;
+pub const NARROW_HALF_WIDTH_M: f32 = 2.25;
+pub const NARROW_LANE_OFFSET_M: f32 = 1.1;
+pub const NARROW_PAVEMENT_M: f32 = 1.75;
+pub const NARROW_MIN_RADIUS_M: f32 = 10.0;
+pub const NARROW_COST_PER_CELL: i64 = 45;
+pub const NARROW_UPKEEP_PER_CELL_PER_DAY: i64 = 3;
+/// The pedestrian street (`RoadKind::Pedestrian`): paved wall to wall, people
+/// on foot everywhere; a car only to reach a building on it (deliveries,
+/// residents), at walking pace; no through traffic: routes pay
+/// `PEDESTRIAN_THROUGH_S` for every pedestrian street they pass along. The
+/// vehicle way is the middle 4 m; 2 m each side are pavement.
+pub const PEDESTRIAN_SPEED_LIMIT: f32 = 3.0;
+pub const PEDESTRIAN_HALF_WIDTH_M: f32 = 2.0;
+pub const PEDESTRIAN_LANE_OFFSET_M: f32 = 1.0;
+pub const PEDESTRIAN_PAVEMENT_M: f32 = 2.0;
+pub const PEDESTRIAN_MIN_RADIUS_M: f32 = 8.0;
+pub const PEDESTRIAN_COST_PER_CELL: i64 = 80;
+pub const PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY: i64 = 4;
+pub const PEDESTRIAN_THROUGH_S: f32 = 240.0;

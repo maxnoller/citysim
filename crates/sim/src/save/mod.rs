@@ -59,8 +59,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// 8: version 7 plus buildings of several uses and the use each job is for;
 /// 9: version 8 plus the town centre and trips by mode; 10: version 9 plus
 /// where the roads changed since the walkers found their way; 11: version 10
-/// plus building forms and the houses zone.
-pub const EXTENSION_VERSION: u32 = 11;
+/// plus building forms and the houses zone; 12: version 11 plus narrow and
+/// pedestrian streets and squares.
+pub const EXTENSION_VERSION: u32 = 12;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -504,6 +505,73 @@ fn set_default_forms(w: &mut World) {
     }
 }
 
+/// Extension block, version 12: version 11 plus the road kinds the body
+/// writes as streets (narrow and pedestrian streets), by segment, as the
+/// kind's index, and the cells of squares (written as residential).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV12 {
+    v11: ExtensionV11,
+    kinds: Vec<(crate::SegmentId, u8)>,
+    squares: Vec<crate::zoning::CellRef>,
+}
+
+impl ExtensionV12 {
+    pub(crate) fn of(w: &World) -> ExtensionV12 {
+        use crate::RoadKind;
+        ExtensionV12 {
+            v11: ExtensionV11::of(w),
+            kinds: w
+                .roads
+                .segments
+                .iter()
+                .filter_map(|(id, seg)| match seg.kind {
+                    RoadKind::Narrow => Some((id, 3)),
+                    RoadKind::Pedestrian => Some((id, 4)),
+                    _ => None,
+                })
+                .collect(),
+            squares: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Square))
+                .map(|(c, _)| c)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn restore(self, w: &mut World, redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+        use crate::RoadKind;
+        for (id, k) in self.kinds {
+            let kind = match k {
+                3 => RoadKind::Narrow,
+                4 => RoadKind::Pedestrian,
+                _ => continue,
+            };
+            if let Some(seg) = w.roads.segments.get_mut(id)
+                && seg.kind == RoadKind::Street
+            {
+                // Speed and capacity were saved as this kind's.
+                seg.kind = kind;
+            }
+        }
+        for c in self.squares {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Square);
+            }
+        }
+        // The junctions' arms name their road's kind.
+        let roads = &w.roads;
+        for j in w.traffic.junction_states.values_mut() {
+            for a in &mut j.arms {
+                if let Some(seg) = roads.segments.get(a.segment) {
+                    a.kind = seg.kind;
+                }
+            }
+        }
+        self.v11.restore(w, redo)
+    }
+}
+
 /// The use a worker of `workplace` works for when the save does not say:
 /// its first workplace use.
 fn default_work(w: &World, workplace: BuildingId) -> Option<crate::Use> {
@@ -600,7 +668,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV11::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV12::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -626,7 +694,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         8 => postcard::to_stdvec(&(8u32, ExtensionV8::of(w))).ok(),
         9 => postcard::to_stdvec(&(9u32, ExtensionV9::of(w))).ok(),
         10 => postcard::to_stdvec(&(10u32, ExtensionV10::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV11::of(w))).ok(),
+        11 => postcard::to_stdvec(&(11u32, ExtensionV11::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV12::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -724,6 +793,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             }
             11 => {
                 let e = postcard::from_bytes::<ExtensionV11>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world, &mut walk_redo));
+            }
+            12 => {
+                let e = postcard::from_bytes::<ExtensionV12>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world, &mut walk_redo));
             }
             10 => {
@@ -872,8 +945,12 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        11 => {
-            let e = postcard::from_bytes::<ExtensionV11>(bytes).map_err(read)?;
+        11 | 12 => {
+            let e = if version == 12 {
+                postcard::from_bytes::<ExtensionV12>(bytes).map_err(read)?.v11
+            } else {
+                postcard::from_bytes::<ExtensionV11>(bytes).map_err(read)?
+            };
             growth_ok(e.acc_houses, part)?;
             let e = e.v10;
             growth_ok(e.v9.acc_mixed, part)?;

@@ -34,7 +34,9 @@ pub(super) fn follow_speed(gap: f32, headway: f32) -> f32 {
 /// driven with more distance than avenues.
 pub(super) fn headway_of(kind: crate::RoadKind) -> f32 {
     match kind {
-        crate::RoadKind::Street => balance::STREET_FOLLOW_HEADWAY_S,
+        crate::RoadKind::Street | crate::RoadKind::Narrow | crate::RoadKind::Pedestrian => {
+            balance::STREET_FOLLOW_HEADWAY_S
+        }
         _ => balance::FOLLOW_HEADWAY_S,
     }
 }

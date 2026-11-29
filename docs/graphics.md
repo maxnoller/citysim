@@ -52,15 +52,17 @@ z-fight. Tests live in files of their own:
   nothing else. Following it: buildings (64 m, which buildings to check, refit, spawn; their doors and driveway
   mouths), yards (256 m; redrawn when their yards' hash changed or a road change reached the chunk, since they are
   fitted to the road edges beside them), trees (their land hashes only for the marked chunks; greens by the areas
-  of greens made or gone), roads (chunk hashes from the layout), and the land fits (`FitCache` drops only the cells of
+  of greens made or gone), roads (chunk hashes from the layout), squares (128 m), and the land fits (`FitCache` drops only the cells of
   the road-edge buckets that changed).
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
-  caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, land fits), each seeing what the
+  caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
   ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
   lasts. A new world, or a scene still loading, has no limit. Quality switches keep their own budget
   (`scene::QUALITY_REMESH_MS`).
 - Correctness: `reload_tests::caches_that_follow_edits_end_where_a_fresh_start_does` applies edits a few frames
-  apart and compares every drawn chunk and building with a fresh start on the same world.
+  apart and compares every drawn chunk and building (place and models) with a fresh start on the same world. Its town
+  has every zone (so every form) and a square; its edits include a road through the gardens of houses, rezoning,
+  a square laid out, a pedestrian street and a street made narrow.
 - The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
   version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
@@ -81,6 +83,10 @@ z-fight. Tests live in files of their own:
   and face normal). That is the whole look: one shared white material, colour in the vertices, so thousands of
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
+- **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
+  street is paved (`Style::paved`: paving colour, no markings, no asphalt patches; a junction of pedestrian streets
+  only is paved too). Squares are drawn by `squares.rs` (setts in two shades, trees, benches; in 128 m chunks that
+  follow the zoning and road changes).
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
   big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
   render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground

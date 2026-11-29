@@ -161,7 +161,7 @@ pub(super) const FIGURE_GAP: [f32; 2] = [18.0, 10.0];
 pub(super) const TRAY_PAD: [f32; 2] = [50.0, 34.0];
 
 /// Width of a picture item: wide, compact.
-pub(super) const ITEM_W: [f32; 2] = [116.0, 98.0];
+pub(super) const ITEM_W: [f32; 2] = [116.0, 90.0];
 
 /// A picture item (its width follows the compact drawer).
 #[derive(Component)]
@@ -176,8 +176,9 @@ pub(super) struct TrayWide;
 pub(super) struct TrayFigures;
 
 /// The compact drawer (`UiState::compact`, a narrow window or a large interface size): less padding, narrower
-/// items, closer figures, no locked Highway item and only the zones page's cell count, so the widest page (roads, with a four-digit price) fits in
-/// `theme::MIN_LAYOUT`.
+/// items, closer figures, no locked Highway item, only the roads page's cost and not the zones page's cell count
+/// (the plan's tooltip at the cursor says them), so the widest pages (four road kinds with a four-digit price; six
+/// zones and de-zone) fit in `theme::MIN_LAYOUT`.
 #[allow(clippy::type_complexity)]
 pub(super) fn compact_tray(
     ui: Res<UiState>,
@@ -227,7 +228,8 @@ pub(super) fn compact_tray(
     }
 }
 
-/// Three live figures, the last one in the accent colour (cost).
+/// Three live figures, the last one in the accent colour (cost); the zones page has only the first (the cells: the
+/// area is the cells times 64 m², and zoning is free, as the page's subtitle says), for its six zones and de-zone.
 pub(super) fn figures(p: &mut ChildSpawnerCommands, fonts: &UiFonts, which: Page) {
     p.spawn((
         layout(Node {
@@ -238,7 +240,8 @@ pub(super) fn figures(p: &mut ChildSpawnerCommands, fonts: &UiFonts, which: Page
         TrayFigures,
     ))
     .with_children(|r| {
-        for i in 0..3 {
+        let n = if which == Page::Zone { 1 } else { 3 };
+        for i in 0..n {
             let mut col = r.spawn(layout(Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::End,
@@ -246,9 +249,9 @@ pub(super) fn figures(p: &mut ChildSpawnerCommands, fonts: &UiFonts, which: Page
                 min_width: px(if i == 2 { 110.0 } else { 84.0 }),
                 ..default()
             }));
-            // The compact zones page keeps the cell count: the area is the cells times 64 m², and zoning is free
-            // (the page's subtitle says so).
-            if which == Page::Zone && i > 0 {
+            // The compact roads page keeps the cost; the compact zones page has room for none (the tooltip at the
+            // cursor counts the cells).
+            if (which == Page::Zone) || (which == Page::Road && i < 2) {
                 col.insert(TrayWide);
             }
             col.with_children(|c| {
@@ -360,12 +363,17 @@ pub(super) fn item(
 }
 
 /// A road seen from above: asphalt band with lane marks (and a median).
+/// A road seen from above: `lanes` in all (0: a pedestrian street, paved;
+/// 1: a narrow street's one carriageway).
 pub(super) fn road_pic(p: &mut ChildSpawnerCommands, lanes: usize) {
     let w = match lanes {
+        0 => 56.0,
+        1 => 34.0,
         2 => 44.0,
         4 => 66.0,
         _ => 88.0,
     };
+    let surface = if lanes == 0 { t::PIC_PAVING } else { t::PIC_ASPHALT };
     p.spawn(layout(Node {
         position_type: PositionType::Absolute,
         left: px((116.0 - w) / 2.0),
@@ -374,7 +382,7 @@ pub(super) fn road_pic(p: &mut ChildSpawnerCommands, lanes: usize) {
         bottom: px(0),
         ..default()
     }))
-    .insert(BackgroundColor(t::PIC_ASPHALT))
+    .insert(BackgroundColor(surface))
     .with_children(|r| {
         for k in 1..lanes {
             let x = w / lanes as f32 * k as f32;

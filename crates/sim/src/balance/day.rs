@@ -40,6 +40,11 @@ pub const DOWNSTAIRS_S: f32 = 40.0;
 /// counts as this much farther, metres.
 pub const SHOP_SAMPLES: usize = 6;
 pub const SHOP_SHORT_STOCK_M: f32 = 600.0;
+/// A shop on a square or a pedestrian street counts as this much nearer
+/// (`day::on_a_plaza`), metres; a venue there restores the need this many
+/// times as well when choosing one.
+pub const PLAZA_SHOP_M: f32 = 120.0;
+pub const PLAZA_VENUE_FACTOR: f32 = 1.5;
 /// Leisure need grows by this per hour awake (1.5x at work) and falls by
 /// [`LEISURE_HOME_RESTORE_PER_HOUR`] less at home; a night out restores
 /// [`LEISURE_RESTORE_PER_HOUR`] by venue level `[1, 2, 3]`.
