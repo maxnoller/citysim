@@ -913,10 +913,14 @@ pub fn add_roundabouts_of(
             .iter()
             .map(|&s| w.roads.segments[s].kind)
             .collect();
-        if kinds.contains(&RoadKind::Highway) {
-            continue;
-        }
-        let sizes = if kinds.contains(&RoadKind::Avenue) {
+        // Where the highway meets: only a grand ring (when it is asked for).
+        let grand = [crate::roundabout::RoundaboutSize::Grand];
+        let sizes: &[crate::roundabout::RoundaboutSize] = if kinds.contains(&RoadKind::Highway) {
+            if !avenue.contains(&grand[0]) {
+                continue;
+            }
+            &grand
+        } else if kinds.contains(&RoadKind::Avenue) {
             avenue
         } else {
             street

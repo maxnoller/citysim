@@ -234,7 +234,7 @@ pub fn ring_problem_text(p: &citysim_sim::RingProblem) -> String {
     match p {
         P::TooFewArms => "A roundabout needs three or more roads".into(),
         P::TooManyArms => "Too many roads meet here for a roundabout".into(),
-        P::Highway => "Not where the highway meets".into(),
+        P::Highway => "Where the highway meets: only a grand roundabout".into(),
         P::AvenueOnMini => "Too small for an avenue: pick a bigger size".into(),
         P::ArmsTooClose { degrees, .. } => format!("Roads meet at {degrees:.0}°: too sharp for this size"),
         P::NeighbourTooClose { .. } => "Too close to the next junction for this size".into(),
