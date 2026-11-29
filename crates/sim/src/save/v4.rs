@@ -289,6 +289,14 @@ impl WorldV4 {
 /// household job (what older saves hold).
 pub(crate) fn legacy_buildings(w: &World) -> IdMap<BuildingId, BuildingFrozen> {
     let mut b = buildings_of(&w.buildings);
+    // Those formats knew only the map's own grid: a building on another
+    // lattice (a curved road's strip, a block's grid) has no cells there
+    // and is left out (its households have no home on loading and go).
+    for (id, x) in w.buildings.iter() {
+        if x.footprint.lattice != crate::zoning::LatticeId::WORLD {
+            b.remove(id);
+        }
+    }
     for x in b.values_mut() {
         x.occupied = 0;
     }

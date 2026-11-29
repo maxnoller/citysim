@@ -331,8 +331,12 @@ pub(crate) fn secs_to_ticks(s: f32) -> u64 {
 
 /// Per-tick vehicle movement and segment load bookkeeping.
 pub(crate) fn tick(world: &mut World) {
+    use crate::prof::span;
     let mut ended = Vec::new();
-    sync_network(world, &mut ended);
+    {
+        let _p = span("traffic.sync_network");
+        sync_network(world, &mut ended);
+    }
     if world.time.tick_of_day == 0 {
         world.traffic.peak_yesterday = world.traffic.peak_today;
         world.traffic.peak_today = 0;
@@ -340,15 +344,28 @@ pub(crate) fn tick(world: &mut World) {
         world.traffic.peak_congestion_today = 0.0;
         world.traffic.trips_today = 0;
     }
-    crate::drive::step(world, &mut ended);
+    {
+        let _p = span("traffic.drive");
+        crate::drive::step(world, &mut ended);
+    }
     let total = balance::PATH_EXPANSIONS_PER_TICK as i64;
     let mut budget = total;
-    replan_some(world, &mut budget, &mut ended);
+    {
+        let _p = span("traffic.replan");
+        replan_some(world, &mut budget, &mut ended);
+    }
     // Every road edit queues all cars for a re-plan; departures keep at
     // least half the budget so a busy editor cannot starve them.
     let mut budget = budget.max(total / 2);
-    depart_some(world, &mut budget, &mut ended);
-    update_loads(world);
+    {
+        let _p = span("traffic.depart");
+        depart_some(world, &mut budget, &mut ended);
+    }
+    {
+        let _p = span("traffic.loads");
+        update_loads(world);
+    }
+    let _p = span("traffic.end_trips");
     crate::day::end_trips(world, ended);
 }
 

@@ -58,7 +58,47 @@ pub enum Glow {
     Cladding = 23,
     /// Flat roof membrane / concrete: faint panel seams.
     Membrane = 24,
+    // Ground surfaces with their own coordinates: `uv.y` is the first,
+    // the vertex colour's alpha the second (both interpolated; the city
+    // shader resets the alpha). See `road_geom::surface`.
+    /// Asphalt of a kerbed road: `uv.y` metres along, alpha the lane
+    /// coordinate from the kerb (lane `k` is `k..k + 1`; below
+    /// `road_geom::BOX_LANE` a junction box). Tone, wheel tracks, patches,
+    /// cracks, a concrete gutter at the kerb.
+    Asphalt = 25,
+    /// Asphalt of an open road (highway): no gutter; a negative lane
+    /// coordinate is the hard shoulder.
+    AsphaltOpen = 26,
+    /// Pavement: `uv.y` metres along, alpha metres from the kerb edge
+    /// (negative `-(d + 1)`: tactile paving at a dropped kerb). Slabs with
+    /// joints, a band of setts at the kerb.
+    Paving = 27,
+    /// Kerb stones: `uv.y` metres along. Granite with joints.
+    Kerb = 28,
+    /// Water: `uv.y` metres from the shore, alpha the depth share (0 at the
+    /// bank, 1 in the middle). Moving waves, sun glint, foam at the shore.
+    Water = 29,
+    /// Road paint: worn in places, near the camera only.
+    Paint = 30,
+    /// Bare ground: soil, gravel, worn paths (`uv.y`: the `SOIL_*` mode).
+    Soil = 31,
+    /// Red cycle track: `uv.y` metres along in the direction of travel,
+    /// alpha 0..1 across from the footway. A white edge line and bicycle
+    /// symbols.
+    Cycle = 32,
 }
+
+/// `Glow::Ground` modes (`uv.y`): open grass (meadow, dry patches,
+/// farmland beyond the map), a mown lawn (stripes), a road verge (the
+/// colour's alpha runs 0 at the pavement to 1 at the verge's outer edge).
+pub const GROUND_OPEN: f32 = 0.0;
+pub const GROUND_MOWN: f32 = 1.0;
+pub const GROUND_VERGE: f32 = 2.0;
+/// `Glow::Soil` modes (`uv.y`): bare soil, gravel, a path worn into grass
+/// (the vertex colour is the grass, the alpha runs -1..1 across the path).
+pub const SOIL_EARTH: f32 = 0.0;
+pub const SOIL_GRAVEL: f32 = 1.0;
+pub const SOIL_WORN: f32 = 2.0;
 
 /// Flat-shaded, vertex-coloured triangle soup.
 #[derive(Default, Clone, Debug)]
@@ -188,6 +228,58 @@ impl MeshBuilder {
         self.tag = [kind as u32 as f32, r];
         f(self);
         self.tag = old;
+    }
+
+    /// Triangle of a surface with coordinates (see [`Glow::Asphalt`]):
+    /// each vertex `(position, linear colour, (uv.y, alpha))`, facing up
+    /// whatever the winding. Uses the current tag's kind.
+    pub fn tri_surf_up(&mut self, v: [(Vec3, [f32; 4], [f32; 2]); 3]) {
+        let v = if (v[1].0 - v[0].0).cross(v[2].0 - v[0].0).y >= 0.0 {
+            v
+        } else {
+            [v[0], v[2], v[1]]
+        };
+        self.tri_surf(v);
+    }
+
+    /// Triangle of a surface with coordinates, counter-clockwise front.
+    pub fn tri_surf(&mut self, v: [(Vec3, [f32; 4], [f32; 2]); 3]) {
+        let n = (v[1].0 - v[0].0).cross(v[2].0 - v[0].0).normalize_or(Vec3::Y);
+        let old = self.tag;
+        let i = self.pos.len() as u32;
+        for (p, c, d) in v {
+            self.tag = [old[0], d[0]];
+            self.push(p, n, [c[0], c[1], c[2], d[1]]);
+        }
+        self.tag = old;
+        self.idx.extend([i, i + 1, i + 2]);
+    }
+
+    /// Quad of a surface with coordinates (two triangles, each facing up).
+    pub fn quad_surf_up(&mut self, v: [(Vec3, [f32; 4], [f32; 2]); 4]) {
+        self.tri_surf_up([v[0], v[1], v[2]]);
+        self.tri_surf_up([v[0], v[2], v[3]]);
+    }
+
+    /// Vertical quad of a surface with coordinates, front facing `toward`
+    /// (horizontal).
+    pub fn quad_surf_facing(&mut self, v: [(Vec3, [f32; 4], [f32; 2]); 4], toward: Vec3) {
+        let n = (v[1].0 - v[0].0).cross(v[2].0 - v[0].0);
+        let v = if n.dot(toward) >= 0.0 {
+            v
+        } else {
+            [v[3], v[2], v[1], v[0]]
+        };
+        self.tri_surf([v[0], v[1], v[2]]);
+        self.tri_surf([v[0], v[2], v[3]]);
+    }
+
+    /// Every vertex fully opaque (a surface's coordinates live in the
+    /// alpha: meshes drawn with a blending material need this).
+    pub fn opaque(&mut self) {
+        for c in &mut self.col {
+            c[3] = 1.0;
+        }
     }
 
     /// Triangle with per-vertex linear colours; front face is counter-clockwise.

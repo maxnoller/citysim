@@ -24,8 +24,12 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 **Simulation**
 - A step's cost must not grow with things that did not change. Known exceptions are listed in
   [`architecture.md`](architecture.md), section 2, item 6, for whoever takes them on:
-  - every road edit re-plans every car and rebuilds the walking network;
-  - `stats::update` walks every building each tick.
+  - every road edit rebuilds the walking network and the connected-cell sets (`Derived::ensure_zoning`), and
+    zoning's `blocks::resolve` still scans every block and building for its context;
+  - `stats::update` sums every building each tick; the midnight step pays every household (`life::payday`);
+  - `drive::step` visits every node for signals and clears arrays sized to every segment slot.
+- Measure with the scale yardstick (`--example scale`, `docs/dev-tools.md`): it reports a tick, an edit, a preview
+  and a load phase by phase at 20,000 to 356,000 residents.
 - Lazily rebuilt indices (`world.cache`, `walking.net`, the driving tables) are keyed on version counters. Bump the
   counter when you change what they derive from, never rebuild them by hand.
 - Previews run on the frame for the junction tool (cached). Other plans are checked on ui's planner thread.
@@ -41,8 +45,9 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 - Never change a material asset that many meshes use. Bevy re-extracts and re-specialises every mesh using it,
   giving 30-60 ms frames. Per-mesh variation goes through vertex tags, `MeshTag` and the shared `DayParams` buffer.
 - No frame rebuilds the whole city:
-  - **A quality switch** applies at once; the other levels' pipelines were compiled during loading on hidden
-    warm-up cameras. What depends on quality follows `scene::QualityApplied` a few chunks a frame.
+  - **A quality switch** applies at once; the other levels' pipelines are compiled on hidden warm-up cameras
+    after the scene is shown, one level at a time (loading waits only for the level in use). What depends on quality
+    follows `scene::QualityApplied` a few chunks a frame.
   - **Chunk re-meshing after an edit or a quality switch** (roads, trees, the trees outside the map) shares one
     `scene::QUALITY_REMESH_MS` (2 ms) a frame between them (`gfx/budget.rs`, `SharedRemesh`), at least a chunk each.
     A newly loaded world is meshed all at once (behind the loading card only at start-up).

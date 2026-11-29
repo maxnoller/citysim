@@ -266,6 +266,7 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
     for u in uses.iter_mut() {
         u.occupied = 0;
     }
+    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(Building {
         footprint: fp,
         uses,

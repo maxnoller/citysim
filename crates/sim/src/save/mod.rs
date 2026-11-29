@@ -54,8 +54,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
 /// 6: people on foot; 7: version 6 plus the roundabouts.
 /// 8: version 7 plus buildings of several uses and the use each job is for;
-/// 9: version 8 plus the town centre and trips by mode.
-pub const EXTENSION_VERSION: u32 = 9;
+/// 9: version 8 plus the town centre and trips by mode; 10: version 9 plus
+/// where the roads changed since the walkers found their way.
+pub const EXTENSION_VERSION: u32 = 10;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -220,6 +221,7 @@ impl ExtensionV4 {
         for (id, st) in self.strips {
             if let Some(Some(l)) = w.zoning.lattices.get_mut(id as usize) {
                 l.strip = Some(st);
+                w.zoning.index.0.clear();
             }
         }
     }
@@ -443,6 +445,25 @@ fn set_default_work(w: &mut World) {
     }
 }
 
+/// Extension block, version 10: version 9 plus `walk::Walking::redo`
+/// (where the roads changed since the walkers' routes were found), so a
+/// world saved between a road edit and the next step finds the same
+/// walkers' ways again as the one that was not saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV10 {
+    v9: ExtensionV9,
+    walk_redo: Option<Vec<([f32; 2], [f32; 2])>>,
+}
+
+impl ExtensionV10 {
+    pub(crate) fn of(w: &World) -> ExtensionV10 {
+        ExtensionV10 {
+            v9: ExtensionV9::of(w),
+            walk_redo: w.walking.redo.clone(),
+        }
+    }
+}
+
 /// Blocks before version 5 kept the traffic loss of the last booked day
 /// only (`Economy::last_day_traffic`): it goes to that day, the days
 /// before stay empty.
@@ -492,7 +513,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV9::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV10::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -505,7 +526,9 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !(OLDEST_LOADABLE_VERSION..=FORMAT_VERSION).contains(&version) || UNLOADABLE_VERSIONS.contains(&version) {
         return Err(LoadError::UnsupportedVersion(version));
     }
+    let _p = crate::prof::span("load");
     let corrupt = |e: postcard::Error| LoadError::Corrupt(e.to_string());
+    let decode = crate::prof::span("load.decode");
     let (mut world, rest): (World, &[u8]) = match version {
         3 => {
             let (old, rest): (v3::WorldV3, &[u8]) = postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?;
@@ -517,13 +540,20 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         }
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
-    check_loaded(&world).map_err(LoadError::Corrupt)?;
+    drop(decode);
+    {
+        let _p = crate::prof::span("load.check");
+        check_loaded(&world).map_err(LoadError::Corrupt)?;
+    }
     // Jobs are for their workplace's first use unless block 8 says more.
     set_default_work(&mut world);
     if version >= 5 {
+        let _p = crate::prof::span("load.check_people");
         check_people(&world).map_err(LoadError::Corrupt)?;
     }
+    let ext = crate::prof::span("load.extension");
     let mut walking: Option<ExtensionV6> = None;
+    let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) =
             postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(format!("extension: {e}")))?;
@@ -568,20 +598,37 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 let e = postcard::from_bytes::<ExtensionV9>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
             }
+            10 => {
+                let e = postcard::from_bytes::<ExtensionV10>(rest).map_err(bad)?;
+                walk_redo = e.walk_redo;
+                walking = Some(e.v9.restore(&mut world));
+            }
             _ => {}
         }
     }
-    restore_derived(&mut world);
-    world.roads.refresh_tables();
-    // Junctions saved before turn pockets: today's geometry.
-    crate::traffic::upgrade_junction_geometry(&mut world);
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    world.cache.ensure_zoning(&world.zoning);
+    drop(ext);
+    {
+        let _p = crate::prof::span("load.derived");
+        restore_derived(&mut world);
+        world.roads.refresh_tables();
+    }
+    {
+        // Junctions saved before turn pockets: today's geometry.
+        let _p = crate::prof::span("load.junctions");
+        crate::traffic::upgrade_junction_geometry(&mut world);
+    }
+    {
+        let _p = crate::prof::span("load.cache");
+        world.cache.ensure_roads(&world.roads, world.versions.roads);
+        world.cache.ensure_zoning(&world.zoning);
+    }
     // Block grids are not stored: found again, and made where a save from
     // before them has per-road lattices.
+    let faces = crate::prof::span("load.faces");
     if version >= 7 && crate::blocks::derive_faces(&mut world) > 0 {
         world.cache.ensure_zoning(&world.zoning);
     }
+    drop(faces);
     if version == 6 {
         // Zoning blocks of the version-6 kind (two rows, straight blocks
         // along curves): made again the current way; zones move onto the
@@ -599,7 +646,26 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     // People on foot: the network for these roads, then the walkers under
     // way (older saves: their walks stay timed off screen).
     if let Some(e) = walking {
+        let _p = crate::prof::span("load.walking");
         crate::walk::restore(&mut world, e.walkers, e.timers, e.stats, e.routes_for);
+    }
+    // The walkers' pending ways: as saved, or nothing pending when they
+    // were found on these roads (an older save between an edit and the
+    // next step: all are found again).
+    world.walking.redo = match walk_redo {
+        Some(r) => Some(r),
+        None if world.walking.routes_for == world.versions.roads => Some(Vec::new()),
+        None => None,
+    };
+    {
+        // Derived state built now rather than on the first step or edit
+        // (the same content whenever it is built).
+        let _p = crate::prof::span("load.warm");
+        crate::traffic::remember_junction_inputs(&mut world);
+        crate::drive::ensure_tables(&mut world);
+        for j in world.traffic.junction_states.values_mut() {
+            j.restore_caches();
+        }
     }
     Ok(world)
 }
@@ -740,7 +806,10 @@ fn check_loaded(w: &World) -> Result<(), String> {
             return Err(format!("{s:?} has a bad load"));
         }
     }
-    w.roads.validate()?;
+    {
+        let _p = crate::prof::span("load.check_roads");
+        w.roads.validate()?;
+    }
     let tax = w.economy.tax_rate;
     if !(tax.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&tax)) {
         return Err(format!("tax rate {tax}"));

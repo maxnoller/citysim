@@ -87,3 +87,43 @@ fn a_real_version_3_save_still_loads() {
     assert!(w.stats.population > pop / 2);
     assert!(junction::junction_nodes(&w).count() > 0);
 }
+
+/// A load builds the state that is otherwise built lazily (the junctions'
+/// remembered inputs, the driving tables, the clearing tables) up front.
+/// Road edits and steps after a load go exactly as in the world that was
+/// never saved: the first edit rebuilds only the junctions it touches.
+#[test]
+fn a_loaded_world_edits_and_steps_in_lockstep_with_the_original() {
+    let mut a = World::new(21);
+    let mut p = scenarios::GridPlayer::hierarchy();
+    while a.stats.population < 1_500 && a.time.day < 10 {
+        p.act(&mut a);
+        a.step();
+    }
+    let mut b = World::load(&a.save()).unwrap();
+    assert!(a == b);
+    // A street across the first block and a piece of the trunk removed.
+    let edits = [
+        Command::Clearing(Box::new(Command::BuildRoad {
+            from: c(25, 128),
+            to: c(25, 133),
+            kind: RoadKind::Street,
+        })),
+        Command::Bulldoze {
+            min: c(34, 128),
+            max: c(36, 128),
+        },
+    ];
+    for cmd in edits {
+        let (ra, rb) = (a.apply(cmd.clone()), b.apply(cmd));
+        assert!(ra.is_ok(), "{ra:?}");
+        assert_eq!(ra, rb);
+        assert!(a == b, "after an edit: {}", diff(&a, &b));
+        for _ in 0..600 {
+            a.step();
+            b.step();
+        }
+        assert!(a == b, "after steps: {}", diff(&a, &b));
+    }
+    assert_eq!(a.save(), b.save());
+}

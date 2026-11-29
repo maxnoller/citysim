@@ -134,6 +134,13 @@ impl Movement {
         }
     }
 
+    /// The arc table of the curve, if it is not there (a loaded state).
+    pub(super) fn restore_arc(&mut self) {
+        if self.ring.is_none() && self.arc.cum.is_empty() && !self.curve.is_straight() {
+            self.arc = self.curve.arc_table();
+        }
+    }
+
     /// Point and unit direction `d` metres along the path (clamped).
     pub fn pose_at(&self, d: f32) -> ([f32; 2], [f32; 2]) {
         if let Some(r) = &self.ring {
@@ -505,6 +512,21 @@ pub(crate) fn build_clear(movements: &[Movement], conflicts: &[u128]) -> Vec<f32
         .collect();
     let clear2 = balance::MOVEMENT_CLEARANCE_M * balance::MOVEMENT_CLEARANCE_M;
     let half = balance::TRUCK_BODY_M[0] * 0.5;
+    // Each path's box grown by the clearance (and a margin for rounding):
+    // a point outside it is not within the clearance of any of its points.
+    let reach = balance::MOVEMENT_CLEARANCE_M + 0.01;
+    let boxes: Vec<([f32; 2], [f32; 2])> = pts
+        .iter()
+        .map(|p| {
+            let lo = p
+                .iter()
+                .fold([f32::INFINITY; 2], |a, q| [a[0].min(q[0]), a[1].min(q[1])]);
+            let hi = p
+                .iter()
+                .fold([f32::NEG_INFINITY; 2], |a, q| [a[0].max(q[0]), a[1].max(q[1])]);
+            ([lo[0] - reach, lo[1] - reach], [hi[0] + reach, hi[1] + reach])
+        })
+        .collect();
     let mut out = vec![f32::INFINITY; n * n];
     for i in 0..n {
         let c = conflicts.get(i).copied().unwrap_or(0);
@@ -512,7 +534,12 @@ pub(crate) fn build_clear(movements: &[Movement], conflicts: &[u128]) -> Vec<f32
             if i == j || c >> j & 1 == 0 {
                 continue;
             }
+            let (lo, hi) = boxes[j];
             let last = (0..=K).rev().find(|&k| {
+                let p = pts[i][k];
+                if p[0] < lo[0] || p[0] > hi[0] || p[1] < lo[1] || p[1] > hi[1] {
+                    return false;
+                }
                 pts[j].iter().any(|q| {
                     let d = geom::sub(pts[i][k], *q);
                     geom::dot(d, d) < clear2

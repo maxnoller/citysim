@@ -42,7 +42,7 @@ impl RoadEdges {
                 .segments
                 .iter()
                 .filter_map(|&s| world.roads.segments.get(s))
-                .map(|s| road_geom::style(s.kind).walk)
+                .map(|s| road_geom::style(s.kind).side())
                 .fold(0.0, f32::max);
             if let Some(shape) = citysim_sim::junction::junction_shape(world, n, walk) {
                 let mut pts: Vec<Vec2> = shape.outline.iter().map(|p| Vec2::from(*p)).collect();

@@ -619,6 +619,16 @@ impl RoadNetwork {
     /// Check graph invariants. Used by tests; cheap enough for debug asserts
     /// on small maps (O(nodes * segments)).
     pub fn validate(&self) -> Result<(), String> {
+        // Nodes by tile: only nodes in a segment's box can lie on it, only
+        // nodes next to one can share its position (visited by slot, as a
+        // scan of every node would find them).
+        let ix = crate::spatial::TileIndex::new(
+            self.nodes
+                .iter()
+                .map(|(n, node)| (crate::idmap::key_index(n) as u32, node.pos, node.pos)),
+        );
+        let mut near = Vec::new();
+        let node_at_slot = |k: u32| self.nodes.key_at(k as usize).map(|n| (n, &self.nodes[n]));
         for (s, seg) in &self.segments {
             if seg.a == seg.b {
                 return Err(format!("{s:?} is a loop"));
@@ -640,7 +650,13 @@ impl RoadNetwork {
             if (d - seg.length).abs() > 0.01 {
                 return Err(format!("{s:?} length {} != {d}", seg.length));
             }
-            for (n, node) in &self.nodes {
+            let (lo, hi) = seg.curve.bounds();
+            let (lo, hi) = (
+                [lo[0].min(pa[0]).min(pb[0]) - 0.05, lo[1].min(pa[1]).min(pb[1]) - 0.05],
+                [hi[0].max(pa[0]).max(pb[0]) + 0.05, hi[1].max(pa[1]).max(pb[1]) + 0.05],
+            );
+            ix.query(lo, hi, &mut near);
+            for (n, node) in near.iter().filter_map(|&k| node_at_slot(k)) {
                 if self.on_interior(s, node.pos) {
                     return Err(format!("{n:?} lies inside {s:?} (unsplit intersection/overlap)"));
                 }
@@ -662,7 +678,9 @@ impl RoadNetwork {
             if node.segments.is_empty() && Some(n) != self.entry {
                 return Err(format!("{n:?} is dangling"));
             }
-            for (m, other) in &self.nodes {
+            let p = node.pos;
+            ix.query([p[0] - 0.01, p[1] - 0.01], [p[0] + 0.01, p[1] + 0.01], &mut near);
+            for (m, other) in near.iter().filter_map(|&k| node_at_slot(k)) {
                 if m != n && geom::same_pos(node.pos, other.pos) {
                     return Err(format!("{n:?} and {m:?} are duplicates"));
                 }
