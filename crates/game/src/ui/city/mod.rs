@@ -116,7 +116,7 @@ pub struct WindowPlate;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct PageBody(pub CityPage);
 
-/// Where the city's people sheet goes (filled by `panel.rs`).
+/// Where the city's people sheet goes (filled by `panel/`).
 #[derive(Component)]
 pub struct CitySheetBody;
 

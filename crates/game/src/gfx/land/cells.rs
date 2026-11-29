@@ -39,8 +39,8 @@ impl CellView {
 }
 
 /// Fitted cell quads and cell land shapes, valid for one roads version:
-/// one cache shared by the zone overlay and the lot markers, filled a few
-/// milliseconds a frame while nothing needs it ([`warm_fits`]), so showing
+/// one cache shared by the zone overlay and the lot markers, filled
+/// [`WARM_MS`] a frame while nothing needs it ([`warm_fits`]), so showing
 /// zones the first time after a load or a road edit finds it ready (a
 /// 10,000-resident city's cells take about 30 ms to fit and cut).
 #[derive(Resource, Default)]

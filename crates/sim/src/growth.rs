@@ -4,15 +4,17 @@
 //!
 //! A building stands on cells of one zoning lattice and always fronts a
 //! road: the cells along its front side (`facing`, in lattice axes) are in
-//! the front row of a block of that road. Blocks are two cells deep, so a
-//! zoned block has a front row and a second row. Growth only starts
-//! buildings on front-row cells whose road is connected to the highway; the
-//! free second-row cell of the same zone right behind is absorbed into a
-//! deep 1x2 lot, and at level 2+ a lot may widen to 2x2 into free cells
-//! beside it (commercial and industrial lots may start 2x2). Second-row
-//! cells that no front lot can absorb stay empty. Corner cells of a shared
-//! lattice front two roads; the lot picks one (preferring a deep lot, then
-//! a random rotation).
+//! the front row of a block of that road. Blocks are `BLOCK_DEPTH` (6) cells
+//! deep: a front row and the rows behind it. Growth only starts buildings on
+//! front-row cells whose road is connected to the highway; the lot takes the
+//! front cell and the whole rows of free zoned cells of the same zone behind
+//! it, up to the block depth (land nearer another road is left to that
+//! road's lots). The front `BUILT_DEPTH` (2) rows hold the building, the
+//! rest is its yard. At level 2+ a one-wide lot may widen to two into free
+//! cells beside it (commercial and industrial lots may start two wide).
+//! Back-row cells that no front lot can absorb stay empty. Corner cells of
+//! a shared lattice front two roads; the lot picks one (preferring a deep
+//! lot, then a random rotation).
 //!
 //! Every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand *
 //! GROWTH_PER_HOUR` growth events; each event builds one building on a
@@ -205,9 +207,9 @@ pub(crate) fn placed(world: &World, fp: Footprint) -> Footprint {
 }
 
 /// Lot for a new building of zone `z` on front-row cell `c`: facing, then
-/// the cells (deep when the cell behind is free second row; 2x2 when
-/// `wide` and the neighbours allow; then as many whole rows of free yard
-/// behind as the block has).
+/// the cells (deep when the cell behind is a free zoned cell off the road;
+/// two wide when `wide` and the neighbours allow; then as many whole rows
+/// of free cells behind as the block has).
 fn plan_lot(world: &mut World, c: CellRef, z: Zone, wide: bool) -> Option<(Facing, Vec<CellRef>)> {
     // Facings with a connected road in front; prefer one with a deep lot
     // behind, then the first in a per-cell rotation (corner lots vary).

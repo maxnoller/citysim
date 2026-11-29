@@ -39,7 +39,7 @@ pub enum UiAction {
     ToggleBudget,
     /// Open / close the maps tray.
     Maps,
-    /// Open / close the statistics tray.
+    /// Open / close the city window on its statistics page.
     Stats,
     /// Change the tax rate by this many tenths of a percent.
     TaxStep(i32),

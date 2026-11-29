@@ -27,10 +27,13 @@
 //! * `window W H` — resize the window; `window` alone: its size `W H`.
 //! * `find-home` — the cell under a home near the camera's focus whose
 //!   first resident is at home, leaves for work within 1.5 in-game hours
-//!   and last drove there in 20-90 s: `ok X Y`.
+//!   and last drove there in 20-240 s: `ok X Y`.
 //! * `find-car [MIN]` — window position (logical px) of a slow car (easy to
 //!   click) near the middle of the screen with at least MIN metres (300)
 //!   still to go.
+//! * `find-ring-car X Y` — window position (logical px) of a car on screen
+//!   driving towards the junction at cell (X, Y) with its route going on
+//!   through it, 25-90 m before it: `X Y`.
 //! * `find-walker [MIN]` — the cell of a home whose first resident is on
 //!   a trip off the map (on foot preferred) with at least MIN real seconds
 //!   (10) to go: `ok X Y WALKING SECONDS_LEFT`.
@@ -579,7 +582,7 @@ fn run(
                 })
                 .map_or([1024.0, 1024.0], |p| [p.x, p.z]);
             // The first resident (the first one its people panel lists) is
-            // at home and leaves for work within two in-game hours.
+            // at home and leaves for work within 1.5 in-game hours.
             let now = w.time.tick;
             let hours = 3 * citysim_sim::balance::TICKS_PER_HOUR as u64 / 2;
             // ... and whose last commute was short (an interesting drive to

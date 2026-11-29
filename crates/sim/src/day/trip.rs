@@ -71,7 +71,8 @@ pub(crate) fn go(world: &mut World, id: CitizenId, to: BuildingId, purpose: Trip
         }
         None => trip_s(world, purpose, fp, tp),
     };
-    // Every car trip is a car on the road while the budget allows.
+    // A car trip is a car on the road when it is one of the car share's
+    // (`traffic::drawn_driver`, `drawn_lunch`) and the budget allows.
     let lunch = purpose == TripPurpose::Leisure && midday_visit(world.time.hour());
     let drawn = if lunch {
         traffic::drawn_lunch(world, id)

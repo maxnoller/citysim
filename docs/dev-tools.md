@@ -354,10 +354,10 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_ROUTE_STATS=1` | log route searches per second (`ui/route.rs`) |
 | `CITYSIM_PLANNER_DELAY_MS=n` | every plan check takes n ms longer (a slow machine: stale previews, waiting clicks) |
 
-The performance panel (F3, `ui/perf.rs`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
+The performance panel (F3, `ui/perf/`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
 worker thread, once a second); its graph is a `UiMaterial` (`assets/ui/shaders/perf_graph.wesl`). `UiState::perf` is
 the form on screen, `perf_choice` the player's: the full panel shows as its strip while the city window is open and
-fewer than 880 px remain beside it (`city::perf_room`).
+fewer than 880 px remain beside it (`city::place::perf_room`).
 
 ## Running with a display: Xvfb and software rendering
 

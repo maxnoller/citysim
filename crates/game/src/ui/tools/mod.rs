@@ -13,7 +13,8 @@
 //!   piece in progress, then the whole road); Alt holds snapping off.
 //! * Road, upgrade: click a road for the stretch between junctions, or
 //!   drag along it for a part; it becomes the chosen kind.
-//! * Road, junctions: click a junction to switch its control.
+//! * Road, junctions: click a junction to switch its control, or with a
+//!   size picked in the drawer's Ring row, to build a roundabout of it.
 //! * Zone: paint (drag over cells of any lattice), frontage (click a road
 //!   side for the stretch between junctions; drag along the roads to follow
 //!   them through bends, pieces and junctions, keeping to that side; depth

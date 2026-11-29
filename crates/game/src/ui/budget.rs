@@ -1,4 +1,4 @@
-//! The budget page of the city window (`city.rs`): the balance with a chart of the daily
+//! The budget page of the city window (`city/`): the balance with a chart of the daily
 //! net over the last two weeks (`economy.history`), income and costs by
 //! line for yesterday (`economy.last_day`) next to today so far
 //! (`economy::budget_now`), the tax rate (steps and a slider), and the

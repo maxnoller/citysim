@@ -4,9 +4,10 @@
 //! give-way markings and signs on the yielding arms of priority junctions.
 //!
 //! Static furniture (poles, housings, signs, shark teeth) is one mesh per
-//! junction, rebuilt only when that junction's control or geometry changes.
-//! Each signal head has one small entity for its lit lens, which swaps mesh
-//! and material when the aspect changes (checked ten times a second).
+//! junction, rebuilt only when that junction's control or geometry changes
+//! (control re-checked four times a second). Each signal head has one small
+//! entity for its lit lens, which swaps mesh and material when the aspect
+//! changes (checked every frame).
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;

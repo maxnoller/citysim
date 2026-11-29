@@ -43,7 +43,7 @@ Systems and layout:
   panel (F6).
 - `perf`: the performance panel's form on screen. `perf_choice`: the player's choice, kept in the settings. The full
   panel shows as its small strip while the city window is open and fewer than 880 px remain beside it
-  (`city::perf_room`).
+  (`city::place::perf_room`).
 
 ## Tools
 

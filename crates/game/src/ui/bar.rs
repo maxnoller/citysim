@@ -1095,7 +1095,7 @@ fn update_clock(
 ) {
     let w = &sim.world;
     let hour = w.time.hour();
-    // The clock moves in 10-minute steps (a game minute is 1/6 s at 1x).
+    // The clock moves in 10-minute steps (a game minute is 2/3 s at 1x).
     let step = ((hour * 6.0) as u32).min(143);
     let key = (w.time.day, step);
     if *last == Some(key) {

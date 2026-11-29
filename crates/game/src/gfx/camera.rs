@@ -11,7 +11,7 @@
 //! * With `DisplaySettings::edge_scroll` the view pans while the cursor
 //!   rests at a window edge (only while the window has focus and no mouse
 //!   button is held).
-//! * While `CameraInputBlocked` (pause menu) all camera input is ignored.
+//! * While `CameraInputBlocked` (a menu, or the keyboard in a plate) all camera input is ignored.
 //! * `CameraFollow` keeps the focus on what is followed (panning ignored):
 //!   a car's body or the off-map traveller's marker as drawn this frame
 //!   (`follow_drawn`, after they are placed), else its point. It glides
@@ -219,7 +219,7 @@ fn camera_controls(
             rig.tilt = pose.pitch - auto_pitch(pose.distance);
             continue;
         }
-        // A modal ui (pause menu) owns the keyboard and mouse: no input,
+        // A menu or a focused plate owns the keyboard and mouse: no input,
         // but the shown pose still settles towards the target.
         let input = !blocked.0;
         let mut pan = Vec2::ZERO;

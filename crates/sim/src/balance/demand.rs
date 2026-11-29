@@ -47,14 +47,17 @@ pub const TAX_DEMAND_SLOPE: f32 = 4.0;
 /// button (it is a fast way into debt).
 pub const LOW_TAX_DEMAND_SLOPE: f32 = 1.0;
 pub const LOW_TAX_DEMAND_MAX: f32 = 0.06;
-/// Average car commutes longer than this (vehicle seconds) cut residential
-/// demand (every car trip is on the road, so rush hours are full) ...
+/// Average car commutes on the road (`TrafficState::avg_commute_s`, the
+/// drawn car share) longer than this (vehicle seconds) cut residential
+/// demand ...
 pub const COMMUTE_OK_S: f32 = 130.0;
 /// The city's traffic (`traffic::delay_factor`, commutes over free-flow
 /// time): up to `DELAY_OK_FACTOR` nobody minds; beyond it residential
-/// demand drops by `DELAY_DEMAND_PER_UNIT` per unit, and commuters' commute
-/// happiness falls to zero at `DELAY_HOPELESS_FACTOR`.
+/// demand drops by `DELAY_DEMAND_PER_UNIT` per unit. (Commute happiness
+/// goes by each worker's own commute: `COMMUTE_OK_S` .. `HOPELESS_COMMUTE_S`
+/// and `COMMUTE_RATIO_*`.)
 pub const DELAY_OK_FACTOR: f32 = 2.5;
+/// No rule reads this.
 pub const DELAY_HOPELESS_FACTOR: f32 = 5.0;
 pub const DELAY_DEMAND_PER_UNIT: f32 = 0.5;
 /// ... by 1.0 per this many extra seconds.

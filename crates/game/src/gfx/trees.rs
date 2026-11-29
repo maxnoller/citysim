@@ -2,9 +2,9 @@
 //!
 //! * Inside the map: woods and copses from a noise field, cleared from
 //!   zoned or built land (zoning cells of any lattice) and from the drawn
-//!   roads and their verges. Merged into one mesh per 256 m chunk; a chunk
-//!   is re-meshed only when the zoning or the roads in it change. Density
-//!   follows `GraphicsQuality`.
+//!   roads and their verges. Merged into a near and a far mesh per 256 m
+//!   chunk; a chunk is re-meshed only when the zoning or the roads in it
+//!   change. Density follows `GraphicsQuality`.
 //! * Around the map: cheaper trees in the countryside out to the fog, kept
 //!   clear of the highway corridor.
 //! * While a road is being drawn (`CurveToolView`), the trees its ghost

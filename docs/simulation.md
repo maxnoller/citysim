@@ -401,9 +401,10 @@ half): always re-check ids held across frames.
   checked where it really starts (outside the box). A trip whose car could not start within `MAX_DEPARTURE_WAIT_S`
   (40 s) happens off screen and counts as a hopeless commute.
 - Giving up: a car waiting `REPLAN_AFTER_WAIT_S` (10 s) looks for a new route; after `STUCK_REMOVE_AFTER_S` (60 s) of
-  waiting it is removed and its trip ends as arrived, late (`traffic.stuck_removed`). At a red light the timer runs at
-  half speed (twice as long, longer than any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken
-  off the road (`deadlocks_resolved`; only road edits cause it).
+  waiting it is removed (`traffic.stuck_removed`): its people make the rest of the way off screen from where the car
+  stood, and the commute counts as hopeless. At a red light the timer runs at half speed (twice as long, longer than
+  any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken off the road the same way
+  (`deadlocks_resolved`; only road edits cause it).
 - Parking is modelled but off (`PARK_DWELL_S` 0): a car arriving is gone at once.
 
 ### How much traffic is drawn
@@ -531,8 +532,8 @@ half): always re-check ids held across frames.
   each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
   cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
   Faces already on whole cells at right angles keep the shared straight lattices; triangles, faces with curved sides
-  and faces wider than 720 m keep per-road lattices. Nothing is stored: grids are derived from the roads and found
-  again on load.
+  and faces wider than 720 m keep per-road lattices. The grids' strips travel in extension block 4 with the other
+  lattices; which lattices are face grids is found again on load (`blocks::derive_faces`).
 - The grid is stored as strips, one per band of rows between two kerbs along the face's first direction (one band for
   four sides, two for an L): `Zoning::is_block_grid(lattice)`, `Zoning::cell_across(cell, facing)` (the neighbour,
   across two bands the next band's cell; `BandLink { prev, next, rows }`), `Strip::spanning`. A road edit that

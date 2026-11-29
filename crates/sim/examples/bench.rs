@@ -1,9 +1,9 @@
 //! Step timing over a full day in a big city (default 20,000 citizens, the
 //! hierarchy player's blocks all laid out and grown with demand held high),
 //! with extra trips through the rush if fewer than 2,500 cars are on the
-//! road at the peak (every car trip is drawn now, up to the vehicle budget,
-//! so the city's own traffic usually fills it). Each slow step is re-timed on clones (best of 5) to separate
-//! real cost from OS noise (other processes on the machine).
+//! road at the peak (a city this size draws `CAR_SHARE_LARGE`, 40 %, of its
+//! car trips: `traffic::car_share`, up to the vehicle budget). Each slow step is re-timed on clones (best of 5) to
+//! separate real cost from OS noise (other processes on the machine).
 //!
 //! cargo run -p citysim_sim --release --example bench [population] [cars]
 use std::time::Instant;

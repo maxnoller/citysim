@@ -4,8 +4,8 @@
 //! the real state, so a loaded world rebuilds exactly the same thing and
 //! the simulation stays deterministic across save/load.
 //!
-//! Note: code that mutates `world.roads` or `world.grid` directly (instead
-//! of through `World::apply`) must bump `world.versions` as usual.
+//! Note: code that mutates `world.roads` directly (instead of through
+//! `World::apply`) must call `World::roads_edited` afterwards.
 
 use std::fmt;
 

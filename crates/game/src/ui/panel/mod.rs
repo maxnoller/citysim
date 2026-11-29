@@ -9,8 +9,8 @@
 //! Also the city's people (the People page of the city window) and following:
 //! the camera stays on whoever is followed (`CameraFollow`).
 //!
-//! Thin widgets: everything shown comes from `people.rs` sheets and
-//! `context.rs` cards.
+//! Thin widgets: everything shown comes from `people/` sheets and
+//! `context/` cards.
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};

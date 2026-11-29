@@ -442,8 +442,10 @@ pub(super) fn drawn_quality(applied: Option<&QualityApplied>, requested: Graphic
     applied.and_then(|a| a.0).unwrap_or(requested)
 }
 
-/// Milliseconds a frame may spend re-meshing for a quality change (trees,
-/// road furniture): the rest waits for the next frames.
+/// Milliseconds a frame may spend re-meshing road and tree chunks after an
+/// edit or a quality change, shared by the roads, the trees and the trees
+/// outside the map (`budget::SharedRemesh`): the rest waits for the next
+/// frames.
 pub(super) const QUALITY_REMESH_MS: f64 = 2.0;
 
 /// Hidden camera that renders the scene with the requested quality into a

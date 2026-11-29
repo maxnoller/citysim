@@ -1,7 +1,7 @@
 //! `CITYSIM_DEMO=models`: the model sheet. An empty map with a small road
 //! junction (an avenue crossing an avenue with signals and a street, so
 //! lamps, signals and road furniture show) and, drawn by gfx
-//! (`gfx/model_sheet.rs`), every generated model lined up on the grass:
+//! (`gfx/dev/model_sheet.rs`), every generated model lined up on the grass:
 //! each building kind at each level and lot size in several seeds (three
 //! blocks of rows, one per level of detail), every vehicle, trees, props
 //! and building sites.

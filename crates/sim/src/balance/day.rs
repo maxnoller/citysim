@@ -193,7 +193,8 @@ pub const PED_SAFETY_M: f32 = 1.5;
 /// of a day unless the roads are gridlocked.
 pub const OFFSCREEN_MAX_TRIP_H: f32 = 2.5;
 /// Without a free car a trip takes this many times as long (stands in for
-/// lifts, buses and walking until stage 3).
+/// lifts, buses and long walks: transit is not modelled, short trips are
+/// walked).
 pub const CARLESS_TIME_FACTOR: f32 = 1.8;
 /// Car-sharing: a member taking the household's last car gives a lift to a
 /// member leaving for work within this many hours to a workplace within

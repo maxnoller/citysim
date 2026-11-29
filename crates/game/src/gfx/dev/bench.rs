@@ -34,8 +34,8 @@
 //! quality switch applied). The report lists the 20 slowest frames with
 //! their tags and how many frames went over 33 and 50 ms, and the frames go
 //! to `<out>.frames.csv` (one line each). `CITYSIM_BENCH_SCRIPT=quality|
-//! actions` runs a scripted test instead of the plain camera path (see
-//! `bench_script.rs`).
+//! actions|tools` runs a scripted test instead of the plain camera path
+//! (see `bench_script.rs`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;

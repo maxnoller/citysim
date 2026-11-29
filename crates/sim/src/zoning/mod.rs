@@ -12,15 +12,16 @@
 //! * A [`Block`] belongs to one side of one road segment: a rectangle of
 //!   cells of one lattice whose front row runs along the kerb
 //!   (`balance::BLOCK_DEPTH` cells deep). A straight segment has one block
-//!   per side; a curved one several straight blocks along the kerb (thin
-//!   wedge gaps outside the bend, overlaps trimmed inside).
+//!   per side; a curved one a strip lattice per side bent along the kerb
+//!   ([`Strip`], `blocks/strip.rs`). Land enclosed by straight roads shares
+//!   one grid fitted between its kerbs (`faces`).
 //! * Blocks of different roads whose lattices coincide (parallel or
 //!   perpendicular within `LATTICE_ANGLE_TOL_DEG`, offset a whole number of
 //!   cells within `LATTICE_OFFSET_TOL`) use the same lattice and *share*
 //!   cells: a right-angle grid city is one lattice, its corner cells front
-//!   either road. Where blocks of different lattices overlap, the older
-//!   road's block (lower `RoadSegment::serial`) keeps the cells and the
-//!   other block's overlapping cells are blocked. Cells under roads or
+//!   either road. Where blocks of different lattices overlap, the cell
+//!   fewer rows from its own road keeps the land, then the older road's
+//!   (lower `RoadSegment::serial`); the other overlapping cells are blocked. Cells under roads or
 //!   under another lattice's buildings are blocked.
 //! * A [`ZoneCell`] holds the zone and the building on it. It stays when
 //!   its blocks go away while it holds a zone or a building (it is then
@@ -243,7 +244,8 @@ impl Lattice {
 pub enum Blocked {
     /// A road runs over it.
     Road,
-    /// It overlaps a cell of an older road's block in another lattice.
+    /// It overlaps a cell of another lattice that keeps the land: one
+    /// fewer rows from its own road, or as near and of an older road.
     Contested,
     /// It overlaps a building standing in another lattice.
     Building,

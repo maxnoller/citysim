@@ -240,6 +240,6 @@ pub fn hours_text(ticks: u64) -> String {
     format!("{h} h")
 }
 
-/// Speed cars crawl below on a jammed road (shared.rs: ~12 km/h at
+/// Speed cars crawl below on a jammed road (shared/display.rs: ~12 km/h at
 /// `CONGESTION_JAM`).
 pub const JAM_CRAWL_MPS: f32 = 12.0 / 3.6;

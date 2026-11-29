@@ -16,15 +16,18 @@ pub struct Budget {
     /// not taxed.
     pub residential_tax: i64,
     /// Taxes paid per filled commercial job: filled jobs *
-    /// `COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate.
+    /// `COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate * the attendance
+    /// share, less its part of what traffic cost (`TrafficLoss::business_tax`).
     pub commercial_tax: i64,
     /// Taxes paid per filled industrial job: filled jobs *
-    /// `INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate.
+    /// `INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate * the attendance
+    /// share, less its part of what traffic cost (`TrafficLoss::business_tax`).
     pub industrial_tax: i64,
     /// Road upkeep: road cells (highway stub included) *
     /// `ROAD_UPKEEP_PER_CELL_PER_DAY`, avenue cells at
-    /// `AVENUE_UPKEEP_PER_CELL_PER_DAY`, and `SIGNAL_UPKEEP_PER_DAY` per
-    /// junction with traffic lights (by category: [`RunningCosts`]).
+    /// `AVENUE_UPKEEP_PER_CELL_PER_DAY`, `SIGNAL_UPKEEP_PER_DAY` per
+    /// junction with traffic lights, and `ROUNDABOUT_UPKEEP_PER_DAY` per
+    /// roundabout by size (by category: [`RunningCosts`]).
     pub road_upkeep: i64,
     /// City services (police, fire, schools, rubbish... abstracted): a base
     /// cost per resident, more per resident in a bigger city and in denser

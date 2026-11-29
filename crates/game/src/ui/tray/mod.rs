@@ -5,7 +5,7 @@
 //! live figures as large numerals.
 //!
 //! Pages: roads, zones, junctions, maps: the trays of tools (the pages of
-//! figures are in the city window, `city.rs`; the bulldozer has no drawer).
+//! figures are in the city window, `city/`; the bulldozer has no drawer).
 //! One page shows at a time; the drawer rises from behind the bar when it
 //! opens and sinks when it closes.
 //!

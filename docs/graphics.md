@@ -155,7 +155,7 @@ and the followed body holds still on screen).
 
 ## Land beside the roads
 
-- `land/` (in `LandUpdate`, before everything else that draws):
+- `land/` (in `LandUpdate`, before what reads the land: buildings, zones, lots, yards, trees):
   - `edges.rs`: `RoadEdges`, the drawn road edges (centre-line polylines with their drawn half width, junction
     pavement outlines) in 64 m buckets, rebuilt once per roads version, with the buckets that changed
     (`unchanged_in`).
@@ -163,8 +163,9 @@ and the followed body holds still on screen).
     `Inset`).
   - `cells.rs`: zone cells as drawn, fitted and cut where two roads' rows meet (`zoning::cell_shape`,
     `LandShapes`), cached in `FitCache` and grouped by chunk (`cells_by_chunk`) for the zone overlay and lot markers.
-- `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline on every
-  zoned cell, with the tool faint outlines on land that can be zoned. Hiding it hides the chunk entities.
+- `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline round each
+  zoned area (on the edges where the neighbour's zone differs), with the tool faint outlines on land that can be
+  zoned. Hiding it hides the chunk entities.
 - `lots`: pegs and string, a faint painted border and small "lot" signs on zoned but empty land, while
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards`: a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
@@ -205,9 +206,9 @@ and the followed body holds still on screen).
   moving van for `MoveIn` / `MoveOut` (car length); goods to or from the highway a long-distance lorry
   (`vehicle_gen::lorry_model`, 5.2 m); goods in town a delivery truck (4.8 m). ui's vehicle sheet names them the same
   way. Brake lights come on when the sim says the car brakes or stands.
-- **People**: one entity per walker (`world.walking.walkers`: a leader and the children with them). The walk cycle
-  follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk beside the adult. At a
-  door they step in and out, hidden close to it, on the lot's ground along the door path.
+- **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
+  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk
+  beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
 - **Order in `GameSet::Render`.** `vehicles::DrawnSet::{Vehicles, People, Traveller}` run chained: cars placed and
   `DrawnPoses::vehicles` published, then people and `DrawnPoses::walkers`, then the route's off-map traveller
   (`DrawnPoses::traveller`). What needs this frame's drawn poses runs after `DrawnSet::Traveller`: the selection
@@ -233,8 +234,8 @@ gfx only draws what ui publishes.
 - `cursor`: the hovered-cell frame (gliding to the cursor, tinted by the tool) and a faint cell grid around it, for
   the road and zone tools only (Inspect highlights what it points at; the bulldozer marks what it would remove in
   red). The frame and the zone tool's preview cells are the cells' land (`zoning::cell_shape`), turned to the
-  lattice under the cursor. The ghost: a translucent road (red and hatched when invalid), the zone or bulldoze area
-  with its cells, the roundabout the junction tool would build (`ToolPreview::roundabout`).
+  lattice under the cursor. The ghost: the zone or bulldoze area with its cells, or the
+  roundabout the junction tool would build (`ToolPreview::roundabout`); a road's ghost is `road_tool`'s.
 - `guides`: the snap marker (a glyph per `SnapTarget`, softly pulsing) and dashed guide lines. Hovered and selected
   buildings glow (a tinted copy of their own model) with a ground ring; a road stretch gets a bright band; a junction
   a ring coloured by its control. Doomed buildings get a blended red copy (blended, not added, so light roofs read

@@ -64,7 +64,7 @@ autoshot counts its delay from it.
 |---|---|
 | `HoveredCell`, `HoveredPoint { pos, zone_cell }` | shared computes them from the `WorldCamera` ray against the ground: the map cell, the point in sim metres and the usable zone cell under it |
 | `PointerOverUi` | ui: the pointer is over the interface, so no world input |
-| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a drawer, so gfx's camera ignores the keys |
+| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a plate (the city window, a drawer or the side panel, F6), so gfx's camera ignores the keys |
 | `ScriptPointer(Option<Vec2>)` | dev scripts without a window (the benchmark) put the pointer here, in viewport pixels; shared's hover and ui's tools read it through `ScriptPointer::position` when there is no primary window |
 
 ## Tool feedback (`tools`)

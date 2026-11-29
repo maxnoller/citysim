@@ -2,7 +2,7 @@
 //! `crate::shared`, Bevy input and the sim.
 //!
 //! Environment variables:
-//! * `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|jam` — a real town built by the sim's scripted
+//! * `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|rings|jam` — a real town built by the sim's scripted
 //!   players and fast-forwarded before the first frame (see `scenario`); `models` = the model sheet
 //!   (`sheet`: every generated model lined up, named views for `CITYSIM_STILLS_LIST`).
 //! * `CITYSIM_AUTOSHOT=out.png` (or `--autoshot out.png`) — screenshot and
