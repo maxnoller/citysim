@@ -17,27 +17,57 @@ pub(super) fn lane_changes(world: &mut World) {
     // Cars that just entered a box still count in the lane they left (at
     // the stop line plus their distance in): nobody changes lanes into the
     // tail of a car that is pulling away.
-    let mut lanes: Vec<(u32, f32, f32, VehicleId)> = vehicles
-        .iter()
-        .filter_map(|(id, v)| {
-            if let Some(jm) = &v.junction {
-                let seg = roads.segments.get(jm.from)?;
-                if seg.lane_count() < 2 {
-                    return None;
-                }
-                let (_, stop) = lane_range(setbacks, jm.from, v.forward, seg.length);
-                return Some((
-                    lane_key(jm.from, v.forward, jm.from_lane) as u32,
-                    stop + jm.distance,
-                    v.speed,
-                    id,
-                ));
+    let entry = |id: VehicleId, v: &traffic::Vehicle| -> Option<(u32, f32, f32, VehicleId)> {
+        if let Some(jm) = &v.junction {
+            let seg = roads.segments.get(jm.from)?;
+            if seg.lane_count() < 2 {
+                return None;
             }
-            let s = v.segment?;
-            let seg = roads.segments.get(s)?;
-            (seg.lane_count() >= 2).then(|| (lane_key(s, v.forward, v.lane) as u32, v.progress, v.speed, id))
-        })
-        .collect();
+            let (_, stop) = lane_range(setbacks, jm.from, v.forward, seg.length);
+            return Some((
+                lane_key(jm.from, v.forward, jm.from_lane) as u32,
+                stop + jm.distance,
+                v.speed,
+                id,
+            ));
+        }
+        let s = v.segment?;
+        let seg = roads.segments.get(s)?;
+        (seg.lane_count() >= 2).then(|| (lane_key(s, v.forward, v.lane) as u32, v.progress, v.speed, id))
+    };
+    // Built from last tick's lane order (`Queues::of`: front first, so each
+    // lane's run is turned round), then the cars not in it (in boxes, new):
+    // the sort below finds it nearly in order.
+    let mut lanes: Vec<(u32, f32, f32, VehicleId)> = Vec::with_capacity(vehicles.len());
+    cache.car_marks.resize(vehicles.slot_count(), false);
+    for &id in &cache.car_order {
+        if let Some(v) = vehicles.get(id)
+            && v.junction.is_none()
+            && let Some(e) = entry(id, v)
+        {
+            cache.car_marks[key_index(id)] = true;
+            lanes.push(e);
+        }
+    }
+    let mut a = 0;
+    while a < lanes.len() {
+        let mut b = a + 1;
+        while b < lanes.len() && lanes[b].0 == lanes[a].0 {
+            b += 1;
+        }
+        lanes[a..b].reverse();
+        a = b;
+    }
+    for (id, v) in vehicles.iter() {
+        if !cache.car_marks[key_index(id)]
+            && let Some(e) = entry(id, v)
+        {
+            lanes.push(e);
+        }
+    }
+    for e in &lanes {
+        cache.car_marks[key_index(e.3)] = false;
+    }
     // A car still easing out of a lane is in it too: nobody moves into the
     // room it is leaving before it has left.
     let easing: Vec<(u32, f32, f32, VehicleId)> = lanes
@@ -59,7 +89,9 @@ pub(super) fn lane_changes(world: &mut World) {
     if lanes.is_empty() {
         return;
     }
-    lanes.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.3.cmp(&b.3)));
+    // By lane, progress (`total_cmp`'s order), then id: one integer key,
+    // distinct for every entry.
+    lanes.sort_by_key(|a| ((a.0 as u128) << 96) | ((total_order_bits(a.1) as u128) << 64) | id_order(a.3) as u128);
     let half_of = |id: VehicleId| vehicles[id].class.dims()[0] * 0.5;
     // (leader gap, leader speed) and follower gap/speed in lane `key` around
     // `p` for car `me`: the room between bumpers.

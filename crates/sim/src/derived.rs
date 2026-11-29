@@ -148,6 +148,11 @@ pub(crate) struct Derived {
     /// Scratch for departures: segment slots this tick's departures start
     /// on (all false between ticks).
     pub depart_marks: Vec<bool>,
+    /// The cars on lanes in last tick's lane order (`drive::Queues::of`
+    /// starts from it: the sort then finds the order nearly made), and a
+    /// mark per vehicle slot while it is built.
+    pub car_order: Vec<crate::VehicleId>,
+    pub car_marks: Vec<bool>,
     /// Debug counters: front cars at the stop line refused entry, by reason
     /// `[conflict in box, no room beyond, signal, yielding]`.
     pub denials: [u64; 4],

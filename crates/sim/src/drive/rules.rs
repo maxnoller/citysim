@@ -11,6 +11,19 @@ pub fn stop_back_m(class: traffic::VehicleClass) -> f32 {
 }
 
 /// Bits of a float that sort like the float (`total_cmp` order).
+/// A number that orders floats as `f32::total_cmp` does.
+pub(super) fn total_order_bits(x: f32) -> u32 {
+    let b = x.to_bits() as i32;
+    // (`total_cmp`: flip the magnitude of negatives, compare as signed.)
+    ((b ^ (((b >> 31) as u32) >> 1) as i32) as u32) ^ 0x8000_0000
+}
+
+/// A number that orders vehicle ids as `VehicleId`'s own order does (slot
+/// index, then version).
+pub(super) fn id_order(id: VehicleId) -> u64 {
+    slotmap::Key::data(&id).as_ffi().rotate_left(32)
+}
+
 pub(super) fn ordered_bits(x: f32) -> u32 {
     let b = x.to_bits();
     if b >> 31 == 1 { !b } else { b | 0x8000_0000 }

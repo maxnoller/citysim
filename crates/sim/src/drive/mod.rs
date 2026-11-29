@@ -115,7 +115,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         now,
     };
     // 1. Who is where.
-    let mut queues = Queues::of(roads, vehicles);
+    let mut queues = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks);
     // 2. The front cars close to their stop lines.
     let (mut fronts, front_of) = fronts::gather(&net, traffic, vehicles, &queues);
     // 3. Signals, by the demand of those fronts and of people waiting.

@@ -37,20 +37,53 @@ pub(super) struct Queues {
 }
 
 impl Queues {
-    pub(super) fn of(roads: &RoadNetwork, vehicles: &IdMap<VehicleId, traffic::Vehicle>) -> Queues {
+    /// `order`: last tick's lane order of the cars (updated); `marks`: a
+    /// scratch mark per vehicle slot (left all false).
+    pub(super) fn of(
+        roads: &RoadNetwork,
+        vehicles: &IdMap<VehicleId, traffic::Vehicle>,
+        order: &mut Vec<VehicleId>,
+        marks: &mut Vec<bool>,
+    ) -> Queues {
         let nkeys = roads.segments.slot_count() * 2 * LANE_SLOTS;
         // Lane lists (front first) and box lists.
         let mut cars: Vec<(u32, f32, VehicleId)> = Vec::with_capacity(vehicles.len());
         let mut boxed: Vec<(u32, u16, f32, VehicleId)> = Vec::new();
-        for (id, v) in vehicles.iter() {
+        let car = |id: VehicleId, v: &traffic::Vehicle| {
             let s = v.segment.expect("checked");
-            match &v.junction {
-                Some(jm) => boxed.push((key_index(jm.node) as u32, jm.movement, jm.distance, id)),
-                None => cars.push((lane_key(s, v.forward, v.lane) as u32, v.progress, id)),
+            (lane_key(s, v.forward, v.lane) as u32, v.progress, id)
+        };
+        // The cars still on lanes in last tick's order first, then the rest
+        // (new ones, and those just out of a box): the sort below finds
+        // long runs already in order.
+        marks.resize(vehicles.slot_count(), false);
+        for &id in order.iter() {
+            if let Some(v) = vehicles.get(id)
+                && v.junction.is_none()
+            {
+                marks[key_index(id)] = true;
+                cars.push(car(id, v));
             }
         }
-        // By lane, front first (descending progress), then id: one integer key.
-        cars.sort_unstable_by_key(|c| (((c.0 as u64) << 32) | !ordered_bits(c.1) as u64, c.2));
+        for (id, v) in vehicles.iter() {
+            match &v.junction {
+                Some(jm) => boxed.push((key_index(jm.node) as u32, jm.movement, jm.distance, id)),
+                None if !marks[key_index(id)] => cars.push(car(id, v)),
+                None => {}
+            }
+        }
+        for c in &cars {
+            marks[key_index(c.2)] = false;
+        }
+        // By lane, front first (descending progress), then id (by its
+        // index, then version, as `VehicleId` orders): one integer key, all
+        // keys distinct (so a stable sort gives the one order there is).
+        cars.sort_by_key(|c| {
+            let lane = (((c.0 as u64) << 32) | !ordered_bits(c.1) as u64) as u128;
+            (lane << 64) | id_order(c.2) as u128
+        });
+        order.clear();
+        order.extend(cars.iter().map(|c| c.2));
         boxed.sort_unstable_by(|a, b| {
             a.0.cmp(&b.0)
                 .then(a.1.cmp(&b.1))
