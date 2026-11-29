@@ -12,6 +12,7 @@ mod city_material;
 mod cursor;
 mod daynight;
 mod dev;
+mod follow;
 mod greens;
 mod guides;
 mod land;

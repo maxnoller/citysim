@@ -746,6 +746,17 @@ half): always re-check ids held across frames.
   `CommuteMoves { moved_nearer, left }`).
 - Job search every `JOB_MATCH_INTERVAL_TICKS`: seekers compare a few random reachable vacancies by wage and distance.
 
+### What changed where (`changes`)
+
+- Every change of the roads, the zoning cells or the buildings notes the boxes it touched, by kind
+  (`changes::Kind::{Roads, Grid, Buildings}`), and for its kind the version counter it accounts for: road edits in
+  `blocks::sync` (old and new centre lines, rings set or taken away), cells in `blocks::sync` / `refresh_boxes` /
+  zoning commands / lots claimed, buildings where they are made, grown, restored or removed.
+- `World::changes_since(&mut ChangeCursor) -> [Dirty; 3]`: per kind `Clean`, `Areas(boxes)` or `All` (a counter moved
+  without a note, for example state written directly; a reader more than 16,384 notes behind; a fresh cursor). Not
+  saved, never read by the rules (`derived`). `tests/changes.rs` checks that every building, road piece and cell
+  that changes in a growing town with edits lies in a reported area.
+
 ### Read API (`inspect`)
 
 - Cheap enough for one target a frame: `inspect::citizen(world, id) -> CitizenView { id, citizen, household,

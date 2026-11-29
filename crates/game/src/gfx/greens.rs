@@ -72,6 +72,7 @@ fn update_greens(
     mut greens: ResMut<Greens>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("greens::update_greens");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
     if state.key == Some(key) {

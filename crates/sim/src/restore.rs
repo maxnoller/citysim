@@ -310,6 +310,9 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
     world.versions.buildings += 1;
     crate::lots::place_cells(world, id);
     world.versions.grid += 1;
+    let area = crate::changes::footprint_area(&fp);
+    crate::changes::note(world, crate::changes::Kind::Buildings, area);
+    crate::changes::note(world, crate::changes::Kind::Grid, area);
     crate::errands::stock_up(world, id);
     world.economy.money += refund(rec);
     people_back(world, rec, None, id, false, None);

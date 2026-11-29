@@ -14,8 +14,10 @@ use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 
 use super::building_gen::{self, Lod, ModelKey, OFFICE_GROUND, VARIANTS};
+use super::follow::{DirtyChunks, WorldChanges};
 use super::land::{self, Inset, Lot, RoadEdges};
 use super::mesh_util::add_gpu;
+use super::road_geom::chunk_of;
 use super::scene::{QualityApplied, WorldMaterials};
 use crate::shared::{GameSet, GraphicsQuality, SimWorld, WorldCamera};
 
@@ -236,6 +238,7 @@ fn spawn_models(
     (mid, far): &(Handle<Mesh>, Handle<Mesh>),
     mats: &WorldMaterials,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::spawn_models");
     p.spawn((
         model_tf,
         Mesh3d(mid.clone()),
@@ -281,6 +284,7 @@ fn swap_near(
     mut nears: Query<&mut VisibilityRange, With<BuildingNear>>,
     mut last_fade: Local<Option<std::ops::Range<f32>>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::swap_near");
     let Ok(cam) = cams.single() else { return };
     let cam = cam.translation();
     let fade = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested));
@@ -437,7 +441,20 @@ struct Spawned {
     /// A new world (a load) is being filled in, `FILL_PER_FRAME` buildings
     /// a frame nearest the camera first, without grow animations or sites.
     filling: bool,
+    /// Chunks the world's changes reached since the buildings were last
+    /// looked at (only buildings there are checked again).
+    dirty: DirtyChunks,
+    /// The chunk each spawned building's lot is in.
+    at: HashMap<BuildingId, IVec2>,
+    /// Each building's doors and driveway mouths (world, sim metres), from
+    /// which `BuildingDoors` and `DrivewayMouths` are made.
+    marks: HashMap<BuildingId, (Vec<Vec2>, Vec<Vec2>)>,
 }
+
+/// Chunks of the buildings' change tracking, metres, and how far from a
+/// change a building can change (its fit follows the road edges near it).
+const BCHUNK_M: f32 = 64.0;
+const BREACH_M: f32 = 48.0;
 
 /// Buildings spawned per frame while a loaded world fills in (spawning all
 /// of a big city's at once took one frame 30-60 ms).
@@ -496,6 +513,7 @@ pub struct BuildingsPlugin;
 
 impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
+        crate::gfx::follow::needed(app);
         app.init_resource::<BuildingModels>()
             .init_resource::<BuildingEntities>()
             .init_resource::<DrivewayMouths>()
@@ -503,7 +521,9 @@ impl Plugin for BuildingsPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_buildings.in_set(BuildingsSync),
+                    sync_buildings
+                        .in_set(BuildingsSync)
+                        .in_set(super::follow::Rebuild::Buildings),
                     advance_sites,
                     animate_buildings,
                     swap_near,
@@ -562,7 +582,13 @@ fn sync_buildings(
     mut mouths: ResMut<DrivewayMouths>,
     mut doors: ResMut<BuildingDoors>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
+    changes: Res<WorldChanges>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::sync_buildings");
+    use citysim_sim::changes::Kind;
+    spawned
+        .dirty
+        .mark(&changes, &[Kind::Buildings, Kind::Roads], BCHUNK_M, BREACH_M);
     let key = (sim.key(sim.world.versions.buildings), sim.key(sim.world.versions.roads));
     if spawned.key == Some(key) && !spawned.filling {
         return;
@@ -578,12 +604,21 @@ fn sync_buildings(
     let now = time.elapsed_secs();
     let world = &sim.world;
     let buildings = &world.buildings;
+    // Only buildings in chunks a change reached are looked at again (all
+    // of them for a new world or a change the log could not place).
+    let full = reloaded || fresh || sp.dirty.all;
+    let dirty = std::mem::take(&mut sp.dirty);
+    let chunk = |b: &Building| chunk_of(lot_of(b).c, BCHUNK_M);
+    let near = |b: &Building| full || dirty.contains(chunk(b));
     // Each building's fit changes only with the roads or its own lot.
     if sp.edges_key != edges.key {
         sp.edges_key = edges.key;
         // Refit only the buildings near roads that changed.
         sp.insets.retain(|id, _| {
             buildings.get(*id).is_some_and(|b| {
+                if !near(b) {
+                    return true;
+                }
                 let lot = lot_of(b);
                 let r = Vec2::splat(lot.half.length() + FIT_REACH_M);
                 edges.unchanged_in(lot.c - r, lot.c + r)
@@ -591,7 +626,11 @@ fn sync_buildings(
         });
     }
     let mut insets = std::mem::take(&mut sp.insets);
-    insets.retain(|id, _| buildings.contains_key(*id));
+    if full {
+        insets.retain(|id, _| buildings.contains_key(*id));
+    }
+    // Buildings looked at again (their doors and mouths follow).
+    let mut touched: Vec<BuildingId> = Vec::new();
     let mut inset_of = |id: BuildingId, b: &Building| {
         let pose = pose_key(b);
         if let Some((k, i)) = insets.get(&id)
@@ -605,10 +644,20 @@ fn sync_buildings(
     };
     let tick = world.time.tick;
     let mut rebuilt: Vec<BuildingId> = Vec::new();
+    let at = &mut sp.at;
+    let mut gone: Vec<BuildingId> = Vec::new();
     sp.entities.retain(|id, (e, k, f, i)| {
+        // Out of reach of every change: as it was.
+        if !full && at.get(id).is_some_and(|c| !dirty.contains(*c)) {
+            return true;
+        }
+        touched.push(*id);
         let keep = buildings
             .get(*id)
             .is_some_and(|b| !reloaded && model_key(b) == *k && pose_key(b) == *f && inset_of(*id, b) == *i);
+        if !buildings.contains_key(*id) {
+            gone.push(*id);
+        }
         if !keep
             && !reloaded
             && let Some(b) = buildings.get(*id)
@@ -619,6 +668,7 @@ fn sync_buildings(
         if !keep {
             commands.entity(*e).remove::<Growing>().insert(Shrinking { start: now });
             index.0.remove(id);
+            at.remove(id);
         }
         keep
     });
@@ -629,7 +679,7 @@ fn sync_buildings(
         .retain(|id, t| buildings.contains_key(*id) && tick.saturating_sub(*t) < SITE_TICKS && !reloaded);
     let mut missing: Vec<(BuildingId, &Building)> = buildings
         .iter()
-        .filter(|(id, _)| !sp.entities.contains_key(id))
+        .filter(|(id, b)| near(b) && !sp.entities.contains_key(id))
         .collect();
     if fresh {
         let eye = cams
@@ -643,6 +693,10 @@ fn sync_buildings(
             sp.filling = false;
         }
         missing.truncate(FILL_PER_FRAME);
+    }
+    touched.extend(missing.iter().map(|(id, _)| *id));
+    for (id, b) in &missing {
+        sp.at.insert(*id, chunk(b));
     }
     // New models for this frame, generated side by side.
     models.prepare(missing.iter().map(|(_, b)| model_key(b)), &mut meshes);
@@ -687,17 +741,29 @@ fn sync_buildings(
         index.0.insert(id, (ec.id(), mk, model_tf));
         sp.entities.insert(id, (ec.id(), mk, pose_key(b), inset));
     }
+    for id in gone {
+        insets.remove(&id);
+    }
     sp.insets = insets;
     // Published once a loaded world has filled in (the roads re-mesh for
     // them).
     if sp.filling {
         return;
     }
-    // Driveway mouths and doors of every finished (or growing) building.
-    let mut points = Vec::new();
-    let mut door_map: HashMap<BuildingId, Vec<Vec2>> = HashMap::new();
-    for (id, (_, key, _, inset)) in &sp.entities {
-        let Some(b) = buildings.get(*id) else { continue };
+    // Driveway mouths and doors of every finished (or growing) building:
+    // again for the buildings looked at (all of them for a new world).
+    let ids: Vec<BuildingId> = if full {
+        sp.marks.clear();
+        sp.entities.keys().copied().collect()
+    } else {
+        touched
+    };
+    let mut marks_changed = full;
+    for id in ids {
+        let Some(((_, key, _, inset), b)) = sp.entities.get(&id).zip(buildings.get(id)) else {
+            marks_changed |= sp.marks.remove(&id).is_some();
+            continue;
+        };
         let lot = lot_of(b);
         let ds: Vec<Vec2> = models
             .doors(*key)
@@ -709,17 +775,32 @@ fn sync_buildings(
                 ))
             })
             .collect();
-        if !ds.is_empty() {
-            door_map.insert(*id, ds);
-        }
-        for &(x0, x1) in models.driveways(*key) {
-            let x = (x0 + x1) * 0.5;
-            points.push(lot.world(Vec2::new(
-                inset.shift.x + x * inset.scale.x,
-                inset.shift.y + lot.half.y * inset.scale.z,
-            )));
+        let ms: Vec<Vec2> = models
+            .driveways(*key)
+            .iter()
+            .map(|&(x0, x1)| {
+                let x = (x0 + x1) * 0.5;
+                lot.world(Vec2::new(
+                    inset.shift.x + x * inset.scale.x,
+                    inset.shift.y + lot.half.y * inset.scale.z,
+                ))
+            })
+            .collect();
+        if sp.marks.get(&id) != Some(&(ds.clone(), ms.clone())) {
+            sp.marks.insert(id, (ds, ms));
+            marks_changed = true;
         }
     }
+    if !marks_changed {
+        return;
+    }
+    let mut points: Vec<Vec2> = sp.marks.values().flat_map(|(_, m)| m.iter().copied()).collect();
+    let door_map: HashMap<BuildingId, Vec<Vec2>> = sp
+        .marks
+        .iter()
+        .filter(|(_, (d, _))| !d.is_empty())
+        .map(|(id, (d, _))| (*id, d.clone()))
+        .collect();
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     if points != mouths.points {
         mouths.points = points;
@@ -743,6 +824,7 @@ fn advance_sites(
     mut meshes: ResMut<Assets<Mesh>>,
     mut sites: Query<(Entity, &mut Site, &mut Transform, &Children), Without<Shrinking>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("buildings::advance_sites");
     let world = &sim.world;
     for (e, mut site, mut tf, children) in &mut sites {
         if !world.buildings.contains_key(site.id) {

@@ -31,6 +31,7 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use citysim_sim::{Building, BuildingId, World, Zone, balance};
 
+use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use super::land::RoadEdges;
 use super::lot_props;
 use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL};
@@ -44,6 +45,9 @@ use crate::shared::{GameSet, SimWorld};
 
 /// Chunk size, metres.
 const CHUNK_M: f32 = 256.0;
+/// How far from a change a yard can change: a lot reaches up to the block
+/// depth from its road, and the road's edges reach into it.
+const REACH_M: f32 = 64.0;
 /// Camera distance ranges for the near and far chunk meshes (to the chunk
 /// centre, so generous).
 const NEAR: (std::ops::Range<f32>, std::ops::Range<f32>) = (0.0..0.0, 560.0..610.0);
@@ -174,7 +178,10 @@ impl Cars {
 
 #[derive(Default)]
 struct YardChunks {
-    key: Option<[(u64, u64); 3]>,
+    /// Chunks the world's changes reached, still to redo, and those of
+    /// them a road change reached.
+    dirty: DirtyChunks,
+    roads: DirtyChunks,
     chunks: HashMap<IVec2, (u64, [Entity; 2])>,
     cars: Cars,
     lorry: Option<MeshBuilder>,
@@ -184,10 +191,12 @@ pub struct YardsPlugin;
 
 impl Plugin for YardsPlugin {
     fn build(&self, app: &mut App) {
+        crate::gfx::follow::needed(app);
         app.add_systems(
             Update,
             rebuild_yards
                 .in_set(GameSet::Render)
+                .in_set(super::follow::Rebuild::Yards)
                 .after(super::land::LandUpdate)
                 .after(super::buildings::BuildingsSync),
         );
@@ -213,32 +222,68 @@ fn rebuild_yards(
     mut state: Local<YardChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
     edges: Res<RoadEdges>,
+    (changes, budget): (Res<WorldChanges>, Res<RebuildBudget>),
 ) {
+    let _t = crate::gfx::dev::systimes::time("yards::rebuild_yards");
     let world = &sim.world;
-    let key = [
-        sim.key(world.versions.buildings),
-        sim.key(world.versions.grid),
-        sim.key(world.versions.roads),
-    ];
-    if state.key == Some(key) || edges.key != Some(sim.key(world.versions.roads)) {
+    use citysim_sim::changes::Kind;
+    state
+        .dirty
+        .mark(&changes, &[Kind::Buildings, Kind::Grid, Kind::Roads], CHUNK_M, REACH_M);
+    state.roads.mark(&changes, &[Kind::Roads], CHUNK_M, REACH_M);
+    // Yards fit round the drawn roads: wait until their edges follow.
+    if state.dirty.is_empty() || edges.key != Some(sim.key(world.versions.roads)) {
         return;
     }
-    state.key = Some(key);
+    let share = budget.share();
+    let all = state.dirty.all;
+    // The yards of the chunks to redo: those of buildings near them (a
+    // yard's centre is within a few metres of its building's).
+    let near = |p: Vec2, d: &DirtyChunks| {
+        let c = chunk_of(p, CHUNK_M);
+        (-1..=1).any(|dy| (-1..=1).any(|dx| d.contains(c + IVec2::new(dx, dy))))
+    };
     let mut by_chunk: HashMap<IVec2, Vec<Yard>> = HashMap::new();
     for (id, b) in world.buildings.iter() {
+        if !all && !near(Vec2::from(b.footprint.center), &state.dirty) {
+            continue;
+        }
         if let Some(y) = yard_of(world, id, b) {
-            by_chunk.entry(chunk_of(y.centre(), CHUNK_M)).or_default().push(y);
+            let c = chunk_of(y.centre(), CHUNK_M);
+            if state.dirty.contains(c) {
+                by_chunk.entry(c).or_default().push(y);
+            }
         }
     }
-    let mut keys: Vec<IVec2> = by_chunk.keys().copied().collect();
-    keys.extend(state.chunks.keys().copied());
-    keys.sort_by_key(|c| (c.x, c.y));
+    let mut keys: Vec<IVec2> = if all {
+        by_chunk.keys().chain(state.chunks.keys()).copied().collect()
+    } else {
+        state.dirty.chunks().collect()
+    };
+    keys.sort_by_key(|c| (c.y, c.x));
     keys.dedup();
+    if all {
+        state.dirty.clear_all();
+        state.roads.clear_all();
+        for &c in &keys {
+            state.dirty.insert(c);
+        }
+    }
     let st = &mut *state;
-    for c in keys {
+    for (done, c) in keys.into_iter().enumerate() {
+        // As the frame's budget allows (the frame's first piece always).
+        if !share.may_start(done) {
+            break;
+        }
+        st.dirty.clear(c);
         let yards = by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
         let hash = yard_hash(yards);
-        if st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
+        // The same yards and no road change near (they are fitted to the
+        // road edges beside them, which the hash does not see): nothing to
+        // redo.
+        let roads_near = st.roads.contains(c);
+        st.roads.clear(c);
+        if !all && !roads_near && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
             continue;
         }
         let mut near = MeshBuilder::new();

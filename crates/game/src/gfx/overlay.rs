@@ -182,6 +182,7 @@ fn draw_traffic(
     mut veil: Query<&mut Visibility, (With<Veil>, Without<TrafficStrips>)>,
     shared: Res<super::roads::SharedLayout>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("overlay::draw_traffic");
     let on = *mode == OverlayMode::Traffic;
     let Ok((entity, mut vis)) = strips_q.single_mut() else {
         return;

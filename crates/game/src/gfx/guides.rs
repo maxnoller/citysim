@@ -548,6 +548,7 @@ fn draw_highlight(
     mut state: Local<HighlightState>,
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("guides::draw_highlight");
     let _timed = tool_time.as_deref().map(|t| t.time());
     let world = &sim.world;
     // A junction's control can change under the cursor (junction tool).

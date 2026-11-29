@@ -172,6 +172,7 @@ fn rebuild_lots(
     mut vis: Query<&mut Visibility>,
     (edges, mut fits): (Res<RoadEdges>, ResMut<land::FitCache>),
 ) {
+    let _t = crate::gfx::dev::systimes::time("lots::rebuild_lots");
     let show = settings.lot_markers && !full_overlay(*mode, *tool);
     if show != state.shown {
         state.shown = show;

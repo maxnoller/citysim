@@ -143,3 +143,108 @@ fn loading_a_world_rebuilds_everything_like_a_fresh_start() {
     settle(&mut loaded);
     assert_eq!(snapshot(&mut loaded), want);
 }
+
+/// Every drawn chunk's content (name, place and a hash of its vertices) and
+/// each building's place, sorted: what the caches hold.
+fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
+    use std::hash::{Hash, Hasher};
+    let w = app.world_mut();
+    let mut q = w.query::<(&Name, &Mesh3d, &Transform, Option<&Visibility>)>();
+    let meshes = w.resource::<Assets<Mesh>>();
+    let mut chunks = Vec::new();
+    for (name, mesh, tf, vis) in q.iter(w) {
+        if vis.is_some_and(|v| *v == Visibility::Hidden) {
+            continue;
+        }
+        let n = name.as_str();
+        if !["Roads", "Lamp light", "Zones", "Yards", "Trees", "Green", "Lots"]
+            .iter()
+            .any(|p| n.starts_with(p))
+        {
+            continue;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        tf.translation.to_array().map(f32::to_bits).hash(&mut h);
+        if let Some(m) = meshes.get(&mesh.0)
+            && let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        {
+            for p in ps {
+                p.map(f32::to_bits).hash(&mut h);
+            }
+        }
+        chunks.push((n.to_string(), h.finish()));
+    }
+    chunks.sort();
+    let mut bq = w.query_filtered::<&Transform, (
+        With<super::buildings::BuildingVisual>,
+        Without<super::buildings::Shrinking>,
+    )>();
+    let mut places: Vec<[u32; 4]> = bq
+        .iter(w)
+        .map(|t| [t.translation.x, t.translation.z, t.rotation.y, t.rotation.w].map(f32::to_bits))
+        .collect();
+    places.sort();
+    (chunks, places)
+}
+
+#[test]
+fn caches_that_follow_edits_end_where_a_fresh_start_does() {
+    let w = world(
+        3,
+        &[((11, 128), (70, 128)), ((30, 110), (30, 150)), ((50, 110), (50, 150))],
+        (Cell::new(31, 113), Cell::new(49, 145)),
+        2,
+    );
+    let mut followed = app(w);
+    settle(&mut followed);
+    // A street across the zoned land, a small grid beside the town, and a
+    // corner of the town bulldozed, a few frames apart (each spread over
+    // frames by the rebuild budget).
+    let edits = [
+        Command::Clearing(Box::new(Command::BuildRoad {
+            from: Cell::new(40, 128),
+            to: Cell::new(40, 150),
+            kind: citysim_sim::RoadKind::Street,
+        })),
+        Command::BuildRoad {
+            from: Cell::new(60, 128),
+            to: Cell::new(60, 150),
+            kind: citysim_sim::RoadKind::Street,
+        },
+        Command::BuildRoad {
+            from: Cell::new(50, 140),
+            to: Cell::new(70, 140),
+            kind: citysim_sim::RoadKind::Street,
+        },
+        Command::Bulldoze {
+            min: Cell::new(31, 129),
+            max: Cell::new(38, 136),
+        },
+    ];
+    for cmd in edits {
+        let r = followed.world_mut().resource_mut::<SimWorld>().world.apply(cmd);
+        assert!(r.is_ok(), "{r:?}");
+        followed.update();
+    }
+    for _ in 0..40 {
+        followed.update();
+    }
+    settle(&mut followed);
+    let w = followed.world().resource::<SimWorld>().world.clone();
+    let mut fresh = app(w);
+    settle(&mut fresh);
+    let (a, b) = (content(&mut followed), content(&mut fresh));
+    assert!(
+        a.0.len() > 10 && !a.1.is_empty(),
+        "{} chunks, {} buildings",
+        a.0.len(),
+        a.1.len()
+    );
+    let only_a: Vec<_> = a.0.iter().filter(|x| !b.0.contains(x)).collect();
+    let only_b: Vec<_> = b.0.iter().filter(|x| !a.0.contains(x)).collect();
+    assert!(
+        only_a.is_empty() && only_b.is_empty(),
+        "followed only: {only_a:?}\nfresh only: {only_b:?}"
+    );
+    assert_eq!(a.1, b.1, "buildings placed differently");
+}

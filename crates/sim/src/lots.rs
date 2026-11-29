@@ -275,6 +275,7 @@ pub(crate) fn refresh_around(world: &mut World, fps: &[Footprint]) {
         }
     } else {
         world.versions.grid += 1;
+        crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     }
 }
 
