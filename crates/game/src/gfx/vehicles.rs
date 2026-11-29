@@ -676,9 +676,9 @@ mod tests {
         let mut w = World::new(1);
         w.economy.money = 1_000_000;
         for (a, b, kind) in [
-            ((11, 128), (40, 128), RoadKind::Avenue),
-            ((30, 110), (30, 150), RoadKind::Street),
-            ((40, 128), (55, 113), RoadKind::Street),
+            ((11, 128), (40, 128), citysim_sim::RoadKind::Avenue),
+            ((30, 110), (30, 150), citysim_sim::RoadKind::Street),
+            ((40, 128), (55, 113), citysim_sim::RoadKind::Street),
         ] {
             w.apply(Command::BuildRoad {
                 from: Cell::new(a.0, a.1),
