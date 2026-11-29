@@ -121,6 +121,37 @@ pub const DOORS: [Color; 7] = [
 pub const SHUTTERS: [Color; 5] = [c(0x4F6B4A), c(0x3E5F7A), c(0x7A3530), c(0x5C6670), c(0xE9E1CC)];
 /// Stone for sills, lintels, cornices and copings.
 pub const STONE: Color = c(0xD9D2C2);
+/// Trim of the town's rendered fronts: window surrounds, cornices, string
+/// courses (sandstone, a warm sandstone, a pale stone, white).
+pub const TOWN_TRIMS: [Color; 4] = [c(0xE4D9C0), c(0xD6C29C), c(0xD9D2C2), c(0xF3EEE3)];
+/// Plinths and rusticated ground floors: grey, brown and red sandstone,
+/// granite.
+pub const PLINTHS: [Color; 4] = [c(0xB3A890), c(0xA39078), c(0x9C9A94), c(0xB49882)];
+/// Glass of the town's windows (darker than a shop's: rooms behind).
+pub const TOWN_GLASS: Color = c(0x4E6574);
+/// Shop awnings: muted fabric colours.
+pub const AWNINGS: [Color; 6] = [
+    c(0x2F5A46),
+    c(0x7A2E2A),
+    c(0x2E3F5C),
+    c(0xB38A3E),
+    c(0x5C6168),
+    c(0xA8483A),
+];
+/// Painted shop fronts and fascias: dark green, dark brown, dark blue-grey,
+/// cream, grey, oxblood.
+pub const SHOP_FRONTS: [Color; 6] = [
+    c(0x2E3A33),
+    c(0x4A2E26),
+    c(0x2C3440),
+    c(0xE9E3D3),
+    c(0x6B6E70),
+    c(0x5E2623),
+];
+/// Letters on fascias: gold, cream, black.
+pub const SIGN_INKS: [Color; 3] = [c(0xD9B45A), c(0xF3EBD8), c(0x23262A)];
+/// A pharmacy's green cross.
+pub const PHARMACY_GREEN: Color = c(0x1E9E4A);
 /// Dark metal: gutters, railings, window bars on modern blocks.
 pub const METAL_DARK: Color = c(0x3B4046);
 /// Profiled cladding on works and warehouses.

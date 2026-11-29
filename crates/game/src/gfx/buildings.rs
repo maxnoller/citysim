@@ -13,7 +13,7 @@ use citysim_sim::{Building, BuildingId, CELL_SIZE, Use};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 
-use super::building_gen::{self, Lod, ModelKey, OFFICE_GROUND, VARIANTS};
+use super::building_gen::{self, CORNER_LEFT, Lod, ModelKey, OFFICE_GROUND, OPEN_FRONT, VARIANTS};
 use super::follow::{DirtyChunks, WorldChanges};
 use super::land::{self, Inset, Lot, RoadEdges};
 use super::mesh_util::add_gpu;
@@ -536,7 +536,7 @@ impl Plugin for BuildingsPlugin {
 }
 
 /// Model key and placement for a building.
-pub fn model_key(b: &Building) -> ModelKey {
+pub fn model_key(world: &citysim_sim::World, b: &Building) -> ModelKey {
     let (w, _) = b.size();
     let d = built_rows(b);
     let office_ground = b.zone == citysim_sim::Zone::Mixed && b.uses.first().is_some_and(|u| u.kind == Use::Offices);
@@ -545,8 +545,69 @@ pub fn model_key(b: &Building) -> ModelKey {
         form: b.form,
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
-        variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
+        variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 } | variant_bits(world, b),
     }
+}
+
+/// The flags of a building's model that its surroundings decide: which
+/// side a corner building's side street is on (`CORNER_LEFT`), and whether
+/// a town-centre building or shop fronts a pedestrian street or a square
+/// (`OPEN_FRONT`: a café sets its tables out).
+fn variant_bits(world: &citysim_sim::World, b: &Building) -> u8 {
+    use citysim_sim::{Facing, Form, RoadKind, Zone, lots};
+    let fp = &b.footprint;
+    let Some(lattice) = world.zoning.lattice(fp.lattice) else {
+        return 0;
+    };
+    let f = b.front_dir();
+    // Model +x is the building's right.
+    let right = [f[1], -f[0]];
+    let front = lots::front_cells(fp, b.facing);
+    let mut bits = 0;
+    if b.form == Form::Corner {
+        'cells: for &c in &front {
+            let Some(cell) = world.zoning.cell(c) else { continue };
+            for g in Facing::ALL {
+                if g == b.facing || !cell.fronts_on(g) {
+                    continue;
+                }
+                let v = lattice.dir(g);
+                let side = v[0] * right[0] + v[1] * right[1];
+                if side.abs() > 0.5 {
+                    if side < 0.0 {
+                        bits |= CORNER_LEFT;
+                    }
+                    break 'cells;
+                }
+            }
+        }
+    }
+    if matches!(b.zone, Zone::Mixed | Zone::Commercial) {
+        let pedestrian = world.zoning.blocks.iter().any(|blk| {
+            blk.lattice == fp.lattice
+                && blk.front == b.facing
+                && front.iter().any(|&c| blk.contains(c))
+                && world
+                    .roads
+                    .segments
+                    .get(blk.segment)
+                    .is_some_and(|s| s.kind == RoadKind::Pedestrian)
+        });
+        let lot = lot_of(b);
+        let edge = lot.c + lot.f * lot.half.y;
+        let square = [6.0f32, 11.0, 16.0].into_iter().any(|k| {
+            let p = edge + lot.f * k;
+            world
+                .zoning
+                .cell_at([p.x, p.y])
+                .and_then(|c| world.zoning.cell(c))
+                .is_some_and(|x| x.zone == Some(Zone::Square))
+        });
+        if pedestrian || square {
+            bits |= OPEN_FRONT;
+        }
+    }
+    bits
 }
 
 /// Rotation turning the model's front (+z) towards `rotation` (the sim's
@@ -655,14 +716,14 @@ fn sync_buildings(
         touched.push(*id);
         let keep = buildings
             .get(*id)
-            .is_some_and(|b| !reloaded && model_key(b) == *k && pose_key(b) == *f && inset_of(*id, b) == *i);
+            .is_some_and(|b| !reloaded && model_key(world, b) == *k && pose_key(b) == *f && inset_of(*id, b) == *i);
         if !buildings.contains_key(*id) {
             gone.push(*id);
         }
         if !keep
             && !reloaded
             && let Some(b) = buildings.get(*id)
-            && rebuild_shows_site(*k, model_key(b))
+            && rebuild_shows_site(*k, model_key(world, b))
         {
             rebuilt.push(*id);
         }
@@ -700,9 +761,9 @@ fn sync_buildings(
         sp.at.insert(*id, chunk(b));
     }
     // New models for this frame, generated side by side.
-    models.prepare(missing.iter().map(|(_, b)| model_key(b)), &mut meshes);
+    models.prepare(missing.iter().map(|(_, b)| model_key(world, b)), &mut meshes);
     for (id, b) in missing {
-        let mk = model_key(b);
+        let mk = model_key(world, b);
         let young = world.time.tick.saturating_sub(b.created_tick) < ANIMATE_IF_YOUNGER && !fresh;
         let inset = inset_of(id, b);
         // The inset lives on the model children, so the grow animation can

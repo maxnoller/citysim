@@ -1155,8 +1155,14 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         // Houses share housing's models (their detached houses).
         Zone::Houses | Zone::Square => 1,
     };
+    // (The variant's flags, `OFFICE_GROUND`, `CORNER_LEFT`, `OPEN_FRONT`,
+    // change what is drawn, never the draws: the doors stay where the
+    // simulation's table has them.)
     let mut rng = Stream::new(
-        key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
+        (key.variant % VARIANTS as u8) as u32 * 7919
+            + key.level as u32 * 131
+            + kind_salt * 1_000_003
+            + key.cells.0 as u32 * 17,
     );
     let big = key.cells.0 >= 2 && key.cells.1 >= 2;
     // Heights grow only with level (the sim's top levels are
@@ -1187,9 +1193,11 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         // flats in green space at the top level), semi-detached pairs,
         // terraces joined along the street, rows of a perimeter block.
         Zone::Residential => match (key.form, key.level) {
-            (Form::Row | Form::Corner, _) => {
-                let n = tall(4, &mut rng).min(5);
-                com::block_row(&mut m, &mut rng, lot, n, corner)
+            // Storeys by level only, so a street's eaves line up (the roof
+            // storey of dormers makes a fifth).
+            (Form::Row | Form::Corner, level) => {
+                let n = if level <= 1 { 3 } else { 4 };
+                com::block_row(&mut m, &mut rng, lot, n, corner, key.variant)
             }
             (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2),
             (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3),
@@ -1212,9 +1220,9 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         },
         Zone::Commercial => match key.level {
             0 | 1 if big => com::supermarket(&mut m, &mut rng, lot),
-            0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner),
+            0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner, key.variant),
             0 | 1 => com::shop(&mut m, &mut rng, lot, 1),
-            2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner),
+            2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner, key.variant),
             2 => com::shop(&mut m, &mut rng, lot, 2),
             3 => {
                 let n = tall(3, &mut rng);
@@ -1231,15 +1239,16 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
         // The town centre: two storeys at level 1 (the shop and a floor of
-        // flats), three at 2, four or five at 3, each under a steep roof;
-        // an office below on some.
+        // flats), three at 2, four at 3 (by level only: the eaves line up),
+        // each under a tiled roof; an office below on some.
         Zone::Mixed => {
             let storeys = match key.level {
                 0 | 1 => 2,
                 2 => 3,
-                _ => tall(4, &mut rng),
+                _ => 4,
             };
-            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0, corner)
+            let office = key.variant & OFFICE_GROUND != 0;
+            com::town_house(&mut m, &mut rng, lot, storeys, office, corner, key.variant)
         }
     }
     m
@@ -1248,6 +1257,12 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
 /// Set in a town-centre building's `ModelKey::variant` when its ground
 /// floor is an office (no awning, no goods out front).
 pub const OFFICE_GROUND: u8 = 0x80;
+/// Set in a corner building's `ModelKey::variant` when its side street is
+/// on its left (`-x`; else on its right).
+pub const CORNER_LEFT: u8 = 0x40;
+/// Set in a shop's or town-centre building's `ModelKey::variant` when it
+/// fronts a pedestrian street or a square (a café sets its tables out).
+pub const OPEN_FRONT: u8 = 0x20;
 
 // ------------------------------------------------------------------ building sites
 
@@ -1551,7 +1566,7 @@ mod tests {
                         for p in &m.pos {
                             assert!(p.iter().all(|v| v.is_finite()));
                             assert!(p[0].abs() <= half && p[2].abs() <= half, "outside lot: {p:?} {key:?}");
-                            assert!(p[1] >= -0.01 && p[1] < 60.0, "height {p:?}");
+                            assert!(p[1] >= -0.01 && p[1] < 60.0, "height {p:?} {key:?}");
                         }
                     }
                 }

@@ -15,7 +15,7 @@
 #![cfg_attr(not(feature = "gfx"), allow(dead_code))]
 
 use bevy::prelude::*;
-use citysim_sim::{Cell, Command, RoadKind, World, Zone, scenarios};
+use citysim_sim::{Cell, Command, Form, RoadKind, World, Zone, scenarios};
 
 use crate::shared::CameraPose;
 
@@ -35,6 +35,27 @@ pub const LOD_DZ: f32 = 260.0;
 /// The zones whose models the sheet lines up (houses draw housing's
 /// detached houses and pairs).
 pub const KINDS: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
+
+/// The town fabric's forms the default rows do not show: a third-level
+/// terrace and corner buildings (kind, form, level, lot cells), in a block
+/// of their own west of the others. Odd seeds have their side street on
+/// the left and front a square (a café's tables out).
+pub const TOWN_ROWS: [(Zone, Form, u8, (u8, u8)); 7] = [
+    (Zone::Residential, Form::Terrace, 3, (1, 2)),
+    (Zone::Residential, Form::Corner, 3, (1, 2)),
+    (Zone::Residential, Form::Corner, 3, (2, 2)),
+    (Zone::Mixed, Form::Corner, 2, (1, 2)),
+    (Zone::Mixed, Form::Corner, 3, (1, 2)),
+    (Zone::Commercial, Form::Corner, 1, (1, 2)),
+    (Zone::Commercial, Form::Corner, 2, (1, 2)),
+];
+/// Centre of the town block's first slot.
+pub const TOWN: Vec2 = Vec2::new(172.0, 330.0);
+
+/// Centre of a slot of the town block.
+pub fn town_slot(row: usize, seed: u8, lod: usize) -> Vec2 {
+    TOWN + Vec2::new(seed as f32 * COL, row as f32 * ROW + lod as f32 * LOD_DZ)
+}
 
 /// Number of levels of detail shown.
 pub const LODS: usize = 3;
@@ -157,8 +178,30 @@ pub fn view(name: &str) -> Option<CameraPose> {
         let b = slot(kind, r, 3, lod);
         Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0))
     };
+    let town_row = |r: usize| {
+        let a = town_slot(r, 0, lod);
+        let b = town_slot(r, 3, lod);
+        pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0)
+    };
     Some(match base {
         "sheet" => pose(830.0, 640.0, 0.2, 0.95, 820.0),
+        "town" => {
+            let c = (town_slot(0, 0, lod) + town_slot(TOWN_ROWS.len() - 1, SEEDS - 1, lod)) * 0.5;
+            pose(c.x, c.y + 10.0, 0.32, 0.62, 300.0)
+        }
+        "t1" => town_row(0),
+        "t2" => town_row(1),
+        "t3" => town_row(2),
+        "t4" => town_row(3),
+        "t5" => town_row(4),
+        "t6" => town_row(5),
+        "t7" => town_row(6),
+        "m1" => row(Zone::Mixed, 1, (1, 2))?,
+        "m1w" => row(Zone::Mixed, 1, (2, 2))?,
+        "m2" => row(Zone::Mixed, 2, (1, 2))?,
+        "m2w" => row(Zone::Mixed, 2, (2, 2))?,
+        "m3" => row(Zone::Mixed, 3, (1, 2))?,
+        "m3w" => row(Zone::Mixed, 3, (2, 2))?,
         "res" => block(Zone::Residential),
         "com" => block(Zone::Commercial),
         "ind" => block(Zone::Industrial),
@@ -222,6 +265,20 @@ mod tests {
                 }
             }
         }
+        for r in 0..TOWN_ROWS.len() {
+            for lod in 0..LODS {
+                for seed in [0, SEEDS - 1] {
+                    let p = town_slot(r, seed, lod);
+                    assert!(p.cmpge(AREA.0).all() && p.cmple(AREA.1).all(), "town {r} {lod} {p}");
+                    // Clear of the first kind's block.
+                    assert!(
+                        p.x + COL * 0.5 < slot(Zone::Residential, 0, 0, 0).x - COL * 0.5 + 1.0,
+                        "{p}"
+                    );
+                }
+            }
+        }
+        assert!(view("t7-far").is_some() && view("town").is_some() && view("m3w").is_some());
         let w = world(1);
         assert!(w.roads.segments.len() >= 5, "{}", w.roads.segments.len());
     }

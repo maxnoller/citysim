@@ -273,28 +273,157 @@ pub fn pallets(m: &mut MeshBuilder, rng: &mut Stream, c: Vec2) {
     }
 }
 
-/// Café tables with parasols in front of a shop.
-pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: f32, color: Color) {
+/// Café tables in front of a shop whose front runs from `x0` to `x1` at
+/// `z` (the wall line; the tables stand towards +z): round tables with
+/// chairs; where the café fronts a pedestrian street or a square (`open`)
+/// two rows of them under square parasols in `color`, a low screen of
+/// planters at the outer edge; elsewhere one row of bistro tables against
+/// the wall. One draw from `rng` whichever.
+pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: f32, color: Color, open: bool) {
+    let mut r = Stream::new(rng.next_u32());
     m.detail_only(|m| {
-        let mut x = x0 + 0.8;
-        while x < x1 - 0.6 {
-            let c = Vec3::new(x, 0.0, z);
-            m.cylinder(c, 0.35, 0.72, 6, palette::FENCE, shade(palette::FENCE, 1.05));
-            for s in [-1.0f32, 1.0] {
-                let p = c + Vec3::new(s * 0.55, 0.0, 0.0);
-                m.cuboid(
-                    p - Vec3::new(0.17, 0.0, 0.17),
-                    p + Vec3::new(0.17, 0.45, 0.17),
-                    shade(color, 0.8),
+        let metal = Color::srgb_u32(0x3A3D40);
+        let top = Color::srgb_u32(0xE9E4DA);
+        let chair = r.pick(&[
+            Color::srgb_u32(0x6B4A36),
+            Color::srgb_u32(0x2F3A35),
+            Color::srgb_u32(0x9C9A94),
+        ]);
+        let rows: &[f32] = if open { &[1.3, 3.1] } else { &[0.62] };
+        let step = if open { 2.3 } else { 1.7 };
+        let n = (((x1 - x0) - 0.6) / step).floor().max(1.0) as usize;
+        let lead = (x1 - x0 - step * n as f32) * 0.5 + step * 0.5;
+        for (ri, &dz) in rows.iter().enumerate() {
+            for k in 0..n {
+                let x = x0 + lead + step * k as f32 + if ri == 1 { step * 0.15 } else { 0.0 };
+                let c = Vec3::new(x, 0.0, z + dz);
+                let q = std::f32::consts::FRAC_PI_2;
+                let seats: &[f32] = if open {
+                    &[0.0, q, 2.0 * q, 3.0 * q]
+                } else {
+                    &[0.0, 2.0 * q]
+                };
+                let turns: Vec<f32> = seats.iter().map(|&a| a + r.range(-0.25, 0.25)).collect();
+                // Table (a foot, a column, a round top) and chairs round it
+                // (a seat, legs as a block, a backrest): near.
+                m.fine_only(|m| {
+                    m.cylinder(c, 0.22, 0.04, 6, metal, metal);
+                    m.cylinder(c, 0.035, 0.72, 4, metal, metal);
+                    m.cylinder(c + Vec3::Y * 0.72, 0.36, 0.04, 8, top, top);
+                    for &a in &turns {
+                        let d = Vec3::new(a.cos(), 0.0, a.sin());
+                        let p = c + d * 0.62;
+                        let yaw = -a;
+                        m.box_yaw(p, Vec3::new(0.4, 0.45, 0.4), yaw, shade(chair, 0.8), chair);
+                        m.box_yaw(
+                            p + d * 0.18 + Vec3::Y * 0.45,
+                            Vec3::new(0.05, 0.42, 0.4),
+                            yaw,
+                            chair,
+                            chair,
+                        );
+                    }
+                });
+                if !m.fine && !open {
+                    // From the play height: a table's top.
+                    m.cylinder(c + Vec3::Y * 0.7, 0.4, 0.06, 4, top, top);
+                }
+                if (open && ri == 0 && k % 2 == 0) || (open && ri == 1 && k % 2 == 1) {
+                    // A square parasol over the table: pole, four panels and
+                    // a valance.
+                    let h = 2.35;
+                    m.fine_only(|m| m.cylinder(c + Vec3::Y * 0.76, 0.03, h - 0.7, 4, palette::FENCE, palette::FENCE));
+                    let s = 1.35;
+                    let apex = c + Vec3::Y * (h + 0.45);
+                    let corners = [
+                        c + Vec3::new(-s, h, -s),
+                        c + Vec3::new(s, h, -s),
+                        c + Vec3::new(s, h, s),
+                        c + Vec3::new(-s, h, s),
+                    ];
+                    for i in 0..4 {
+                        let (p, q) = (corners[i], corners[(i + 1) % 4]);
+                        let out = ((p + q) * 0.5 - c).with_y(0.0).normalize_or(Vec3::X);
+                        let up = (out * 0.45 + Vec3::Y * s).normalize();
+                        m.tri_facing(p, q, apex, up, color);
+                        m.fine_only(|m| {
+                            m.tri_facing(p, q, apex, -up, shade(color, 0.6));
+                            m.quad_facing([p, q, q - Vec3::Y * 0.2, p - Vec3::Y * 0.2], out, shade(color, 0.92));
+                        });
+                    }
+                }
+            }
+        }
+        if open && m.fine {
+            // Planters along the outer edge (near).
+            let zp = z + rows[rows.len() - 1] + 1.3;
+            let mut x = x0 + 0.6;
+            while x < x1 - 0.6 {
+                let c = Vec3::new(x, 0.0, zp);
+                m.cuboid2(
+                    c - Vec3::new(0.5, 0.0, 0.2),
+                    c + Vec3::new(0.5, 0.45, 0.2),
+                    Color::srgb_u32(0x8C8F8A),
+                    shade(palette::EARTH, 0.6),
                 );
+                super::props::bush(m, c + Vec3::Y * 0.4, 0.5, palette::HEDGE, x);
+                x += 2.4;
             }
-            if rng.chance(0.7) {
-                m.cylinder(c + Vec3::Y * 0.72, 0.03, 1.4, 4, palette::FENCE, palette::FENCE);
-                m.cone(c + Vec3::Y * 2.0, 1.0, 0.4, 8, color, 0.0);
-            }
-            x += 2.0;
         }
     });
+}
+
+/// A bicycle standing at `c`, along `yaw` (wheels, a frame, a saddle).
+pub fn bike(m: &mut MeshBuilder, c: Vec3, yaw: f32, color: Color) {
+    let dir = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+    let side = Vec3::new(dir.z, 0.0, -dir.x);
+    let tyre = palette::TYRE;
+    for s in [-0.52f32, 0.52] {
+        let w = c + dir * s + Vec3::Y * 0.34;
+        // A wheel: an octagon ring as two quads each way.
+        let pts: Vec<Vec3> = (0..8)
+            .map(|i| {
+                let a = i as f32 / 8.0 * std::f32::consts::TAU;
+                w + dir * (a.cos() * 0.33) + Vec3::Y * (a.sin() * 0.33)
+            })
+            .collect();
+        for i in 0..8 {
+            let (p, q) = (pts[i], pts[(i + 1) % 8]);
+            let k = (w - p) * 0.18;
+            m.quad_facing([p, q, q + (w - q) * 0.18, p + k], side, tyre);
+            m.quad_facing([p, q, q + (w - q) * 0.18, p + k], -side, tyre);
+        }
+    }
+    // Frame: a triangle of bars, the bars, the saddle.
+    let bar = |m: &mut MeshBuilder, a: Vec3, b: Vec3| {
+        let up = Vec3::Y * 0.025;
+        m.quad_facing([a - up, b - up, b + up, a + up], side, color);
+        m.quad_facing([a - up, b - up, b + up, a + up], -side, color);
+    };
+    let (rear, front) = (c - dir * 0.52 + Vec3::Y * 0.34, c + dir * 0.52 + Vec3::Y * 0.34);
+    let seat = c - dir * 0.12 + Vec3::Y * 0.85;
+    let head = c + dir * 0.38 + Vec3::Y * 0.9;
+    let crank = c + Vec3::Y * 0.3;
+    bar(m, rear, seat);
+    bar(m, rear, crank);
+    bar(m, crank, seat);
+    bar(m, seat, head);
+    bar(m, crank, head);
+    bar(m, head, front);
+    m.box_yaw(
+        seat + Vec3::Y * 0.02,
+        Vec3::new(0.24, 0.05, 0.1),
+        yaw,
+        palette::METAL_DARK,
+        palette::METAL_DARK,
+    );
+    m.box_yaw(
+        head + Vec3::Y * 0.05,
+        Vec3::new(0.05, 0.04, 0.5),
+        yaw,
+        palette::METAL_DARK,
+        palette::METAL_DARK,
+    );
 }
 
 /// Solar panels on a roof plane: `origin` at the lower-left corner, `u`

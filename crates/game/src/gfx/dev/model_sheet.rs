@@ -84,6 +84,28 @@ fn spawn_sheet(
             }
         }
     }
+    // The town block: corners and the forms the rows above leave out.
+    for (r, &(kind, form, level, cells)) in sheet::TOWN_ROWS.iter().enumerate() {
+        for seed in 0..sheet::SEEDS {
+            let flags = if seed % 2 == 1 {
+                building_gen::CORNER_LEFT | building_gen::OPEN_FRONT
+            } else {
+                0
+            };
+            let key = ModelKey {
+                kind,
+                form,
+                cells,
+                level,
+                variant: seed | flags,
+            };
+            for lod in 0..sheet::LODS {
+                if let Some(m) = building_gen::generate_lod(key, lod) {
+                    put(m, at(sheet::town_slot(r, seed, lod)), 0);
+                }
+            }
+        }
+    }
     // Vehicles: one row per body, detailed then distant; every other one
     // with its brake lights on.
     for (row, models) in vehicle_gen::sheet_models().into_iter().enumerate() {
@@ -147,7 +169,7 @@ fn spawn_sheet(
     }
     {
         let mut m = MeshBuilder::new();
-        lot_props::cafe_seating(&mut m, &mut rng, -3.0, 3.0, 0.0, palette::ACCENTS[0]);
+        lot_props::cafe_seating(&mut m, &mut rng, -3.0, 3.0, 0.0, palette::AWNINGS[3], true);
         items.push(next(m));
         let mut m = MeshBuilder::new();
         lot_props::solar_panels(
