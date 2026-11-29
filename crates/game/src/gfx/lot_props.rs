@@ -314,10 +314,16 @@ pub fn cafe_seating(m: &mut MeshBuilder, rng: &mut Stream, x0: f32, x1: f32, z: 
                         let d = Vec3::new(a.cos(), 0.0, a.sin());
                         let p = c + d * 0.62;
                         let yaw = -a;
-                        m.box_yaw(p, Vec3::new(0.4, 0.45, 0.4), yaw, shade(chair, 0.8), chair);
+                        // A seat on two leg frames and a backrest.
+                        m.box_yaw(p + Vec3::Y * 0.42, Vec3::new(0.42, 0.05, 0.42), yaw, chair, chair);
+                        let side = Vec3::new(-d.z, 0.0, d.x);
+                        for s in [-0.18f32, 0.18] {
+                            let leg = Vec3::new(0.38, 0.42, 0.03);
+                            m.box_yaw(p + side * s, leg, yaw, metal, metal);
+                        }
                         m.box_yaw(
-                            p + d * 0.18 + Vec3::Y * 0.45,
-                            Vec3::new(0.05, 0.42, 0.4),
+                            p + d * 0.19 + Vec3::Y * 0.47,
+                            Vec3::new(0.04, 0.4, 0.42),
                             yaw,
                             chair,
                             chair,

@@ -1912,7 +1912,7 @@ pub(super) fn turret(
         }
     });
     if !m.lod {
-        let top: Vec<Vec2> = (0..n).map(|i| pt(i, rad + 0.16)).collect();
+        let top: Vec<Vec2> = (0..n).map(|i| pt(i, rad + 0.1)).collect();
         m.prism(&top, y1 - 0.25, y1, trim, None);
     }
     // Windows on the facets facing out.
@@ -1939,7 +1939,7 @@ pub(super) fn turret(
     }
     // The crown.
     let base = Vec3::new(c.x, y1, c.y);
-    let r0 = rad + 0.25;
+    let r0 = rad + 0.1;
     let profile: &[(f32, f32)] = match crown {
         Crown::Spire => &[(1.0, 0.0), (0.0, 2.6)],
         Crown::Bell => &[(1.0, 0.0), (0.8, 0.7), (0.3, 1.35), (0.0, 2.3)],

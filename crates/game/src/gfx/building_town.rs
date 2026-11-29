@@ -209,7 +209,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     let rustic = rng.chance(0.6);
     let trade = Trade::ALL[rng.below(Trade::ALL.len() as u32) as usize];
     let name_seed = rng.next_u32();
-    let cafe_extra = rng.chance(0.2);
+    let cafe_extra = rng.chance(0.12);
     let door_t = rng.f();
     let flats_left = rng.chance(0.5);
     let awning_on = rng.chance(0.65);
@@ -222,6 +222,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     let turret_on = rng.chance(0.6);
     let crown = if rng.chance(0.5) { Crown::Spire } else { Crown::Bell };
     let turret_sides = if rng.chance(0.5) { 8 } else { 6 };
+    let cafe_open = rng.chance(0.18);
 
     // ---- the look.
     let wall_c = if brick { brick_col } else { render };
@@ -246,7 +247,8 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     };
     let shop = spec.ground == Ground::Shop;
     let office = spec.ground == Ground::Office;
-    let trade = if shop && cafe_extra && spec.kind == Kind::Town {
+    // A pedestrian street or a square draws cafés.
+    let trade = if shop && ((cafe_extra && spec.kind == Kind::Town) || (cafe_open && spec.open)) {
         Trade::Cafe
     } else {
         trade
@@ -357,7 +359,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
             return false;
         }
         let from = if right { w - a } else { a };
-        (turret && from < 2.2) || (cut > 0.0 && from < cut + 0.75)
+        (turret && from < 2.7) || (cut > 0.0 && from < cut + 0.75)
     };
     // Faces of the front: the main wall (cut short at a chamfer), the bay
     // and its returns.
@@ -370,13 +372,32 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     };
     let mut walls: Vec<Wall> = Vec::new();
     walls.push(Wall::new(front, fa0, fa1, front_bands.clone()));
+    // Over a shop the bay starts above the ground floor.
+    let bay_from = if spec.ground == Ground::Flats { 0.0 } else { gh };
+    let bay_bands: Vec<Band> = front_bands
+        .iter()
+        .copied()
+        .filter(|b| b.b0 >= bay_from - 1e-3)
+        .collect();
     let bay = risalit.then(|| {
         let f = face(front.at(ra0, 0.0, rd), Vec3::X, ra1 - ra0);
-        walls.push(Wall::new(f, 0.0, ra1 - ra0, front_bands.clone()));
+        walls.push(Wall::new(f, 0.0, ra1 - ra0, bay_bands.clone()));
         let l = face(front.at(ra0, 0.0, 0.0), Vec3::Z, rd);
         let rr = face(front.at(ra1, 0.0, rd), Vec3::NEG_Z, rd);
-        walls.push(Wall::new(l, 0.0, rd, front_bands.clone()));
-        walls.push(Wall::new(rr, 0.0, rd, front_bands.clone()));
+        walls.push(Wall::new(l, 0.0, rd, bay_bands.clone()));
+        walls.push(Wall::new(rr, 0.0, rd, bay_bands.clone()));
+        if bay_from > 0.0 {
+            m.quad_facing(
+                [
+                    front.at(ra0, bay_from, 0.0),
+                    front.at(ra1, bay_from, 0.0),
+                    front.at(ra1, bay_from, rd),
+                    front.at(ra0, bay_from, rd),
+                ],
+                -Vec3::Y,
+                shade(trim, 0.7),
+            );
+        }
         f
     });
     // The wall an opening at `a` along the front goes in (index into
@@ -552,7 +573,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
         let sax = axes(d, spacing, false);
         let blank = |a: f32| {
             let t = from_front(a);
-            (turret && t < 2.2) || (cut > 0.0 && t < cut + 0.75)
+            (turret && t < 2.7) || (cut > 0.0 && t < cut + 0.75)
         };
         // Ground floor: a shop front over the first part from the corner,
         // then the flats' door and windows.
@@ -1054,7 +1075,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
             let fi = if right { 1 } else { 3 };
             for &a in &axes(d, spacing, false) {
                 let t = if fi == 1 { a } else { d - a };
-                if (turret && t < 2.6) || t < cut + 1.4 || t > d - 1.4 {
+                if (turret && t < 3.0) || t < cut + 1.4 || t > d - 1.4 {
                     continue;
                 }
                 let z = r.z1 - t;
@@ -1082,8 +1103,8 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     }
     // ---- the corner turret.
     if turret {
-        let rad = 1.55;
-        let p = 0.75;
+        let rad = 1.75;
+        let p = 0.85;
         let (cx, ox) = if right {
             (r.x1 - (rad - p), 1.0)
         } else {

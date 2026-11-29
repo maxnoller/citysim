@@ -127,8 +127,12 @@ lot size in 8 seeds, once per level of detail; every vehicle (near, mid and far,
 bushes; props; building sites. Models skip `VisibilityRange`, so every level shows at any distance. The world is held
 paused so nothing moves between shots.
 
-Named still views: `sheet`, `res`, `com`, `ind`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w i1 i1w i2 i2w`
-(`w` = the wide lot), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`. A `-mid` or `-far`
+A town block west of the others (`sheet::TOWN_ROWS`) lines up what the default forms leave out: a third-level town
+terrace and the corner buildings (odd seeds with their side street on the left and a square in front, so a café's
+tables are out).
+
+Named still views: `sheet`, `res`, `com`, `ind`, `town`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w m1 m1w m2
+m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t7` (the town block's rows), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`. A `-mid` or `-far`
 suffix on a building view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
 
 ## UI captures: `CITYSIM_UI_SHOTS`
