@@ -18,14 +18,20 @@ fn rings(csv: Option<String>) {
         ("avenue x street", K::Avenue, K::Street, (18.0, 6.0)),
         ("avenue x avenue", K::Avenue, K::Avenue, (20.0, 20.0)),
     ];
-    let controls: [(&str, S, Option<R>); 6] = [
+    let controls: [(&str, S, Option<R>); 8] = [
         ("give-way", S::Priority, None),
         ("signals", S::Signal, None),
         ("mini", S::Priority, Some(R::Mini)),
         ("small", S::Priority, Some(R::Small)),
         ("medium", S::Priority, Some(R::Medium)),
         ("large", S::Priority, Some(R::Large)),
+        ("compact", S::Priority, Some(R::Compact)),
+        ("grand", S::Priority, Some(R::Grand)),
     ];
+    // `JBENCH_ONLY=a,b`: only these controls (by name).
+    let only: Option<Vec<String>> = std::env::var("JBENCH_ONLY")
+        .ok()
+        .map(|v| v.split(',').map(str::to_string).collect());
     // `JBENCH_WALKERS=n`: people a minute walking past every junction.
     let walkers: f32 = std::env::var("JBENCH_WALKERS")
         .ok()
@@ -35,12 +41,20 @@ fn rings(csv: Option<String>) {
     for (name, main, cross, (rm, rc)) in roads {
         for turning in [0.1f32, 0.3, 0.5] {
             for (cname, setting, ring) in controls {
+                if only.as_ref().is_some_and(|o| !o.iter().any(|x| x == cname)) {
+                    continue;
+                }
                 let mut b = Bench::crossing(main, cross, setting)
                     .turning(turning * 0.5, turning * 0.5)
                     .walkers(walkers);
                 if let Some(r) = ring {
                     let (w, n) = citysim_sim::capacity::build(&Bench::crossing(main, cross, setting));
-                    if n.is_some_and(|n| citysim_sim::roundabout::sizes(&w, n)[r as usize].1.is_err()) {
+                    let fits = |n| {
+                        citysim_sim::roundabout::sizes(&w, n)
+                            .iter()
+                            .any(|&(s, ref ok)| s == r && ok.is_ok())
+                    };
+                    if n.is_some_and(|n| !fits(n)) {
                         println!("{name:16} {:3.0}% {cname:9} does not fit", turning * 100.0);
                         continue;
                     }

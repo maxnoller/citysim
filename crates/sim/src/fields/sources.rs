@@ -128,6 +128,22 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
                 s.noise[i] += libm::powf(10.0, balance::NOISE_WORKS_DB / 10.0) * staff / 10.0;
             }
         }
+        // A power station: smoke, ground and noise by how hard it runs (the
+        // `services::emitters` rule, one building at a time).
+        if let Some(pl) = b.placed {
+            let spec = pl.spec();
+            if spec.pollution > 0.0 {
+                let o = world.services.output.get(&id).copied().unwrap_or_default();
+                let share = spec.provides.map_or(0.0, |x| o.used / (x.1 * pl.share()).max(1e-3));
+                let e = spec.pollution * share.clamp(0.0, 1.0);
+                m[5] = 255;
+                s.air[i] += e * balance::AIR_PER_PLANT;
+                s.ground[i] += e * balance::GROUND_PER_PLANT;
+                if e > 0.0 {
+                    s.noise[i] += libm::powf(10.0, balance::NOISE_PLANT_DB / 10.0) * e;
+                }
+            }
+        }
         if shops {
             m[2] = m[2].max([150, 200, 255][level]);
             if night && visitors > 0.0 {

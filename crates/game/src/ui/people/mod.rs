@@ -33,6 +33,8 @@ pub enum Target {
     Person(CitizenId),
     Place(BuildingId),
     Vehicle(VehicleId),
+    /// Not a view: a step of a placed building's funding, percent.
+    Funding(BuildingId, i32),
 }
 
 /// What a link leads to, where the panel draws it apart (an action button's icon).

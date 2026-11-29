@@ -9,6 +9,11 @@
 //! kerb bays is coloured by the share of its spaces taken, in the same bands,
 //! and every space on a lot is a small patch, green while free, red while a
 //! car stands on it or is on its way to it. Refreshed once a second.
+//!
+//! Service maps (`OverlayMode::Service`): under the veil, every road in the service's colour where its network has
+//! enough, amber where some of its buildings go without, grey where no provider reaches; every building that needs
+//! the service a patch, green while served and red while it goes without; providers in the service's colour.
+//! Redrawn at every sharing-out (`world.services.version`) or road change.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -31,6 +36,9 @@ struct Veil;
 #[derive(Component)]
 struct ParkingPatches;
 
+#[derive(Component)]
+struct ServicePatches;
+
 #[derive(Default)]
 struct OverlayState {
     layout_key: Option<(u64, u64)>,
@@ -42,8 +50,10 @@ pub struct OverlayPlugin;
 
 impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
-            .add_systems(Update, (draw_traffic, draw_parking).in_set(GameSet::Render));
+        app.add_systems(Startup, setup).add_systems(
+            Update,
+            (draw_traffic, draw_parking, draw_service).in_set(GameSet::Render),
+        );
     }
 }
 
@@ -77,6 +87,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     commands.spawn((
         Name::new("Parking overlay"),
         ParkingPatches,
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            depth_bias: 4.0,
+            ..default()
+        })),
+        Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+    ));
+    commands.spawn((
+        Name::new("Service map"),
+        ServicePatches,
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
@@ -211,7 +234,7 @@ fn draw_traffic(
     let target = if on { Visibility::Inherited } else { Visibility::Hidden };
     vis.set_if_neq(target);
     // (The veil is under both maps.)
-    let veiled = if on || *mode == OverlayMode::Parking || mode.field().is_some() {
+    let veiled = if on || matches!(*mode, OverlayMode::Parking | OverlayMode::Service(_)) || mode.field().is_some() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -332,6 +355,97 @@ fn draw_parking(
     }
     *last = Some((now, generation));
     let m = parking_patches(&sim.world);
+    if m.is_empty() {
+        commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
+    } else {
+        commands
+            .entity(entity)
+            .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
+    }
+}
+
+/// The colour of a networked service on its map (the interface's `theme::service_color`).
+pub fn service_color(s: citysim_sim::Service) -> Color {
+    match s {
+        citysim_sim::Service::Power => Color::srgb_u8(0xf2, 0xc9, 0x4c),
+        citysim_sim::Service::Water => Color::srgb_u8(0x5a, 0xa9, 0xe6),
+        citysim_sim::Service::Sewage => Color::srgb_u8(0x9b, 0x8f, 0x5a),
+        citysim_sim::Service::Parking => Color::srgb_u8(0x6f, 0x8f, 0xb3),
+    }
+}
+
+/// The service map's mesh (see the module docs).
+fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: &RoadLayout) -> MeshBuilder {
+    use citysim_sim::services;
+    let mut m = MeshBuilder::new();
+    let ok = service_color(s);
+    let grey = Color::srgb(0.55, 0.57, 0.6);
+    for g in &layout.segs {
+        let Some(id) = g.id else { continue };
+        let (t0, t1) = g.span();
+        if t1 - t0 < 0.1 {
+            continue;
+        }
+        let col = match services::road_network(world, s, id) {
+            Some(n) if n.supply + n.stored <= 0.0 && n.import <= 0.0 => grey,
+            Some(n) if n.short > 0 => mix(palette::TRAFFIC_JAM, palette::TRAFFIC_BUSY, 0.35),
+            Some(_) => ok,
+            None => grey,
+        };
+        let h = g.style.h * 0.45;
+        road_geom::strip(&mut m, &g.frame, t0, t1, -h, h, STRIP_Y, lin(col));
+    }
+    for (id, b) in world.buildings.iter() {
+        let provider = b.placed.and_then(|p| p.spec().provides).is_some_and(|p| p.0 == s);
+        let col = if provider {
+            mix(ok, Color::WHITE, 0.15)
+        } else if world.services.lack(id).has(s) {
+            palette::TRAFFIC_JAM
+        } else if services::consumes(world, id, s) {
+            palette::TRAFFIC_FREE
+        } else {
+            continue;
+        };
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        let q = q.map(|p| p + (c - p).normalize_or_zero() * 1.0);
+        m.quad_up(q.map(|v| Vec3::new(v.x, STRIP_Y + 0.02, v.y)), lin(col));
+    }
+    m
+}
+
+/// What the service map was last drawn for: world, roads, sharing-out, service.
+type ServiceKey = (u64, u64, u64, Option<citysim_sim::Service>);
+
+#[allow(clippy::too_many_arguments)]
+fn draw_service(
+    mut commands: Commands,
+    mode: Res<OverlayMode>,
+    sim: Res<SimWorld>,
+    shared: Res<super::roads::SharedLayout>,
+    mut last: Local<Option<ServiceKey>>,
+    mut layout: Local<Option<((u64, u64), RoadLayout)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut q: Query<(Entity, &mut Visibility), With<ServicePatches>>,
+) {
+    let Ok((entity, mut vis)) = q.single_mut() else { return };
+    let OverlayMode::Service(s) = *mode else {
+        vis.set_if_neq(Visibility::Hidden);
+        *last = None;
+        return;
+    };
+    let w = &sim.world;
+    let key = (sim.generation, w.versions.roads, w.services.version, Some(s));
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    let lk = sim.key(w.versions.roads);
+    if layout.as_ref().is_none_or(|l| l.0 != lk) {
+        *layout = Some((lk, super::roads::layout_of(&shared, &sim)));
+    }
+    let Some((_, l)) = layout.as_ref() else { return };
+    let m = service_patches(w, s, l);
     if m.is_empty() {
         commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
     } else {

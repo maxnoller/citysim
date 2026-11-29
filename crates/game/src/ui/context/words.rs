@@ -51,7 +51,37 @@ pub fn error_text(e: &CommandError) -> String {
             citysim_sim::UndoProblem::RoadsChanged => "the roads have changed since".into(),
             citysim_sim::UndoProblem::Nothing => "there's nothing to take back".into(),
         },
+        CommandError::CannotPlace(p) => place_problem_text(p),
     }
+}
+
+/// Why a building can't be placed there.
+pub fn place_problem_text(p: &citysim_sim::services::PlaceProblem) -> String {
+    use citysim_sim::services::PlaceProblem as P;
+    match p {
+        P::Locked { needs } => format!("Opens when the town has {} residents", format::group(*needs as u64)),
+        P::NoLand { .. } => "No building land here: place it beside a road".into(),
+        P::NotFacingRoad { .. } => "Its front must face the road (R turns it)".into(),
+        P::InTheWay { .. } => "Buildings are in the way. Bulldoze them first".into(),
+        P::AwayFromRiver { .. } => "It must stand by the river, along the west edge".into(),
+        P::NotPlaced => "Only buildings you placed have a budget".into(),
+        P::BadFunding => "Funding goes from 50% to 150%".into(),
+        P::OnSquare { .. } => "A square is laid out here: de-zone it first".into(),
+    }
+}
+
+/// [`error_text`], knowing the world: a road refused by a building the
+/// player placed says so (roads go round those).
+pub fn error_text_in(world: &World, e: &CommandError) -> String {
+    if let CommandError::BuildingInTheWay { building, .. } = e
+        && let Some(p) = world.buildings.get(*building).and_then(|b| b.placed)
+    {
+        return format!(
+            "The {} is in the way: roads go round the buildings you place",
+            p.spec().name.to_lowercase()
+        );
+    }
+    error_text(e)
 }
 
 /// Traffic band of a direction's `congestion_in`, as the overlay draws it.
@@ -204,7 +234,7 @@ pub fn ring_problem_text(p: &citysim_sim::RingProblem) -> String {
     match p {
         P::TooFewArms => "A roundabout needs three or more roads".into(),
         P::TooManyArms => "Too many roads meet here for a roundabout".into(),
-        P::Highway => "Not where the highway meets".into(),
+        P::Highway => "Where the highway meets: only a grand roundabout".into(),
         P::AvenueOnMini => "Too small for an avenue: pick a bigger size".into(),
         P::ArmsTooClose { degrees, .. } => format!("Roads meet at {degrees:.0}°: too sharp for this size"),
         P::NeighbourTooClose { .. } => "Too close to the next junction for this size".into(),

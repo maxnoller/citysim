@@ -77,6 +77,11 @@ pub struct World {
     /// [`crate::fields`]; travels in save extension block 15).
     #[serde(skip)]
     pub fields: crate::fields::Fields,
+    /// City services: who lacks what, the networks, water in towers, the
+    /// day's bill (see [`crate::services`]; travels in save extension block
+    /// 16).
+    #[serde(skip)]
+    pub services: crate::services::Services,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -108,6 +113,7 @@ impl World {
             walking: Default::default(),
             parking: Default::default(),
             fields: Default::default(),
+            services: Default::default(),
             cache: Derived::default(),
         };
         let start = World::highway_entry_cell();
@@ -176,6 +182,8 @@ impl World {
         w.buildings = self.buildings.clone();
         w.growth = self.growth.clone();
         w.economy = self.economy.clone();
+        // (Placing checks the milestones.)
+        w.stats = self.stats.clone();
         // Junction settings and rings: ring land, ring fits and the undo
         // record of an action read them.
         w.traffic.junction_states = self.traffic.junction_states.clone();
@@ -294,6 +302,12 @@ impl World {
             economy::end_of_day(self);
         }
         economy::hourly(self);
+        {
+            // Supply shared out on the service networks (every
+            // `services::ROUND_TICKS`).
+            let _p = span("step.services");
+            crate::services::tick(self);
+        }
         {
             // Parking spaces and occupancy for these roads and buildings
             // (every trip below reads them).

@@ -21,8 +21,9 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   traffic lights and give-way signs.
 - `land/`: where the drawn roads are, and land fitted clear of them.
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
-- `buildings`, `building_gen`, `building_res`, `building_com`, `building_ind`, `lot_props`, `props`, `smoke`:
-  buildings, sites, their models, small props, chimney smoke.
+- `buildings`, `building_gen`, `building_res`, `building_com`, `building_ind`, `building_svc`, `lot_props`,
+  `props`, `smoke`: buildings, sites, their models (`building_svc`: the buildings the player places, keyed by
+  `ModelKey::facility`, drawn over their whole lot, no yard, no construction site), small props, chimney smoke.
 - `vehicles`, `vehicle_gen`, `people`, `person_gen`, `motion`: cars, trucks and people on foot.
 - `parked`: the household cars standing on parking spaces.
 - `cursor`, `guides`, `road_tool`: tool feedback, highlights, selection marks.
@@ -220,15 +221,26 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `roads` keeps street furniture clear of driveways (`buildings::DrivewayMouths`).
 - `ring_geom` draws a roundabout inside its junction mesh: the circulating carriageway with kerb fillets onto the
   outer kerb, a pavement round the outside, an island with a mountable apron (a low painted dome on a mini) and a
-  planting or feature picked by a seed from the ring's position (the same after a save and load), lane line,
-  circulation arrows, a zebra per arm, splitter islands on street arms, lamps. Its give-way lines and signs are
-  drawn by `signals`.
+  planting or feature picked by a seed from the ring's position (the same after a save and load), lane line
+  (dashed on two lanes, solid between a grand ring's three: lanes by exit, no changing), circulation arrows, a zebra
+  per arm, splitter islands on street arms, lamps; a grand ring's slip lanes as their own strips with edge lines
+  along the sim's slip paths (`RingDraw::slips`), the pavement outside them. Its give-way lines and signs are drawn by
+  `signals`.
 - `signals`: static furniture (poles, mast arms over avenues, signs, shark teeth) is one mesh per junction, rebuilt
   when its control or geometry changes; each signal head has one lens entity that swaps mesh and material handle
   when the aspect changes.
 - `overlay`, parking map (`OverlayMode::Parking`): the same veil, each run of kerb bays as a strip beside the
   kerb coloured by the share of its spaces taken (`parking::segment_use`, the bands of the ui legend), and each lot
   space as a small patch, taken or free. Redrawn when `world.parking.version` or the roads change.
+- `overlay`, service maps (`OverlayMode::Service`): the veil, roads in the service's colour where their network has
+  enough, amber where some go without, grey where nothing reaches; buildings that need it green or red; providers
+  in the service's colour. Redrawn at every sharing-out (`world.services.version`).
+- `cursor`: the placing tool's ghost (`ToolPreview::placing`): the lot filled and outlined (its front edge stronger),
+  the model washed in the tool's colour, the trouble spot ringed.
+- `parked`: a garage's cars stand on its decks (`parking::spot_height`).
+- Brown-outs (`buildings::brownout`): the models of a building that goes without power carry `MeshTag` bit 1
+  (`TAG_DARK`); `city.wesl` keeps its windows, shop fronts, signs, lamps and far body dark. Refreshed at every
+  sharing-out and every 20 frames (near models come and go). The power stations' stacks smoke.
 - `overlay` (traffic map): a light veil and a strip per direction of every segment, coloured by `congestion_in`:
   green below `CONGESTION_BUSY`, amber up to `CONGESTION_JAM`, red from it (the bands of the ui legend). Strips stop
   at junction edges.

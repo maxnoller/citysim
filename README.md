@@ -60,7 +60,12 @@ working hours and empty out the city's purse.
   markers, the performance panel) are remembered. Designed at 1920x1080, compact down to 1280x720, sharp at 2560x1440.
 - Pause and four speeds (1x, 3x, 6x, 12x: a day in 16 minutes down to 80 seconds), one save slot.
 
-Out of scope for this version: terrain height, water, transit, utilities, land value, pollution and audio.
+- **City services**: place power stations, wind turbines, solar fields, pumping stations, wells, water towers,
+  sewage works and car parks beside a road from the Services drawer; every road carries power, water and sewage to
+  the buildings on it, nearest first, so a shortage hits the far end of town first. A placed building has its own
+  budget (funding 50-150 %), and maps show who is served and who goes without.
+
+Out of scope for this version: terrain height, transit, land value, pollution and audio.
 
 ## Build and run
 
@@ -97,6 +102,7 @@ kept in `~/.config/citysim/settings.cfg` (the same folders on macOS and Windows;
 | R | Roads (again: street / avenue) · J junctions: lights, priority or a roundabout |
 | Z | Zones (again: homes / shops / industry / de-zone) |
 | B | Bulldozer on / off (off: back to the tool you had) |
+| V | Services: place a power station, waterworks or car park (R turns it to another road side) |
 | Tab | Next mode of the tool (roads: straight, curve, chain, grid, upgrade, junctions; zones: paint, along a road, fill, rectangle; bulldozer: road or building, area); in the city window: next page (Shift+Tab: back) |
 | Alt · Backspace · [ ] | Hold to place without snapping · remove the last point · grid block size |
 | Ctrl+Z | Undo the last road, zoning, junction change or demolition, exactly: roads as they were, demolished buildings with their households and staff, and everything it cost refunded |

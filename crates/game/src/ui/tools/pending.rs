@@ -175,6 +175,25 @@ pub fn pending(
     let cursor = state.cursor.filter(|_| state.on_map || state.busy());
     match tool {
         ActiveTool::Inspect => Pending::None,
+        ActiveTool::Place(facility) => {
+            let Some(c) = cursor else { return Pending::None };
+            match citysim_sim::services::snap(world, facility, c, opts.place_turn) {
+                Some((cell, facing)) => Pending::Place {
+                    ops: vec![Op::Cmd(Command::Place { facility, cell, facing })],
+                    facility,
+                    ghost: citysim_sim::services::layout(world, facility, cell, facing),
+                    blocking: citysim_sim::services::in_the_way(world, facility, cell, facing),
+                    hint: None,
+                },
+                None => Pending::Place {
+                    ops: Vec::new(),
+                    facility,
+                    ghost: None,
+                    blocking: Vec::new(),
+                    hint: Some("Point at land beside a road"),
+                },
+            }
+        }
         ActiveTool::Road => match modes.road {
             RoadMode::Straight | RoadMode::Curve | RoadMode::Continuous | RoadMode::Grid => {
                 if state.draft.is_empty() {

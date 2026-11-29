@@ -56,6 +56,8 @@ pub enum Damage {
     Economy,
     /// Air, noise, ground and land value (extension block 15).
     Fields,
+    /// City services and placed buildings (block 16).
+    Services,
 }
 
 impl Corruption {
@@ -81,6 +83,7 @@ impl fmt::Display for Damage {
             Damage::Roundabouts => "the roundabouts",
             Damage::Economy => "the money or the clock",
             Damage::Fields => "the air, noise and land values",
+            Damage::Services => "the city services",
         })
     }
 }
@@ -540,6 +543,48 @@ pub(crate) fn rings(
     }
     if rings.len() > w.roads.nodes.len() {
         return Err(Corruption::new(part, Damage::Roundabouts, "more rings than junctions"));
+    }
+    Ok(())
+}
+
+/// The services of extension block 16: placed buildings exist, numbers are
+/// finite and in range, lists no longer than the world they describe.
+pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SavePart) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Services, d));
+    let n = w.buildings.len();
+    if s.placed.len() > n || s.supply.len() > n || s.stored.len() > n || s.output.len() > n {
+        return bad("more service records than buildings".into());
+    }
+    if s.networks.len() > 3 * (w.roads.nodes.len() + 1) || s.river.len() > n {
+        return bad("more networks than roads".into());
+    }
+    for &(id, _, funding) in &s.placed {
+        if !w.buildings.contains_key(id) {
+            return bad(format!("placed {id:?} is missing"));
+        }
+        if !(crate::services::FUNDING_MIN..=crate::services::FUNDING_MAX).contains(&funding) {
+            return bad(format!("{id:?} funded at {funding} %"));
+        }
+    }
+    let ok = |x: f32| x.is_finite() && (0.0..1.0e7).contains(&x);
+    let okd = |x: f64| x.is_finite() && (0.0..1.0e12).contains(&x);
+    if s.stored.iter().any(|v| !ok(v.1))
+        || s.output.iter().any(|v| !ok(v.1.available) || !ok(v.1.used))
+        || s.unmet.iter().any(|&u| !(0.0..=1.0).contains(&u))
+        || s.river.iter().any(|r| !ok(r.1) || !r.0.iter().all(|v| v.is_finite()))
+        || !okd(s.today.fuel)
+        || !okd(s.today.export)
+        || s.today.import.iter().any(|&v| !okd(v))
+    {
+        return bad("a service figure out of range".into());
+    }
+    for x in &s.networks {
+        let all = [
+            x.supply, x.demand, x.served, x.import, x.export, x.stored, x.store, x.dirty,
+        ];
+        if !all.iter().all(|&v| ok(v)) {
+            return bad("a network figure out of range".into());
+        }
     }
     Ok(())
 }

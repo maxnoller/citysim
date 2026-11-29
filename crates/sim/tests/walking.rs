@@ -237,10 +237,15 @@ fn people_walk_round_roundabouts_and_cars_wait_for_them() {
     let rings: Vec<NodeId> = junction::junction_nodes(&w)
         .filter(|&n| roundabout::roundabout(&w, n).is_some())
         .collect();
-    assert_eq!(rings.len(), 5);
+    assert_eq!(rings.len(), 7);
     let net = walk::network(&w).expect("network").clone();
     for &n in &rings {
-        let arms = w.roads.nodes[n].segments.len();
+        // (Every arm with a pavement: the highway has none.)
+        let arms = w.roads.nodes[n]
+            .segments
+            .iter()
+            .filter(|&&s| walk::pavement_m(w.roads.segments[s].kind) > 0.0)
+            .count();
         let zebras = net.crossings.iter().filter(|c| c.ring == Some(n)).count();
         assert_eq!(zebras, arms, "a zebra across every arm of ring {n:?}");
         for c in net.crossings.iter().filter(|c| c.ring == Some(n)) {

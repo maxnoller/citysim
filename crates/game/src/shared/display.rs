@@ -12,6 +12,9 @@ pub enum OverlayMode {
     Traffic,
     /// How full the kerbs and car parks are.
     Parking,
+    /// A networked city service: who is served and who goes without, and
+    /// where its providers stand.
+    Service(citysim_sim::Service),
     /// Air pollution (the day's), noise (the day's), land value: the
     /// simulation's fields (`citysim_sim::fields`), coloured by
     /// [`field_color`].

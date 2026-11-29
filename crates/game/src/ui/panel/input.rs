@@ -176,7 +176,7 @@ pub(super) fn follow(
                 None => (people::person_position(w, c), FollowOn::Point),
             },
         },
-        Some(Target::Place(b)) => (w.buildings.get(b).map(|b| b.center()), FollowOn::Point),
+        Some(Target::Place(b) | Target::Funding(b, _)) => (w.buildings.get(b).map(|b| b.center()), FollowOn::Point),
         Some(Target::Vehicle(v)) => (
             w.vehicles.get(v).map(|veh| citysim_sim::drive::vehicle_pose(w, veh).0),
             FollowOn::Vehicle(v),
@@ -228,7 +228,7 @@ pub(super) fn panel_sheet(
     if let Some(t) = view.current() {
         return match t {
             Target::Person(c) => people::person_sheet(world, c, routes),
-            Target::Place(b) => people::place_sheet(world, b),
+            Target::Place(b) | Target::Funding(b, _) => people::place_sheet(world, b),
             Target::Vehicle(v) => people::vehicle_sheet(world, v),
         };
     }

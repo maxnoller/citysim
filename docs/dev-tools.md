@@ -138,7 +138,10 @@ and forced tool state, saves `dir/NN-name.png` for each and exits. Best on `CITY
 wants `rings`); with the demo cached a run of a few states takes about 10 s.
 
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
-  `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
+  `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
+  district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
+  `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
+  `power-budget`, `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
@@ -397,7 +400,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   in `target/headless/<scenario>.csv` (`CITYSIM_HEADLESS_OUT`). Scenarios: `hierarchy rings street_rings minis
   street_minis streets rescue bypass single_artery grid upfront res_only two_grid artery artery_fixed european mixed_town
   apart_town short_industry
-  short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
+  short_industry_fixed organic overbuilt hierarchy_unserved` (the avenue city building no power station). The
+  static towns keep their services up through `scenarios::keep_services`. A seed run's summary line ends with the
+  delay factor, cars given up as a share of trips, the placed buildings, buildings short of power now and at the
+  worst, the power bought in, and yesterday's power and per-resident services costs and net. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
   sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
   (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
@@ -457,13 +463,15 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `rebuildprobe [days] [seed]` (4, 7): grows `organic`, checks overlapping buildings, and that every road can be
   built again right after it is removed.
 - `jbench [csv] [only=NAME]`: cars a minute through one junction of each kind, saturated from every approach.
-  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares,
+  `jbench rings [csv]`: give-way, signals and every roundabout size at three crossings and three turning shares
+  (`JBENCH_ONLY=compact,grand` picks controls by name),
   with the mean wait at moderate demand; `JBENCH_WALKERS=n` people a minute walking past.
 - `people [days] [out_dir] [hierarchy]` (5, `target/people`): a grid city grown, then a day recorded: `days.csv`,
   `activity.csv`, `trips.csv`, `timeline.csv`, `samples.txt`, `week.txt`, `sanity.txt`, `households.csv`. Charts:
   `python3 crates/sim/examples/plot_people.py DIR PREFIX`.
 - `overlap [scenario..] [--days N] [--hour H] [--seeds N]`: vehicle bodies never overlap, measured. Grows `organic`,
-  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis` and `demo` (the rings demo town) side by
+  `hierarchy`, `streets`, `rings`, `minis`, `street_rings`, `street_minis`, `demo` (the rings demo town), `european`,
+  `grand` (grand and compact rings, funded) and `compacts` (compact rings in the streets city) side by
   side, then counts overlapping pairs of bodies (`drive::body_pose`, real sizes) every tick for two in-game hours from
   07:00, by where they happen (lanes, boxes, rings) and their depth; `OVERLAP_DETAIL=1` prints every pair with both
   vehicles' movements and classes. `tests/bodies.rs` asserts none in grown cities.

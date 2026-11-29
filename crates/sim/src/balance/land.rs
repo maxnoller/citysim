@@ -44,8 +44,13 @@ pub const AIR_PER_WORKER: [f32; 3] = [0.45, 0.32, 0.22];
 /// Air that is clean / bad for the homes under it (index points).
 pub const AIR_CLEAN: f32 = 6.0;
 pub const AIR_BAD: f32 = 45.0;
-/// Power plants will add their smoke through `fields::emit_air` (none yet).
-pub const AIR_PER_POWER_MW: f32 = 0.0;
+/// A power station running flat out with `Spec::pollution` 1 (coal; gas
+/// is 0.3, wind and sun nothing): its smoke (index points a real second),
+/// what it puts into the ground each cycle, and its noise (dB(A) in its
+/// cell), all in proportion to how hard it runs (`services::emitters`).
+pub const AIR_PER_PLANT: f32 = 24.0;
+pub const GROUND_PER_PLANT: f32 = 0.12;
+pub const NOISE_PLANT_DB: f32 = 66.0;
 
 // ----------------------------------------------------------------- noise ----
 

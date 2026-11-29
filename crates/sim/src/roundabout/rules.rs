@@ -256,7 +256,8 @@ pub(crate) fn way_in_clear_now(
 /// touching the other at all; the other waits.
 pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: &[RingCar]) -> Vec<f32> {
     let n = cars.len();
-    let look = balance::RING_LOOKAHEAD_M.min(0.45 * std::f32::consts::TAU * ring.dims.lane_r[1]);
+    let look = balance::RING_LOOKAHEAD_M
+        .min(0.45 * std::f32::consts::TAU * ring.dims.lane_radius(ring.dims.lanes.saturating_sub(1)));
     // How far car `xi` may go before touching car `yi` with margins
     // `ahead` / `side`.
     let hit = |xi: usize, yi: usize, ahead: f32, side: f32| -> f32 {

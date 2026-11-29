@@ -754,7 +754,7 @@ pub(super) fn ring_walks(
 ) {
     let roads = &world.roads;
     let c = ring.center;
-    let rp = ring.dims.outer_r + ring.dims.pavement_m * 0.5;
+    let rp = ring.dims.pavement_r();
     let k = arms.len();
     // Where an arm's pavement on `side` (+1 right, -1 left, looking away
     // from the node) meets the ring's pavement.

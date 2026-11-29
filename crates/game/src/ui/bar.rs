@@ -398,6 +398,14 @@ const SLOTS: [&[SlotDef]; 3] = [
             "Zone lots for homes, shops and industry; buildings grow by demand. Z again: next zone type.",
         ),
         (
+            UiAction::ServiceTool,
+            icon::ZAP,
+            "Services",
+            "V",
+            "Services",
+            "Power stations, water and sewage works, car parks: place them beside a road and keep them funded.",
+        ),
+        (
             UiAction::RoadMode(RoadMode::Junction),
             icon::WAYPOINTS,
             "Junctions",
