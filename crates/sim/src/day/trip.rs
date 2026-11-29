@@ -15,6 +15,7 @@ pub(super) fn turn_back(world: &mut World, driver: CitizenId, home: BuildingId) 
         return;
     };
     traffic::redirect(world, v, place, Some(home));
+    car::heading_home(world, driver, home);
     let due = world.time.tick + secs_to_ticks(estimate_s(at, pos_of(world, Some(home))));
     for m in std::iter::once(driver).chain(riders_of(world, driver)) {
         if let Location::Travelling(mj) = world.citizens[m].location {
@@ -106,7 +107,10 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
         d.citizen = Some(id);
         d.from_building = from;
         d.to_building = Some(to);
-        traffic::request_trip(world, d);
+        // To the car first (with everyone coming along), then the drive.
+        car::start_drawn(world, id, from, to, passengers, d);
+    } else if mode == TravelMode::Driving {
+        car::leave_offmap(world, id, from);
     }
     let until = arrive_tick.unwrap_or(now + HOUR);
     people::set_place(world, id, Activity::Travelling, Location::Travelling(journey), until);
@@ -229,6 +233,7 @@ pub(crate) fn move_in(world: &mut World, hid: crate::HouseholdId, driver: Citize
 /// walker or the car is, else the whole way less the time already under
 /// way.
 pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
+    car::abandon(world, id);
     let Some(c) = world.citizens.get(id) else { return };
     let Location::Travelling(j) = c.location else { return };
     let at = match j.mode {
@@ -254,7 +259,26 @@ pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
         driver: None,
         ..j
     };
+    // Anyone riding with them (on foot beside them to the car) goes the same way.
+    let riders = if j.mode == TravelMode::Driving {
+        riders_of(world, id)
+    } else {
+        Vec::new()
+    };
     people::set_place(world, id, Activity::Travelling, Location::Travelling(j), t);
+    for r in riders {
+        if let Location::Travelling(rj) = world.citizens[r].location {
+            let rj = Journey {
+                vehicle: None,
+                arrive_tick: Some(t),
+                due_tick: rj.due_tick.max(t),
+                mode: TravelMode::NoCar,
+                driver: None,
+                ..rj
+            };
+            people::set_place(world, r, Activity::Travelling, Location::Travelling(rj), t);
+        }
+    }
 }
 
 /// Members riding with `driver` right now.

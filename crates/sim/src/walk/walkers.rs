@@ -159,7 +159,12 @@ impl Walker {
         let (p, d) = self.line_pose();
         // Sideways offset, eased out over the first and last metres (the
         // door).
-        let k = (self.done_m() / 2.0).min(self.left_m() / 2.0).clamp(0.0, 1.0);
+        // (Not at a kerb: their place there is kept in full.)
+        let k = if self.state == WalkState::Waiting {
+            1.0
+        } else {
+            (self.done_m() / 2.0).min(self.left_m() / 2.0).clamp(0.0, 1.0)
+        };
         let r = crate::junction::right_of(d);
         let o = self.offset * k;
         self.pos = [p[0] + r[0] * o, p[1] + r[1] * o];
@@ -396,7 +401,12 @@ pub(super) fn reroute_all(world: &mut World) {
         let w = &world.walking.walkers[&id];
         let (pos, to) = (w.pos, w.to);
         let who = walker_who(world, id);
-        let Some(target) = world.buildings.get(to).map(|b| door_path(b, who)) else {
+        // On the way to their car: to the pavement beside it.
+        let target = match crate::parking::walk_goal(world, id) {
+            Some(p) => Some([p, p]),
+            None => world.buildings.get(to).map(|b| door_path(b, who)),
+        };
+        let Some(target) = target else {
             continue;
         };
         let left = w.left_m();
@@ -453,7 +463,7 @@ pub fn walker_of(world: &World, id: CitizenId) -> Option<(CitizenId, &Walker)> {
     let Location::Travelling(j) = c.location else {
         return None;
     };
-    if j.mode != TravelMode::Walking {
+    if j.mode != TravelMode::Walking && j.mode != TravelMode::Passenger {
         return None;
     }
     let lead = j.driver?;

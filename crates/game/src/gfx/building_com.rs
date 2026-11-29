@@ -804,10 +804,16 @@ pub(super) fn supermarket(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
             ],
             white,
         );
+        if i < n {
+            m.spots.push((Vec2::new(x + 1.3, (bay_z0 + bay_z1) * 0.5), Vec2::NEG_Y));
+        }
+        // (The draws a drawn car used.)
         if i < n && rng.chance(0.55) {
-            let c = Vec3::new(x + 1.3, 0.03, (bay_z0 + bay_z1) * 0.5);
-            let yaw = if rng.chance(0.5) { 1.0 } else { -1.0 } * std::f32::consts::FRAC_PI_2;
-            m.detail_only(|m| lot_props::parked_car(m, rng, c, yaw));
+            let _ = rng.chance(0.5);
+            m.detail_only(|_| {
+                let _ = rng.next_u32();
+                let _ = rng.below(8);
+            });
         }
     }
     m.fine_only(|m| {

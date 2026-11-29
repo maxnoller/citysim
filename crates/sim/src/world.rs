@@ -69,6 +69,10 @@ pub struct World {
     /// [`crate::walk`]; walkers travel in save extension block 6).
     #[serde(skip)]
     pub walking: crate::walk::Walking,
+    /// Household cars and where they stand, parking spaces, drawn car trips
+    /// (see [`crate::parking`]; travels in save extension block 10).
+    #[serde(skip)]
+    pub parking: crate::parking::Parking,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -98,6 +102,7 @@ impl World {
             people: People::default(),
             zoning: crate::Zoning::default(),
             walking: Default::default(),
+            parking: Default::default(),
             cache: Derived::default(),
         };
         let start = World::highway_entry_cell();
@@ -202,11 +207,15 @@ impl World {
             economy::end_of_day(self);
         }
         economy::hourly(self);
+        // Parking spaces and occupancy for these roads and buildings (every
+        // trip below reads them).
+        crate::parking::ensure(self);
         households::tick(self);
         crate::errands::tick(self);
         crate::walk::prepare(self);
         traffic::tick(self);
         crate::walk::tick(self);
+        crate::day::parking_tick(self);
         stats::update(self);
     }
 

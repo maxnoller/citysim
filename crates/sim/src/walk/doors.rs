@@ -29,6 +29,47 @@ pub fn model_doors(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<[
         .collect()
 }
 
+/// The parking spaces of the model drawn for a building (driveways, marked
+/// bays; see [`model_doors`] for the frame): the car's centre and the
+/// angle its nose points (radians from model `+x` towards `+z`).
+pub fn model_spots(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<([f32; 2], f32)> {
+    let i = model_index(kind, cells, level, variant);
+    let (Some(&a), Some(&b)) = (door_table::SPOT_START.get(i), door_table::SPOT_START.get(i + 1)) else {
+        return Vec::new();
+    };
+    door_table::SPOTS[a as usize..b as usize]
+        .iter()
+        .map(|d| ([d[0] as f32 / 100.0, d[1] as f32 / 100.0], (d[2] as f32).to_radians()))
+        .collect()
+}
+
+/// A model's place in the tables.
+fn model_index(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> usize {
+    let k = crate::derived::zone_index(kind);
+    let (w, d) = (cells.0.clamp(1, 2) as usize, cells.1.clamp(1, 2) as usize);
+    let l = level.clamp(1, 3) as usize;
+    (((k * 3 + l - 1) * 2 + w - 1) * 2 + d - 1) * DOOR_VARIANTS as usize + (variant as u32 % DOOR_VARIANTS) as usize
+}
+
+/// The parking spaces of building `b`'s model in sim metres: the car's
+/// centre and heading (radians, `atan2` in sim axes).
+pub fn building_spots(b: &crate::Building) -> Vec<([f32; 2], f32)> {
+    let (w, _) = b.size();
+    let cells = (w.clamp(1, 2) as u8, built_rows(b) as u8);
+    let v = (b.seed % DOOR_VARIANTS) as u8;
+    let f = b.front_dir();
+    let right = [f[1], -f[0]];
+    model_spots(b.zone, cells, b.level.max(1), v)
+        .into_iter()
+        .map(|(m, a)| {
+            let n = [libm::cosf(a), libm::sinf(a)];
+            // Model +x is the building's right, +z its front.
+            let d = [right[0] * n[0] + f[0] * n[1], right[1] * n[0] + f[1] * n[1]];
+            (model_to_sim(b, m), libm::atan2f(d[1], d[0]))
+        })
+        .collect()
+}
+
 /// The built rows of a building's lot (the rows behind are its yard).
 fn built_rows(b: &crate::Building) -> i32 {
     b.size().1.clamp(1, balance::BUILT_DEPTH as i32)

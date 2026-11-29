@@ -236,8 +236,9 @@ pub(crate) fn tick(world: &mut World) {
         let still = |world: &World| {
             bench
                 || world.citizens.get(id).is_some_and(|c| {
-                matches!(c.location, Location::Travelling(j) if j.mode == TravelMode::Walking && j.to == to && j.arrive_tick.is_none())
-            })
+                    matches!(c.location, Location::Travelling(j) if j.to == to && j.arrive_tick.is_none()
+                    && (j.mode == TravelMode::Walking || crate::parking::on_foot(world, id)))
+                })
         };
         if (tick + key_index(id) as u64).is_multiple_of(16) && !still(world) {
             lost.push(id);
@@ -249,7 +250,10 @@ pub(crate) fn tick(world: &mut World) {
         if w.state == WalkState::Walking && w.along + step < w.leg_len {
             w.along += step;
             w.walked_m += step;
-            w.ease_offset(base_offset(w.seed), step * 0.5);
+            // (Only just past a kerb is the offset off their own.)
+            if w.along < 3.0 {
+                w.ease_offset(base_offset(w.seed), step * 0.5);
+            }
             w.update_pose();
             continue;
         }
@@ -319,9 +323,23 @@ pub(crate) fn tick(world: &mut World) {
                 WalkState::Walking
             };
         }
+        // On a zebra: onto its width (from a place further along the kerb
+        // they walk in at an angle).
+        if w.state == WalkState::Crossing {
+            // (With children beside them, nearer its middle.)
+            let edge = if w.party.is_empty() {
+                balance::ZEBRA_EDGE_M
+            } else {
+                balance::ZEBRA_EDGE_M + 0.2
+            };
+            let room = balance::ZEBRA_WIDTH_M * 0.5 - edge;
+            w.ease_offset(w.offset.clamp(-room, room), w.speed * DT * 1.5);
+        }
         w.update_pose();
     }
-    kerb_slots(&mut walkers, &world.walking.net);
+    if tick.is_multiple_of(KERB_SLOT_TICKS) {
+        kerb_slots(&mut walkers, &world.walking.net);
+    }
     for id in &lost {
         walkers.remove(id);
     }
@@ -336,6 +354,10 @@ pub(crate) fn tick(world: &mut World) {
     gather(world);
     world.walking.prepared_for = tick + 1;
 }
+
+/// The places at kerbs are worked out every this many ticks (people walk to
+/// theirs at that many ticks' pace).
+const KERB_SLOT_TICKS: u64 = 4;
 
 /// People waiting at the same kerb of a crossing stand side by side across
 /// its width and in rows behind (those waiting longest at the front), each
@@ -363,17 +385,20 @@ fn kerb_slots(walkers: &mut Walkers, net: &WalkNet) {
             k = 0;
         }
         let w = &mut walkers.list[waiting[n].4].1;
-        // Middle first, then right and left of it; up to `KERB_ROWS` rows
-        // deep (the pavement), then further along the kerb either side.
-        let side = |c: usize| match c {
-            0 => 0.0,
-            c if c % 2 == 1 => c.div_ceil(2) as f32,
-            c => -((c / 2) as f32),
-        };
+        // Left to right across the crossing (so when someone steps off,
+        // those behind all move up the same way and never cross paths); up
+        // to `KERB_ROWS` rows deep (the pavement), then further along the
+        // kerb, alternately either side.
+        let col = (k % across) as f32 - (across as f32 - 1.0) * 0.5;
         let band = k / (across * balance::KERB_ROWS);
-        let lat = balance::KERB_SLOT_GAP_M * (side(k % across) + side(band) * across as f32);
+        let side = match band {
+            0 => 0.0,
+            b if b % 2 == 1 => b.div_ceil(2) as f32,
+            b => -((b / 2) as f32),
+        };
+        let lat = balance::KERB_SLOT_GAP_M * (col + side * across as f32);
         let back = balance::KERB_ROW_M * ((k / across) % balance::KERB_ROWS) as f32;
-        let step = w.speed * DT;
+        let step = w.speed * DT * KERB_SLOT_TICKS as f32;
         w.ease_offset(lat, step);
         w.along = if w.along > -back {
             (w.along - step).max(-back)

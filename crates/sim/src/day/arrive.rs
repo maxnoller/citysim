@@ -5,6 +5,9 @@ use super::*;
 
 /// A walker reached the door: they (and the children with them) arrive.
 pub(crate) fn walk_arrived(world: &mut World, id: CitizenId, party: &[CitizenId]) {
+    if car::walk_done(world, id, party) {
+        return;
+    }
     arrive(world, id);
     for &p in party {
         if world.citizens.get(p).is_some_and(
@@ -55,12 +58,17 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
     match e.end {
         TripEnd::Arrived(s) => {
             record_commute(world, id, j.purpose, s, false);
+            // Parked: on foot from the car to the door.
+            if car::arrived(world, id, &riders) {
+                return;
+            }
             arrive(world, id);
             for r in riders {
                 arrive(world, r);
             }
         }
         TripEnd::GaveUp(_) | TripEnd::Vanished => {
+            car::abandon(world, id);
             // The car was taken off the road (stuck too long, or its road
             // was removed): its people make the rest of the way off screen,
             // from where the car was.
@@ -82,6 +90,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::Cancelled => {
+            car::abandon(world, id);
             // Could not start in time: off screen, counted as a hopeless
             // commute (the driveway or the network was jammed).
             record_commute(world, id, j.purpose, balance::MAX_DEPARTURE_WAIT_S, true);
@@ -100,6 +109,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::NoRoute => {
+            car::abandon(world, id);
             // No way there: back where they started. A job that cannot be
             // reached is given up.
             let hid = world.citizens[id].household;
@@ -146,6 +156,12 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
     let hid = c.household;
     let home = world.households[hid].home;
     let to = if world.buildings.contains_key(j.to) { j.to } else { home };
+    // Here at last: any car trip of theirs is over.
+    car::abandon(world, id);
+    if j.mode == TravelMode::Driving {
+        car::arrived_offmap(world, id, to);
+    }
+    let c = &world.citizens[id];
     world.people.trip_times_today.add(
         now.saturating_sub(j.departed_tick),
         matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome),

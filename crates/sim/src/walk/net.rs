@@ -326,7 +326,7 @@ impl Route {
 
     /// The same walk starting at door `from` and ending at door `to` (each
     /// joined straight to the route's end on the lot's front edge).
-    pub(super) fn between_doors(self, from: Option<[f32; 2]>, to: Option<[f32; 2]>) -> Route {
+    pub(crate) fn between_doors(self, from: Option<[f32; 2]>, to: Option<[f32; 2]>) -> Route {
         let mut out = Route::default();
         if let Some(d) = from {
             out.push(d, None);
@@ -443,10 +443,37 @@ pub fn build(world: &World) -> WalkNet {
         let mut stations = vec![da];
         stations.extend(midblock_positions(world, s));
         stations.push(db.max(da));
-        let flat: [Vec<(f32, [f32; 2])>; 2] = [
-            seg.curve.flatten_offset(-off, 0.08),
-            seg.curve.flatten_offset(off, 0.08),
-        ];
+        // Along kerb bays the pavement steps out round the parked cars
+        // (`parking::bay_out`).
+        let bays = crate::parking::kerb_bays(world, s);
+        let flat: [Vec<(f32, [f32; 2])>; 2] = std::array::from_fn(|side| {
+            let sign = if side == 1 { 1.0 } else { -1.0 };
+            let base = seg.curve.flatten_offset(sign * off, 0.08);
+            if bays[side].is_empty() {
+                return base;
+            }
+            let r = balance::KERB_RAMP_M;
+            let mut ds: Vec<f32> = base.iter().map(|x| x.0).collect();
+            for &(a, b) in &bays[side] {
+                ds.extend([a, a + r, b - r, b]);
+                // Curved roads: enough points along the run.
+                let mut d = a + r;
+                while d < b - r {
+                    ds.push(d);
+                    d += 4.0;
+                }
+            }
+            ds.sort_by(|x, y| x.total_cmp(y));
+            ds.dedup_by(|x, y| (*x - *y).abs() < 0.01);
+            ds.into_iter()
+                .map(|d| {
+                    (
+                        d,
+                        seg.pose(d, sign * (off + crate::parking::bay_out(&bays[side], d))).pos,
+                    )
+                })
+                .collect()
+        });
         let mut ids = [Vec::new(), Vec::new()];
         for side in 0..2 {
             let o = if side == 1 { off } else { -off };

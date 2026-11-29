@@ -227,6 +227,7 @@ pub(super) fn board(world: &mut World, driver: CitizenId, v: VehicleId) {
     };
     j.vehicle = Some(v);
     let hid = c.household;
+    crate::day::boarded(world, driver, v);
     let members = world
         .households
         .get(hid)

@@ -177,10 +177,11 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
     assert!(journey(&w, id).arrive_tick.is_none());
 }
 
-/// Start a car trip of `id` to `to` and step until the car is on the road.
+/// Start a car trip of `id` to `to` and step until the car is on the road
+/// (after the walk to it).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
     day::go(w, id, to, TripPurpose::Shopping, &[]);
-    for _ in 0..2000 {
+    for _ in 0..8000 {
         w.step();
         if let Some(v) = w.citizens[id].location.journey().and_then(|j| j.vehicle) {
             return v;
@@ -220,10 +221,12 @@ fn people_stay_in_the_car_until_it_arrives() {
             );
         }
     }
-    // The car arrived: they are in the shop (or on the way home from it).
+    // The car arrived (parked): they are in the shop, walking to it from
+    // the car, or on the way home from it.
     let c = &w.citizens[id];
+    let walking_in = crate::parking::stage(&w, id) == Some(crate::parking::CarStage::WalkingFromCar);
     assert!(
-        c.location == Location::In(far) || c.location.journey().is_some_and(|j| j.from == Some(far)),
+        c.location == Location::In(far) || walking_in || c.location.journey().is_some_and(|j| j.from == Some(far)),
         "{:?} {:?}, due {due}, far {far:?}, now {}",
         c.activity,
         c.location,
@@ -251,7 +254,12 @@ fn a_car_taken_off_the_road_leaves_its_people_on_their_way() {
                 assert!(j.arrive_tick.is_some_and(|t| t > now), "{j:?}");
                 assert_eq!(j.to, far);
             }
-            _ => assert_eq!(w.citizens[id].location, Location::In(far), "arrived"),
+            // Parked: in the shop, or walking to it from the car.
+            _ => assert!(
+                w.citizens[id].location == Location::In(far)
+                    || crate::parking::stage(&w, id) == Some(crate::parking::CarStage::WalkingFromCar),
+                "arrived"
+            ),
         }
         w.check_sim_invariants().unwrap();
     }
