@@ -221,6 +221,7 @@ fn follow_one(
     let mut last_view: Option<Vec3> = None;
     let mut last_pos: Option<Vec2> = None;
     // (body, focus) positions and velocities last frame, for the 12x checks.
+    #[allow(clippy::type_complexity)]
     let mut last_bf: Option<(Vec3, Vec3, Option<(Vec3, Vec3)>)> = None;
     let mut i = start;
     while i < frames {
