@@ -384,7 +384,9 @@ fn apply_materials(
         p.glow = lin4(light.glow, light.glow_strength);
         p.sun = light.to_sun.extend(if light.elevation > -1.5 { 18.0 } else { 0.0 });
         p.moon = light.to_moon.extend(smoothstep(-2.0, -8.0, light.elevation));
-        p.stars = Vec4::new(light.stars * 1.4, 0.0, 0.0, 0.0);
+        p.stars = Vec4::new(light.stars * 1.8, 0.0, 0.0, 0.0);
+        let wind = DayParams::default().wind;
+        p.clouds = Vec4::new(wind.x, wind.y, wind.z, 1.0);
     }
 }
 
