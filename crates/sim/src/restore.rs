@@ -311,7 +311,7 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
     world.versions.grid += 1;
     crate::errands::stock_up(world, id);
     world.economy.money += refund(rec);
-    people_back(world, rec, None, id, false);
+    people_back(world, rec, None, id, false, None);
     id
 }
 
@@ -427,10 +427,87 @@ fn own_fields_back(world: &mut World, id: CitizenId, was: &Citizen) {
     });
 }
 
+/// Is there a free place in use `work` of `b`?
+fn has_room(world: &World, b: BuildingId, work: crate::Use) -> bool {
+    world
+        .buildings
+        .get(b)
+        .and_then(|w| w.uses.get(work))
+        .is_some_and(|s| s.occupied < s.capacity)
+}
+
+/// A resident put back by undo wants the job `j` back, and its place has
+/// been taken since the action (on day `action_day` or later): the last
+/// worker hired there since then gives it back. They move to the best
+/// other vacancy in the city (by wage and distance from home, as job
+/// matching weighs them), or, with none, look for work again (the place
+/// was only free because of the action now taken back). `false` (nothing
+/// changes) when nobody was hired there since. `back`: seeds of the people
+/// coming back with the building, who are not moved.
+fn make_room(world: &mut World, j: crate::citizens::Job, action_day: u32, back: &[u32]) -> bool {
+    let Some(p) = world.people.places.get(j.workplace) else {
+        return false;
+    };
+    let newcomer = p.workers.iter().rev().copied().find(|&c| {
+        world
+            .citizens
+            .get(c)
+            .and_then(|c| c.job)
+            .is_some_and(|k| k.work == j.work && k.since_day >= action_day)
+            && world.citizens.get(c).is_some_and(|c| !back.contains(&c.seed))
+    });
+    let Some(nc) = newcomer else { return false };
+    let c = &world.citizens[nc];
+    let teen = c.stage == crate::citizens::LifeStage::Teen;
+    let Some(home) = world
+        .households
+        .get(c.household)
+        .and_then(|h| world.buildings.get(h.home))
+    else {
+        return false;
+    };
+    let home = crate::derived::rect_center(home.footprint);
+    let mut best: Option<(f32, BuildingId, crate::Use)> = None;
+    for (bid, b) in world.buildings.iter() {
+        if bid == j.workplace || b.uses.vacancy().is_none() || !crate::households::connected(world, b.footprint) {
+            continue;
+        }
+        for s in b.uses.work().filter(|s| s.free() > 0) {
+            if teen && s.kind != crate::Use::Shops {
+                continue;
+            }
+            let wage = crate::people::wage_of(crate::people::job_tier(b, s.kind), false) as f32;
+            let d = geom::dist(home, crate::derived::rect_center(b.footprint));
+            let score = wage * (1.0 - (d / balance::JOB_DIST_SCALE_M).min(0.9));
+            if best.is_none_or(|x| score > x.0) {
+                best = Some((score, bid, s.kind));
+            }
+        }
+    }
+    let was_working = world.citizens[nc].activity == Activity::Working;
+    crate::people::fire(world, nc, false);
+    if let Some((_, to, work)) = best {
+        let shift = crate::life::shift_for(world, to, work, teen);
+        crate::people::hire(world, nc, to, work, shift);
+    }
+    if was_working {
+        // Off to the new workplace if its shift is on, else home.
+        let (a, l, until, worked) = day_place(world, nc);
+        if let Some(d) = worked {
+            world.citizens[nc].worked_day = d;
+        }
+        crate::people::set_place(world, nc, a, l, until);
+    }
+    has_room(world, j.workplace, j.work)
+}
+
 /// The households, residents, staff and visitors of a building put back
 /// as `id` (`old`: its id in the record). Households and residents keep
 /// their ids where nobody took them since; residents get their jobs back
-/// where there is room, former staff who are still jobless theirs; `exact`
+/// where there is room (or, `action_day` given with the seeds of everyone
+/// the undo brings back, where a worker hired since the action gives it
+/// back: [`make_room`]), former staff
+/// who are still jobless theirs; `exact`
 /// (no time has passed): everyone where they were, else where their day
 /// puts them now (no trip starts).
 pub(crate) fn people_back(
@@ -439,6 +516,7 @@ pub(crate) fn people_back(
     old: Option<BuildingId>,
     id: BuildingId,
     exact: bool,
+    action_day: Option<(u32, &[u32])>,
 ) {
     let here = |b: BuildingId| if Some(b) == old { id } else { b };
     for hr in &rec.households {
@@ -488,7 +566,9 @@ pub(crate) fn people_back(
                     .buildings
                     .get(j.workplace)
                     .and_then(|w| w.uses.get(j.work))
-                    .is_some_and(|s| s.kind.is_work() && s.occupied < s.capacity)
+                    .is_some_and(|s| s.kind.is_work())
+                && (has_room(world, j.workplace, j.work)
+                    || action_day.is_some_and(|(d, back)| make_room(world, j, d, back)))
             {
                 crate::people::hire(world, cid, j.workplace, j.work, j.shift);
             }

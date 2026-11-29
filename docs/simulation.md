@@ -851,8 +851,11 @@ half): always re-check ids held across frames.
     since keep building and zone. Buildings come back under their ids unless another building took the id since
     (then a new id), households and residents likewise. Residents are placed where their day puts them at this hour
     (at work during a shift, asleep at night, otherwise at home) without any trip starting; former staff still
-    without a job get it back and, if idle at home, go to work if on shift; a job someone else took meanwhile stays
-    theirs. Former residents' own records (journal, job history, commute) come back as they were.
+    without a job get it back and, if idle at home, go to work if on shift. A resident's old job that a worker hired
+    since the action has taken comes back to the resident (the place was only free because of the action now taken
+    back): that worker moves to the best other vacancy in the city (by wage and distance, as job matching weighs
+    them) or, with none free, looks for work again. Nobody hired before the action loses a job to an undo. Former residents' own records (journal, job
+    history, commute) come back as they were.
   - The job-search queue and the day's statistics of trips; the day's counts of households that left and jobs lost
     are taken back on the same day.
 - `World::building_record(id) -> Option<BuildingRecord { building, cells, households, workers, guests, place }>`:

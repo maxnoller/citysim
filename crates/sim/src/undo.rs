@@ -437,9 +437,20 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         }
     }
     // Buildings and their people.
+    // (Everyone coming back, by seed: none of them gives a job up to another.)
+    let coming: Vec<u32> = rec
+        .buildings
+        .iter()
+        .flat_map(|b| {
+            b.record
+                .households
+                .iter()
+                .flat_map(|h| h.members.iter().map(|m| m.seed))
+        })
+        .collect();
     for back in &rec.buildings {
         let id = crate::restore::put_back(world, back);
-        crate::restore::people_back(world, &back.record, Some(back.id), id, exact);
+        crate::restore::people_back(world, &back.record, Some(back.id), id, exact, Some((rec.day, &coming)));
     }
     // A cell put back holds a building that has gone since (abandoned), or
     // another building took its id: the cell is free. Then, after a while,

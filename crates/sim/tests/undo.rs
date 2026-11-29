@@ -760,13 +760,24 @@ fn residents_put_back_later_are_where_their_day_puts_them() {
     let rec = EditRecord::new(&before, &w, &before);
     let residents: usize = rec.buildings().map(|r| r.residents()).sum();
     assert!(residents > 10, "{residents}");
-    // Three hours later (jobs that newcomers took meanwhile stay theirs).
+    // Three hours later: job seekers have taken the places they left.
     for _ in 0..3 * HOUR {
         w.step();
     }
     let pending = w.traffic.pending.len();
     let vehicles = w.vehicles.len();
     let hour = w.time.hour();
+    // Their old places were all refilled meanwhile (the city has few free
+    // jobs).
+    let employed_before: Vec<CitizenId> = w
+        .citizens
+        .iter()
+        .filter(|(_, c)| c.job.is_some())
+        .map(|(k, _)| k)
+        .collect();
+    let jobs_before: BTreeMap<CitizenId, citysim_sim::citizens::Job> =
+        w.citizens.iter().filter_map(|(k, c)| Some((k, c.job?))).collect();
+    let rec_day = before.time.day;
     w.apply(Command::Undo(Box::new(rec.clone()))).unwrap();
     assert!(w.traffic.pending.len() <= pending, "no trips waiting to start");
     assert!(w.vehicles.len() <= vehicles, "no cars set off");
@@ -778,7 +789,14 @@ fn residents_put_back_later_are_where_their_day_puts_them() {
             let Some(&cid) = by_seed.get(&m.seed) else { continue };
             let c = &w.citizens[cid];
             had += usize::from(m.job.is_some());
-            employed += usize::from(c.job.is_some());
+            if let Some(j) = c.job {
+                employed += 1;
+                let old = m.job.expect("only old jobs come back");
+                assert_eq!(
+                    (j.workplace, j.work, j.since_day),
+                    (old.workplace, old.work, old.since_day)
+                );
+            }
             assert!(!matches!(c.location, Location::Travelling(_)), "{cid:?} travelling");
             match c.activity {
                 Activity::Working => {
@@ -792,8 +810,30 @@ fn residents_put_back_later_are_where_their_day_puts_them() {
             }
         }
     }
+    eprintln!("at {hour:.1} h: jobs back {employed} of {had}, {at_work} at work");
+    // Everyone gets their old job back (the workplaces all stand).
+    assert_eq!(employed, had, "jobs back {employed} of {had}");
+    // Whoever took one of those jobs meanwhile moved to another job, or
+    // (none free) looks for work again; nobody else lost a job. (Homes grown
+    // since on the lots go with the undo: their people leave.)
+    let (mut moved, mut seeking) = (0, 0);
+    for c in employed_before {
+        let (Some(x), Some(was)) = (w.citizens.get(c), jobs_before.get(&c)) else {
+            continue;
+        };
+        match x.job {
+            Some(j) if j.workplace == was.workplace => {}
+            Some(_) => moved += 1,
+            None => {
+                assert!(was.since_day >= rec_day, "{c:?}, hired before the action, lost the job");
+                seeking += 1;
+            }
+        }
+    }
+    assert!(moved + seeking <= had, "{moved} moved, {seeking} seeking");
+    eprintln!("newcomers who gave a job back: {moved} moved to another, {seeking} looking for work");
     assert!(
-        at_work > 0 && at_home > 0 && employed > 0,
+        at_home > 0 && (employed == 0 || at_work > 0),
         "at {hour:.1} h: {at_work} at work, {at_home} at home; jobs back {employed} of {had}"
     );
     w.check_invariants().unwrap();
