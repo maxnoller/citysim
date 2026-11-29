@@ -8,6 +8,9 @@
 
 use std::time::Duration;
 
+/// A body's position and forward, and its marks' (if shown).
+type BodyFrame = (Vec3, Vec3, Option<(Vec3, Vec3)>);
+
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use citysim_sim::{VehicleId, World, Zone};
@@ -221,7 +224,7 @@ fn follow_one(
     let mut last_view: Option<Vec3> = None;
     let mut last_pos: Option<Vec2> = None;
     // (body, focus) positions and velocities last frame, for the 12x checks.
-    let mut last_bf: Option<(Vec3, Vec3, Option<(Vec3, Vec3)>)> = None;
+    let mut last_bf: Option<BodyFrame> = None;
     let mut i = start;
     while i < frames {
         i += 1;
