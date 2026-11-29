@@ -327,7 +327,10 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
             None
         }
         "european" => {
-            scenarios::prebuilt(w, scenarios::european);
+            scenarios::prebuilt(w, |w| {
+                let refused = scenarios::european(w);
+                assert!(refused.is_empty(), "european layout refused: {refused:?}");
+            });
             None
         }
         "mixed_town" | "apart_town" => {

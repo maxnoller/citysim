@@ -85,6 +85,29 @@ fn organic_town_builds_and_grows() {
     w.check_sim_invariants().unwrap();
 }
 
+/// The European town's layout: every road command succeeds; it has a
+/// pedestrian street, a square, curved roads, and a junction where five
+/// streets meet (the market); it keeps all invariants.
+#[test]
+fn european_town_is_laid_out_with_no_road_refused() {
+    let mut w = World::new(11);
+    let mut refused = Vec::new();
+    citysim_sim::scenarios::prebuilt(&mut w, |w| refused = citysim_sim::scenarios::european(w));
+    assert!(refused.is_empty(), "{refused:?}");
+    check_geometry(&w);
+    let segs = || w.roads.segments.values();
+    assert!(segs().any(|s| s.kind == RoadKind::Pedestrian));
+    assert!(segs().filter(|s| !s.curve.is_straight()).count() > 20);
+    let arms = |n| segs().filter(|s| s.a == n || s.b == n).count();
+    assert!(w.roads.nodes.keys().any(|n| arms(n) == 5), "the market");
+    assert!(
+        w.zoning
+            .cells()
+            .any(|(_, c)| c.zone == Some(Zone::Square) && c.usable())
+    );
+    w.check_invariants().unwrap();
+}
+
 // ------------------------------------------------- random free-form edits ----
 
 use citysim_sim::{Command, CommandError, Curve, Rng, RoadKind, World as W, Zone};

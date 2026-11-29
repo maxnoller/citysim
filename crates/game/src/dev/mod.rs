@@ -48,8 +48,9 @@ pub enum DemoKind {
     Rings,
     /// The model sheet (`sheet`): every generated model lined up.
     Models,
-    /// A European town (`scenarios::european`): a town centre of shops
-    /// below flats, housing round it, workshops at the edge.
+    /// A German-style town (`scenarios::european`): an old core of shops
+    /// below flats in a ring road, a market square and a pedestrian street,
+    /// 19th-century blocks and houses round it, workshops by the highway.
     European,
 }
 
