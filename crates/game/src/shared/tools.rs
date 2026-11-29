@@ -69,6 +69,10 @@ pub enum RoadChoice {
     /// Two lanes each way, faster and with more capacity; drawn wider (about
     /// 13 m) but still one cell line in the grid.
     Avenue,
+    /// A narrow residential street: one shared carriageway, 30 km/h.
+    Narrow,
+    /// A pedestrian street: people on foot, deliveries only.
+    Pedestrian,
 }
 
 /// What the road tool draws (sub-mode of `ActiveTool::Road`). Every

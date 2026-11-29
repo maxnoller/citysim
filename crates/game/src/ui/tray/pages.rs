@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
     page(p, Page::Road, |pg| {
-        title_block(pg, fonts, "Roads", "3 types", true);
+        title_block(pg, fonts, "Roads", "5 types", true);
         pg.spawn(layout(Node {
             column_gap: px(8),
             ..default()
@@ -12,23 +12,42 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
         .with_children(|items| {
             for (kind, lanes, desc) in [
                 (
+                    RoadChoice::Narrow,
+                    1,
+                    "One narrow carriageway, 30 km/h, wide pavements. The cheapest; for housing and the town \
+                     centre (no workshops beside it).",
+                ),
+                (
                     RoadChoice::Street,
                     2,
-                    "One lane each way. Cheap; fine for quiet neighbourhoods.",
+                    "One lane each way, 40 km/h. Fine for every zone.",
                 ),
                 (
                     RoadChoice::Avenue,
                     4,
                     "Two lanes each way with a median, faster. Needs gentler bends (radius 24 m).",
                 ),
+                (
+                    RoadChoice::Pedestrian,
+                    0,
+                    "Paved wall to wall for people on foot; cars only to reach its buildings, never through. \
+                     Shops, cafés and the town centre front it, and draw more customers.",
+                ),
             ] {
                 let name = crate::ui::context::road_kind_name(kind);
+                // The card's label beside its price is short (the compact drawer's cards are narrow); the tooltip
+                // names it in full.
+                let label = match kind {
+                    RoadChoice::Narrow => "Narrow",
+                    RoadChoice::Pedestrian => "Car-free",
+                    _ => name,
+                };
                 item(
                     items,
                     fonts,
                     UiAction::RoadKind(kind),
-                    name,
-                    Tooltip::new(if kind == RoadChoice::Street { "Street" } else { "Avenue" }, desc)
+                    label,
+                    Tooltip::new(name, desc)
                         .key("R")
                         .price(format!("{} per 8 m", format::money(road_price(kind)))),
                     None,
@@ -301,6 +320,12 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                     Some(Zone::Industrial),
                     "Industry",
                     "Industrial: factories and depots. Many jobs; keep them away from homes.",
+                ),
+                (
+                    Some(Zone::Square),
+                    "Square",
+                    "A square: a paved public place. Nothing is built on it; people walk there, and the \
+                     shops and cafés facing it draw more customers.",
                 ),
                 (None, "De-zone", "Remove zoning from empty lots."),
             ] {

@@ -400,8 +400,13 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         world.roads.next_serial = rec.next_serial[0];
         world.versions.roads += 1;
     }
-    // Junctions and rings, before the land: a ring set or taken away
-    // works its land out anew, and the land then goes back as it was.
+    // Junctions and rings, before the land: a ring set or taken away (or
+    // one the roads put back leave no room for) works its land out anew,
+    // and the land then goes back as it was. The land around those rings is
+    // held first: cells the action did not change (so are not in the
+    // record) go back to what they were too, as working the land out again
+    // need not end where the edits that made it did.
+    let (held, ring_quads) = land_near_rings(world, rec);
     if !rec.junctions.is_empty() {
         crate::traffic::sync_junctions(world);
         for jb in &rec.junctions {
@@ -425,6 +430,9 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     }
     // Land.
     put_back_zoning(world, &rec.zoning, &p.keep);
+    if !ring_quads.is_empty() {
+        hold_land(world, &rec.zoning, &p.keep, held, &ring_quads);
+    }
     if !rec.nodes.is_empty() || !rec.segments.is_empty() || !world.cache.ring_changes.is_empty() {
         // The land is back as it was, so the zoning is not made again;
         // what changed is noted here instead (cars and walkers near it
@@ -530,6 +538,113 @@ fn note_road_change(world: &mut World, rec: &EditRecord) {
         redo.extend(ch.boxes.iter().copied());
     }
     world.cache.road_change = Some(ch);
+}
+
+/// The cells around the rings of the junctions an undo may rebuild (those
+/// in the record, at the ends of its roads, and rings whose node the roads
+/// put back took away), as they are, and the squares they were taken in.
+#[allow(clippy::type_complexity)]
+fn land_near_rings(world: &World, rec: &EditRecord) -> (Vec<(CellRef, Option<ZoneCell>)>, Vec<[[f32; 2]; 4]>) {
+    let mut nodes: BTreeMap<NodeId, Option<RoundaboutSize>> = BTreeMap::new();
+    for jb in &rec.junctions {
+        nodes.insert(jb.node, jb.ring);
+    }
+    for (k, _, _, _) in rec.nodes.entries::<NodeId>() {
+        nodes.entry(k).or_insert(None);
+    }
+    for (_, b, a, _) in rec.segments.entries::<SegmentId>() {
+        for seg in [b, a].into_iter().flatten() {
+            nodes.entry(seg.a).or_insert(None);
+            nodes.entry(seg.b).or_insert(None);
+        }
+    }
+    let mut rings: Vec<([f32; 2], f32)> = Vec::new();
+    for (n, before) in nodes {
+        let Some(node) = world.roads.nodes.get(n) else {
+            continue;
+        };
+        let now = world.traffic.junction_states.get(n).and_then(|j| j.ring);
+        if let Some(r) = [now, before]
+            .iter()
+            .flatten()
+            .map(|s| s.dims().reserve_r())
+            .reduce(f32::max)
+        {
+            rings.push((node.pos, r));
+        }
+    }
+    // (Their land is given back where the ring stood.)
+    for (n, j) in world.traffic.junction_states.iter() {
+        if let Some(size) = j.ring
+            && !world.roads.nodes.contains_key(n)
+            && let Some(g) = &j.ring_geom.0
+        {
+            rings.push((g.center, size.dims().reserve_r()));
+        }
+    }
+    let mut held = Vec::new();
+    let mut quads = Vec::new();
+    for (p, r) in rings {
+        let r = r + crate::blocks::REFRESH_REACH_M;
+        let quad = [
+            [p[0] - r, p[1] - r],
+            [p[0] + r, p[1] - r],
+            [p[0] + r, p[1] + r],
+            [p[0] - r, p[1] + r],
+        ];
+        for c in crate::zoning::cells_in_quad(world, &quad) {
+            held.push((c, world.zoning.cell(c).copied()));
+        }
+        quads.push(quad);
+    }
+    (held, quads)
+}
+
+/// Cells around the rings an undo set again that the record does not hold:
+/// back to what they were before (`held`); cells made there since go again.
+fn hold_land(
+    world: &mut World,
+    z: &ZoningChanges,
+    keep: &std::collections::BTreeSet<CellRef>,
+    held: Vec<(CellRef, Option<ZoneCell>)>,
+    quads: &[[[f32; 2]; 4]],
+) {
+    let recorded: std::collections::BTreeSet<CellRef> = z
+        .lattices
+        .iter()
+        .flat_map(|lc| {
+            lc.cells
+                .iter()
+                .map(|&((i, j), _, _)| CellRef::new(LatticeId(lc.id), i, j))
+        })
+        .collect();
+    let free = |c: &CellRef| !recorded.contains(c) && !keep.contains(c);
+    let mut was: BTreeMap<CellRef, Option<ZoneCell>> = held.into_iter().filter(|(c, _)| free(c)).collect();
+    // Cells there now that were not before.
+    for q in quads {
+        for c in crate::zoning::cells_in_quad(world, q) {
+            if free(&c) {
+                was.entry(c).or_insert(None);
+            }
+        }
+    }
+    for (c, x) in was {
+        let Some(l) = world.zoning.lattice_mut(c.lattice) else {
+            continue;
+        };
+        match x {
+            Some(mut x) => {
+                // (A building the ring took down stays down.)
+                if x.building.is_some_and(|b| !world.buildings.contains_key(b)) {
+                    x.building = None;
+                }
+                l.cells.insert((c.i, c.j), x);
+            }
+            None => {
+                l.cells.remove(&(c.i, c.j));
+            }
+        }
+    }
 }
 
 fn put_back_zoning(world: &mut World, z: &ZoningChanges, keep: &std::collections::BTreeSet<CellRef>) {

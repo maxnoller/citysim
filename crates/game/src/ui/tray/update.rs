@@ -310,6 +310,7 @@ pub(super) fn update_maps(
                 let n = match z {
                     Zone::Mixed => s.buildings_mixed,
                     Zone::Houses => s.buildings_houses,
+                    Zone::Square => 0,
                     Zone::Residential => s.buildings_by_kind[0],
                     Zone::Commercial => s.buildings_by_kind[1],
                     Zone::Industrial => s.buildings_by_kind[2],

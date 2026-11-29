@@ -142,6 +142,8 @@ pub fn mesh_node(m: &mut MeshBuilder, node: &NodeLayout) {
 pub(super) fn asphalt_of(arms: &[Arm]) -> [f32; 4] {
     lin(if open_road(arms) {
         palette::ASPHALT_HIGHWAY
+    } else if arms.iter().all(|a| a.style.paved) {
+        palette::PAVING
     } else {
         palette::ASPHALT
     })

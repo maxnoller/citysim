@@ -290,7 +290,7 @@ fn bad_layout_jams_and_a_second_connection_fixes_it() {
 fn same_seed_and_commands_give_identical_worlds() {
     let run = |seed: u64| {
         let mut w = World::new(seed);
-        let mut p = Some(GridPlayer::new(&Zone::ALL));
+        let mut p = Some(GridPlayer::new(&Zone::APART));
         run_to(&mut w, &mut p, DAY + 9 * HOUR);
         w
     };
@@ -306,7 +306,7 @@ fn same_seed_and_commands_give_identical_worlds() {
 #[test]
 fn save_load_mid_rush_hour_stays_in_lockstep() {
     let mut w = World::new(13);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 2 * HOUR + HOUR / 3); // 08:20 on day 3
     assert!(w.vehicles.len() > 20, "{}", w.vehicles.len());
     assert!(w.traffic.trips.get(w.vehicles.keys().next().unwrap()).is_some());
@@ -327,7 +327,7 @@ fn save_load_mid_rush_hour_stays_in_lockstep() {
 #[test]
 fn bulldozing_under_traffic_never_panics() {
     let mut w = World::new(14);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 2 * HOUR);
     assert!(w.vehicles.len() > 20);
     let occupied = w.buildings.values().filter(|b| !b.uses.empty()).count();
@@ -382,7 +382,7 @@ fn bulldozing_under_traffic_never_panics() {
 #[test]
 fn economy_books_taxes_and_upkeep_daily() {
     let mut w = World::new(15);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 1);
     let e = &w.economy;
     assert_eq!(e.history.len(), 2);
@@ -423,7 +423,7 @@ fn overbuilding_goes_broke_but_a_sensible_layout_stays_solvent() {
     // The scripted sensible player pays for everything it builds and always
     // keeps the price of 100 road cells in hand.
     let mut player = World::new(16);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
     for _ in 0..DAY {
         over.step();
@@ -455,7 +455,7 @@ fn overbuilding_goes_broke_but_a_sensible_layout_stays_solvent() {
 #[ignore]
 fn step_time_at_5000_residents() {
     let mut w = World::new(7);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     while w.stats.population < 5000 {
         let t = w.time.tick + 100;
         run_to(&mut w, &mut p, t);

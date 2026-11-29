@@ -62,6 +62,7 @@ fn app(w: World) -> App {
             super::trees::TreesPlugin,
             super::greens::GreensPlugin,
             super::yards::YardsPlugin,
+            super::squares::SquaresPlugin,
         ));
     let lit = app
         .world_mut()
@@ -168,9 +169,18 @@ fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
             continue;
         }
         let n = name.as_str();
-        if !["Roads", "Lamp light", "Zones", "Yards", "Trees", "Green", "Lots"]
-            .iter()
-            .any(|p| n.starts_with(p))
+        if ![
+            "Roads",
+            "Lamp light",
+            "Zones",
+            "Yards",
+            "Trees",
+            "Green",
+            "Lots",
+            "Squares",
+        ]
+        .iter()
+        .any(|p| n.starts_with(p))
         {
             continue;
         }
@@ -221,6 +231,7 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
             (Cell::new(51, 113), Cell::new(59, 127), Zone::Mixed),
             (Cell::new(61, 113), Cell::new(69, 127), Zone::Commercial),
             (Cell::new(12, 129), Cell::new(29, 140), Zone::Residential),
+            (Cell::new(61, 129), Cell::new(64, 132), Zone::Square),
         ],
         3,
     );
@@ -235,9 +246,10 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
     let mut followed = app(w);
     settle(&mut followed);
     // A street across the gardens of the houses, a small grid beside the
-    // town, a corner bulldozed, town housing rezoned as houses and a piece
-    // of the town centre cleared, a few frames apart (each spread over frames
-    // by the rebuild budget).
+    // town, a corner bulldozed, town housing rezoned as houses, a piece of
+    // the town centre cleared, a square laid out, a pedestrian street and a
+    // street made narrow, a few frames apart (each spread over frames by the
+    // rebuild budget).
     let edits = [
         Command::Clearing(Box::new(Command::BuildRoad {
             from: Cell::new(40, 128),
@@ -267,11 +279,39 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
             min: Cell::new(51, 120),
             max: Cell::new(55, 127),
         },
+        Command::SetZone {
+            min: Cell::new(51, 120),
+            max: Cell::new(55, 124),
+            zone: Some(Zone::Square),
+        },
+        Command::Clearing(Box::new(Command::BuildRoad {
+            from: Cell::new(65, 110),
+            to: Cell::new(65, 127),
+            kind: citysim_sim::RoadKind::Pedestrian,
+        })),
     ];
     for cmd in edits {
         let r = followed.world_mut().resource_mut::<SimWorld>().world.apply(cmd);
         assert!(r.is_ok(), "{r:?}");
         followed.update();
+    }
+    // A street made narrow along its length.
+    {
+        let w = &mut followed.world_mut().resource_mut::<SimWorld>().world;
+        let (segment, len) = w
+            .roads
+            .segments
+            .iter()
+            .find(|(_, s)| s.kind == citysim_sim::RoadKind::Street && s.length > 60.0)
+            .map(|(id, s)| (id, s.length))
+            .expect("a street");
+        let r = w.apply(Command::Clearing(Box::new(Command::SetRoadKind {
+            segment,
+            from_m: 0.0,
+            to_m: len,
+            kind: citysim_sim::RoadKind::Narrow,
+        })));
+        assert!(r.is_ok(), "{r:?}");
     }
     for _ in 0..40 {
         followed.update();
@@ -287,6 +327,11 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
         a.0.len(),
         a.1.len()
     );
+    let w = &followed.world().resource::<SimWorld>().world;
+    for k in [citysim_sim::RoadKind::Narrow, citysim_sim::RoadKind::Pedestrian] {
+        assert!(w.roads.segments.values().any(|s| s.kind == k), "no {k:?}");
+    }
+    assert!(a.0.iter().any(|(n, _)| n == "Squares"), "no square drawn");
     let models: std::collections::BTreeSet<u32> = a.1.iter().map(|p| p[3]).collect();
     assert!(models.len() > 3, "buildings drawn without models: {models:?}");
     let only_a: Vec<_> = a.0.iter().filter(|x| !b.0.contains(x)).collect();

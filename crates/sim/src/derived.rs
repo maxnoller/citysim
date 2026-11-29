@@ -60,8 +60,10 @@ pub(crate) struct Derived {
     /// cells in a dense map, the others in a sorted list.
     conn_world: Vec<bool>,
     conn_cells: Vec<CellRef>,
-    /// Front-row cells of such blocks with the side the road is on.
+    /// Front-row cells of such blocks with the side the road is on, and
+    /// the zones the roads there let grow (bits by `zone_index`).
     conn_fronts: Vec<(CellRef, u8)>,
+    front_zones: Vec<u8>,
     /// Cell -> segments passing through it (CSR layout over all map cells).
     cell_start: Vec<u32>,
     cell_segs: Vec<SegmentId>,
@@ -73,10 +75,12 @@ pub(crate) struct Derived {
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
     seg_a: Vec<Option<NodeId>>,
+    /// By segment slot: its kind.
+    seg_kind: Vec<Option<crate::RoadKind>>,
     cand_key: Option<(u64, (u64, RoadsKey))>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
-    candidates: [Vec<CellRef>; 5],
+    candidates: [Vec<CellRef>; 6],
     road_cells_key: Option<RoadsKey>,
     road_cells: u32,
     avenue_key: Option<RoadsKey>,
@@ -198,6 +202,7 @@ pub(crate) fn zone_index(z: Zone) -> usize {
         Zone::Industrial => 2,
         Zone::Mixed => 3,
         Zone::Houses => 4,
+        Zone::Square => 5,
     }
 }
 
@@ -282,8 +287,11 @@ impl Derived {
 
         self.seg_a.clear();
         self.seg_a.resize(roads.segments.slot_count(), None);
+        self.seg_kind.clear();
+        self.seg_kind.resize(roads.segments.slot_count(), None);
         for (s, seg) in roads.segments.iter() {
             self.seg_a[key_index(s)] = Some(seg.a);
+            self.seg_kind[key_index(s)] = Some(seg.kind);
         }
     }
 
@@ -366,7 +374,7 @@ impl Derived {
         self.conn_cells.clear();
         self.conn_world.clear();
         self.conn_world.resize((MAP_CELLS * MAP_CELLS) as usize, false);
-        let mut fronts: Vec<(CellRef, u8)> = Vec::new();
+        let mut fronts: Vec<(CellRef, u8, u8)> = Vec::new();
         for b in &zoning.blocks {
             let connected = self.node_connected_seg(b.segment);
             if !connected {
@@ -378,7 +386,12 @@ impl Derived {
                     None => self.conn_cells.push(c),
                 }
                 if b.in_front_row(c) {
-                    fronts.push((c, b.front as u8));
+                    let kind = self.seg_kind.get(key_index(b.segment)).copied().flatten();
+                    let zones = Zone::ALL
+                        .into_iter()
+                        .filter(|&z| kind.is_none_or(|k| k.grows(z)))
+                        .fold(0u8, |m, z| m | 1 << zone_index(z));
+                    fronts.push((c, b.front as u8, zones));
                 }
             }
         }
@@ -386,8 +399,16 @@ impl Derived {
         self.conn_cells.sort_unstable();
         self.conn_cells.dedup();
         fronts.sort_unstable();
-        fronts.dedup();
-        self.conn_fronts = fronts;
+        // One entry per cell and side: the zones of any of its roads.
+        let mut merged: Vec<(CellRef, u8, u8)> = Vec::with_capacity(fronts.len());
+        for f in fronts {
+            match merged.last_mut() {
+                Some(m) if (m.0, m.1) == (f.0, f.1) => m.2 |= f.2,
+                _ => merged.push(f),
+            }
+        }
+        self.conn_fronts = merged.iter().map(|m| (m.0, m.1)).collect();
+        self.front_zones = merged.iter().map(|m| m.2).collect();
     }
 
     fn node_connected_seg(&self, s: SegmentId) -> bool {
@@ -412,6 +433,14 @@ impl Derived {
         self.conn_fronts.binary_search(&(c, f as u8)).is_ok()
     }
 
+    /// Does the connected road in front of `c` on side `f` let zone `z`
+    /// grow (`RoadKind::grows`)?
+    pub fn front_grows(&self, c: CellRef, f: crate::Facing, z: Zone) -> bool {
+        self.conn_fronts
+            .binary_search(&(c, f as u8))
+            .is_ok_and(|i| self.front_zones[i] & 1 << zone_index(z) != 0)
+    }
+
     /// Growth candidates for zone `z`: usable front cells of zone `z` of
     /// blocks whose road is connected to the entry, free or not (rebuilt
     /// only when zones, blocks or connectivity change). Requires
@@ -424,16 +453,23 @@ impl Derived {
                 v.clear();
             }
             let mut last: Option<CellRef> = None;
-            for &(c, _) in &self.conn_fronts {
-                if last == Some(c) {
-                    continue;
-                }
-                last = Some(c);
+            for (k, &(c, _)) in self.conn_fronts.iter().enumerate() {
                 if let Some(x) = zoning.cell(c)
                     && x.usable()
                     && let Some(zone) = x.zone
+                    && last != Some(c)
                 {
-                    self.candidates[zone_index(zone)].push(c);
+                    // A cell fronting several roads counts once, if any of
+                    // them lets its zone grow.
+                    let grows = self.conn_fronts[k..]
+                        .iter()
+                        .zip(&self.front_zones[k..])
+                        .take_while(|(f, _)| f.0 == c)
+                        .any(|(_, z)| z & 1 << zone_index(zone) != 0);
+                    if grows {
+                        last = Some(c);
+                        self.candidates[zone_index(zone)].push(c);
+                    }
                 }
             }
         }

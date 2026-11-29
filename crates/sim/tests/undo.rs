@@ -59,7 +59,8 @@ fn base(kind: usize) -> World {
             road(w, (40, 110), (40, 146));
             road(w, (24, 128), (24, 146));
             road(w, (24, 146), (40, 146));
-            road(w, (55, 128), (55, 146));
+            build(w, (55, 128), (55, 146), RoadKind::Narrow).unwrap();
+            build(w, (48, 112), (48, 128), RoadKind::Pedestrian).unwrap();
             let curve = Curve::through_corner(
                 [70.5 * 8.0, 128.5 * 8.0],
                 [90.5 * 8.0, 128.5 * 8.0],
@@ -81,6 +82,7 @@ fn base(kind: usize) -> World {
             zone(w, (55, 120), (69, 127), Zone::Commercial);
             zone(w, (41, 129), (54, 145), Zone::Industrial);
             zone(w, (56, 129), (69, 140), Zone::Houses);
+            zone(w, (49, 120), (52, 123), Zone::Square);
             let cells = zoning::cells_in_quad(w, &[[560.0, 900.0], [760.0, 900.0], [760.0, 1100.0], [560.0, 1100.0]]);
             w.apply(Command::ZoneCells {
                 cells,
@@ -192,10 +194,11 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
         } else {
             Curve::straight(a, b)
         };
-        let kind = if r.chance(0.25) {
-            RoadKind::Avenue
-        } else {
-            RoadKind::Street
+        let kind = match r.below(8) {
+            0 | 1 => RoadKind::Avenue,
+            2 => RoadKind::Narrow,
+            3 => RoadKind::Pedestrian,
+            _ => RoadKind::Street,
         };
         return Some(Command::Clearing(Box::new(Command::BuildCurve { curve, kind })));
     }
@@ -222,11 +225,9 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
     if roll < 0.63 {
         let s = segment(w, r)?;
         let seg = &w.roads.segments[s];
-        let kind = if seg.kind == RoadKind::Street {
-            RoadKind::Avenue
-        } else {
-            RoadKind::Street
-        };
+        // Another of the kinds the player builds.
+        let others: Vec<RoadKind> = RoadKind::BUILDABLE.into_iter().filter(|&k| k != seg.kind).collect();
+        let kind = others[r.below(others.len())];
         let (x, y) = if r.chance(0.5) {
             (0.0, seg.length)
         } else {
@@ -273,7 +274,8 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
         Some(Zone::Industrial),
         Some(Zone::Mixed),
         Some(Zone::Houses),
-    ][r.below(6)];
+        Some(Zone::Square),
+    ][r.below(7)];
     Some(Command::ZoneArea {
         quad: quad_around(p, r),
         zone,
@@ -622,6 +624,19 @@ fn undoing_many_random_edits_gives_the_world_back() {
     run(120, 25, Mode::Exact);
     run(60, 25, Mode::Scratch);
     run(40, 15, Mode::Time);
+}
+
+/// Sequences the search once found: an undo that rebuilds a roundabout
+/// (set again, gone with its node, or left without room by the roads put
+/// back) works the land around it out again, and that need not end where
+/// the edits did; the cells the action never changed go back as they were.
+#[test]
+fn undo_leaves_the_land_round_a_rebuilt_ring_as_it_was() {
+    let bases = par_map([0, 1], base);
+    for seed in [1295u64, 1803] {
+        let (log, problems) = replay(&bases[(seed % 2) as usize], seed, 25, Mode::Exact);
+        assert!(problems.is_empty(), "UNDO_SEED={seed}: {problems:?}\n{log:?}");
+    }
 }
 
 // ------------------------------------------------------- the issues ----

@@ -105,6 +105,7 @@ pub const ZONE_COMMERCIAL: Color = rgb(0x4c9bf0);
 pub const ZONE_INDUSTRIAL: Color = rgb(0xf0a73c);
 pub const ZONE_MIXED: Color = rgb(0xd86fb4);
 pub const ZONE_HOUSES: Color = rgb(0xb4dc5a);
+pub const ZONE_SQUARE: Color = rgb(0xc9b99b);
 /// De-zone has no zone colour; a neutral grey.
 pub const ZONE_NONE: Color = rgb(0x8e97a5);
 
@@ -126,6 +127,7 @@ pub const DEMOLISH_BOTTOM: Color = rgb(0x8a2e27);
 /// Grass and asphalt of the tray's picture slots.
 pub const PIC_GRASS: Color = rgb(0x6fae58);
 pub const PIC_ASPHALT: Color = rgb(0x474d59);
+pub const PIC_PAVING: Color = rgb(0xb9ad9c);
 
 pub fn zone_color(zone: Option<Zone>) -> Color {
     match zone {
@@ -134,6 +136,7 @@ pub fn zone_color(zone: Option<Zone>) -> Color {
         Some(Zone::Industrial) => ZONE_INDUSTRIAL,
         Some(Zone::Mixed) => ZONE_MIXED,
         Some(Zone::Houses) => ZONE_HOUSES,
+        Some(Zone::Square) => ZONE_SQUARE,
         None => ZONE_NONE,
     }
 }
@@ -234,6 +237,7 @@ pub mod icon {
     pub const FACTORY: char = '\u{e29f}';
     pub const TOWN: char = '\u{e1cc}'; // building
     pub const FLATS: char = '\u{e290}'; // building-2
+    pub const SQUARE: char = '\u{e2f5}'; // trees
     pub const ERASER: char = '\u{e28f}';
     pub const PAUSE: char = '\u{e12e}';
     pub const PLAY: char = '\u{e13c}';

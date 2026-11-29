@@ -60,6 +60,8 @@ pub fn road_kind(kind: RoadChoice) -> RoadKind {
     match kind {
         RoadChoice::Street => RoadKind::Street,
         RoadChoice::Avenue => RoadKind::Avenue,
+        RoadChoice::Narrow => RoadKind::Narrow,
+        RoadChoice::Pedestrian => RoadKind::Pedestrian,
     }
 }
 
@@ -80,8 +82,10 @@ pub(super) fn tool_keys(
         } else if keys.just_pressed(KeyCode::KeyR) {
             if drawing {
                 kind.set_if_neq(match *kind {
+                    RoadChoice::Narrow => RoadChoice::Street,
                     RoadChoice::Street => RoadChoice::Avenue,
-                    RoadChoice::Avenue => RoadChoice::Street,
+                    RoadChoice::Avenue => RoadChoice::Pedestrian,
+                    RoadChoice::Pedestrian => RoadChoice::Narrow,
                 });
             } else if *tool == ActiveTool::Road {
                 modes.road = RoadMode::Straight;
@@ -101,7 +105,8 @@ pub(super) fn tool_keys(
                 ActiveTool::Zone(Some(Zone::Residential)) => Some(Zone::Mixed),
                 ActiveTool::Zone(Some(Zone::Mixed)) => Some(Zone::Commercial),
                 ActiveTool::Zone(Some(Zone::Commercial)) => Some(Zone::Industrial),
-                ActiveTool::Zone(Some(Zone::Industrial)) => None,
+                ActiveTool::Zone(Some(Zone::Industrial)) => Some(Zone::Square),
+                ActiveTool::Zone(Some(Zone::Square)) => None,
                 ActiveTool::Zone(None) => Some(Zone::Houses),
                 _ => ui.last_zone,
             }))

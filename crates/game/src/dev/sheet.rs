@@ -42,7 +42,7 @@ pub const LODS: usize = 3;
 /// Rows of buildings per kind: (level, lot cells across and deep).
 pub fn rows(kind: Zone) -> &'static [(u8, (u8, u8))] {
     match kind {
-        Zone::Residential | Zone::Commercial | Zone::Mixed | Zone::Houses => &[
+        Zone::Residential | Zone::Commercial | Zone::Mixed | Zone::Houses | Zone::Square => &[
             (1, (1, 1)),
             (1, (1, 2)),
             (1, (2, 2)),
@@ -62,6 +62,7 @@ fn kind_index(kind: Zone) -> usize {
         Zone::Industrial => 2,
         Zone::Mixed => 3,
         Zone::Houses => 4,
+        Zone::Square => 5,
     }
 }
 
