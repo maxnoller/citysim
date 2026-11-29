@@ -146,6 +146,10 @@ pub struct KerbIndex {
     free: Vec<u32>,
     /// Bucket of each space.
     bucket_of: Vec<u32>,
+    /// Kerb spaces come first in `spots`; the spaces of public car parks after them.
+    pub kerb_count: usize,
+    /// The public car parks the index was made with.
+    parks: Vec<(BuildingId, u32, u32)>,
 }
 
 /// A building's lot spaces and the building fields they follow.
@@ -302,6 +306,27 @@ fn build_index(world: &World) -> KerbIndex {
         }
         ix.by_seg[key_index(s)] = (start, ix.spots.len() as u32);
     }
+    // Car parks and garages the player placed: public spaces, found as the kerb's are; people walk from their door.
+    ix.kerb_count = ix.spots.len();
+    ix.parks = parks_sig(world);
+    for (b, door, spots) in public_parks(world) {
+        for (k, (pos, heading)) in spots.into_iter().enumerate() {
+            let key = SpotKey::Lot {
+                building: b,
+                k: k as u16,
+            };
+            let i = ix.spots.len() as u32;
+            ix.spots.push(KerbSpot {
+                key,
+                pos,
+                heading,
+                walk: door,
+            });
+            ix.by_key.insert(key, i);
+            let (bx, by) = bucket(pos);
+            ix.grid[(by * BUCKETS + bx) as usize].push(i);
+        }
+    }
     ix.taken = vec![false; ix.spots.len()];
     ix.free = ix.grid.iter().map(|b| b.len() as u32).collect();
     ix.bucket_of = vec![0; ix.spots.len()];
@@ -315,8 +340,7 @@ fn build_index(world: &World) -> KerbIndex {
 
 /// Mark kerb space `s` taken or free in the index's mirror of `occ`.
 fn mark(p: &mut Parking, s: SpotKey, taken: bool) {
-    if let SpotKey::Kerb { .. } = s
-        && let Some(&i) = p.index.by_key.get(&s)
+    if let Some(&i) = p.index.by_key.get(&s)
         && let Some(t) = p.index.taken.get_mut(i as usize)
         && *t != taken
     {
@@ -343,6 +367,11 @@ pub(crate) fn ensure(world: &mut World) {
         if rebuilt {
             world.parking.occ_ok = false;
         }
+    }
+    if world.parking.buildings_checked != world.versions.buildings && parks_sig(world) != world.parking.index.parks {
+        // A car park placed or taken down: its spaces join or leave the public ones.
+        world.parking.index = build_index(world);
+        world.parking.occ_ok = false;
     }
     if world.parking.buildings_checked != world.versions.buildings {
         world.parking.buildings_checked = world.versions.buildings;
@@ -507,9 +536,12 @@ fn courtyard(b: &crate::Building) -> bool {
 }
 
 /// The spaces of the underground garage that comes with building `b` (`balance::GARAGE_PER_CELL` by form and
-/// level). The place for car parks and multi-storey garages the player builds: a placed car park is a building
-/// whose garage holds its spaces.
+/// level). Car parks and multi-storey garages the player places are public spaces of their own (`public_parks`).
 pub fn garage_spaces(b: &crate::Building) -> usize {
+    // (A building the player placed has the spaces its kind lays out.)
+    if b.placed.is_some() {
+        return 0;
+    }
     let row = match (b.zone, b.form) {
         (Zone::Residential, crate::Form::Row | crate::Form::Corner) => 0,
         (Zone::Mixed, _) => 1,
@@ -562,6 +594,13 @@ fn compute_lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
     let Some(bb) = world.buildings.get(b) else {
         return Vec::new();
     };
+    if let Some(p) = bb.placed {
+        return if p.facility.is_parking() {
+            car_park_spots(world, bb, p.spec().storeys)
+        } else {
+            Vec::new()
+        };
+    }
     let mut out = crate::walk::building_spots(bb);
     // A lot fronting a run of kerb bays: the pavement stands further into
     // it, and so do the model and its driveway (as drawn).
@@ -638,6 +677,90 @@ fn compute_lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
     out
 }
 
+/// The spaces of a car park or garage placed by the player: rows of bays across its whole lot, an aisle from the
+/// drive behind the first row and one behind every second row after, on every deck (`decks`; the same place on
+/// each, deck by deck).
+fn car_park_spots(world: &World, bb: &crate::Building, decks: u8) -> Vec<([f32; 2], f32)> {
+    let Some(q) = world.zoning.lot_quad(&bb.footprint) else {
+        return Vec::new();
+    };
+    let depth = (geom::dist(q[3], q[0]) + geom::dist(q[2], q[1])) * 0.5;
+    let width = (geom::dist(q[0], q[1]) + geom::dist(q[3], q[2])) * 0.5;
+    let at = |u: f32, d: f32| {
+        let t = (d / depth).clamp(0.0, 1.0);
+        let l = [q[0][0] + (q[3][0] - q[0][0]) * t, q[0][1] + (q[3][1] - q[0][1]) * t];
+        let r = [q[1][0] + (q[2][0] - q[1][0]) * t, q[1][1] + (q[2][1] - q[1][1]) * t];
+        [l[0] + (r[0] - l[0]) * u, l[1] + (r[1] - l[1]) * u]
+    };
+    let f = bb.front_dir();
+    let (front, back) = (libm::atan2f(f[1], f[0]), libm::atan2f(-f[1], -f[0]));
+    let n = ((width - 1.0) / balance::LOT_BAY_W_M).floor().max(0.0) as usize;
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    // A row along the front, the aisle, then rows back to back with an aisle between each pair.
+    let mut z = 1.0;
+    let mut k = 0;
+    while z + balance::LOT_ROW_M <= depth - 0.5 {
+        rows.push((z + balance::LOT_ROW_M * 0.5, if k % 2 == 0 { back } else { front }));
+        z += balance::LOT_ROW_M;
+        if k % 2 == 0 {
+            z += balance::LOT_AISLE_M;
+        }
+        k += 1;
+    }
+    let mut out = Vec::with_capacity(rows.len() * n * decks.max(1) as usize);
+    for _ in 0..decks.max(1) {
+        for &(mid, heading) in &rows {
+            for i in 0..n {
+                let x = 0.5 + (i as f32 + 0.5) * balance::LOT_BAY_W_M;
+                out.push((at(x / width, mid), heading));
+            }
+        }
+    }
+    out
+}
+
+/// Height of a garage's decks above each other, metres.
+pub const DECK_M: f32 = 3.0;
+
+/// How high space `s` is: the deck of a garage it is on (its spaces are laid out deck by deck), else the ground.
+pub fn spot_height(world: &World, s: SpotKey) -> f32 {
+    let SpotKey::Lot { building, k } = s else {
+        return 0.0;
+    };
+    let Some(p) = world.buildings.get(building).and_then(|b| b.placed) else {
+        return 0.0;
+    };
+    let decks = p.spec().storeys.max(1) as usize;
+    if !p.facility.is_parking() || decks == 1 {
+        return 0.0;
+    }
+    let per_deck = (lot_len(world, building) / decks).max(1);
+    (k as usize / per_deck) as f32 * DECK_M
+}
+
+/// A space: a car's centre and heading.
+type Space = ([f32; 2], f32);
+
+/// The public car parks and garages: id, the pavement point at their door, and their spaces.
+fn public_parks(world: &World) -> Vec<(BuildingId, [f32; 2], Vec<Space>)> {
+    world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_some_and(|p| p.facility.is_parking()))
+        .map(|(id, b)| (id, crate::services::door_point(b), compute_lot_spots(world, id)))
+        .collect()
+}
+
+/// What the public car parks are (their spaces follow it).
+fn parks_sig(world: &World) -> Vec<(BuildingId, u32, u32)> {
+    world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_some_and(|p| p.facility.is_parking()))
+        .map(|(id, b)| (id, b.center()[0].to_bits(), b.center()[1].to_bits()))
+        .collect()
+}
+
 /// Where a car on space `s` stands: centre and heading (`None`: no such space now).
 pub fn spot_pose(world: &World, s: SpotKey) -> Option<([f32; 2], f32)> {
     match s {
@@ -664,7 +787,13 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
         return None;
     }
     let (bx, by) = bucket(p);
-    let reach = (r / BUCKET_M).ceil() as i32;
+    // Public car parks are worth a longer walk than a kerb space.
+    let public = if ix.spots.len() > ix.kerb_count {
+        balance::PARK_PUBLIC_WALK_M.max(r)
+    } else {
+        r
+    };
+    let reach = (public / BUCKET_M).ceil() as i32;
     let mut best: Option<(f32, SpotKey, f32)> = None;
     // Rings of buckets outwards; stop once a ring is beyond the best found.
     for ring in 0..=reach {
@@ -682,13 +811,14 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
                 for &i in &ix.grid[(y * BUCKETS + x) as usize] {
                     let s = &ix.spots[i as usize];
                     let d = geom::dist(p, s.pos);
-                    if d > r || ix.taken[i as usize] {
+                    let kerb = (i as usize) < ix.kerb_count;
+                    if d > if kerb { r } else { public } || ix.taken[i as usize] {
                         continue;
                     }
                     // A space across the street counts as further (people
                     // park on their own side when they can).
                     let out = [-libm::sinf(s.heading), libm::cosf(s.heading)];
-                    let across = geom::dot(geom::sub(p, s.pos), out) < -2.0 && d < 200.0;
+                    let across = kerb && geom::dot(geom::sub(p, s.pos), out) < -2.0 && d < 200.0;
                     let cost = if across { d + balance::PARK_ACROSS_M } else { d };
                     if best.is_none_or(|b| (cost, s.key) < (b.0, b.1)) {
                         best = Some((cost, s.key, d));
@@ -1069,7 +1199,10 @@ pub struct ParkingTotals {
 /// The city's parking totals: O(spaces + cars); for a panel, not every frame.
 pub fn totals(world: &World) -> ParkingTotals {
     let ix = &world.parking.index;
-    let kerb_taken = ix.taken.iter().filter(|&&t| t).count() as u32;
+    let kerb_taken = ix.taken[..ix.kerb_count.min(ix.taken.len())]
+        .iter()
+        .filter(|&&t| t)
+        .count() as u32;
     let lot_all: u32 = world.buildings.keys().map(|b| lot_len(world, b) as u32).sum();
     let lot_taken = world
         .parking
@@ -1094,7 +1227,7 @@ pub fn totals(world: &World) -> ParkingTotals {
         .filter(|&&c| stage(world, c) == Some(CarStage::LookingForParking))
         .count() as u32;
     ParkingTotals {
-        kerb: (kerb_taken, ix.spots.len() as u32),
+        kerb: (kerb_taken, ix.kerb_count as u32),
         lot: (lot_taken, lot_all),
         garage: (garage_taken, garage_all),
         cars: world.parking.cars.len() as u32,
@@ -1146,16 +1279,17 @@ pub fn lot_use(world: &World, b: BuildingId) -> (u32, u32) {
     (used as u32, n as u32)
 }
 
-/// Every parked car on a space one can see (not those in garages): its key, where it stands (centre, heading) and its looks seed. For renderers (re-read when
+/// Every parked car on a space one can see (not those in garages that come with a building): its key, where it
+/// stands (centre, heading), its looks seed and its height (a placed garage's deck). For renderers (re-read when
 /// `world.parking.version` changes).
-pub fn parked(world: &World) -> impl Iterator<Item = (CarKey, [f32; 2], f32, u32)> + '_ {
+pub fn parked(world: &World) -> impl Iterator<Item = (CarKey, [f32; 2], f32, u32, f32)> + '_ {
     world.parking.cars.iter().filter_map(|(&k, c)| {
         let CarAt::Spot(s) = c.at else { return None };
         if in_garage(world, s) {
             return None;
         }
         let (p, h) = spot_pose(world, s)?;
-        Some((k, p, h, c.seed))
+        Some((k, p, h, c.seed, spot_height(world, s)))
     })
 }
 

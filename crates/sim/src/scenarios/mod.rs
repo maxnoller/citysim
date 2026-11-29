@@ -5,7 +5,9 @@
 //! it around the avenue `y = 128`.
 
 mod rings;
+mod utilities;
 pub use rings::rings;
+pub use utilities::{keep_services, place_near_highway, power_wanted, supply_for_layout};
 
 use crate::{Cell, Command, RoadKind, World, Zone};
 
@@ -50,6 +52,8 @@ pub fn prebuilt(w: &mut World, build: impl FnOnce(&mut World)) {
     let money = w.economy.money;
     w.economy.money = i64::MAX / 4;
     build(w);
+    // The services such a town needs, as a player would build them.
+    supply_for_layout(w);
     w.economy.money = money;
 }
 
@@ -344,6 +348,10 @@ pub struct GridPlayer {
     pub longest_money_wait_ticks: u64,
     /// Start of the current stretch of waiting for money, if any.
     waiting_since: Option<u64>,
+    /// Builds no city services (power stations...): the town shows what
+    /// going without does.
+    #[serde(default)]
+    pub no_services: bool,
 }
 
 impl GridPlayer {
@@ -393,6 +401,7 @@ impl GridPlayer {
             money_wait_ticks: 0,
             longest_money_wait_ticks: 0,
             waiting_since: None,
+            no_services: false,
         }
     }
 
@@ -492,6 +501,12 @@ impl GridPlayer {
         if !w.time.tick.is_multiple_of(crate::balance::TICKS_PER_HOUR as u64) {
             return;
         }
+        // Power before new blocks: while a power station is wanted and cannot
+        // be paid for yet, the money is saved for it.
+        let saving = !self.no_services && {
+            keep_services(w, PLAYER_RESERVE + PLAYER_RESERVE / 5);
+            power_wanted(w)
+        };
         self.link(w);
         let mut free = Self::free_cells(w);
         // Houses are the outer rows of the same housing.
@@ -512,7 +527,7 @@ impl GridPlayer {
                 if !want || free[zi] >= FREE_LAND_CELLS {
                     break;
                 }
-                if w.economy.money <= b.max_cost(self.layout) + PLAYER_RESERVE {
+                if saving || w.economy.money <= b.max_cost(self.layout) + PLAYER_RESERVE {
                     short_of_money = true;
                     break;
                 }
@@ -962,10 +977,14 @@ pub fn add_roundabouts_of(
             .iter()
             .map(|&s| w.roads.segments[s].kind)
             .collect();
-        if kinds.contains(&RoadKind::Highway) {
-            continue;
-        }
-        let sizes = if kinds.contains(&RoadKind::Avenue) {
+        // Where the highway meets: only a grand ring (when it is asked for).
+        let grand = [crate::roundabout::RoundaboutSize::Grand];
+        let sizes: &[crate::roundabout::RoundaboutSize] = if kinds.contains(&RoadKind::Highway) {
+            if !avenue.contains(&grand[0]) {
+                continue;
+            }
+            &grand
+        } else if kinds.contains(&RoadKind::Avenue) {
             avenue
         } else {
             street

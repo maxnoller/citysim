@@ -2,7 +2,8 @@
 //! gives the world as it was. A seeded search applies random actions to
 //! grown towns (roads of every kind drawn across each other and over
 //! buildings and zoned land, splits, parts removed, areas bulldozed, kinds
-//! changed, roundabouts set and removed, junction settings, zoning), takes
+//! changed, roundabouts set and removed, junction settings, buildings of the
+//! catalogue placed, zoning), takes
 //! them all back with `Command::Undo` and compares roads (ids, curves,
 //! serials, the ids to come), junction settings and rings, zoning, buildings,
 //! households, residents and money. A failure prints the seed and the
@@ -265,6 +266,21 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
             JunctionSetting::Priority,
         ][r.below(3)];
         return Some(Command::SetNodeControl { node: n, control });
+    }
+    if roll < 0.86 {
+        // A building of the catalogue placed where the tool would put it.
+        let fs: Vec<services::Facility> = services::Facility::ALL
+            .into_iter()
+            .filter(|f| f.spec().unlock <= w.stats.population)
+            .collect();
+        let f = fs[r.below(fs.len())];
+        let p = point(w, r);
+        let (cell, facing) = services::snap(w, f, p, r.below(3) as u8)?;
+        return Some(Command::Place {
+            facility: f,
+            cell,
+            facing,
+        });
     }
     let p = point(w, r);
     let zone = [

@@ -392,7 +392,7 @@ fn publish_route(
     let trip = match target {
         Target::Person(c) => cache.person(w, c),
         Target::Vehicle(v) => vehicle_trip(w, v),
-        Target::Place(_) => None,
+        Target::Place(_) | Target::Funding(..) => None,
     };
     let Some(trip) = trip else {
         if *route != RouteView::default() {

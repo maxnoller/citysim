@@ -352,7 +352,8 @@ fn services_cost_more_per_resident_in_a_bigger_denser_city() {
         }
     }
     let large = economy::running_costs(&big);
-    let per = |c: &economy::RunningCosts, n: u32| c.services() as f64 / n as f64;
+    // (The services the player runs are their own lines.)
+    let per = |c: &economy::RunningCosts, n: u32| c.services_per_resident() as f64 / n as f64;
     assert!(per(&large, pop * 15) > per(&small, pop) * 1.1, "{small:?} {large:?}");
     assert!(large.services_city_size > small.services_city_size * 15);
     assert!(large.services_density > small.services_density);

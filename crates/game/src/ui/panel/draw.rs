@@ -163,6 +163,7 @@ pub(super) fn action_of(t: Target) -> UiAction {
         Target::Person(c) => UiAction::Person(c),
         Target::Place(b) => UiAction::Place(b),
         Target::Vehicle(v) => UiAction::Vehicle(v),
+        Target::Funding(b, step) => UiAction::Funding(b, step),
     }
 }
 

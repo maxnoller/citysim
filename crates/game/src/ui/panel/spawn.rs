@@ -257,6 +257,7 @@ pub(super) fn spawn_panel_sheet(
                     (_, Target::Place(_)) => icon::BRIEFCASE,
                     (_, Target::Person(_)) => icon::USER,
                     (_, Target::Vehicle(_)) => icon::CAR,
+                    (_, Target::Funding(..)) => icon::WALLET,
                 };
                 let first = i == 0 && !follow;
                 spawn_button(

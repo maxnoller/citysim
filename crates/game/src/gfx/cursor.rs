@@ -179,6 +179,7 @@ fn tool_color(tool: ActiveTool) -> Color {
         ActiveTool::Zone(Some(z)) => mix(zone_color(z), Color::WHITE, 0.25),
         ActiveTool::Zone(None) => Color::WHITE,
         ActiveTool::Bulldoze => palette::TOOL_BULLDOZE,
+        ActiveTool::Place(_) => palette::TOOL_OK,
     }
 }
 
@@ -318,7 +319,7 @@ fn move_frame(
 /// Tools that work on cells: the hovered-cell frame and the faint grid
 /// around the cursor show while they are active.
 fn shows_cells(tool: ActiveTool) -> bool {
-    !matches!(tool, ActiveTool::Inspect | ActiveTool::Bulldoze)
+    !matches!(tool, ActiveTool::Inspect | ActiveTool::Bulldoze | ActiveTool::Place(_))
 }
 
 fn move_grid(
@@ -386,7 +387,7 @@ fn draw_ghost(
     let mut m = MeshBuilder::new();
     let valid = preview.is_valid();
     match preview.kind {
-        PreviewKind::None | PreviewKind::Road => {}
+        PreviewKind::None | PreviewKind::Road | PreviewKind::Place(_) => {}
         kind => {
             let base = match kind {
                 _ if !valid => palette::TOOL_BAD,
@@ -417,6 +418,9 @@ fn draw_ghost(
                 quad_ring(&mut m, &q, y + 0.01, 0.5, edge);
             }
         }
+    }
+    if let Some(g) = preview.placing {
+        place_ghost(&mut m, &g, preview.error.as_ref().and_then(|e| e.at()));
     }
     if let Some((node, size)) = preview.roundabout {
         ring_ghost(
@@ -502,6 +506,68 @@ fn ring_ghost(
             let (a, b) = (i as f32 / n as f32 * TAU, (i + 1) as f32 / n as f32 * TAU);
             let d = |s: f32| Vec2::new(s.cos(), s.sin());
             let q = [t + d(a) * 1.2, t + d(b) * 1.2, t + d(b) * 2.2, t + d(a) * 2.2];
+            m.quad_up(q.map(|v| Vec3::new(v.x, y + 0.03, v.y)), bad);
+        }
+    }
+}
+
+/// The placing tool's ghost: the building's lot filled and outlined (green where it may stand, red where not, the
+/// trouble spot ringed) and its model, washed in the tool's colour.
+fn place_ghost(m: &mut MeshBuilder, g: &crate::shared::PlaceGhost, trouble: Option<[f32; 2]>) {
+    use std::f32::consts::TAU;
+    let y = heights::GHOST;
+    let base = if g.ok { palette::TOOL_OK } else { palette::TOOL_BAD };
+    let q = g.footprint.corners();
+    let p = q.map(Vec2::from);
+    m.quad_up(
+        p.map(|v| Vec3::new(v.x, y, v.y)),
+        lin(base.with_alpha(if g.ok { 0.32 } else { 0.4 })),
+    );
+    quad_ring(
+        m,
+        &q,
+        y + 0.01,
+        0.45,
+        lin(mix(base, Color::WHITE, 0.3).with_alpha(0.95)),
+    );
+    // The front edge, a little stronger: it faces the road.
+    let f = [
+        q[0],
+        q[1],
+        [q[1][0] * 0.9 + q[2][0] * 0.1, q[1][1] * 0.9 + q[2][1] * 0.1],
+        [q[0][0] * 0.9 + q[3][0] * 0.1, q[0][1] * 0.9 + q[3][1] * 0.1],
+    ];
+    quad_ring(m, &f, y + 0.02, 0.35, lin(Color::WHITE.with_alpha(0.7)));
+    // The model.
+    let w = g.footprint.size[0];
+    let d = g.footprint.size[1];
+    let key = super::building_gen::ModelKey {
+        facility: Some(g.facility),
+        ..super::building_gen::ModelKey::of(citysim_sim::Zone::Square, (w, d), 1, 0)
+    };
+    let mut model = super::building_gen::generate(key, super::building_gen::Lod::Far);
+    model.opaque();
+    let tint = if g.ok {
+        [0.75, 0.92, 1.1, 0.55]
+    } else {
+        [1.2, 0.45, 0.4, 0.45]
+    };
+    let c = g.footprint.center;
+    m.append(
+        &model,
+        Vec3::new(c[0], 0.02, c[1]),
+        std::f32::consts::FRAC_PI_2 - g.footprint.rotation,
+        Vec3::ONE,
+        tint,
+    );
+    if let Some(t) = trouble.filter(|_| !g.ok) {
+        let t = Vec2::from(t);
+        let bad = lin(palette::TOOL_BAD.with_alpha(0.9));
+        let n = 20;
+        for i in 0..n {
+            let (a, b) = (i as f32 / n as f32 * TAU, (i + 1) as f32 / n as f32 * TAU);
+            let d = |s: f32| Vec2::new(s.cos(), s.sin());
+            let q = [t + d(a) * 1.4, t + d(b) * 1.4, t + d(b) * 2.4, t + d(a) * 2.4];
             m.quad_up(q.map(|v| Vec3::new(v.x, y + 0.03, v.y)), bad);
         }
     }

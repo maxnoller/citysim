@@ -320,6 +320,7 @@ fn spawn(world: &mut World, z: Zone) -> bool {
         seed: world.rng.next_u64() as u32,
         created_tick: world.time.tick,
         form,
+        placed: None,
     };
     debug_assert!(
         has_frontage(world, &footprint, facing),
@@ -354,6 +355,7 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
                     >= b.uses.iter().map(|u| u.capacity).sum::<u32>() as f32 * balance::UPGRADE_MIN_FULL
                 && now.saturating_sub(b.created_tick) >= balance::UPGRADE_MIN_AGE_TICKS
         })
+        .filter(|&(id, _)| crate::services::can_upgrade(world, id))
         .map(|(id, _)| id)
         .collect();
     if eligible.is_empty() {
@@ -408,6 +410,10 @@ fn abandon(world: &mut World) {
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     for id in ids {
         let b = &world.buildings[id];
+        // The player's own buildings stand until the player takes them down.
+        if b.is_placed() {
+            continue;
+        }
         let old_enough = now.saturating_sub(b.created_tick) >= balance::TICKS_PER_DAY as u64;
         let empty = b.uses.empty() && old_enough;
         let reachable = households::connected(world, b.footprint);
@@ -448,6 +454,7 @@ pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
             held.push((id, b.footprint));
         }
         world.growth.meta.remove(id);
+        world.services.forget(id);
     }
     world.versions.buildings += 1;
     let areas: Vec<crate::changes::Area> = held.iter().map(|(_, fp)| crate::changes::footprint_area(fp)).collect();

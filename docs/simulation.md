@@ -10,13 +10,15 @@ modules are directories with submodules, re-exported at the old paths.
 
 - `World` holds everything: `seed`, `rng`, `time`, `roads`, `buildings`, `households`, `vehicles`, `citizens`,
   `economy`, `demand`, `stats`, `versions`, `traffic` (trips, junction states, queues), `growth`, `people`
-  (population bookkeeping and statistics), `zoning`, `walking` (people on foot) and a private cache of derived indices
+  (population bookkeeping and statistics), `zoning`, `walking` (people on foot), `parking`, `services` (city
+  services: who lacks what, the networks) and a private cache of derived indices
   (not saved, ignored by `==`).
 - State changes only through `World::apply(Command)` and `World::step()`. `World::preview(&cmd)` validates a command
   without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
   (`Outcome` is `Preview`). A refused command changes nothing.
 - `World::step()` advances one tick, in this order: zone blocks follow roads edited directly, the clock advances,
-  demand, growth, midnight booking (on a new day), the hourly money, parking spaces up to date (`parking::ensure`),
+  demand, growth, midnight booking (on a new day), the hourly money, city services shared out (`services::tick`, every
+  `ROUND_TICKS`), parking spaces up to date (`parking::ensure`),
   households and citizens, goods errands, `walk::prepare`, traffic, `walk::tick`, cars looked after
   (`day::parking_tick`), statistics.
 - `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
@@ -326,7 +328,8 @@ half): always re-check ids held across frames.
 
 - A roundabout is a setting of a junction node, not road pieces: `JunctionState::ring: Option<RoundaboutSize>`. The
   road graph, the zoning lattices and the save body stay as they are. The arms end at give-way lines
-  `RING_GIVE_WAY_OUTSIDE_M` (1 m) outside the outer kerb (`Arm::setback`), and every movement is a ring path
+  `RING_GIVE_WAY_OUTSIDE_M` (1 m) outside the outer kerb, or outside the slip lanes where there are any
+  (`RingDims::give_way_r`, `Arm::setback`), and every movement is a ring path
   (`roundabout::RingPath`: an entry curve onto a ring lane, an arc of that lane, an exit curve onto the out-lane;
   `Movement::ring_path()`). `Movement::curve` then only joins the path's ends: draw ring movements with
   `Movement::points`, never `curve`. (One-way ring road pieces would need one-way roads, grow zoning frontage on the
@@ -340,21 +343,39 @@ half): always re-check ids held across frames.
 |---|---|---|---|---|
 | Mini | 8.5 m | 1 (5.0 m) | 3.5 m, mountable dome | $1,200 / $15 |
 | Small | 13 m | 1 (5.5 m) | 6 m + 1.5 m apron | $3,000 / $25 |
+| Compact | 15 m | 2 (4.0 m) | 6 m + 1 m apron | $5,000 / $32 |
 | Medium | 19 m | 2 (4.5 m) | 8.5 m + 1.5 m apron | $6,500 / $40 |
 | Large | 27 m | 2 (4.75 m) | 16 m + 1.5 m apron | $11,000 / $60 |
+| Grand | 30 m, slip lanes to 36.5 m | 3 (4.25 m) + a slip lane per arm (4.5 m) | 15.25 m + 2 m apron | $24,000 / $110 |
 
-- `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m }`,
+- Sizes are ordered by the land they take (`RoundaboutSize::rank`, `ALL` smallest first: mini, small, compact,
+  medium, large, grand); saves keep each by its place in the enum, new sizes at its end.
+- Compact: a town's two-lane ring on the land of a small one, for a dense grid where an avenue meets streets (it fits
+  where the medium ring does not; narrower lanes, slower round).
+- Grand: three lanes, lane by exit in the turbo manner (each ring lane leads to its exits and nobody changes lanes on
+  the ring; the lane lines are drawn solid), and a slip lane outside the ring for every right turn
+  (`RingDims::slip_r`, a 2 m splitter island between; ring lane index `lanes` is the slip lane:
+  `RingDims::lane_radius`, `is_slip`). A slip lane leaves its arm at the give-way line and joins the next arm's kerb
+  out-lane; its one conflict point is where it merges with cars leaving the ring for that lane, and it gives way to
+  them there by the ring's entry rule. The only size that takes the highway (`RingProblem::Highway` names it for the
+  others).
+
+- `RoundaboutSize::dims() -> RingDims { outer_r, inner_r, island_r, lanes, lane_r, lane_w, mountable, pavement_m,
+  slip_r }`,
   `cost()`, `upkeep_per_day()` (`balance::ROUNDABOUT_COST`, `ROUNDABOUT_UPKEEP_PER_DAY`; upkeep is part of road
-  upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
+  upkeep). Land taken: a disc of `RingDims::reserve_r()` = outer kerb (the slip lanes' outer edge where there are
+  any) + `RING_PAVEMENT_M` (2.5) + `RING_VERGE_M` (0.5).
   Ring lane speed `sqrt(RING_LATERAL_ACCEL × r)` (2.4 m/s²), at least `RING_MIN_SPEED` (3 m/s), times the vehicle
   class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
-  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway`, `AvenueOnMini` (minis are for streets only),
+  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
+  `AvenueOnMini` (minis are for streets only),
   `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
   { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
   `RoadInTheWay { at }`, `OffMap`, `AlreadyThatSize`, `NotARoundabout`. The other sizes are limited by geometry only:
-  in practice small rings suit streets and an avenue T, medium an avenue meeting streets, large avenues crossing.
+  in practice small rings suit streets and an avenue T, compact and medium an avenue meeting streets (compact in a
+  dense grid), large avenues crossing, grand avenues crossing with room and where the highway meets them.
 - `Command::SetRoundabout { node, size: Option<RoundaboutSize> }` (`None`: an ordinary junction again). Refused with
   `CommandError::Roundabout(RingProblem)`, `InsufficientFunds`, or `BuildingInTheWay` for a building on its land that
   does not give way. `Preview::roundabout: Option<RoundaboutChange { node, before, after }>`, `buildings` (taken down
@@ -381,10 +402,22 @@ half): always re-check ids held across frames.
   crossing ring lanes wait for each other's bodies (`Ring::arm_clear`); only an entry onto the inner ring lane also
   checks bodies against bodies on the outer lane it crosses, and a standing ring car short of a crossing does not
   hold it.
-- Lane by exit on two-lane rings: the first exit, and any exit onto a road with one lane out, from the outer lane;
-  later exits from an avenue's inner lane use the inner ring lane (straight on from both lanes where the exit has
-  two); an avenue exit takes both ring lanes side by side. A car leaving from the inner lane across the outer one
-  waits for a gap there (`RING_CROSS_SAFETY_S`).
+- Lane by exit on two- and three-lane rings: the first exit, and any exit onto a road with one lane out, from the
+  outer lane (on a grand ring the kerb lane's first exit is its slip lane); later exits from an avenue's inner lane
+  use an inner ring lane (on three lanes the middle one for the second exit, the innermost for later ones; straight
+  on from both lanes where the exit has two); an avenue exit takes two ring lanes side by side. A car leaving from an
+  inner lane across the outer one waits for a gap there (`RING_CROSS_SAFETY_S`).
+- Capacity (`jbench rings`, saturated from every approach, cars a minute; 10 / 30 / 50 % of cars turning, half each
+  way; `-`: does not fit):
+
+  | Crossing | Give way | Signals | Mini | Small | Compact | Medium | Large | Grand |
+  |---|---|---|---|---|---|---|---|---|
+  | Street × street | 24 / 26 / 26 | 32 / 29 / 28 | 29 / 28 / 27 | 35 / 33 / 30 | 37 / 36 / 34 | 40 / 39 / 38 | 44 / 42 / 42 | 40 / 38 / 35 |
+  | Avenue × street | 101 / 76 / 63 | 92 / 67 / 54 | - | 37 / 33 / 31 | 57 / 51 / 48 | 55 / 55 / 50 | 62 / 56 / 55 | 57 / 58 / 54 |
+  | Avenue × avenue | 33 / 30 / 36 | 130 / 107 / 97 | - | - | 71 / 61 / 59 | 80 / 67 / 62 | 86 / 72 / 68 | 97 / 78 / 72 |
+
+  (A give-way avenue × street counts the avenue running free; its side street gets a few cars a minute. Signals carry
+  most where two avenues cross straight on; rings carry turning traffic with short waits at moderate demand.)
 - Routing charges `ROUTE_RING_S` (2.5 s) to enter plus the time round the ring.
 - Read: `roundabout::roundabout(world, n)` (size), `roundabout::ring(world, n) -> Option<&Ring { size, center, dims,
   arms: Vec<RingArm { segment, kind, setback, angle, splitter }> }>`. `junction_shape` of a ring node joins the arm
@@ -628,6 +661,11 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   corners: build-outs). One space per `KERB_SPOT_M` (5.8 m), named `SpotKey::Kerb { segment, side, k }`; their poses
   and the pavement point beside each: `parking::kerb_spot(world, key) -> KerbSpot { pos, heading, walk }`, all of
   them `world.parking.index.spots` (derived, rebuilt with the roads).
+- **Car parks and garages** the player placed (`services`): rows of bays across the whole lot (a row along the front,
+  then rows back to back with an aisle between each pair), on every deck of a garage (`parking::spot_height`: the
+  deck, `DECK_M` 3 m apart). Their spaces are public: they are in the kerb index after the kerb spaces
+  (`KerbIndex::kerb_count`), found by the same search within `PARK_PUBLIC_WALK_M` (120 m, longer than a kerb's), and
+  reached on foot from the car park's door. Still keyed `SpotKey::Lot { building, k }`.
 - **Lot spaces** (`parking::lot_spots(world, building)`, `SpotKey::Lot { building, k }`): the spaces the building's
   model has (a house's driveway, the marked bays of a supermarket or a block of flats: `walk::model_spots`, written
   from the game's generators like the doors), then a car park in the yard of a shop or office (rows of
@@ -641,8 +679,8 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   garage or carport beside the house); terraces none (their cars stand at the kerb). They are lot spaces after those one can
   see (`SpotKey::Lot { building, k }`, `k` from `lot_spots(..).len()`; `parking::in_garage(world, space)`), stand at
   the building's door (a car there is reached at once) and are not drawn (`parking::parked` leaves them out).
-  `ParkingTotals::garage` counts them (they are part of `lot`). Car parks and multi-storey garages the player places
-  (the placed-building framework) belong here: such a building's spaces are its garage. An older build reads a car
+  `ParkingTotals::garage` counts them (they are part of `lot`). Car parks and garages the player places are public
+  spaces of their own (#110, below); a placed building has no garage of this kind. An older build reads a car
   in a garage as standing on a space that is gone and parks it again near the building.
 - **Choosing a space** (`parking::choose`): a free space on the destination's lot, else the nearest free kerb space
   within `PARK_WALK_OK_M` (40 m) of the door (one across the street counts `PARK_ACROSS_M` 30 m further: people
@@ -681,6 +719,100 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   `car_on_road(world, vehicle)`, `segment_use(world, segment)` and `lot_use(world, building)` (spaces taken, all),
   `taken(world, space)`, `spot_pose(world, space)`, `world.parking.stats` (`ParkingStats { lot, kerb, far, gave_up,
   walked_m }`).
+
+## City services and placed buildings (`services`)
+
+Buildings the player places by hand, and the services they provide. Everything else that later services, schools and
+special buildings need is here too: one catalogue, one placing rule, one model of providers and consumers, one place
+for what going without does.
+
+- **The catalogue** (`services::CATALOGUE`, `Facility::spec() -> &Spec`; `Facility` variants are only appended): name,
+  blurb, `group` (`Group::{Power, Water, Parking}`, the drawer's pages), lot `size` in cells `[width along the front,
+  depth]`, where its `door` and its drive (`access`: the road connection) are along the front (0 left, 1 right, seen
+  from the road), `price`, `upkeep` a day at full funding, `provides: Option<(Service, amount)>`, `needs: &[(Service,
+  amount)]`, `store` (water towers), `fuel_per_unit` (dollars per unit-hour made), `pollution` (for the land-value
+  fields; no reader yet), `site: Site::{Road, River}` (river sites within `RIVER_SITE_M` 120 m of the west edge),
+  `unlock` (residents needed: the milestone), `storeys`. Units (`Service::unit`): power MW, water and sewage m³/h,
+  parking spaces.
+
+  | Facility | Lot | Price / upkeep | Provides | Needs | Site, unlock |
+  |---|---|---|---|---|---|
+  | `GasPlant` | 3 × 3 | $8,000 / $150 | 6 MW, fuel $42/MWh, smoke | | road |
+  | `WindTurbine` | 2 × 2 | $5,500 / $110 | up to 2.5 MW | | road |
+  | `SolarField` | 4 × 3 | $8,000 / $140 | up to 4 MW | | road, 600 |
+  | `CoalPlant` | 5 × 5 | $42,000 / $2,000 | 45 MW, fuel $30/MWh, more smoke | | road, 4,000 |
+  | `WaterPump` | 2 × 2 | $9,000 / $260 | 180 m³/h | 0.4 MW | river |
+  | `Well` | 1 × 1 | $2,400 / $70 | 24 m³/h | 0.05 MW | road |
+  | `WaterTower` | 1 × 1 | $4,500 / $60 | stores 400 m³ | | road, 800 |
+  | `TreatmentWorks` | 4 × 3 | $14,000 / $380 | 200 m³/h of sewage cleaned | 0.6 MW | river, 1,500 |
+  | `Outfall` | 1 × 1 | $1,500 / $30 | sewage into the river untreated | | river |
+  | `CarPark` | 3 × 3 | $3,200 / $40 | 24 spaces | | road |
+  | `Garage` | 3 × 3 | $12,000 / $160 | 96 spaces on 4 decks | 0.05 MW | road, 3,000 |
+
+- **A placed building** is a `Building` with `placed: Some(Placed { facility, funding })` (`Building::is_placed`). Its
+  `zone` is `Zone::Square` (nothing grows or levels up), its `uses` empty, its `form` `Detached`; its lot is the whole
+  footprint (no yard). It is never abandoned, does not give way to roads (`gives_way_to_roads` is false: a road or a
+  roundabout through it is refused with `BuildingInTheWay`), and the bulldozer takes it down like any building.
+- **Placing**: `Command::Place { facility, cell, facing }` lays the lot out from front cell `cell` (the middle of the
+  front, rounded left), its width along the front, its depth behind (`services::plot`, which `preview` and `apply`
+  both run). Every cell must be usable land of the lattice (zoned or not) with no building on it, not a square, its
+  front cells must face a road on `facing`'s side, a river site must be by the river, and the town must have
+  `unlock` residents. Refusals: `CommandError::CannotPlace(PlaceProblem::{Locked { needs }, NoLand { at }, NotFacingRoad
+  { at }, InTheWay { at, building }, AwayFromRiver { at }, OnSquare { at }})`, or `InsufficientFunds`. Paid at `price`.
+  `Preview::placed` is the footprint, `zone_cells` the cells. The tool's helpers: `services::snap(world, facility, pos,
+  turn) -> Option<(CellRef, Facing)>` (the lot whose middle is nearest the pointer among the road sides within reach;
+  `turn` picks another side or corner), `layout` (the footprint whether or not it fits: the ghost), `in_the_way` (the
+  buildings on it). Its seed comes from where and when (no random draw), so the planner's scratch copy places the same
+  building.
+- `Command::SetFunding { building, percent }` (`FUNDING_MIN..=FUNDING_MAX`, 50-150 %): capacity and upkeep scale with
+  it (`Placed::share`, `Placed::upkeep`). Refused with `CannotPlace(NotPlaced | BadFunding)`.
+- **Capacity, coverage and need, one model.** A provider serves consumers within its `Reach`:
+  - `Reach::Network` (power, water, sewage): every road carries the service; the networks are the components of the
+    road graph. A building is on the network of the road its drive meets (`services::drive_point`, found by the
+    access search). The providers of a network pool what they can give (`available`: capacity at funding, nothing
+    while they lack the power they run on); the city's connection at the highway is a provider on its network
+    (`IMPORT_CAPACITY` [3 MW, 14 m³/h, 14 m³/h] at `IMPORT_PRICE` [$55/MWh, $2.6/m³, $2.2/m³]: enough for the first
+    2,000-3,000 residents, dearer than making it). Consumers are
+    served nearest first by road distance from the providers; once one does not fit, it and everyone further go
+    without (a brown-out hits the far end first). What is used is drawn from the cheapest providers first (free ones,
+    then by fuel, the import last); spare power that is cheaper to make than `POWER_EXPORT_PRICE` ($32/MWh) is sold at
+    the highway up to `POWER_EXPORT_MAX` (20 MW). Towers fill from spare water and give it back in a shortfall
+    (`TOWER_RATE_M3H` 120 m³/h each). Sewage is the water a building got times `SEWAGE_SHARE` (0.9); works treat it,
+    outfalls let it into the river untreated (`services.river`: where and how much), and a pumping station drawing
+    downstream of untreated sewage (further south, larger `y`) gives dirty water (`Lack::DIRTY_WATER`).
+  - `Reach::Road(m)` and `Reach::Area(m)`: `services::coverage_by_road(world, from, p, reach)` and
+    `coverage_by_area(providers, p, reach)`, for fire, police, health, schools and parks to come.
+  - `Reach::Spaces`: car parks and garages offer their spaces to everyone through `parking` (below).
+  - Who needs what is `services::need(world, building, service, hour)`: placed buildings their `needs`; every other
+    building with uses draws power by use (`POWER_KW_PER_RESIDENT` 0.5 kW per resident at home,
+    `POWER_KW_PER_SHOP_JOB` 0.6, `POWER_KW_PER_OFFICE_JOB` 0.5, `POWER_KW_PER_INDUSTRY_JOB` 1.0 per job place),
+    `POWER_PER_LEVEL` (15 %) more per level, times the use's curve over the day (`services::day_curve`: homes low at
+    night, a breakfast bump, the evening peak at 1.4 around 19:00-21:00; shops 8:00-20:00, offices 8:00-18:00, works
+    through two shifts and 60 % at night). A 10,000-resident town draws about 7-8 MW, 10-11 MW at its evening peak.
+    `effects::consumes` decides who is on a service's list.
+  - Weather (no random draw): `services::wind(world)` 0.05-1 of a turbine's most, smooth over hours from the clock
+    and the seed; `services::sun(world)` from 6:00 to 20:00, highest at 13:00, a little less when the wind is up.
+  - `services::emitters(world)`: each smoking station (`Spec::pollution`) and how much it gives off at its output
+    now. The hook for the pollution and land-value fields (#43, #44), which are not on `main` yet: nothing reads it.
+  - Derived, never saved: networks, road connections and distances are worked out again only when the roads or the
+    placed buildings change, the consumers' order when the buildings change (version counters). Supply is shared out
+    every `ROUND_TICKS` (200 ticks, a quarter of an in-game hour): `services::tick` after the hourly money.
+- **What going without does** (`services::effects`, the one place): a building that lacks anything does not level up
+  (`can_upgrade`); a shop floor without power has no customers (`open_for_customers`, in `day::destination`); a home
+  without power, water or sewers, or with dirty water, loses housing happiness (`LACK_COMFORT` [0.6, 0.7, 0.5],
+  `DIRTY_WATER_COMFORT` 0.4); the worst unmet share lowers demand (`demand_penalty`, `SHORTAGE_DEMAND_WEIGHT` 1.2); at
+  midnight a day counts as short for a building that went without for `SHORT_DAY_SHARE` (25 %) of it, and households
+  whose home was short `SHORT_LEAVE_DAYS` (2) days in a row move away with `SHORT_LEAVE_CHANCE` (0.3) a night.
+- **Read**: `world.services.lack(b) -> Lack` (`has(s)`, `dirty_water()`, `services()`), `supply_of(b) -> Supply {
+  lack, short_rounds, short_days }`, `services::facility_view(world, b) -> FacilityView { placed, spec, output: Output
+  { available, used }, capacity, upkeep, stored, spaces, lack, connected }`, `totals(world, s) -> NetworkStat {
+  supply, demand, served, consumers, short, import, export, stored, store, providers, connected, dirty }`,
+  `road_network(world, s, segment)` (the network a road is on), `consumes(world, b, s)`, `served(world, b, s)`,
+  `coverage(world, b)` (0..1: the hook land value reads), `world.services.networks`, `output`, `stored`, `today: Bill`,
+  `unmet`, `river`, `version` (bumped every sharing-out).
+- Saved in extension block 16 (`ServicesSave`): which buildings are placed (facility index, funding), every
+  building's supply record, water in towers, providers' output, the networks, the day's bill, the river; and the
+  budget's service lines. A save without it is a town with the highway connection and no placed buildings.
 
 ## Zoning (`zoning`)
 
@@ -823,7 +955,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
   `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
-  residential demand); it grows at 40 an hour at demand 1, up to
+  residential demand); it grows at 48 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([50, 20, 20] an in-game
   hour at demand 1: as many residents and jobs an hour as when buildings held two to three times as many); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
@@ -995,7 +1127,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 
 ## Money (`economy`)
 
-- Start: `STARTING_MONEY` $30,000 (about 660 cells of street), `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
+- Start: `STARTING_MONEY` $45,000 (about 1,000 cells of street), `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
   big expense (roads by the metre, roundabouts by size); signals cost nothing to build.
 - `Budget { residential_tax, commercial_tax, industrial_tax, road_upkeep, services }` with `income()`, `expenses()`
   (upkeep + services), `net()`. `economy.last_day` is yesterday's, `economy::budget_now(world)` today so far,
@@ -1005,10 +1137,16 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   scheduled_ticks, worked_ticks, last_day_share }`, `share()`; late arrivals work less).
 - Running costs (`economy::running_costs(world)`, yesterday's `economy.last_day_costs`; `RunningCosts { streets,
   avenues, highway, signals, signal_count, roundabouts, roundabout_count, services_base, services_city_size,
-  services_density }`, `road_upkeep()`, `services()`): road upkeep per metre, `SIGNAL_UPKEEP_PER_DAY` $80 per
-  signalled junction, roundabout upkeep; services $3.6 per resident (`SERVICES_COST_PER_RESIDENT_PER_DAY`), plus up to
-  $1.5 more per resident as the city grows (half of it at 12,000 residents), plus density by home level [0, 0.4, 1.0];
-  all scaled by the service level.
+  services_density, lines }`, `road_upkeep()`, `services()`, `services_per_resident()`): road upkeep per metre,
+  `SIGNAL_UPKEEP_PER_DAY` $80 per signalled junction, roundabout upkeep; the services still run for the city by the
+  resident (police, fire, health, schools, waste): $3.6 per resident (`SERVICES_COST_PER_RESIDENT_PER_DAY`), plus up
+  to $1.5 more per resident as the city grows (half of it at 12,000 residents), plus density by home level [0, 0.4,
+  1.0], all scaled by the service level and by `1 - SERVICES_RUN_BY_PLAYER` (0.2: the part power stood for, which
+  the player now runs); and the services the player runs, `lines: ServiceLines { upkeep: [power,
+  water, sewage, parking], fuel, import: [power, water, sewage], export }` (`costs()`, `of(service)`;
+  `economy::service_lines(world)`): the placed buildings' upkeep at their funding, the fuel burnt and what the highway
+  connection brought in today. `Budget::services` is all of them; power sold at the highway is income
+  (`Budget::services_income`, part of `income()`; `taxes()` is the three taxes). `DaySummary::lines` keeps each day's.
 - Traffic losses: every commute's time beyond `TRAFFIC_FREE_FACTOR` (2.0) times its free-flow estimate is business
   output lost at `TRAFFIC_OUTPUT_PER_S` ($0.9 a vehicle second); the tax on it is not paid, up to
   `TRAFFIC_LOSS_MAX_SHARE` (70 %) of the day's business tax. The commercial and industrial tax lines are already net
@@ -1041,6 +1179,9 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 - `Command::Undo(Box<EditRecord>)` takes it back. Refused with `CommandError::CannotUndo(UndoProblem::{RoadsChanged,
   Nothing})` when the roads are no longer as the action left them (take later actions back first) or the record is
   empty. `Preview::cost` is minus what the action cost; `Preview::buildings` the buildings that go with the undo.
+- Buildings an action placed (`Command::Place`) go again under the ids they never had (`IdMap::take_back`): the id
+  map, its free list and the ids to come are as before. An action that takes a building down and places another under
+  its slot records both.
 - **The rule: undo is exact.** If nothing but the action happened since, taking it back gives the world as it was:
   the same roads (ids, curves, serials, a split road one piece again, and the same ids handed out next, whatever the
   length of a piece), junction settings and rings, zoning cell for cell, buildings with their ids and lots, the same
@@ -1083,7 +1224,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 14 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 16 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1109,7 +1250,12 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   14. every vehicle's class `(id, VehicleClass)`, and the cars the people at zebras look at next
       (`Derived::walk_lanes`, `walk_boxed`: where they were when the last tick began). Saves with an older block
       give each vehicle the class its trip would choose (`save::restore_classes`).
-- What loads: format 7 with any block 1-14 (a block older than 6 leaves walks timed off screen); block grids are found
+  16. (15 is not written by this build.) City services (`services::ServicesSave`): placed buildings (facility index,
+      funding; the body writes them as empty residential buildings, so an older build abandons them after two days),
+      each building's supply record, water in towers, providers' output, the networks at the last sharing-out, the
+      day's bill and the river; and the services' budget lines of yesterday and every booked day. Checked before it is
+      put in (`save::check::services`, `Damage::Services`).
+- What loads: format 7 with any block 1-14 or 16 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
@@ -1137,6 +1283,13 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 
 ## Scenarios, tests and tools
 
+- The scripted cities' utility player (`scenarios::keep_services(w, reserve)`, every in-game hour; `GridPlayer::act`
+  calls it first unless `no_services`): a power station more when the evening peak with every home full, plus 15 %,
+  passes 80 % of what the gas and coal stations and the import make (gas, coal from 4,000 residents with three times
+  the reserve in hand), placed by `place_near_highway` (the free road land nearest the highway's end: the stub's own
+  land by the river first). While what the town draws now passes 80 % of that and the money is short
+  (`power_wanted`), the player saves for it and builds no block. `prebuilt` ends with `supply_for_layout`: gas
+  stations for the zoned land grown to about level 3, so a town that is only stepped is never short.
 - Scripted cities, built only through commands (`scenarios`): `GridPlayer` (`new(zones)`, `hierarchy()`,
   `single_artery()`, `dense_map()`, `act`, `build_ahead`; town blocks of 10 x 8 cells in the five rows on each side of
   the trunk, blocks of houses 10 x 12 beyond, 22 columns, `row_depth`, `hierarchy_row`; handed out nearest the gateway

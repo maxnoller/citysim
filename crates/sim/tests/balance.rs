@@ -238,7 +238,11 @@ fn budget_by_category_and_unemployment_for_the_hud() {
         // Every street cell, more per avenue cell, and the traffic lights.
         assert!(d.budget.road_upkeep >= d.road_cells as i64 * balance::ROAD_UPKEEP_PER_CELL_PER_DAY);
         // A base cost per resident, more in a bigger and denser city.
-        let base = (d.population as f64 * balance::SERVICES_COST_PER_RESIDENT_PER_DAY as f64).round() as i64;
+        // (Less the part the player now runs: power stations are their own lines.)
+        let base = (d.population as f64
+            * balance::SERVICES_COST_PER_RESIDENT_PER_DAY as f64
+            * (1.0 - balance::SERVICES_RUN_BY_PLAYER as f64))
+            .round() as i64;
         assert!(d.budget.services > base, "{} vs {base}", d.budget.services);
         money += d.budget.net();
         assert!(d.money < money, "construction comes on top of the budget");
@@ -298,16 +302,17 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // wait for people inside the junction, not at the line holding the
     // cars behind them).
     assert!(
-        (24.0..=34.0).contains(&minutes),
+        (23.0..=34.0).contains(&minutes),
         "5,000 residents after {minutes:.1} min"
     );
     assert!(
         (20_000..=40_000).contains(&most),
         "most cash before 5,000 residents: ${most}"
     );
-    // (Paying a block late in the day, before the night's takings, can dip
-    // it a little below.)
-    assert!(lowest >= hundred_cells * 9 / 10, "lowest cash ${lowest}");
+    // (Paying a block or a power station late in the day, before the night's
+    // takings, can dip it a little below: power stations come out of the
+    // same purse, $6,000 kept.)
+    assert!(lowest >= hundred_cells * 8 / 10, "lowest cash ${lowest}");
     // Money is a constraint: the longest wait is a few real minutes at most.
     // (Five: the blocks of a European grid hold courtyards and gardens, a
     // block costs more road than it did, and the player waits for its price
@@ -332,7 +337,7 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
 fn building_a_district_up_front_is_viable() {
     let mut w = World::new(7);
     let mut p = GridPlayer::new(&Zone::APART);
-    assert_eq!(p.build_ahead(&mut w, [8, 3, 3]), 14);
+    assert_eq!(p.build_ahead(&mut w, [14, 5, 5]), 24);
     assert!(w.economy.money < balance::STARTING_MONEY / 2, "${}", w.economy.money);
     let (most, lowest, reached) = play(&mut w, &mut p);
     // (Its district fills more slowly than the block-by-block town grows:
@@ -344,11 +349,12 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
-    // (Its district holds about a day's growth of a European town; after
-    // that it waits for money like the block-by-block player.)
+    // (Up to seven minutes: it spent most of its money on the district and
+    // saves for its first power station from what is left, building no
+    // block meanwhile; its district holds the town's growth till then.)
     let waited = real_s(p.longest_money_wait_ticks);
     eprintln!("waited at most {waited:.0} s for money");
-    assert!(waited <= 300.0, "waited {waited:.0} s");
+    assert!(waited <= 420.0, "waited {waited:.0} s");
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on
@@ -409,9 +415,12 @@ fn a_sensible_layout_built_all_at_once_stays_solvent() {
         // surplus, which stays positive.)
         // (The fixed town's day-3 budget is about even: see above.)
         if grid {
-            assert!(h[2].money > h[1].money + 1_500, "grid {grid}: money trends up");
+            // ($1,000: the power stations it was given for its grown size
+            // stand partly idle on day 3; $1,450 on seed 7.)
+            assert!(h[2].money > h[1].money + 1_000, "grid {grid}: money trends up");
         } else {
-            assert!(h[2].money > h[1].money - 1_000, "grid {grid}: money holds");
+            // (-$1,500: and its idle power stations; -$1,195 on seed 7.)
+            assert!(h[2].money > h[1].money - 1_500, "grid {grid}: money holds");
         }
     }
 }

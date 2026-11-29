@@ -133,6 +133,23 @@ pub enum Command {
     /// left them. `Preview::buildings`: buildings grown since on the
     /// action's land, which go; `cost`: minus what the action cost.
     Undo(Box<crate::undo::EditRecord>),
+    /// Place a building of the catalogue (`services::CATALOGUE`) on the lot
+    /// laid out from front cell `cell` with its front towards `facing`
+    /// (`services::plot` says where it may stand; `services::snap` is the
+    /// placing tool's choice). Paid at its price. Refused with
+    /// `CannotPlace` and the reason (`services::PlaceProblem`), or
+    /// `InsufficientFunds`. `Preview::placed` is its footprint,
+    /// `zone_cells` its cells. A placed building does not give way to roads;
+    /// the bulldozer takes it down (no refund).
+    Place {
+        facility: crate::services::Facility,
+        cell: CellRef,
+        facing: crate::Facing,
+    },
+    /// Fund placed building `building` at `percent` of its normal budget
+    /// (`services::FUNDING_MIN..=FUNDING_MAX`): its capacity and upkeep
+    /// scale with it.
+    SetFunding { building: BuildingId, percent: u8 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +231,8 @@ pub enum CommandError {
     NoSuchReceipt,
     /// `Undo`: the action cannot be taken back, and why.
     CannotUndo(crate::undo::UndoProblem),
+    /// `Place`, `SetFunding`: why not.
+    CannotPlace(crate::services::PlaceProblem),
 }
 
 impl CommandError {
@@ -232,6 +251,7 @@ impl CommandError {
             | CommandError::OffMap { at }
             | CommandError::TooManyArms { at, .. } => Some(at),
             CommandError::Roundabout(p) => p.at(),
+            CommandError::CannotPlace(p) => p.at(),
             _ => None,
         }
     }
@@ -270,6 +290,7 @@ impl fmt::Display for CommandError {
             CommandError::NotARoadCommand => write!(f, "only roads clear their way"),
             CommandError::NoSuchReceipt => write!(f, "nothing to refund"),
             CommandError::CannotUndo(p) => write!(f, "cannot undo: {p}"),
+            CommandError::CannotPlace(p) => write!(f, "{p}"),
         }
     }
 }
@@ -326,6 +347,9 @@ pub struct Preview {
     /// Roads clearing their way: buildings that stay because only their
     /// yard is in the way, with the shorter lot they keep, in id order.
     pub shortened: Vec<(BuildingId, crate::Footprint)>,
+    /// `Place`: the footprint of the building placed.
+    #[serde(default)]
+    pub placed: Option<crate::Footprint>,
 }
 
 /// One road piece of a [`Preview`].

@@ -9,7 +9,7 @@ pub const GROWTH_INTERVAL_TICKS: u64 = 10;
 /// from the housing stream). Scales linearly with demand. Set so a town
 /// grows by about as many residents and jobs an hour as it did when its
 /// buildings held two to three times as many (`HOMES_PER_CELL`).
-pub const GROWTH_PER_HOUR: [f32; 5] = [50.0, 20.0, 20.0, 40.0, 50.0];
+pub const GROWTH_PER_HOUR: [f32; 5] = [60.0, 22.0, 22.0, 48.0, 60.0];
 /// Fraction of growth events that upgrade an existing full building
 /// instead of building a new one (when both are possible).
 pub const UPGRADE_SHARE: f32 = 0.2;

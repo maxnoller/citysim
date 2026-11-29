@@ -28,8 +28,9 @@
 // * A network far bigger than its town needs (the pre-built `overbuilt`
 //   mesh, ~9,000 cells) loses money every day.
 
-/// Money at the start of a new game: the first 660 road cells.
-pub const STARTING_MONEY: i64 = 30_000;
+/// Money at the start of a new game: the first 1,000 road cells (a European
+/// town needs about 0.2 cells of road a resident, and a power station soon).
+pub const STARTING_MONEY: i64 = 45_000;
 /// Cost of one cell of newly built road (per cell-to-cell piece of length).
 /// The main money sink: an expanding city spends most of its surplus here.
 /// (A town of European densities needs about 0.2 cells of road a resident,

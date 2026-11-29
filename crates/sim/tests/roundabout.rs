@@ -380,6 +380,12 @@ fn saturated_rings_neither_overlap_nor_lock_up() {
         Bench::crossing(RoadKind::Avenue, RoadKind::Avenue, JunctionSetting::Priority)
             .turning(0.25, 0.25)
             .roundabout(R::Large),
+        Bench::crossing(RoadKind::Avenue, RoadKind::Street, JunctionSetting::Priority)
+            .turning(0.15, 0.15)
+            .roundabout(R::Compact),
+        Bench::crossing(RoadKind::Avenue, RoadKind::Avenue, JunctionSetting::Priority)
+            .turning(0.25, 0.25)
+            .roundabout(R::Grand),
     ];
     let res = common::par_map(cases, |b| (b.ring, b.main, bench_overlaps(&b, 240)));
     for (size, main, (overlaps, per_min, deadlocks, _)) in res {
@@ -407,8 +413,9 @@ fn rings_carry_more_than_give_way_and_signals_at_a_street_crossing() {
         |b| citysim_sim::capacity::run(&b, 7, 60, 300).per_minute,
     );
     // (Signals at a street crossing carry about as much since queues keep
-    // bumper gaps by each vehicle's length; the ring still carries more.)
-    assert!(res[2] > res[0] * 1.2 && res[2] > res[1], "{res:?}");
+    // bumper gaps by each vehicle's length; the ring still carries more,
+    // 15-20 % more since streets are driven with 2.7 s between cars.)
+    assert!(res[2] > res[0] * 1.15 && res[2] > res[1], "{res:?}");
 }
 
 /// Entering cars give way: when a car enters the ring, any car on the
@@ -747,4 +754,89 @@ fn cars_on_an_arm_too_short_for_a_new_ring_go_back_along_their_way() {
     }
     let bodies = traffic::car_bodies(&w);
     assert!(traffic::overlapping_bodies(&bodies, 0.05).is_empty());
+}
+
+/// A compact two-lane ring fits a dense grid's crossing where the medium
+/// ring does not, and carries an avenue.
+#[test]
+fn a_compact_ring_fits_where_a_medium_one_does_not() {
+    let mut w = new_world();
+    let n = star(
+        &mut w,
+        [1000.0, 1000.0],
+        &[
+            (0.0, RoadKind::Avenue),
+            (90.0, RoadKind::Street),
+            (180.0, RoadKind::Avenue),
+            (270.0, RoadKind::Street),
+        ],
+        28.0,
+    );
+    let sizes = roundabout::sizes(&w, n);
+    let fits = |s: R| sizes.iter().any(|&(x, ref r)| x == s && r.is_ok());
+    assert!(!fits(R::Medium), "{sizes:?}");
+    assert!(fits(R::Compact), "{sizes:?}");
+    set(&mut w, n, R::Compact).unwrap();
+    check_paths(&w, n);
+    assert_eq!(roundabout::ring(&w, n).unwrap().dims.lanes, 2);
+    // Ordered by size: between the small ring and the medium one.
+    assert!(R::Small < R::Compact && R::Compact < R::Medium && R::Large < R::Grand);
+}
+
+/// Where the highway meets avenues only the grand ring fits; its right
+/// turns take slip lanes past the ring, giving way where they join the
+/// exit; turbo-style lanes: straight on from the inner lane on the middle
+/// ring lane, left from the inner lane on the innermost. (Traffic round a
+/// grand ring: `saturated_rings_neither_overlap_nor_lock_up`.)
+#[test]
+fn a_grand_ring_takes_the_highway_with_slip_lanes_for_right_turns() {
+    let mut w = new_world();
+    let hub = Cell::new(11, 128).center();
+    for (a, b) in [((11, 128), (11, 92)), ((11, 128), (11, 164)), ((11, 128), (50, 128))] {
+        w.apply(Command::BuildCurve {
+            curve: Curve::straight(Cell::new(a.0, a.1).center(), Cell::new(b.0, b.1).center()),
+            kind: RoadKind::Avenue,
+        })
+        .expect("avenue");
+    }
+    let n = w.roads.node_at(hub).expect("the highway's end");
+    assert!(
+        w.roads.nodes[n]
+            .segments
+            .iter()
+            .any(|&s| w.roads.segments[s].kind == RoadKind::Highway)
+    );
+    assert!(matches!(
+        set(&mut w, n, R::Large),
+        Err(CommandError::Roundabout(RingProblem::Highway))
+    ));
+    set(&mut w, n, R::Grand).unwrap();
+    check_paths(&w, n);
+    let j = junction::junction(&w, n).unwrap();
+    let ring = roundabout::ring(&w, n).unwrap();
+    assert_eq!(ring.dims.lanes, 3);
+    let slips: Vec<&junction::Movement> = j
+        .movements
+        .iter()
+        .filter(|m| m.ring_path().is_some_and(|p| ring.dims.is_slip(p.ring_lane)))
+        .collect();
+    assert_eq!(slips.len(), j.arms.len(), "one slip lane per arm");
+    for m in &slips {
+        assert_eq!(m.from_lane, 0);
+        assert!(m.preferred);
+        // Outside the ring all the way.
+        let p = m.ring_path().unwrap();
+        for q in p.points(1.0) {
+            assert!(
+                geom::dist(q, ring.center) > ring.dims.outer_r + 0.5,
+                "slip lane over the ring"
+            );
+        }
+    }
+    // Lanes by exit from an avenue's inner lane: the second exit on the
+    // middle ring lane, the third on the innermost.
+    for m in j.movements.iter().filter(|m| m.from_lane == 1 && m.preferred) {
+        let lane = m.ring_path().unwrap().ring_lane;
+        assert!(lane == 1 || lane == 2, "{lane}");
+    }
 }

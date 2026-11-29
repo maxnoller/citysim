@@ -16,7 +16,7 @@ pub struct FiscalPlugin;
 
 impl Plugin for FiscalPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, fiscal_toasts.in_set(GameSet::Render));
+        app.add_systems(Update, (fiscal_toasts, service_toasts).in_set(GameSet::Render));
     }
 }
 
@@ -109,6 +109,51 @@ pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
 
 /// Toast when the fiscal state changes (checked at most once a frame; the
 /// sim changes it at midnight).
+/// A city service running short, or back for everyone: a toast when it changes (checked at every sharing-out).
+fn service_toasts(sim: Res<SimWorld>, mut last: Local<Option<(u64, u64, [bool; 3])>>, mut out: MessageWriter<Toast>) {
+    use citysim_sim::Service;
+    let w = &sim.world;
+    if last.is_some_and(|l| l.0 == sim.generation && l.1 == w.services.version) {
+        return;
+    }
+    let short = Service::NETWORKED.map(|s| citysim_sim::services::totals(w, s).short > 0);
+    let prev = last.replace((sim.generation, w.services.version, short));
+    let Some(prev) = prev.filter(|p| p.0 == sim.generation) else {
+        return;
+    };
+    for (k, s) in Service::NETWORKED.into_iter().enumerate() {
+        if short[k] == prev.2[k] {
+            continue;
+        }
+        let n = citysim_sim::services::totals(w, s);
+        let toast = if short[k] {
+            let fix = match s {
+                Service::Power => "build a power station or fund one more",
+                Service::Water => "build a pumping station or a well",
+                _ => "build sewage works or an outfall",
+            };
+            Toast::new(
+                ToastKind::Warning,
+                format!(
+                    "{} is short: {} buildings go without, furthest from supply first. {}",
+                    s.name(),
+                    format::group(n.short as u64),
+                    capital(fix)
+                ),
+            )
+        } else {
+            Toast::new(ToastKind::Success, format!("{} is back for everyone", s.name()))
+        };
+        out.write(toast);
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
 fn fiscal_toasts(
     sim: Res<SimWorld>,
     mut last: Local<Option<(u64, FiscalState, FiscalReason)>>,
