@@ -123,17 +123,20 @@ cursor, so nothing is hovered: states with hover or tools need `CITYSIM_UI_SHOTS
 
 `dev/sheet.rs` lays it out and names the views; `gfx/dev/model_sheet.rs` draws it. On an empty map with a small
 signalled junction (avenues and a street, so lamps, signals and road furniture show): every building kind, level and
-lot size in 8 seeds, once per level of detail; every vehicle (near, mid and far, half of them braking); trees and
-bushes; props; building sites; the street furniture on a strip of pavement (the continental signs, a near-side
-signal, the lamps by road kind, bollards, cycle stands, a bench and bin, a tree in its grate, the bus stop, a
-square's fountain and market cross). Models skip `VisibilityRange`, so every level shows at any distance. The world
-is held paused so nothing moves between shots.
+lot size in 8 seeds, once per level of detail, and the forms the zones' defaults do not show (houses, pairs, the
+slab block); every vehicle (near, mid and far, half of them braking); trees and bushes; props; building sites; the
+street furniture on a strip of pavement (the continental signs, a near-side signal, the lamps by road kind, bollards,
+cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross). Models skip
+`VisibilityRange`, so every level shows at any distance. The world is held paused so nothing moves between shots.
 
 Named still views: `sheet`, `res`, `com`, `ind`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w i1 i1w i2 i2w`
 (`w` = the wide lot), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`, `furniture` (the
 furniture row) and `fur-NAME`, a close view of one piece (`give-way priority zone-30 pedestrian-zone parking signal
-mast arm-lamp lantern bollards bike-stands bench tree-grate bus-stop fountain market-cross`). A `-mid` or `-far`
-suffix on a building view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
+mast arm-lamp lantern bollards bike-stands bench tree-grate bus-stop fountain market-cross`). The edge of town's
+forms have a block of their own south of the kinds' (`sheet::EDGE_ROWS`, the levels of detail side by side): `edge`
+(the block), the houses zone's detached houses `h1s h1 h2 h2w h3 h3w h3s` and pairs `s1 s1w s2 s2w s3 s3w` (the digit
+is the level; `s` after it a one-cell lot) and the slab block `slab slabw`. A `-mid` or `-far` suffix on a building
+view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
 
 ## UI captures: `CITYSIM_UI_SHOTS`
 

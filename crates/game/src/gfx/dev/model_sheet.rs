@@ -87,6 +87,20 @@ fn spawn_sheet(
             }
         }
     }
+    // The edge of town's models by form.
+    for (r, &(_, kind, form, level, cells)) in sheet::EDGE_ROWS.iter().enumerate() {
+        for seed in 0..sheet::SEEDS {
+            let key = ModelKey {
+                form,
+                ..ModelKey::of(kind, cells, level, seed)
+            };
+            for lod in 0..sheet::LODS {
+                if let Some(m) = building_gen::generate_lod(key, lod) {
+                    put(m, at(sheet::edge_slot(r, seed, lod)), 0);
+                }
+            }
+        }
+    }
     // Vehicles: one row per body, detailed then distant; every other one
     // with its brake lights on.
     for (row, models) in vehicle_gen::sheet_models().into_iter().enumerate() {

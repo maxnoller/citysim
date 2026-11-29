@@ -23,8 +23,11 @@ use bevy::prelude::*;
 use citysim_sim::{Form, Zone};
 
 use super::building_com as com;
+use super::building_house as house;
 use super::building_ind as ind;
 use super::building_res as res;
+use super::building_slab as slab;
+use super::building_work as work;
 use super::lot_props;
 use super::mesh_util::{Glow, MeshBuilder};
 use super::noise::Stream;
@@ -109,14 +112,6 @@ impl Rect {
     }
     pub fn overlaps(&self, o: &Rect) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
-    }
-    pub fn union(&self, o: &Rect) -> Rect {
-        Rect {
-            x0: self.x0.min(o.x0),
-            x1: self.x1.max(o.x1),
-            z0: self.z0.min(o.z0),
-            z1: self.z1.max(o.z1),
-        }
     }
 }
 
@@ -1173,16 +1168,10 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     match key.kind {
         // Houses: detached or semi-detached at every level, each better
         // than the last (a second storey, a wider lot), never flats.
-        Zone::Houses | Zone::Square => {
-            // The house of the lot whatever its level (a better house is a
-            // wider lot and a second storey on the pair, not a new model).
-            let mut rng = Stream::new(key.variant as u32 * 7919 + 131 + 1_000_003 + key.cells.0 as u32 * 17);
-            match (key.form, key.level) {
-                (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
-                (Form::Semi, _) => res::terrace(&mut m, &mut rng, lot, 2),
-                _ => res::detached(&mut m, &mut rng, lot),
-            }
-        }
+        Zone::Houses | Zone::Square => match key.form {
+            Form::Semi => house::semi(&mut m, &mut rng, lot, key.level),
+            _ => house::detached(&mut m, &mut rng, lot, key.level),
+        },
         // Housing by form: free-standing at the edge of town (a block of
         // flats in green space at the top level), semi-detached pairs,
         // terraces joined along the street, rows of a perimeter block.
@@ -1193,40 +1182,38 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             }
             (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2),
             (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3),
-            (Form::Semi, 0 | 1) => res::terrace(&mut m, &mut rng, lot, 1),
-            (Form::Semi, 2) => res::terrace(&mut m, &mut rng, lot, 2),
-            (_, 0 | 1) => res::detached(&mut m, &mut rng, lot),
-            (_, 2) => res::detached(&mut m, &mut rng, lot),
+            (Form::Semi, 0..=2) => house::semi(&mut m, &mut rng, lot, key.level),
+            (_, 0..=2) => house::detached(&mut m, &mut rng, lot, key.level),
             (_, 3) => {
                 let n = tall(3, &mut rng);
-                res::apartments(&mut m, &mut rng, lot, n)
+                slab::slab(&mut m, &mut rng, lot, n)
             }
             (_, 4) => {
                 let n = tall(5, &mut rng);
-                res::apartments(&mut m, &mut rng, lot, n)
+                slab::slab(&mut m, &mut rng, lot, n)
             }
             _ => {
                 let n = tall(6, &mut rng) + u32::from(big);
-                res::apartments(&mut m, &mut rng, lot, n.min(8))
+                slab::slab(&mut m, &mut rng, lot, n.min(8))
             }
         },
         Zone::Commercial => match key.level {
-            0 | 1 if big => com::supermarket(&mut m, &mut rng, lot),
+            0 | 1 if big => work::market(&mut m, &mut rng, lot),
             0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner),
             0 | 1 => com::shop(&mut m, &mut rng, lot, 1),
             2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner),
             2 => com::shop(&mut m, &mut rng, lot, 2),
             3 => {
                 let n = tall(3, &mut rng);
-                com::office(&mut m, &mut rng, lot, n)
+                work::office(&mut m, &mut rng, lot, n)
             }
             4 => {
                 let n = tall(5, &mut rng);
-                com::office(&mut m, &mut rng, lot, n)
+                work::office(&mut m, &mut rng, lot, n)
             }
             _ => {
                 let n = tall(6, &mut rng) + u32::from(big);
-                com::office(&mut m, &mut rng, lot, n.min(8))
+                work::office(&mut m, &mut rng, lot, n.min(8))
             }
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),

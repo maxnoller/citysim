@@ -16,7 +16,7 @@
 #![cfg_attr(not(feature = "gfx"), allow(dead_code))]
 
 use bevy::prelude::*;
-use citysim_sim::{Cell, Command, RoadKind, World, Zone, scenarios};
+use citysim_sim::{Cell, Command, Form, RoadKind, World, Zone, scenarios};
 
 use crate::shared::CameraPose;
 
@@ -136,7 +136,41 @@ pub fn furniture_len() -> f32 {
 pub const JUNCTION: Vec2 = Vec2::new(70.5 * 8.0, 30.5 * 8.0);
 
 /// Area the sheet covers (gfx keeps scattered trees out of it).
-pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1720.0, 1150.0));
+pub const AREA: (Vec2, Vec2) = (Vec2::new(150.0, 120.0), Vec2::new(1720.0, 1680.0));
+
+/// A row of the edge block: (view name, zone, form, level, lot cells).
+pub type EdgeRow = (&'static str, Zone, Form, u8, (u8, u8));
+
+/// The edge of town's models by form (houses detached and in pairs at
+/// every level, the slab block in green space), in a block of their own
+/// south of the kinds' blocks, the levels of detail side by side: (view
+/// name, zone, form, level, lot cells).
+pub const EDGE_ROWS: [EdgeRow; 15] = [
+    ("h1s", Zone::Houses, Form::Detached, 1, (1, 1)),
+    ("h1", Zone::Houses, Form::Detached, 1, (1, 2)),
+    ("h2", Zone::Houses, Form::Detached, 2, (1, 2)),
+    ("h2w", Zone::Houses, Form::Detached, 2, (2, 2)),
+    ("h3", Zone::Houses, Form::Detached, 3, (1, 2)),
+    ("h3w", Zone::Houses, Form::Detached, 3, (2, 2)),
+    ("s1", Zone::Houses, Form::Semi, 1, (1, 2)),
+    ("s1w", Zone::Houses, Form::Semi, 1, (2, 2)),
+    ("s2", Zone::Houses, Form::Semi, 2, (1, 2)),
+    ("s2w", Zone::Houses, Form::Semi, 2, (2, 2)),
+    ("s3", Zone::Houses, Form::Semi, 3, (1, 2)),
+    ("s3w", Zone::Houses, Form::Semi, 3, (2, 2)),
+    ("slab", Zone::Residential, Form::Detached, 3, (1, 2)),
+    ("slabw", Zone::Residential, Form::Detached, 3, (2, 2)),
+    ("h3s", Zone::Houses, Form::Detached, 3, (1, 1)),
+];
+/// Centre of the first slot of the edge block.
+pub const EDGE: Vec2 = Vec2::new(420.0, 1220.0);
+/// The edge block's levels of detail side by side (x offset per level).
+pub const EDGE_LOD_DX: f32 = 250.0;
+
+/// Centre of a slot of the edge block.
+pub fn edge_slot(row: usize, seed: u8, lod: usize) -> Vec2 {
+    EDGE + Vec2::new(lod as f32 * EDGE_LOD_DX + seed as f32 * COL, row as f32 * ROW)
+}
 
 /// The sheet's world: empty land and the road junction, money as a new game.
 pub fn world(seed: u64) -> World {
@@ -198,11 +232,19 @@ pub fn view(name: &str) -> Option<CameraPose> {
         let b = slot(kind, r, 3, lod);
         Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0))
     };
+    if let Some(r) = EDGE_ROWS.iter().position(|e| e.0 == base) {
+        let (a, b) = (edge_slot(r, 0, lod), edge_slot(r, 3, lod));
+        return Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0));
+    }
     Some(match base {
         "sheet" => pose(830.0, 640.0, 0.2, 0.95, 820.0),
         "res" => block(Zone::Residential),
         "com" => block(Zone::Commercial),
         "ind" => block(Zone::Industrial),
+        "edge" => {
+            let c = (edge_slot(0, 0, lod) + edge_slot(EDGE_ROWS.len() - 1, SEEDS - 1, lod)) * 0.5;
+            pose(c.x, c.y + 10.0, 0.32, 0.62, 330.0)
+        }
         "r1" => row(Zone::Residential, 1, (1, 2))?,
         "r1w" => row(Zone::Residential, 1, (2, 2))?,
         "r2" => row(Zone::Residential, 2, (1, 2))?,
@@ -291,6 +333,13 @@ mod tests {
                 }
             }
         }
+        for r in 0..EDGE_ROWS.len() {
+            for lod in 0..LODS {
+                let p = edge_slot(r, SEEDS - 1, lod);
+                assert!(p.cmpge(AREA.0).all() && p.cmple(AREA.1).all(), "edge {r} {lod} {p}");
+            }
+        }
+        assert!(view("h3w-mid").is_some() && view("edge-far").is_some());
         let w = world(1);
         assert!(w.roads.segments.len() >= 5, "{}", w.roads.segments.len());
     }
