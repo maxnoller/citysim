@@ -7,6 +7,7 @@ use crate::traffic::VehicleClass;
 
 /// Move every car inside a box (`queues.boxed`), handing those that reach
 /// the end of their movement to their out-lane (`queues.rear` follows).
+#[inline(never)]
 pub(super) fn move_boxed(
     net: &Net<'_>,
     traffic: &TrafficState,

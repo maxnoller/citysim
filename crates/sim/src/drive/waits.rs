@@ -6,6 +6,7 @@ use super::*;
 /// Count every car's wait and decide who re-plans, gives up or is taken out
 /// of a box (added to `done`). `entered`: cars that entered a box this tick
 /// (time stuck inside one counts from entering it).
+#[inline(never)]
 pub(super) fn count_waits(
     net: &Net<'_>,
     traffic: &mut TrafficState,

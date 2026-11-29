@@ -6,6 +6,7 @@ use super::*;
 
 /// Places on lanes that followers keep their distance to as if a car stood
 /// there: (lane key, progress, half its body), sorted.
+#[inline(never)]
 pub(super) fn ghosts(
     net: &Net<'_>,
     traffic: &TrafficState,
@@ -89,6 +90,7 @@ pub(super) struct Moved {
 
 /// Move every car on a lane (see the module docs).
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub(super) fn move_lanes(
     net: &Net<'_>,
     traffic: &mut TrafficState,

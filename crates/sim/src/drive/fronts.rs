@@ -6,6 +6,7 @@ use super::*;
 /// The fronts close enough to their stop line to decide, by node then lane
 /// order, and for each car of `queues.cars` its index among them
 /// (`usize::MAX`: not a front).
+#[inline(never)]
 pub(super) fn gather(
     net: &Net<'_>,
     traffic: &TrafficState,
@@ -117,6 +118,7 @@ pub(super) fn gather(
 
 /// Advance every signal by the demand of the fronts and of the people
 /// waiting at its crossings (`walk_calls`).
+#[inline(never)]
 pub(super) fn call_signals(
     net: &Net<'_>,
     traffic: &mut TrafficState,

@@ -39,6 +39,7 @@ pub(super) struct Queues {
 impl Queues {
     /// `order`: last tick's lane order of the cars (updated); `marks`: a
     /// scratch mark per vehicle slot (left all false).
+    #[inline(never)]
     pub(super) fn of(
         roads: &RoadNetwork,
         vehicles: &IdMap<VehicleId, traffic::Vehicle>,

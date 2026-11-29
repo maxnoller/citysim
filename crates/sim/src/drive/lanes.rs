@@ -3,6 +3,7 @@
 use super::*;
 
 /// Lane changes for every car on a multi-lane road (see the module docs).
+#[inline(never)]
 pub(super) fn lane_changes(world: &mut World) {
     let World {
         roads,
