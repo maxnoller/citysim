@@ -60,6 +60,14 @@ pub fn grow(name: &str, days: u32, seed: u64) -> World {
             scenarios::prebuilt(&mut w, scenarios::european);
             None
         }
+        "short" => {
+            scenarios::prebuilt(&mut w, scenarios::short_of_industry);
+            None
+        }
+        "upwind" | "downwind" => {
+            scenarios::prebuilt(&mut w, |w| scenarios::works_and_homes(w, name == "upwind"));
+            None
+        }
         "organic" => {
             scenarios::prebuilt(&mut w, |w| {
                 scenarios::organic(w);
@@ -185,4 +193,14 @@ fn summary(w: &World) {
         levels[z][(b.level.clamp(1, 3) - 1) as usize] += 1;
     }
     println!("levels by zone {:?}: {levels:?}", Zone::GROWING);
+    let cap: u32 = w.buildings.values().map(|b| b.home_capacity()).sum();
+    println!(
+        "commute {:.0} s, delay {:.2}, happiness {:.3}, homes {} of {} taken, demand {:?}",
+        w.traffic.avg_commute_s,
+        citysim_sim::traffic::delay_factor(w),
+        w.people.stats.avg_happiness,
+        w.stats.population,
+        cap,
+        w.demand
+    );
 }

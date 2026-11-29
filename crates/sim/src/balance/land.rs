@@ -140,9 +140,11 @@ pub const VALUE_UNKNOWN: f32 = VALUE_BASE;
 pub const ENV_WEIGHT_BUSINESS: f32 = 0.35;
 /// Desirability a building needs to grow to level 2 and to level 3.
 pub const LEVEL_NEEDS: [f32; 2] = [0.2, 0.36];
-/// Growth looks at this many free lots (or full buildings to level up)
-/// and takes the most desirable.
-pub const GROWTH_CHOICES: usize = 4;
+/// Growth looks at this many free lots and builds on the second when its
+/// land is clearly (by [`GROWTH_CLEARLY_BETTER`]) more desirable; a full
+/// building levels up only as far as its land allows ([`LEVEL_NEEDS`]).
+pub const GROWTH_CHOICES: usize = 2;
+pub const GROWTH_CLEARLY_BETTER: f32 = 0.1;
 /// Rent and the business tax follow land value: times `RENT_LAND[0] +
 /// RENT_LAND[1] * value` (about 1 at a middling value of 0.45).
 pub const RENT_LAND: [f32; 2] = [0.66, 0.75];

@@ -303,20 +303,21 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     {
         found.push(c);
     }
-    let mut best: Option<(f32, crate::zoning::CellRef)> = None;
-    for &c in &found {
-        let Some(p) = world.zoning.cell_center(c) else { continue };
-        let d = crate::land::desirability_at(world, z, p);
-        if best.is_none_or(|(b, _)| d > b) {
-            best = Some((d, c));
-        }
+    // The clearly more desirable first (`balance::GROWTH_CLEARLY_BETTER`;
+    // else in the order drawn); the next if no lot fits there.
+    let mut ranked: Vec<(f32, crate::zoning::CellRef)> = found
+        .iter()
+        .filter_map(|&c| Some((crate::land::desirability_at(world, z, world.zoning.cell_center(c)?), c)))
+        .collect();
+    if ranked.len() > 1 && ranked[1].0 > ranked[0].0 + balance::GROWTH_CLEARLY_BETTER {
+        ranked.swap(0, 1);
     }
-    let Some((_, c)) = best else {
-        return false;
-    };
     let zi = zone_index(z);
     let wide = world.rng.below(100) < balance::BIG_FOOTPRINT_PERCENT[zi];
-    let Some(lot) = lots::plan(world, c, z, wide) else {
+    let Some((_, lot)) = ranked
+        .iter()
+        .find_map(|&(_, c)| Some((c, lots::plan(world, c, z, wide)?)))
+    else {
         return false;
     };
     let (footprint, facing) = (lot.footprint, lot.facing);
@@ -380,7 +381,7 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
         return false;
     }
     let mut best: Option<(f32, BuildingId)> = None;
-    for _ in 0..balance::GROWTH_CHOICES.min(eligible.len()) {
+    for _ in 0..1usize.min(eligible.len()) {
         let (id, d) = eligible[world.rng.below(eligible.len() as u32) as usize];
         if best.is_none_or(|(b, _)| d > b) {
             best = Some((d, id));
