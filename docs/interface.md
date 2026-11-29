@@ -231,8 +231,9 @@ What the tools do:
 - `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
   name and key, a description, a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions and maps only (`pages.rs`; the bulldozer
-  has none). The zones page offers houses, town housing, town centre, shops and offices, industry and de-zone (key Z
-  cycles them in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
+  has none). The roads page offers narrow streets, streets, avenues and pedestrian streets (key R cycles them while
+  drawing). The zones page offers houses, town housing, town centre, shops and offices, industry, squares and de-zone
+  (key Z cycles them in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
   centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
@@ -293,7 +294,10 @@ ignored while the menu is open or the keyboard is in a plate.
   always fits.
 - Below a logical width of 1800 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
   The drawer compacts with it (`tray::compact_tray`): less padding, narrower items, closer figures, no locked
-  Highway item, and the zones page shows only its cell count. The widest pages at the narrowest layouts are capture
+  Highway item, the roads page keeps only its cost and the zones page no figure (the tooltip at the cursor says
+  them). The zones page's only figure is its cell count (zoning is free, the subtitle says so; the area is the cells
+  times 64 m²), so six zones and de-zone fit. Road cards say "Narrow" and "Car-free" (the tooltips name the narrow
+  and pedestrian streets in full). The widest pages at the narrowest layouts are capture
   states (`tight-roads`, `tight-zones` just above the threshold; `min-roads`, `min-zones` at `MIN_LAYOUT`).
   Where even that is too narrow, the tool slots move into the room between the vitals and the clock.
 

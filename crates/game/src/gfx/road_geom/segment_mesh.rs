@@ -173,7 +173,7 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
                 });
             }
         }
-    } else {
+    } else if st.centre_line {
         // A broken centre line (3 m line, 5 m gap), as on European town
         // streets.
         dashes(m, f, 0.0, m0, m1, 3.0, 5.0, 0.12, white);

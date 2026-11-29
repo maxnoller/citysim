@@ -77,25 +77,28 @@ struct Source {
 /// curves (strips), a block grid, a roundabout, zoning, buildings,
 /// households, cars and people on foot, a booked day.
 fn rich_town() -> World {
-    rich_town_with(true)
+    rich_town_with(save::EXTENSION_VERSION)
 }
 
-/// [`rich_town`], with the zones of the latest blocks (houses, the town
-/// centre) or only those every block can carry (`newer` false: a save
-/// written with an older block, as an older build writes it).
-fn rich_town_with(newer: bool) -> World {
-    let (houses, centre) = if newer {
-        (Zone::Houses, Zone::Mixed)
-    } else {
-        (Zone::Residential, Zone::Commercial)
+/// [`rich_town`] with only what extension block `block` can carry, as a
+/// build writing that block would have made it: the town centre from 9,
+/// houses from 11, narrow and pedestrian streets and a square from 12.
+fn rich_town_with(block: u32) -> World {
+    let (houses, centre) = match block {
+        11.. => (Zone::Houses, Zone::Mixed),
+        9..=10 => (Zone::Residential, Zone::Mixed),
+        _ => (Zone::Residential, Zone::Commercial),
     };
+    let streets = block >= 12;
+    let kind = |k: RoadKind| if streets { k } else { RoadKind::Street };
     let mut w = World::new(11);
     scenarios::prebuilt(&mut w, |w| {
         road(w, (11, 128), (40, 128));
         road(w, (40, 128), (70, 128));
         road(w, (40, 110), (40, 146));
-        road(w, (24, 128), (24, 146));
+        build(w, (24, 128), (24, 146), kind(RoadKind::Narrow)).unwrap();
         road(w, (24, 146), (40, 146));
+        build(w, (48, 112), (48, 128), kind(RoadKind::Pedestrian)).unwrap();
         let curve = Curve::through_corner(
             [70.5 * 8.0, 128.5 * 8.0],
             [90.5 * 8.0, 128.5 * 8.0],
@@ -117,6 +120,9 @@ fn rich_town_with(newer: bool) -> World {
         zone(w, (41, 120), (54, 127), centre);
         zone(w, (55, 120), (69, 127), Zone::Commercial);
         zone(w, (41, 129), (69, 135), Zone::Industrial);
+        if streets {
+            zone(w, (49, 120), (52, 123), Zone::Square);
+        }
         let cells = zoning::cells_in_quad(w, &[[560.0, 900.0], [760.0, 900.0], [760.0, 1100.0], [560.0, 1100.0]]);
         w.apply(Command::ZoneCells {
             cells,
@@ -150,8 +156,9 @@ fn grid_town() -> World {
 }
 
 fn sources(rich: &World) -> Vec<Source> {
-    // Blocks before 11 cannot hold houses, before 9 the town centre.
-    let plain = rich_town_with(false);
+    // Each block with a town it can hold (blocks before 9 the oldest).
+    let mut towns = par_map(vec![0, 9, 11], rich_town_with).into_iter();
+    let (plain, centre, houses) = (towns.next().unwrap(), towns.next().unwrap(), towns.next().unwrap());
     let mut out = Vec::new();
     let mut add = |name: String, bytes: Vec<u8>| {
         let v = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
@@ -177,7 +184,12 @@ fn sources(rich: &World) -> Vec<Source> {
         );
     }
     for ext in 0..=save::EXTENSION_VERSION {
-        let town = if ext >= 11 { rich } else { &plain };
+        let town = match ext {
+            12.. => rich,
+            11 => &houses,
+            9..=10 => &centre,
+            _ => &plain,
+        };
         add(format!("v7 town, block {ext}"), save::save_with_extension(town, 7, ext));
     }
     out

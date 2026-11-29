@@ -120,3 +120,12 @@ pub fn employment_by_tier(world: &World) -> [(JobTier, u32); 3] {
     let k = world.people.stats.employed_by_tier;
     JobTier::ALL.map(|x| (x, k[x.index()]))
 }
+
+/// Does building `id` face a square or stand on a pedestrian street (its
+/// shops and cafés draw more customers there)?
+pub fn faces_a_plaza(world: &World, id: BuildingId) -> bool {
+    world
+        .buildings
+        .get(id)
+        .is_some_and(|b| crate::day::on_a_plaza(world, b))
+}

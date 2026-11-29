@@ -353,6 +353,8 @@ impl World {
             return Err("households changed behind the population model".into());
         }
         crate::people::check(self)?;
+        // Every car in one place, never two on a space.
+        crate::parking::check(self)?;
         for (cid, c) in self.citizens.iter() {
             if let Location::Travelling(j) = &c.location
                 && j.mode == crate::citizens::TravelMode::Passenger

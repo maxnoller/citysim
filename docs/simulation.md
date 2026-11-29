@@ -114,6 +114,17 @@ half): always re-check ids held across frames.
   avenue costs the price difference; downgrading is free (no refund). `rank()`: street 0, avenue 1, highway 2 (higher
   wins priority). Variants are only ever appended (saves store the index).
 
+- European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
+  - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
+    1.1 m), 30 km/h, 1.75 m pavements, $45 a cell, upkeep $3, tightest radius 10 m;
+  - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
+    2 m pavements, $80 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
+    (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
+  - Both keep the 4 m half reserve (carriageway and pavement fill it). Priority rank 0, like a street.
+  - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
+    housing, houses, the town centre, shops and squares (no workshops); pedestrian streets the town centre, shops and
+    squares. Growth candidates and lots follow it (`Derived::front_grows`).
+
 ### The graph (`roads`)
 
 - `RoadNetwork { nodes, segments, entry, next_serial }`. `RoadNode { pos, segments }` (degree = `segments.len()`).
@@ -544,11 +555,14 @@ half): always re-check ids held across frames.
 Every household car is a real car (`world.parking.cars`, keyed `(household, number)`, `CarKey`): it stands on a
 parking space (`CarAt::Spot`), drives as a vehicle (`CarAt::Road`), or is out of sight (`CarAt::Away`: on a trip made
 off the map, or left where no space could be found: a garage or car park not on the map). A space holds at most one
-car; a car is in one place (`parking::check`).
+car; a car is in one place (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
+damaged-save searches check it). A resident leaving the city, or put back by undo, ends any car trip of theirs
+(`day::drop_car_trip`).
 
 - **Kerb bays** (`parking::kerb_bays(world, segment) -> [Vec<(from, to)>; 2]`, metres from `a`, side 0 left of
-  `a -> b`, 1 right): parallel bays `KERB_BAY_W_M` (2 m) beside the carriageway of streets only (none on avenues or
-  the highway), between the corners: none within `KERB_CLEAR_M` (5 m) of a junction's zebra or stop line or of a
+  `a -> b`, 1 right): parallel bays `KERB_BAY_W_M` (2 m) beside the carriageway of streets (both sides) and narrow
+  streets (the right side only: one row beside the shared carriageway); none on pedestrian streets, avenues or the
+  highway. Between the corners: none within `KERB_CLEAR_M` (5 m) of a junction's zebra or stop line or of a
   mid-block zebra, runs of at least two cars. The pavement steps out round each run (`parking::bay_out(runs, d)`: 0
   outside, `KERB_BAY_W_M` along it, a ramp of `KERB_RAMP_M`): the walking network's pavement follows it, and gfx
   draws the bays and the stepped kerb from it. Junction geometry keeps the narrow street (bays end before the
@@ -698,6 +712,12 @@ car; a car is in one place (`parking::check`).
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
   Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+- Squares (`Zone::Square`): painted with the zone tools on block land; nothing grows on them; drawn paved with trees
+  and benches. A building facing a square or standing on a pedestrian street (`inspect::faces_a_plaza`, `day::on_a_plaza`:
+  square land across the road in front or beside the lot, or a pedestrian street as its access) counts as
+  `PLAZA_SHOP_M` (120 m) nearer when a shop is chosen and restores `PLAZA_VENUE_FACTOR` (1.5) times as well when a
+  venue is chosen. People reach squares along the pavements round them (no paths across them in the walking network
+  yet).
 - Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
   semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
   district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`
@@ -928,7 +948,11 @@ car; a car is in one place (`parking::check`).
   length of a piece), junction settings and rings, zoning cell for cell, buildings with their ids and lots, the same
   households and residents with their ids, homes, jobs (workplace, shift, wage, since), money, journals and places,
   and the same money to the dollar (the action's whole cost back; the undo costs nothing). Several actions taken back
-  last first give the world before the first. `tests/undo.rs` searches this with random actions on grown towns.
+  last first give the world before the first. `tests/undo.rs` searches this with random actions on grown towns
+  (every zone and road kind). A roundabout the undo builds again (set back, gone with its node, or without room on the
+  roads put back) works its land out anew, which need not end where the edits did: the cells around it that the
+  action did not change are held before and put back after, as far as working the land out reaches
+  (`blocks::REFRESH_REACH_M` beyond the ring).
 - **What is deliberately not as it was:**
   - Cars and people on foot whose way a removed road cut finished their trip off screen; undo does not put them
     back on the road. A resident who was on the road when their home went comes back where their day puts them.
@@ -961,7 +985,7 @@ car; a car is in one place (`parking::check`).
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 12 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 13 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -979,11 +1003,12 @@ car; a car is in one place (`parking::check`).
   10. `Walking::redo`, where the roads changed since the walkers found their way (a block 1-9 save gets `Some([])`
      when its walkers were routed for its roads, else `None`).
   11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
-      growth; written as town housing in the body).
-  12. parking: every household car (`(household, number)`, where it stands, who holds it, its looks seed), the car
+      growth; written as town housing in the body);
+  12. narrow and pedestrian streets (by segment) and the cells of squares;
+  13. parking: every household car (`(household, number)`, where it stands, who holds it, its looks seed), the car
       trips drawn on the map under way (`CarTrip`), the counts (`ParkingStats`). A save without it gets its cars on
       the first step: parked near home (or on the road where a member is driving one).
-- What loads: format 7 with any block 1-11 (a block older than 6 leaves walks timed off screen); block grids are found
+- What loads: format 7 with any block 1-13 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,

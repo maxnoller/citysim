@@ -195,14 +195,16 @@ impl PartialEq for Parking {
 
 // ------------------------------------------------------------ spaces ----
 
-/// The bays along street `s`: per side (0: left of `a -> b`, 1: right), runs of `(from, to)` metres from `a`. None
-/// on avenues or the highway, none within `KERB_CLEAR_M` of a junction's zebra or stop line or of a mid-block zebra.
+/// The bays along street `s`: per side (0: left of `a -> b`, 1: right), runs of `(from, to)` metres from `a`. Both
+/// sides of a street, the right side of a narrow street (one row beside its shared carriageway); none on pedestrian
+/// streets, avenues or the highway, none within `KERB_CLEAR_M` of a junction's zebra or stop line or of a mid-block
+/// zebra.
 pub fn kerb_bays(world: &World, s: SegmentId) -> [Vec<(f32, f32)>; 2] {
     let mut out = [Vec::new(), Vec::new()];
     let Some(seg) = world.roads.segments.get(s) else {
         return out;
     };
-    if seg.kind != RoadKind::Street {
+    if !matches!(seg.kind, RoadKind::Street | RoadKind::Narrow) {
         return out;
     }
     let half_z = balance::ZEBRA_WIDTH_M * 0.5;
@@ -223,7 +225,9 @@ pub fn kerb_bays(world: &World, s: SegmentId) -> [Vec<(f32, f32)>; 2] {
             runs.push((a, b));
         }
     }
-    out[0] = runs.clone();
+    if seg.kind == RoadKind::Street {
+        out[0] = runs.clone();
+    }
     out[1] = runs;
     out
 }
@@ -256,11 +260,11 @@ fn build_index(world: &World) -> KerbIndex {
         by_seg: vec![(0, 0); world.roads.segments.slot_count()],
         ..Default::default()
     };
-    let pave = crate::walk::pavement_m(RoadKind::Street);
     for (s, seg) in world.roads.segments.iter() {
         let start = ix.spots.len() as u32;
         let bays = kerb_bays(world, s);
         let h = seg.kind.half_width_m();
+        let pave = crate::walk::pavement_m(seg.kind);
         for (side, runs) in bays.iter().enumerate() {
             let sign = if side == 1 { 1.0 } else { -1.0 };
             let mut k = 0u16;
@@ -1095,7 +1099,8 @@ pub fn check(world: &World) -> Result<(), String> {
                 if let Some(o) = seen.insert(s, k) {
                     return Err(format!("cars {k:?} and {o:?} on one space {s:?}"));
                 }
-                if world.parking.occ.get(&s) != Some(&k) {
+                // (The occupancy is built on the first step after a load.)
+                if world.parking.occ_ok && world.parking.occ.get(&s) != Some(&k) {
                     return Err(format!("car {k:?} on {s:?} not in the occupancy"));
                 }
             }
@@ -1103,8 +1108,10 @@ pub fn check(world: &World) -> Result<(), String> {
                 if let Some(o) = on_road.insert(v, k) {
                     return Err(format!("cars {k:?} and {o:?} are one vehicle {v:?}"));
                 }
+                // (A car whose household has left, or that was handed on
+                // with a trip, is nobody's until it is swept.)
                 if let Some(veh) = world.vehicles.get(v)
-                    && veh.household != Some(k.0)
+                    && veh.household.is_some_and(|h| h != k.0)
                 {
                     return Err(format!("car {k:?} is vehicle {v:?} of another household"));
                 }
@@ -1125,7 +1132,7 @@ pub fn check(world: &World) -> Result<(), String> {
 
 // -------------------------------------------------------------- saves ----
 
-/// What extension block 10 carries.
+/// What extension block 13 carries.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ParkingSave {
     pub cars: Vec<(CarKey, Car)>,

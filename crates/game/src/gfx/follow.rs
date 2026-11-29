@@ -200,6 +200,7 @@ pub enum Rebuild {
     Roads,
     Yards,
     Trees,
+    Squares,
     Fits,
 }
 
@@ -222,6 +223,7 @@ impl Plugin for FollowPlugin {
                     Rebuild::Roads,
                     Rebuild::Yards,
                     Rebuild::Trees,
+                    Rebuild::Squares,
                     Rebuild::Fits,
                 )
                     .chain()

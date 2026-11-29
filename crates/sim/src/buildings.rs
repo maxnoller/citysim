@@ -120,7 +120,7 @@ pub fn default_form(zone: Zone, level: u8) -> Form {
         (Zone::Residential, 0..=2) => Form::Terrace,
         (Zone::Residential, _) => Form::Row,
         (Zone::Commercial | Zone::Mixed, _) => Form::Row,
-        (Zone::Industrial | Zone::Houses, _) => Form::Detached,
+        (Zone::Industrial | Zone::Houses | Zone::Square, _) => Form::Detached,
     }
 }
 
@@ -188,15 +188,17 @@ impl Uses {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &UseSlot> + '_ {
-        self.slots[..self.len as usize].iter()
+        self.slots[..self.len()].iter()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut UseSlot> + '_ {
-        self.slots[..self.len as usize].iter_mut()
+        let n = self.len();
+        self.slots[..n].iter_mut()
     }
 
     pub fn len(&self) -> usize {
-        self.len as usize
+        // (A damaged save's count is held to the slots there are.)
+        (self.len as usize).min(MAX_USES)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -338,7 +340,7 @@ pub(crate) struct BuildingBody {
 /// The use a building of zone `z` has when the body alone describes it.
 pub(crate) fn body_use(z: Zone) -> Use {
     match z {
-        Zone::Residential | Zone::Mixed | Zone::Houses => Use::Homes,
+        Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => Use::Homes,
         Zone::Commercial => Use::Shops,
         Zone::Industrial => Use::Industry,
     }

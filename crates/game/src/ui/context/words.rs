@@ -124,11 +124,13 @@ pub fn kmh(mps: f32) -> String {
     format!("{} km/h", (mps * 3.6).round() as i64)
 }
 
-/// "Street" / "Avenue".
+/// "Street" / "Avenue" / "Narrow street" / "Pedestrian street".
 pub fn road_kind_name(kind: RoadChoice) -> &'static str {
     match kind {
         RoadChoice::Street => "Street",
         RoadChoice::Avenue => "Avenue",
+        RoadChoice::Narrow => "Narrow street",
+        RoadChoice::Pedestrian => "Pedestrian",
     }
 }
 

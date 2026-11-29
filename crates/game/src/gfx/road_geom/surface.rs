@@ -26,7 +26,14 @@ pub fn lane_w(st: &Style) -> f32 {
 
 /// The surface tag of a style's asphalt.
 pub fn asphalt_tag(st: &Style) -> Glow {
-    if st.highway { Glow::AsphaltOpen } else { Glow::Asphalt }
+    if st.highway {
+        Glow::AsphaltOpen
+    } else if st.paved {
+        // Paving: a plain surface, no asphalt wear.
+        Glow::Body
+    } else {
+        Glow::Asphalt
+    }
 }
 
 /// The carriageway of a frame between `t0` and `t1`: two halves (so the lane coordinate, counted from each kerb,
@@ -37,6 +44,8 @@ pub fn asphalt(m: &mut MeshBuilder, f: &Frame, t0: f32, t1: f32, st: &Style) {
     }
     let col = lin(if st.highway {
         palette::ASPHALT_HIGHWAY
+    } else if st.paved {
+        palette::PAVING
     } else {
         palette::ASPHALT
     });

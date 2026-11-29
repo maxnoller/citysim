@@ -32,6 +32,9 @@ use strip::*;
 
 /// Side length of the tiles of the spatial indices, metres.
 const TILE: f32 = 32.0;
+/// How far beyond a box [`resolve::refresh_boxes`] may work cells out
+/// again (its margin, then whole tiles).
+pub(crate) const REFRESH_REACH_M: f32 = 2.0 * crate::CELL_SIZE + TILE;
 /// Tiles kept beyond each map edge (blocks of roads along the edge reach
 /// off the map).
 const BORDER: i64 = 3;

@@ -1153,7 +1153,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Industrial => 3,
         Zone::Mixed => 4,
         // Houses share housing's models (their detached houses).
-        Zone::Houses => 1,
+        Zone::Houses | Zone::Square => 1,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1173,7 +1173,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
     match key.kind {
         // Houses: detached or semi-detached at every level, each better
         // than the last (a second storey, a wider lot), never flats.
-        Zone::Houses => {
+        Zone::Houses | Zone::Square => {
             // The house of the lot whatever its level (a better house is a
             // wider lot and a second storey on the pair, not a new model).
             let mut rng = Stream::new(key.variant as u32 * 7919 + 131 + 1_000_003 + key.cells.0 as u32 * 17);
@@ -1531,7 +1531,7 @@ mod tests {
 
     #[test]
     fn every_kind_level_and_size_generates_sane_geometry() {
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=5u8 {
                 for cells in [(1, 1), (2, 2), (1, 2), (2, 1), (3, 3)] {
                     for variant in 0..VARIANTS as u8 {
@@ -1585,7 +1585,7 @@ mod door_tests {
 
     #[test]
     fn every_model_has_a_front_door_in_its_lot_and_all_levels_agree() {
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=3u8 {
                 for cells in [(1, 1), (1, 2), (2, 2)] {
                     for variant in 0..VARIANTS as u8 {
@@ -1737,7 +1737,7 @@ mod height_tests {
 
     #[test]
     fn skyline_grows_with_level_and_level_one_is_low_rise() {
-        for (kind, max_level) in Zone::ALL.into_iter().zip(citysim_sim::balance::MAX_LEVEL) {
+        for (kind, max_level) in Zone::GROWING.into_iter().zip(citysim_sim::balance::MAX_LEVEL) {
             for cells in [(1, 1), (2, 2)] {
                 let per: Vec<_> = (1..=max_level).map(|l| heights(kind, l, cells)).collect();
                 for (l, h) in per.iter().enumerate() {
@@ -1790,7 +1790,7 @@ mod tri_report {
     #[ignore]
     fn report_triangles() {
         let mut total_ms = 0.0;
-        for kind in Zone::ALL {
+        for kind in Zone::GROWING {
             for level in 1..=3u8 {
                 for cells in [(1, 1), (1, 2), (2, 2)] {
                     let mut line = format!("{kind:?} L{level} {cells:?}:");

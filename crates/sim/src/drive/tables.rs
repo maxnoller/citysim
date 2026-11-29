@@ -64,8 +64,14 @@ pub(crate) fn build_route_delays(
                 }
             }
         };
-        // Travel a -> b waits at b, b -> a at a.
-        out[key_index(s)] = [wait(seg.b), wait(seg.a)];
+        // Travel a -> b waits at b, b -> a at a. Along a pedestrian street
+        // only to reach its buildings: through routes pay for passing it.
+        let through = if seg.kind.pedestrian() {
+            balance::PEDESTRIAN_THROUGH_S
+        } else {
+            0.0
+        };
+        out[key_index(s)] = [wait(seg.b) + through, wait(seg.a) + through];
     }
     out
 }

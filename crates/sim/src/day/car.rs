@@ -268,7 +268,7 @@ pub(super) fn heading_home(world: &mut World, id: CitizenId, home: BuildingId) {
 
 /// A car trip that could not go on (the car never started, or was taken off the road): the trip is forgotten; a car
 /// taken off the road is out of sight until they arrive.
-pub(super) fn abandon(world: &mut World, id: CitizenId) {
+pub(crate) fn abandon(world: &mut World, id: CitizenId) {
     let Some(t) = world.parking.trips.remove(&id) else {
         return;
     };

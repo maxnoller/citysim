@@ -84,8 +84,40 @@ pub(crate) fn destination(
     best.map(|b| b.1)
 }
 
+/// Does building `b` face a square or stand on a pedestrian street (shops
+/// and cafés there draw more customers)? Looks across the road in front
+/// and to both sides of the lot for square land, and at the road the
+/// building is reached by.
+pub(crate) fn on_a_plaza(world: &World, b: &Building) -> bool {
+    let f = b.front_dir();
+    let r = [-f[1], f[0]];
+    let (w, d) = b.size();
+    let half_w = w as f32 * crate::CELL_SIZE * 0.5;
+    let half_d = d as f32 * crate::CELL_SIZE * 0.5;
+    let c = b.center();
+    let at = |a: f32, s: f32| [c[0] + f[0] * a + r[0] * s, c[1] + f[1] * a + r[1] * s];
+    let probes = [
+        at(half_d + crate::CELL_SIZE * 1.5, 0.0),
+        at(half_d - crate::CELL_SIZE * 0.5, half_w + crate::CELL_SIZE * 0.5),
+        at(half_d - crate::CELL_SIZE * 0.5, -half_w - crate::CELL_SIZE * 0.5),
+    ];
+    let square = probes.iter().any(|&p| {
+        world
+            .zoning
+            .cell_at(p)
+            .and_then(|c| world.zoning.cell(c))
+            .is_some_and(|x| x.zone == Some(crate::Zone::Square))
+    });
+    square
+        || world
+            .cache
+            .access_near(&world.roads, at(half_d, 0.0))
+            .and_then(|a| world.roads.segments.get(a.segment))
+            .is_some_and(|s| s.kind.pedestrian())
+}
+
 /// Nearest of a few open shops with goods, preferring one that has all
-/// that is wanted.
+/// that is wanted (and one on a square or a pedestrian street).
 pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<BuildingId> {
     destination(world, Pool::Shops, balance::SHOP_SAMPLES, None, f32::MIN, |w, b, bb| {
         let p = w.people.places.get(b)?;
@@ -97,7 +129,8 @@ pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<
         } else {
             0.0
         };
-        Some(geom::dist(from, rect_center(bb.footprint)) + short)
+        let plaza = if on_a_plaza(w, bb) { balance::PLAZA_SHOP_M } else { 0.0 };
+        Some(geom::dist(from, rect_center(bb.footprint)) + short - plaza)
     })
 }
 
@@ -125,7 +158,12 @@ pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId
                 return None;
             }
             let d = geom::dist(from, rect_center(bb.footprint));
-            Some(-restore_rate(bb.level) / (1.0 + d / scale))
+            let plaza = if on_a_plaza(w, bb) {
+                balance::PLAZA_VENUE_FACTOR
+            } else {
+                1.0
+            };
+            Some(-restore_rate(bb.level) * plaza / (1.0 + d / scale))
         },
     )
 }
