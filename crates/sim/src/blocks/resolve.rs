@@ -27,6 +27,7 @@ pub(crate) fn refresh_boxes(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -
         .collect();
     let d = resolve(world, &boxes);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     d
 }
 

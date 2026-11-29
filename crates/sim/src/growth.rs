@@ -214,6 +214,11 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     let id = world.buildings.insert(b);
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
+    crate::changes::note(
+        world,
+        crate::changes::Kind::Buildings,
+        crate::changes::footprint_area(&footprint),
+    );
     lots::take(world, id, lot);
     crate::errands::stock_up(world, id);
     true
@@ -257,7 +262,9 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
         }
     }
     b.uses = Uses::of(&slots);
+    let area = crate::changes::footprint_area(&b.footprint);
     world.versions.buildings += 1;
+    crate::changes::note(world, crate::changes::Kind::Buildings, area);
     // Better jobs pay better.
     crate::people::retier(world, id);
     true
@@ -317,7 +324,10 @@ pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
         world.growth.meta.remove(id);
     }
     world.versions.buildings += 1;
+    let areas: Vec<crate::changes::Area> = held.iter().map(|(_, fp)| crate::changes::footprint_area(fp)).collect();
+    crate::changes::note_all(world, crate::changes::Kind::Buildings, &areas);
     lots::release(world, &held);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &areas);
     households::buildings_removed(world, ids);
 }

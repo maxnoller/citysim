@@ -101,6 +101,8 @@ pub(crate) struct Derived {
     /// Junctions made into roundabouts (or back) since the last
     /// `blocks::sync`: node and the box of land the ring took or gave back.
     pub(crate) ring_changes: Vec<(NodeId, Box2)>,
+    /// What changed where, for renderers (`changes`).
+    pub(crate) changes: crate::changes::ChangeLog,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

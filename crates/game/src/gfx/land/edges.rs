@@ -172,6 +172,7 @@ impl RoadEdges {
 
 /// Keep `RoadEdges` in step with the roads.
 pub(super) fn update_edges(sim: Res<SimWorld>, mut edges: ResMut<RoadEdges>) {
+    let _t = crate::gfx::dev::systimes::time("edges::update_edges");
     let key = sim.key(sim.world.versions.roads);
     if edges.key != Some(key) {
         let mut new = RoadEdges::new(&sim.world);

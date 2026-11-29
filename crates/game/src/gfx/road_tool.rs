@@ -599,6 +599,7 @@ pub fn view_of(world: &citysim_sim::World, curve: Curve, kind: RoadKind, handles
 
 /// `CITYSIM_GFX_TOOLDEMO=4|5|6`: sample tool states on the shapes town.
 fn sample(sim: Res<SimWorld>, mut view: ResMut<CurveToolView>, mut done: Local<Option<(u64, u64)>>) {
+    let _t = crate::gfx::dev::systimes::time("road_tool::sample");
     let key = sim.key(sim.world.versions.roads);
     if *done == Some(key) {
         return;

@@ -47,8 +47,12 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 - No frame rebuilds the whole city:
   - **A quality switch** applies at once; the other levels' pipelines are compiled on hidden warm-up cameras
     after the scene is shown, one level at a time (loading waits only for the level in use). What depends on quality follows `scene::QualityApplied` a few chunks a frame.
-  - **Chunk re-meshing after an edit** (roads, trees) runs within one `FrameBudget` (`gfx/budget.rs`) of
-    `scene::QUALITY_REMESH_MS` (2 ms) a frame. A newly loaded world is meshed all at once, behind the loading card.
+  - **What an edit changed** is redone from the simulation's change log, only where it changed
+    (`gfx/follow.rs`, `docs/graphics.md`), within one shared `follow::RebuildBudget` of `follow::REBUILD_MS` (3 ms)
+    a frame for buildings, roads, yards, trees and land fits together. A newly loaded world is meshed all at once,
+    behind the loading card. Still whole-network on every road edit: the road layout and its chunk hashes, the greens'
+    face walk, the junction furniture, the land shapes (`LandShapes::new`); a single chunk (256 m of yards or trees)
+    can take longer than the budget on its own.
   - **A road edit** refits only the buildings near the 64 m buckets of `RoadEdges` that changed.
   - **A loaded world's buildings** spawn `FILL_PER_FRAME` a frame, nearest the camera first.
   - **The zone land cache** (`land::FitCache`) fills `land::WARM_MS` (1.5 ms) a frame in the background.
