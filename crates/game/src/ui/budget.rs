@@ -42,6 +42,8 @@ enum Line {
     /// Business tax lost to traffic (not collected; the commercial and
     /// industrial lines are already net of it).
     TrafficLost,
+    /// Power sold at the highway.
+    Sales,
     Income,
     Upkeep,
     Services,
@@ -50,11 +52,12 @@ enum Line {
 }
 
 impl Line {
-    const ALL: [Line; 9] = [
+    const ALL: [Line; 10] = [
         Line::Residential,
         Line::Commercial,
         Line::Industrial,
         Line::TrafficLost,
+        Line::Sales,
         Line::Income,
         Line::Upkeep,
         Line::Services,
@@ -68,6 +71,7 @@ impl Line {
             Line::Commercial => "Commercial tax",
             Line::Industrial => "Industrial tax",
             Line::TrafficLost => "Business tax lost to traffic",
+            Line::Sales => "Power sold",
             Line::Income => "Income",
             Line::Upkeep => "Road upkeep",
             Line::Services => "City services",
@@ -84,6 +88,7 @@ impl Line {
             Line::Industrial => b.industrial_tax,
             // Shown from `TrafficLoss`, never part of the totals.
             Line::TrafficLost => 0,
+            Line::Sales => b.services_income,
             Line::Income => b.income(),
             Line::Upkeep => -b.road_upkeep,
             Line::Services => -b.services,
@@ -125,25 +130,31 @@ enum BudgetText {
 }
 
 /// The running-cost lines: name and amount (a cost, positive).
-const COST_LINES: [&str; 7] = [
+const COST_LINES: [&str; 8] = [
     "Streets",
     "Avenues",
     "Highway",
     "Traffic lights",
-    "Services: residents",
-    "Services: city size",
-    "Services: dense homes",
+    "Power",
+    "Water & sewage",
+    "Car parks",
+    "Other services",
 ];
 
+/// A running-cost line: roads by kind, then the services the player runs (buildings, fuel, what the highway
+/// connection brought in), then the services still run by the resident (police, fire, health, schools, waste).
 fn cost_line(c: &RunningCosts, i: usize) -> (String, i64) {
+    use citysim_sim::Service;
+    let l = &c.lines;
     match i {
         0 => ("Streets".into(), c.streets),
         1 => ("Avenues".into(), c.avenues),
         2 => ("Highway".into(), c.highway),
         3 => (format!("Traffic lights · {}", c.signal_count), c.signals),
-        4 => ("Services: residents".into(), c.services_base),
-        5 => ("Services: city size".into(), c.services_city_size),
-        _ => ("Services: dense homes".into(), c.services_density),
+        4 => ("Power: stations, fuel, bought in".into(), l.of(Service::Power)),
+        5 => ("Water & sewage".into(), l.of(Service::Water) + l.of(Service::Sewage)),
+        6 => ("Car parks".into(), l.of(Service::Parking)),
+        _ => ("Other services, per resident".into(), c.services_per_resident()),
     }
 }
 
@@ -996,11 +1007,13 @@ mod tests {
             industrial_tax: 25,
             road_upkeep: 40,
             services: 30,
+            services_income: 12,
         };
         let sum: i64 = [
             Line::Residential,
             Line::Commercial,
             Line::Industrial,
+            Line::Sales,
             Line::Upkeep,
             Line::Services,
         ]

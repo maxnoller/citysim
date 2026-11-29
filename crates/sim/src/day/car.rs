@@ -29,6 +29,10 @@ fn walks_drawn(world: &World, id: CitizenId) -> bool {
 /// The point a car on space `s` is reached from on foot (kerb: the pavement beside it; a lot: none, the car is at
 /// the door), and where the car joins the road.
 fn reach(world: &World, s: SpotKey) -> Option<([f32; 2], Option<[f32; 2]>)> {
+    // (A public car park's spaces are reached from its door, as kerb spaces from the pavement.)
+    if let Some(k) = parking::kerb_spot(world, s) {
+        return Some((k.pos, Some(k.walk)));
+    }
     match s {
         SpotKey::Kerb { .. } => parking::kerb_spot(world, s).map(|k| (k.pos, Some(k.walk))),
         SpotKey::Lot { building, .. } => Some((pos_of(world, Some(building)), None)),

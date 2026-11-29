@@ -315,6 +315,10 @@ pub struct Building {
     /// How it stands on its lot and meets its neighbours (saved in the
     /// extension block).
     pub form: Form,
+    /// A building the player placed by hand (`services`): which one, and
+    /// its funding. `None` for buildings grown on zoned land. (Saved in
+    /// extension block 16.)
+    pub placed: Option<crate::services::Placed>,
 }
 
 /// A building as the save's body stores it (the layout of every format
@@ -361,6 +365,7 @@ impl From<BuildingBody> for Building {
             seed: b.seed,
             created_tick: b.created_tick,
             form: default_form(b.kind, b.level),
+            placed: None,
         }
     }
 }
@@ -459,10 +464,15 @@ impl Building {
     /// that clears its way (`Command::Clearing`) takes such buildings down
     /// as the bulldozer would; any other building in the way refuses the
     /// road (`CommandError::BuildingInTheWay`). Every building grown by
-    /// itself on zoned land gives way, and that is every building today;
-    /// buildings the player places by hand will not.
+    /// itself on zoned land gives way; buildings the player placed by hand
+    /// (`placed`) do not.
     pub fn gives_way_to_roads(&self) -> bool {
-        true
+        self.placed.is_none()
+    }
+
+    /// Placed by the player (a power station, a car park, ...)?
+    pub fn is_placed(&self) -> bool {
+        self.placed.is_some()
     }
 
     /// Centre in sim metres.

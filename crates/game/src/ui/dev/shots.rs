@@ -813,6 +813,36 @@ fn steps() -> Vec<Step> {
         // The junction tool with a roundabout size: a junction where it
         // fits, one where it does not, one where it takes buildings down,
         // and an existing roundabout (`CITYSIM_DEMO=rings`).
+        // The placing tool: a car park where it fits, a gas power station
+        // where houses are in the way, a pumping station away from the river.
+        Step {
+            name: "place-ok",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::CarPark, true),
+        },
+        Step {
+            name: "place-refused",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::GasPlant, false),
+        },
+        Step {
+            name: "place-water",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::WaterTower, true),
+        },
+        // A dense district's parking map before and after a garage is
+        // placed there and the town has lived with it for two hours
+        // (best on `european`).
+        Step {
+            name: "carpark-before",
+            wait: 2.0,
+            setup: |w| carpark_shot(w, false),
+        },
+        Step {
+            name: "carpark-after",
+            wait: 2.0,
+            setup: |w| carpark_shot(w, true),
+        },
         Step {
             name: "ring-fits",
             wait: 1.5,
@@ -2036,4 +2066,100 @@ fn ring_shot(w: &mut World, want: fn(&Result<citysim_sim::Preview, citysim_sim::
     w.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = Some(size);
     look(w, at, dist_m);
     point(w, Some(at));
+}
+
+/// The placing tool over a lot near the middle of the town where `facility` may stand (`ok`), or where buildings
+/// stand in its way.
+fn place_shot(w: &mut World, facility: citysim_sim::Facility, ok: bool) {
+    reset(w);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Place(facility);
+    w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = facility.spec().group;
+    let s = sim(w);
+    let f = town_focus(w);
+    let mut cells: Vec<(f32, [f32; 2])> = s
+        .zoning
+        .cells()
+        .filter(|(_, x)| x.usable() && x.fronts != 0)
+        .filter_map(|(c, _)| s.zoning.cell_center(c).map(|p| (dist(p, f), p)))
+        .collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let pick = cells.into_iter().find_map(|(_, p)| {
+        let (cell, facing) = citysim_sim::services::snap(s, facility, p, 0)?;
+        let fits = citysim_sim::services::plot(s, facility, cell, facing).is_ok();
+        let blocked = !citysim_sim::services::in_the_way(s, facility, cell, facing).is_empty();
+        let fp = citysim_sim::services::layout(s, facility, cell, facing)?;
+        ((ok && fits) || (!ok && blocked)).then_some(fp.center)
+    });
+    if let Some(p) = pick {
+        look(w, p, 130.0);
+        point(w, Some(p));
+    }
+}
+
+/// Where a garage helps most: the free lot beside a road with the most household cars out of sight (no space found)
+/// whose homes are within 120 m.
+fn garage_site(s: &citysim_sim::World) -> Option<(citysim_sim::CellRef, citysim_sim::Facing, [f32; 2])> {
+    use citysim_sim::parking::CarAt;
+    let f = citysim_sim::Facility::Garage;
+    let away: Vec<[f32; 2]> = s
+        .parking
+        .cars
+        .iter()
+        .filter(|(_, c)| c.at == CarAt::Away)
+        .filter_map(|(k, _)| {
+            s.households
+                .get(k.0)
+                .and_then(|h| s.buildings.get(h.home))
+                .map(|b| b.center())
+        })
+        .collect();
+    let mut best: Option<(usize, citysim_sim::CellRef, citysim_sim::Facing, [f32; 2])> = None;
+    for (c, x) in s.zoning.cells() {
+        if !(x.free() && x.fronts != 0) || x.zone == Some(Zone::Square) {
+            continue;
+        }
+        let Some(p) = s.zoning.cell_center(c) else { continue };
+        let Some((cell, facing)) = citysim_sim::services::snap(s, f, p, 0) else {
+            continue;
+        };
+        let Ok(plot) = citysim_sim::services::plot(s, f, cell, facing) else {
+            continue;
+        };
+        let at = plot.footprint.center;
+        let n = away.iter().filter(|&&h| dist(h, at) < 120.0).count();
+        if best.as_ref().is_none_or(|b| n > b.0) {
+            best = Some((n, cell, facing, at));
+        }
+    }
+    best.map(|b| (b.1, b.2, b.3))
+}
+
+/// The parking map over the district a garage helps most; `after`: with the garage, two hours later.
+fn carpark_shot(w: &mut World, after: bool) {
+    reset(w);
+    let Some((cell, facing, at)) = garage_site(sim(w)) else {
+        return;
+    };
+    if after {
+        stash_world(w);
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(100_000);
+        let _ = world.apply(citysim_sim::Command::Place {
+            facility: citysim_sim::Facility::Garage,
+            cell,
+            facing,
+        });
+        for _ in 0..(2 * citysim_sim::balance::TICKS_PER_HOUR) {
+            world.step();
+        }
+    }
+    *w.resource_mut::<OverlayMode>() = OverlayMode::Parking;
+    w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: Vec3::new(at[0], 0.0, at[1] + 30.0),
+        yaw: 0.7,
+        pitch: 0.85,
+        distance: 170.0,
+    });
 }

@@ -462,6 +462,10 @@ const FILL_PER_FRAME: usize = 160;
 
 /// Rows of a lot the building itself stands on (the rest is its yard).
 fn built_rows(b: &Building) -> i32 {
+    // A placed building's model covers its whole lot.
+    if b.is_placed() {
+        return b.size().1;
+    }
     b.size().1.min(citysim_sim::balance::BUILT_DEPTH as i32)
 }
 
@@ -546,6 +550,7 @@ pub fn model_key(b: &Building) -> ModelKey {
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
         variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
+        facility: b.placed.map(|p| p.facility),
     }
 }
 
@@ -710,7 +715,11 @@ fn sync_buildings(
         let (tf, model_tf) = placement(b, inset);
         let start = sp.rebuilt.get(&id).copied().unwrap_or(b.created_tick);
         let age = world.time.tick.saturating_sub(start);
-        if !fresh && let Some(stage) = site_stage(age) {
+        // (A placed building stands at once: the player's own, working from the click.)
+        if !fresh
+            && !b.is_placed()
+            && let Some(stage) = site_stage(age)
+        {
             let mesh = models.site(mk, stage, &mut meshes);
             let mut ec = commands.spawn((
                 BuildingVisual,

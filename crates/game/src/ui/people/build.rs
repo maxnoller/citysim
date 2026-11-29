@@ -487,8 +487,138 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
 }
 
 /// Who lives or works in a building.
+/// The sheet of a building the player placed: what it makes and how much of it is used, its network, what it
+/// costs, its funding (steps of 10 %), and what it goes without.
+pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
+    use citysim_sim::services::{self, Service};
+    let b = world.buildings.get(id)?;
+    let v = services::facility_view(world, id)?;
+    let spec = v.spec;
+    let amount = |s: Service, a: f32| crate::ui::readout::amount_text(s, a);
+    let headline = match spec.provides {
+        _ if v.placed.facility.is_parking() => format!("{} of {} spaces taken", v.spaces.0, v.spaces.1),
+        _ if spec.store > 0.0 => format!("Holds {:.0} of {:.0} m³", v.stored, spec.store),
+        Some((s, _)) => format!(
+            "Gives {} of {} it could",
+            amount(s, v.output.used),
+            amount(s, v.output.available)
+        ),
+        None => String::new(),
+    };
+    let group = spec.group.name();
+    let mut s = Sheet {
+        kind: SheetKind::Workplace,
+        title: spec.name.to_string(),
+        headline,
+        subtitle: format!("{group} · built by the town"),
+        at: Some(b.center()),
+        inside: Some(id),
+        ..Default::default()
+    };
+    let mut sec = Section::new("Overview");
+    if let Some((sv, _)) = spec.provides {
+        if v.placed.facility.is_parking() {
+            sec.bar(
+                "Spaces",
+                format!("{} of {} taken", v.spaces.0, v.spaces.1),
+                v.spaces.0 as f32 / v.spaces.1.max(1) as f32,
+            );
+        } else if spec.store > 0.0 {
+            sec.bar(
+                "Water stored",
+                format!("{:.0} of {:.0} m³", v.stored, spec.store),
+                v.stored / spec.store.max(1.0),
+            );
+        } else {
+            sec.bar(
+                "In use",
+                format!("{} of {}", amount(sv, v.output.used), amount(sv, v.capacity)),
+                v.output.used / v.capacity.max(1e-3),
+            );
+        }
+    }
+    for &(n, a) in spec.needs {
+        let lacks = v.lack.has(n);
+        sec.line(
+            format!("Needs {}", n.name().to_lowercase()),
+            if lacks {
+                format!("{}: none, it stands idle", amount(n, a))
+            } else {
+                amount(n, a)
+            },
+            if lacks { Tone::Bad } else { Tone::Muted },
+        );
+    }
+    if !v.connected {
+        sec.line("Road", "Its drive meets no road", Tone::Bad);
+    }
+    sec.line("Upkeep", format!("{}/day", format::money(v.upkeep)), Tone::Normal);
+    if spec.fuel_per_unit > 0.0 {
+        sec.line(
+            "Fuel",
+            format!("{}/MWh made", format::money(spec.fuel_per_unit.round() as i64)),
+            Tone::Muted,
+        );
+    }
+    s.sections.push(sec);
+    let mut fund = Section::new("Budget");
+    let f = v.placed.funding as f32;
+    fund.bar(
+        "Funding",
+        format!("{f:.0}% · capacity and upkeep follow"),
+        (f - services::FUNDING_MIN as f32) / (services::FUNDING_MAX - services::FUNDING_MIN) as f32,
+    );
+    if v.placed.funding > services::FUNDING_MIN {
+        fund.link("Fund less", "−10%", Target::Funding(id, -10));
+    }
+    if v.placed.funding < services::FUNDING_MAX {
+        fund.link("Fund more", "+10%", Target::Funding(id, 10));
+    }
+    s.sections.push(fund);
+    if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
+        let n = services::totals(world, sv);
+        let mut net = Section::new(format!("{} in the town", sv.name()));
+        net.line("Supply", amount(sv, n.supply), Tone::Normal);
+        net.line("Demand", amount(sv, n.demand), Tone::Normal);
+        net.line(
+            "Going without",
+            format!("{} buildings", n.short),
+            if n.short > 0 { Tone::Bad } else { Tone::Good },
+        );
+        if n.import > 0.0 {
+            net.line("Bought in at the highway", amount(sv, n.import), Tone::Muted);
+        }
+        if n.export > 0.0 {
+            net.line("Sold at the highway", amount(sv, n.export), Tone::Good);
+        }
+        s.sections.push(net);
+    }
+    Some(s)
+}
+
+/// Lines for what a building goes without (power, water, sewers, clean water), for its sheet.
+fn lack_lines(world: &World, id: BuildingId, sec: &mut Section) {
+    use citysim_sim::Service;
+    let l = world.services.lack(id);
+    for sv in l.services() {
+        let what = match sv {
+            Service::Power => "No power: shops shut, lights out",
+            Service::Water => "No water from the taps",
+            Service::Sewage => "Sewage backing up",
+            Service::Parking => continue,
+        };
+        sec.line(sv.name(), what, Tone::Bad);
+    }
+    if l.dirty_water() {
+        sec.line("Water", "Drawn downstream of sewage: unsafe", Tone::Warn);
+    }
+}
+
 pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let b = world.buildings.get(id)?;
+    if b.is_placed() {
+        return facility_sheet(world, id);
+    }
     let v = inspect::building(world, id)?;
     let mut s = Sheet {
         kind: if b.has_homes() {
@@ -530,6 +660,7 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
             u.occupied as f32 / u.capacity.max(1) as f32,
         );
     }
+    lack_lines(world, id, &mut sec);
     if b.has_homes() {
         let home = inspect::residents(world, id)
             .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))

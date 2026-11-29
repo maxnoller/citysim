@@ -83,6 +83,12 @@ What the tools do:
   - fill: click land enclosed by roads (at most 6,000 cells);
   - marquee: a rectangle turned to the cell it starts on, taking the cells of every lattice inside.
   - De-zoning is the same with no zone. Z cycles residential, commercial, industrial, de-zone.
+- **Place** (V, the Services slot; `ActiveTool::Place(Facility)`): the building of the catalogue picked in the
+  Services drawer follows the pointer, laid out on the road side nearest it (`citysim_sim::services::snap`); R (or
+  the drawer's Turn button, `UiAction::Rotate`) turns it to the next road side or corner (`ToolOptions::place_turn`).
+  The ghost is green where it may stand, red where not, with the reason on the cursor card (`readout::place`:
+  price, upkeep, what it provides and needs, fuel) and what stands in the way marked. A click places it
+  (`Command::Place`, one undo step).
 - **Bulldoze**: road mode (a stretch or a building; drag along a road for a part) or area (marquee).
   - B switches it on from any tool and off back to the tool before (`UiState::before_demolish`).
 - Tab cycles the tool's modes. Any tool or mode change drops the action in progress.
@@ -190,6 +196,14 @@ What the tools do:
   - Trips show travel time, the real time they take on screen (`people::travel`, `bar::commute_text`: 100 s of
     driving reads "1 min 40 s"); times of day and waits at home show on the compressed clock (`people::tick_clock`,
     `people::span`). Why: `docs/simulation.md`, "Map, coordinates and time".
+- **Placed buildings**: the card and the side panel (`people::facility_sheet`) show what it gives against what it
+  could, its needs (and that it stands idle without them), upkeep, fuel, the funding bar with "Fund less / Fund more"
+  (steps of 10 %, `UiAction::Funding` sends `Command::SetFunding`) and its service in the town. Any other building's
+  card and panel say what it goes without (no power, no water, sewage backing up, unsafe water).
+- **Service notices**: a service running short, or back for everyone, is a toast (`fiscal::service_toasts`, checked
+  at every sharing-out). The maps page has Power, Water and Sewage maps (O cycles them after parking) with their
+  legend and figures (supply, demand, buildings going without, bought in or stored). The budget page's running costs
+  have Power, Water & sewage and Car parks lines, and "Other services, per resident"; power sold is an income line.
 - **Parking in the panels** (`citysim_sim::parking::stage`): a driver's trip bar and "Now" say "Walking to their car",
   "Driving", "Looking for parking" or "Walking from their car" (`people/build.rs` `car_stage_word`); a person on foot
   to or from their car is placed where they walk and their car where it stands. A street's card has a "Kerb
@@ -235,8 +249,11 @@ What the tools do:
   - system buttons top right.
 - `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
   name and key, a description, a price.
-- `tray/`, the drawer standing on the bar: pages for roads, zones, junctions and maps only (`pages.rs`; the bulldozer
-  has none). The roads page offers narrow streets, streets, avenues and pedestrian streets (key R cycles them while
+- `tray/`, the drawer standing on the bar: pages for roads, zones, junctions, services and maps (`pages.rs`; the
+  bulldozer has none). The services page has a group switch (power, water and sewage, parking;
+  `ToolOptions::service_group`), a card per building of the group with its price (a lock and the residents it waits
+  for until the town is big enough, `TrayLock`), the Turn button, and the group's supply, demand and buildings going
+  without (parking: car parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and pedestrian streets (key R cycles them while
   drawing). The zones page offers houses, town housing, town centre, shops and offices, industry, squares and de-zone
   (key Z cycles them in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
   centre).
@@ -274,11 +291,12 @@ What the tools do:
 | key | does |
 |---|---|
 | I, R, Z, J | Inspect; road (again: street / avenue); zone (cycles R / C / I / de-zone); junctions |
+| V, R | Services: place the last building of the catalogue (again: off); while placing, R turns it |
 | B | bulldozer on, and off back to the tool before |
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T, K | cycle maps (zones, traffic, parking, off); traffic map on / off in every state; parking map on / off |
+| O, T, K | cycle maps (zones, traffic, parking, power, water, sewage, off); traffic map on / off in every state; parking map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |
 | F6, Shift+F6 | keyboard into the city window, drawer and side panel (arrows, Enter, Esc; pages scroll to it) |

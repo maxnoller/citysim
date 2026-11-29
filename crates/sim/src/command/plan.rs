@@ -57,6 +57,11 @@ pub(crate) enum Plan {
         rec: Box<crate::undo::EditRecord>,
         plan: crate::undo::UndoPlan,
     },
+    Place(crate::services::Plot),
+    Funding {
+        building: BuildingId,
+        percent: u8,
+    },
 }
 
 pub(super) fn cells_m(m: f32) -> u32 {
@@ -184,11 +189,29 @@ impl Plan {
                 buildings: plan.doomed.clone(),
                 ..Preview::default()
             },
+            Plan::Place(p) => {
+                let mut cells: Vec<Cell> = p
+                    .cells
+                    .iter()
+                    .filter_map(|&c| world.zoning.cell_center(c))
+                    .map(Cell::from_pos)
+                    .collect();
+                cells.sort();
+                cells.dedup();
+                Preview {
+                    cost: p.facility.spec().price,
+                    cells,
+                    zone_cells: p.cells.clone(),
+                    placed: Some(p.footprint),
+                    ..Preview::default()
+                }
+            }
+            Plan::Funding { .. } => Preview::default(),
         }
     }
 }
 
-pub(super) fn afford(world: &World, cost: i64) -> Result<(), CommandError> {
+pub(crate) fn afford(world: &World, cost: i64) -> Result<(), CommandError> {
     if cost > 0 && cost > world.economy.money {
         Err(CommandError::InsufficientFunds {
             cost,
@@ -367,6 +390,18 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 return Err(CommandError::NoSuchReceipt);
             }
             Ok(Plan::Refund { tick, amount })
+        }
+        &Command::Place { facility, cell, facing } => {
+            crate::services::plan_place(world, facility, cell, facing).map(Plan::Place)
+        }
+        &Command::SetFunding { building, percent } => {
+            if world.buildings.get(building).is_none_or(|b| b.placed.is_none()) {
+                return Err(CommandError::CannotPlace(crate::services::PlaceProblem::NotPlaced));
+            }
+            if !(crate::services::FUNDING_MIN..=crate::services::FUNDING_MAX).contains(&percent) {
+                return Err(CommandError::CannotPlace(crate::services::PlaceProblem::BadFunding));
+            }
+            Ok(Plan::Funding { building, percent })
         }
     }
 }

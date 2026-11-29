@@ -1,0 +1,289 @@
+//! Buildings the player places, and the services they provide: placing and
+//! refusing, roads that do not go through them, the bulldozer, exact undo,
+//! saves, and supply shared out along the roads.
+
+mod common;
+
+use citysim_sim::services::{self, Facility, PlaceProblem, Service};
+use citysim_sim::*;
+use common::*;
+
+/// A street from the highway's end going north at cell x = 13, with zoned
+/// land on both sides, and a street east along y = 128.
+fn strip() -> World {
+    let mut w = world();
+    road(&mut w, (11, 128), (13, 128));
+    road(&mut w, (13, 128), (13, 96));
+    road(&mut w, (13, 128), (40, 128));
+    zone(&mut w, (8, 97), (12, 127), Zone::Residential);
+    zone(&mut w, (14, 97), (18, 127), Zone::Commercial);
+    w
+}
+
+/// Place `f` where the tool would for the pointer at cell `(x, y)`.
+fn place_at(w: &mut World, f: Facility, x: i32, y: i32) -> Result<Outcome, CommandError> {
+    let (cell, facing) = services::snap(w, f, c(x, y).center(), 0).expect("a road side nearby");
+    w.apply(Command::Place {
+        facility: f,
+        cell,
+        facing,
+    })
+}
+
+#[test]
+fn a_car_park_is_placed_on_road_land_paid_for_and_holds_its_cells() {
+    let mut w = strip();
+    let money = w.economy.money;
+    let (cell, facing) = services::snap(&w, Facility::CarPark, c(16, 110).center(), 0).unwrap();
+    let cmd = Command::Place {
+        facility: Facility::CarPark,
+        cell,
+        facing,
+    };
+    let p = w.preview(&cmd).unwrap();
+    let o = w.apply(cmd).unwrap();
+    assert_eq!(p, o, "preview is the outcome");
+    assert_eq!(o.cost, Facility::CarPark.spec().price);
+    assert_eq!(w.economy.money, money - o.cost);
+    let fp = o.placed.unwrap();
+    assert_eq!(fp.area(), 9);
+    let (id, b) = w.buildings.iter().find(|(_, b)| b.is_placed()).unwrap();
+    assert_eq!(b.placed.unwrap().facility, Facility::CarPark);
+    assert!(!b.gives_way_to_roads());
+    for c in b.cells() {
+        assert_eq!(w.zoning.cell(c).unwrap().building, Some(id));
+    }
+    // Facing the road it was snapped to.
+    assert!(lots::has_frontage(&w, &b.footprint, b.facing));
+    w.check_invariants().unwrap();
+    w.check_sim_invariants().unwrap();
+    // Nothing grows on it, and it stands for days (no abandonment).
+    for _ in 0..(3 * DAY) {
+        w.step();
+    }
+    assert!(w.buildings.get(id).is_some_and(|b| b.is_placed()));
+    w.check_sim_invariants().unwrap();
+}
+
+#[test]
+fn placing_is_refused_with_its_reason() {
+    let mut w = strip();
+    w.stats.population = 0;
+    // A garage needs a bigger town.
+    let (cell, facing) = services::snap(&w, Facility::Garage, c(16, 110).center(), 0).unwrap();
+    let e = w
+        .preview(&Command::Place {
+            facility: Facility::Garage,
+            cell,
+            facing,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(e, CommandError::CannotPlace(PlaceProblem::Locked { needs: 3000 })),
+        "{e:?}"
+    );
+    // A pumping station away from the river.
+    let (cell, facing) = services::snap(&w, Facility::WaterPump, c(30, 126).center(), 0).unwrap();
+    let e = w
+        .apply(Command::Place {
+            facility: Facility::WaterPump,
+            cell,
+            facing,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(e, CommandError::CannotPlace(PlaceProblem::AwayFromRiver { .. })),
+        "{e:?}"
+    );
+    assert!(e.to_string().contains("river"));
+    // Two on one spot.
+    place_at(&mut w, Facility::CarPark, 16, 110).unwrap();
+    let e = place_at(&mut w, Facility::CarPark, 16, 110).unwrap_err();
+    assert!(
+        matches!(e, CommandError::CannotPlace(PlaceProblem::InTheWay { .. })),
+        "{e:?}"
+    );
+    // Facing away from the road.
+    let (cell, facing) = services::snap(&w, Facility::Well, c(9, 100).center(), 0).unwrap();
+    let away = match facing {
+        Facing::PlusX => Facing::MinusX,
+        Facing::MinusX => Facing::PlusX,
+        Facing::PlusY => Facing::MinusY,
+        Facing::MinusY => Facing::PlusY,
+    };
+    let e = w
+        .preview(&Command::Place {
+            facility: Facility::Well,
+            cell,
+            facing: away,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(e, CommandError::CannotPlace(PlaceProblem::NotFacingRoad { .. })),
+        "{e:?}"
+    );
+    // Not enough money.
+    w.economy.money = 100;
+    let e = place_at(&mut w, Facility::Well, 9, 100).unwrap_err();
+    assert!(matches!(e, CommandError::InsufficientFunds { .. }), "{e:?}");
+}
+
+#[test]
+fn a_road_drawn_through_a_placed_building_is_refused_and_says_so() {
+    let mut w = strip();
+    place_at(&mut w, Facility::CarPark, 16, 110).unwrap();
+    let (id, b) = w
+        .buildings
+        .iter()
+        .find(|(_, b)| b.is_placed())
+        .map(|(i, b)| (i, b.clone()))
+        .unwrap();
+    let mid = b.center();
+    let road = Command::Clearing(Box::new(Command::BuildCurve {
+        curve: Curve::straight([mid[0], mid[1] - 60.0], [mid[0] + 1.0, mid[1] + 60.0]),
+        kind: RoadKind::Street,
+    }));
+    let e = w.preview(&road).unwrap_err();
+    assert!(
+        matches!(e, CommandError::BuildingInTheWay { building, .. } if building == id),
+        "{e:?}"
+    );
+    assert!(w.apply(road).is_err());
+    assert!(w.buildings.contains_key(id));
+}
+
+#[test]
+fn placing_and_bulldozing_are_undone_exactly() {
+    let mut w = strip();
+    for _ in 0..(DAY / 2) {
+        w.step();
+    }
+    let before = w.clone();
+    let o = place_at(&mut w, Facility::GasPlant, 16, 104).unwrap();
+    let rec = EditRecord::new(&before, &w, &before);
+    assert!(!rec.is_empty());
+    assert_eq!(rec.placed().count(), 1);
+    w.apply(Command::Undo(Box::new(rec))).unwrap();
+    assert_eq!(w.buildings, before.buildings, "the building ids are as they were");
+    assert_eq!(w.zoning.lattices, before.zoning.lattices);
+    assert_eq!(w.economy.money, before.economy.money);
+    w.check_invariants().unwrap();
+    // Placed, then bulldozed; the bulldozing taken back.
+    let fp = place_at(&mut w, Facility::GasPlant, 16, 104).unwrap().placed.unwrap();
+    assert_eq!(fp, o.placed.unwrap());
+    let placed = w.clone();
+    let c = fp.center;
+    w.apply(Command::BulldozeArea {
+        quad: [
+            [c[0] - 2.0, c[1] - 2.0],
+            [c[0] + 2.0, c[1] - 2.0],
+            [c[0] + 2.0, c[1] + 2.0],
+            [c[0] - 2.0, c[1] + 2.0],
+        ],
+    })
+    .unwrap();
+    assert!(!w.buildings.values().any(|b| b.is_placed()));
+    let rec = EditRecord::new(&placed, &w, &placed);
+    w.apply(Command::Undo(Box::new(rec))).unwrap();
+    assert_eq!(w.buildings, placed.buildings);
+    assert_eq!(w.economy.money, placed.economy.money);
+    w.check_invariants().unwrap();
+}
+
+#[test]
+fn placed_buildings_and_their_funding_survive_a_save() {
+    let mut w = strip();
+    place_at(&mut w, Facility::Well, 9, 104).unwrap();
+    place_at(&mut w, Facility::CarPark, 16, 110).unwrap();
+    let id = w.buildings.iter().find(|(_, b)| b.is_placed()).unwrap().0;
+    w.apply(Command::SetFunding {
+        building: id,
+        percent: 130,
+    })
+    .unwrap();
+    assert!(
+        w.apply(Command::SetFunding {
+            building: id,
+            percent: 200
+        })
+        .is_err()
+    );
+    for _ in 0..(HOUR * 3) {
+        w.step();
+    }
+    let loaded = World::load(&w.save()).unwrap();
+    assert_eq!(loaded.buildings, w.buildings);
+    assert_eq!(loaded.services, w.services);
+    assert_eq!(loaded.economy.last_day_costs, w.economy.last_day_costs);
+    assert_eq!(loaded.buildings[id].placed.unwrap().funding, 130);
+    // An older block: the city as it was without them is not refused.
+    for ext in [14, 13, 0] {
+        let old = World::load(&save::save_with_extension(&w, 7, ext)).unwrap();
+        assert!(!old.buildings.values().any(|b| b.is_placed()), "block {ext}");
+    }
+    // In lockstep after the load.
+    let mut a = w.clone();
+    let mut b = loaded;
+    for _ in 0..(HOUR * 2) {
+        a.step();
+        b.step();
+    }
+    assert_eq!(a.save(), b.save());
+}
+
+#[test]
+fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
+    let mut w = strip();
+    // River sites: west of the street at x = 13.
+    let mut ids = Vec::new();
+    for y in [124, 118, 112, 106, 100] {
+        place_at(&mut w, Facility::WaterPump, 11, y).unwrap();
+        let id = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.is_placed())
+            .map(|(k, _)| k)
+            .find(|k| !ids.contains(k))
+            .unwrap();
+        ids.push(id);
+    }
+    for _ in 0..services::ROUND_TICKS + 1 {
+        w.step();
+    }
+    // Each needs 0.4 MW; the highway brings 1.5: the three nearest run.
+    let lack: Vec<bool> = ids.iter().map(|&b| w.services.lack(b).has(Service::Power)).collect();
+    assert_eq!(lack, [false, false, false, true, true], "nearest first");
+    let p = services::totals(&w, Service::Power);
+    assert!((p.import - 1.2).abs() < 1e-3, "{p:?}");
+    assert!(p.connected);
+    let v = services::facility_view(&w, ids[4]).unwrap();
+    assert_eq!(v.output.available, 0.0, "a pump without power pumps nothing");
+    let v = services::facility_view(&w, ids[0]).unwrap();
+    assert!(v.output.available > 100.0);
+    // A gas plant on the network: everyone runs, and nothing is imported.
+    place_at(&mut w, Facility::GasPlant, 16, 104).unwrap();
+    for _ in 0..services::ROUND_TICKS {
+        w.step();
+    }
+    assert!(ids.iter().all(|&b| !w.services.lack(b).has(Service::Power)));
+    let p = services::totals(&w, Service::Power);
+    assert!(p.import == 0.0 && p.served > 1.9, "{p:?}");
+    // Its running costs are budget lines.
+    let costs = economy::running_costs(&w);
+    assert!(costs.lines.upkeep[Service::Power.index()] >= 500);
+    assert!(costs.lines.upkeep[Service::Water.index()] >= 5 * 260);
+    assert!(costs.services() >= costs.services_per_resident() + costs.lines.costs());
+}
+
+#[test]
+fn coverage_by_road_and_by_area() {
+    let w = strip();
+    let s = w.roads.segments.iter().find(|(_, s)| s.length > 200.0).unwrap();
+    let from = [(s.0, 0.0)];
+    let near = s.1.pose(30.0, 6.0).pos;
+    let far = s.1.pose(s.1.length - 5.0, 6.0).pos;
+    assert!(services::coverage_by_road(&w, &from, near, 100.0));
+    assert!(!services::coverage_by_road(&w, &from, far, 100.0));
+    assert!(services::coverage_by_area(&[near], far, 1000.0));
+    assert!(!services::coverage_by_area(&[near], far, 10.0));
+}

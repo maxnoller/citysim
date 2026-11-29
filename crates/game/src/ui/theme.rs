@@ -91,6 +91,16 @@ pub const WARNING: Color = rgb(0xe3a53c);
 /// Ink on the amber warning ribbon.
 pub const WARNING_INK: Color = rgb(0x1d1303);
 pub const NEGATIVE: Color = rgb(0xe8685a);
+/// The colour of each networked service on its map, in its drawer and on
+/// its panel rows: power yellow, water blue, sewage brown-green.
+pub fn service_color(s: citysim_sim::Service) -> Color {
+    match s {
+        citysim_sim::Service::Power => rgb(0xf2c94c),
+        citysim_sim::Service::Water => rgb(0x5aa9e6),
+        citysim_sim::Service::Sewage => rgb(0x9b8f5a),
+        citysim_sim::Service::Parking => rgb(0x6f8fb3),
+    }
+}
 /// Red plate for refusals and debt.
 pub const NEGATIVE_FILL_TOP: Color = rgb(0x5a2a2a);
 pub const NEGATIVE_FILL_BOTTOM: Color = rgb(0x3b1c1d);
@@ -286,6 +296,33 @@ pub mod icon {
     pub const DEMOLISH: char = '\u{e18e}'; // trash-2
     pub const MAP_PIN: char = '\u{e111}';
     pub const GAUGE: char = '\u{e1bf}';
+    pub const ZAP: char = '\u{e1b4}';
+    pub const DROPLET: char = '\u{e0b4}';
+    pub const DROPLETS: char = '\u{e0b5}';
+    pub const WIND: char = '\u{e1b0}';
+    pub const FLAME: char = '\u{e0d2}';
+    pub const PARKING: char = '\u{e3cb}'; // parking-square
+    pub const CYLINDER: char = '\u{e525}';
+    pub const RECYCLE: char = '\u{e2e9}';
+    pub const CONTAINER: char = '\u{e4d5}';
+
+    /// The icon of a building of the catalogue.
+    pub fn facility(f: citysim_sim::Facility) -> char {
+        use citysim_sim::Facility as F;
+        match f {
+            F::GasPlant => FLAME,
+            F::WindTurbine => WIND,
+            F::SolarField => SUN,
+            F::CoalPlant => FACTORY,
+            F::WaterPump => DROPLETS,
+            F::Well => DROPLET,
+            F::WaterTower => CYLINDER,
+            F::TreatmentWorks => RECYCLE,
+            F::Outfall => CONTAINER,
+            F::CarPark => PARKING,
+            F::Garage => PARKING,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- fonts
