@@ -97,7 +97,8 @@ pub(super) fn tool_keys(
             Some(t)
         } else if keys.just_pressed(KeyCode::KeyZ) {
             Some(ActiveTool::Zone(match *tool {
-                ActiveTool::Zone(Some(Zone::Residential)) => Some(Zone::Commercial),
+                ActiveTool::Zone(Some(Zone::Residential)) => Some(Zone::Mixed),
+                ActiveTool::Zone(Some(Zone::Mixed)) => Some(Zone::Commercial),
                 ActiveTool::Zone(Some(Zone::Commercial)) => Some(Zone::Industrial),
                 ActiveTool::Zone(Some(Zone::Industrial)) => None,
                 ActiveTool::Zone(None) => Some(Zone::Residential),

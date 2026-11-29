@@ -1136,6 +1136,7 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         Zone::Residential => 1,
         Zone::Commercial => 2,
         Zone::Industrial => 3,
+        Zone::Mixed => 4,
     };
     let mut rng = Stream::new(
         key.variant as u32 * 7919 + key.level as u32 * 131 + kind_salt * 1_000_003 + key.cells.0 as u32 * 17,
@@ -1187,9 +1188,24 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             }
         },
         Zone::Industrial => ind::works(&mut m, &mut rng, lot, key.level),
+        // The town centre: two storeys at level 1 (the shop and a floor of
+        // flats), three at 2, four or five at 3, each under a steep roof;
+        // an office below on some.
+        Zone::Mixed => {
+            let storeys = match key.level {
+                0 | 1 => 2,
+                2 => 3,
+                _ => tall(4, &mut rng),
+            };
+            com::town_house(&mut m, &mut rng, lot, storeys, key.variant & OFFICE_GROUND != 0)
+        }
     }
     m
 }
+
+/// Set in a town-centre building's `ModelKey::variant` when its ground
+/// floor is an office (no awning, no goods out front).
+pub const OFFICE_GROUND: u8 = 0x80;
 
 // ------------------------------------------------------------------ building sites
 
@@ -1198,6 +1214,7 @@ fn site_storeys(key: ModelKey) -> u32 {
     let big = key.cells.0 >= 2 && key.cells.1 >= 2;
     match (key.kind, key.level) {
         (Zone::Industrial, _) => 1,
+        (Zone::Mixed, 0 | 1) => 2,
         (_, 0 | 1) => 1,
         (_, 2) => 2,
         _ => 4 + u32::from(big),
@@ -1503,6 +1520,22 @@ mod tests {
 mod door_tests {
     use super::*;
 
+    /// Every model key that grows (kind, built cells, level, variant).
+    fn keys() -> impl Iterator<Item = ModelKey> {
+        Zone::ALL.into_iter().flat_map(|kind| {
+            (1..=3u8).flat_map(move |level| {
+                [(1, 1), (1, 2), (2, 1), (2, 2)].into_iter().flat_map(move |cells| {
+                    (0..VARIANTS as u8).map(move |variant| ModelKey {
+                        kind,
+                        cells,
+                        level,
+                        variant,
+                    })
+                })
+            })
+        })
+    }
+
     #[test]
     fn every_model_has_a_front_door_in_its_lot_and_all_levels_agree() {
         for kind in Zone::ALL {
@@ -1526,6 +1559,71 @@ mod door_tests {
                 }
             }
         }
+    }
+
+    /// The simulation lets people in and out where the models draw their
+    /// doors (`walk::model_doors`, a table written from the models by
+    /// `write_door_table`): after changing where a generator puts a door,
+    /// run `cargo test -p citysim --bin citysim write_door_table -- --ignored`.
+    #[test]
+    fn the_simulation_knows_where_every_model_has_its_doors() {
+        assert_eq!(VARIANTS, citysim_sim::walk::DOOR_VARIANTS);
+        for key in keys() {
+            let drawn: Vec<Vec3> = generate(key, Lod::Mid).doors;
+            let sim = citysim_sim::walk::model_doors(key.kind, key.cells, key.level, key.variant);
+            assert_eq!(drawn.len(), sim.len(), "{key:?}: run write_door_table");
+            for (d, s) in drawn.iter().zip(&sim) {
+                assert!(
+                    (d.x - s[0]).abs() < 0.011 && (d.z - s[1]).abs() < 0.011,
+                    "{key:?}: drawn {d}, sim {s:?}: run write_door_table"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes crates/sim/src/walk/door_table.rs from the models"]
+    fn write_door_table() {
+        let mut start = Vec::new();
+        let mut doors = Vec::new();
+        for key in keys() {
+            start.push(doors.len());
+            for d in generate(key, Lod::Mid).doors {
+                doors.push([(d.x * 100.0).round() as i16, (d.z * 100.0).round() as i16]);
+            }
+        }
+        start.push(doors.len());
+        let mut out = String::from(
+            "//! Where each building model has its doors, written from the models by\n\
+             //! `cargo test -p citysim --bin citysim write_door_table -- --ignored` (the\n\
+             //! game's test `the_simulation_knows_where_every_model_has_its_doors` checks\n\
+             //! they agree). Do not edit by hand.\n\n\
+             /// Index of each model's first door in [`DOORS`] (the next entry ends it), by\n\
+             /// kind, level, width, built rows and variant (see `model_doors`).\n",
+        );
+        out += &format!("#[rustfmt::skip]\npub(super) const START: [u16; {}] = [\n", start.len());
+        for c in start.chunks(16) {
+            out += "    ";
+            out += &c.iter().map(|x| format!("{x},")).collect::<Vec<_>>().join(" ");
+            out += "\n";
+        }
+        out += "];\n\n/// Doors: model x and z in centimetres (the model's front is +z; its built\n/// part is centred on the origin).\n";
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) const DOORS: [[i16; 2]; {}] = [\n",
+            doors.len()
+        );
+        for c in doors.chunks(8) {
+            out += "    ";
+            out += &c
+                .iter()
+                .map(|d| format!("[{}, {}],", d[0], d[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out += "\n";
+        }
+        out += "];\n";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../sim/src/walk/door_table.rs");
+        std::fs::write(path, out).expect("write the door table");
     }
 }
 
@@ -1574,8 +1672,10 @@ mod height_tests {
                         "{kind:?} {cells:?}: mean height must grow per level"
                     );
                 }
-                // Level 1 is low-rise: houses, small shops, sheds.
-                assert!(per[0].1 < 8.0, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
+                // Level 1 is low-rise: houses, small shops, sheds; a town
+                // centre's shop has a floor of flats over it.
+                let low = if kind == Zone::Mixed { 13.0 } else { 8.0 };
+                assert!(per[0].1 < low, "{kind:?} {cells:?} level 1 too tall: {:?}", per[0]);
                 // The top level is clearly the tallest tier (no overlap with
                 // level 1 and the mean well above level 2's tallest).
                 if max_level == 3 {

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, Zone, balance};
+use crate::{Business, World, balance};
 
 /// One day's budget by category (all amounts positive, whole dollars).
 ///
@@ -419,10 +419,11 @@ pub fn running_costs(world: &World) -> RunningCosts {
     let mut res = 0u64;
     let mut dense = 0.0f64;
     for b in world.buildings.values() {
-        if b.kind == Zone::Residential {
-            res += b.occupied as u64;
+        let n = b.residents();
+        if n > 0 {
+            res += n as u64;
             let extra = balance::SERVICES_DENSITY_PER_RESIDENT[(b.level.clamp(1, 3) - 1) as usize];
-            dense += b.occupied as f64 * extra as f64;
+            dense += n as f64 * extra as f64;
         }
     }
     let level = world.economy.fiscal.service_level as f64;
@@ -475,12 +476,11 @@ pub fn budget_now(world: &World) -> Budget {
 fn budget_before_traffic(world: &World) -> Budget {
     let rate = world.economy.tax_rate;
     let (mut com, mut ind) = (0u64, 0u64);
+    // Each use pays into its own line: a shop floor under flats is
+    // commercial, the flats pay through their residents' wages.
     for b in world.buildings.values() {
-        match b.kind {
-            Zone::Residential => {}
-            Zone::Commercial => com += b.occupied as u64,
-            Zone::Industrial => ind += b.occupied as u64,
-        }
+        com += b.uses.workers_in(Business::Commercial) as u64;
+        ind += b.uses.workers_in(Business::Industrial) as u64;
     }
     // Business pays on the hours its workers were actually there.
     let worked = world.economy.attendance.share() as f64;

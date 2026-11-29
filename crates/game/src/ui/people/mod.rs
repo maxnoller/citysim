@@ -7,7 +7,7 @@
 use citysim_sim::citizens::{Activity, CitizenId, HappinessPart, JobTier, LifeEvent, LifeStage, TravelMode};
 use citysim_sim::households::HouseholdKind;
 use citysim_sim::inspect::{self, AGE_BANDS, TripReason};
-use citysim_sim::{BuildingId, Place, TripPurpose, VehicleId, World, Zone, balance};
+use citysim_sim::{BuildingId, Place, TripPurpose, Use, Uses, VehicleId, World, balance};
 
 use super::format;
 use super::readout::{Line, Tone};
@@ -230,6 +230,12 @@ mod tests {
         assert_eq!(clock(7 * hour + hour / 2), "07:30");
         assert_eq!(span(hour * 2 + hour / 6), "2 h 10 min");
         assert_eq!(span(hour / 4), "15 min");
+        // Trips: travel time, as long as they take on screen.
+        let sec = citysim_sim::TICKS_PER_SECOND as u64;
+        assert_eq!(travel(12 * sec), "15 s");
+        assert_eq!(travel(171 * sec), "2 min 50 s");
+        assert_eq!(travel(600 * sec), "10 min");
+        assert_eq!(travel(3725 * sec), "1 h 2 min");
     }
 
     #[test]

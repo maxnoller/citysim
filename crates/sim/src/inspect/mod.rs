@@ -59,7 +59,7 @@ mod route_tests {
             let mut v: Vec<(BuildingId, f32)> = w
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.kind == z)
+                .filter(|(_, b)| b.zone == z)
                 .map(|(id, b)| (id, b.center()[0] + b.center()[1]))
                 .collect();
             v.sort_by(|a, b| a.1.total_cmp(&b.1));

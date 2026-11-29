@@ -255,7 +255,10 @@ fn read_api_matches_the_state() {
         if c.activity == Activity::Working {
             let n = plan.next.unwrap();
             assert_eq!(n.purpose, Some(TripPurpose::ToHome));
-            // (A lunch break may come before the shift's end.)
+            // The next step shown is the shift's end: a lunch break is not
+            // planned ahead, and a worker who takes one looks again at the
+            // break (`until_tick`), so the plan's time is at or after it
+            // (equal on days without a break).
             assert!(n.at_tick.unwrap() >= c.until_tick.max(w.time.tick));
         }
         if let Some(t) = plan.trip {
@@ -284,18 +287,12 @@ fn read_api_matches_the_state() {
     }
     for (bid, b) in w.buildings.iter() {
         let bv = inspect::building(&w, bid).unwrap();
-        match b.kind {
-            Zone::Residential => {
-                assert_eq!(inspect::residents(&w, bid).count() as u32, b.occupied);
-                let rent: i64 = bv.households.iter().map(|&h| w.households[h].rent).sum();
-                assert_eq!(bv.rent_per_day, rent);
-            }
-            _ => {
-                assert_eq!(bv.workers.len() as u32, b.occupied);
-                for &c in bv.workers {
-                    assert_eq!(w.citizens[c].workplace(), Some(bid));
-                }
-            }
+        assert_eq!(inspect::residents(&w, bid).count() as u32, b.residents());
+        let rent: i64 = bv.households.iter().map(|&h| w.households[h].rent).sum();
+        assert_eq!(bv.rent_per_day, rent);
+        assert_eq!(bv.workers.len() as u32, b.uses.workers());
+        for &c in bv.workers {
+            assert_eq!(w.citizens[c].workplace(), Some(bid));
         }
     }
     for (cid, c) in w.citizens.iter().take(500) {

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, Zone, balance};
+use crate::{Business, World, Zone, balance};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stats {
@@ -28,17 +28,22 @@ pub struct Stats {
     /// town), `0.0..=1.0`.
     #[serde(default)]
     pub unemployment: f32,
-    /// Resident capacity of all residential buildings.
+    /// Places for residents in all buildings' homes.
     #[serde(default)]
     pub residential_capacity: u32,
-    /// Job places by kind.
+    /// Job places by tax line (shop floors and offices; industry).
     #[serde(default)]
     pub commercial_jobs: u32,
     #[serde(default)]
     pub industrial_jobs: u32,
-    /// Buildings by kind `[residential, commercial, industrial]`.
+    /// Buildings by the zone they grew on `[residential, commercial,
+    /// industrial]`.
     #[serde(default)]
     pub buildings_by_kind: [u32; 3],
+    /// Town-centre buildings (`Zone::Mixed`; not in `buildings_by_kind`,
+    /// whose layout the save keeps; recounted on load).
+    #[serde(skip)]
+    pub buildings_mixed: u32,
     /// Moving average of car commute durations, vehicle seconds (at 1x
     /// equal to real seconds).
     #[serde(default)]
@@ -106,18 +111,15 @@ pub(crate) fn update(world: &mut World) {
         ..Stats::default()
     };
     for b in world.buildings.values() {
-        match b.kind {
-            Zone::Residential => {
-                s.buildings_by_kind[0] += 1;
-                s.residential_capacity += b.capacity;
-            }
-            Zone::Commercial => {
-                s.buildings_by_kind[1] += 1;
-                s.commercial_jobs += b.capacity;
-            }
-            Zone::Industrial => {
-                s.buildings_by_kind[2] += 1;
-                s.industrial_jobs += b.capacity;
+        match b.zone {
+            Zone::Mixed => s.buildings_mixed += 1,
+            z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
+        }
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => s.residential_capacity += u.capacity,
+                Some(Business::Commercial) => s.commercial_jobs += u.capacity,
+                Some(Business::Industrial) => s.industrial_jobs += u.capacity,
             }
         }
     }

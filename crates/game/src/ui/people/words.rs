@@ -154,9 +154,58 @@ pub(super) fn capitalise(s: &str) -> String {
     }
 }
 
-/// "0:40": hours and minutes of game time.
-pub fn hours_minutes(ticks: u64) -> String {
-    let day = balance::TICKS_PER_DAY as u64;
-    let minutes = (ticks * 24 * 60 + day / 2) / day;
-    format!("{}:{:02}", minutes / 60, minutes % 60)
+/// "45 s", "3 min 20 s", "12 min": a trip's travel time, the real time a
+/// trip takes on screen at 1x (people and cars move in real time, so this
+/// is how long such a walk or drive takes in life; the compressed clock
+/// shows only when they leave and arrive). See `docs/simulation.md`, "Time".
+pub fn travel(ticks: u64) -> String {
+    let s = (ticks + citysim_sim::TICKS_PER_SECOND as u64 / 2) / citysim_sim::TICKS_PER_SECOND as u64;
+    if s < 60 {
+        return format!("{} s", s.max(1).div_ceil(5) * 5);
+    }
+    if s < 600 {
+        let s = (s + 5) / 10 * 10;
+        return match s % 60 {
+            0 => format!("{} min", s / 60),
+            r => format!("{} min {r} s", s / 60),
+        };
+    }
+    let m = (s + 30) / 60;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// What one use of a building is called in a panel row.
+pub fn use_word(u: Use) -> &'static str {
+    match u {
+        Use::Homes => "Homes",
+        Use::Shops => "Shop floor",
+        Use::Offices => "Offices",
+        Use::Industry => "Workshop",
+    }
+}
+
+/// A building's uses as a title, from the street up: "Homes", "Shops",
+/// "Shops & flats", "Shops, offices & flats".
+pub fn uses_title(u: &Uses) -> String {
+    let mixed = u.len() > 1;
+    let parts: Vec<&str> = u
+        .iter()
+        .map(|s| match s.kind {
+            Use::Homes if mixed => "flats",
+            Use::Homes => "homes",
+            Use::Shops => "shops",
+            Use::Offices => "offices",
+            Use::Industry => "industry",
+        })
+        .collect();
+    let text = match parts.as_slice() {
+        [] => "empty".to_string(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} & {last}", rest.join(", ")),
+    };
+    capitalise(&text)
 }
