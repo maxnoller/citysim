@@ -266,8 +266,7 @@ fn rebuild_yards(
         }
     }
     let st = &mut *state;
-    let mut done = 0;
-    for c in keys {
+    for (done, c) in keys.into_iter().enumerate() {
         // As the frame's budget allows (the frame's first piece always).
         if !share.may_start(done) {
             break;
@@ -278,7 +277,6 @@ fn rebuild_yards(
         // The same yards can still need re-drawing (they are fitted to the
         // road edges beside them, which the hash does not see): a chunk a
         // change reached is always redone.
-        done += 1;
         let mut near = MeshBuilder::new();
         let mut far = MeshBuilder { lod: true, ..default() };
         let mut lines: HashSet<[i32; 4]> = HashSet::new();
