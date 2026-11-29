@@ -23,8 +23,12 @@
 //   costs business tax (`TRAFFIC_OUTPUT_PER_S`, shown as
 //   `economy::TrafficLoss`), jammed residents are unhappy, move nearer work
 //   or leave, and newcomers stay away. A road hierarchy earns back its
-//   extra construction and upkeep; the same blocks on streets only run
-//   into a deficit as they grow past 12,000 residents.
+//   extra construction and upkeep and its net keeps rising past 18,000
+//   residents; the same blocks on streets only lose seven times as much
+//   business tax to traffic at 10,000 residents (more than their net)
+//   and net half as much a resident; one spine for everything
+//   (`single_artery`) stalls near 1,300 residents with its traffic losses
+//   as large as its net.
 // * A network far bigger than its town needs (the pre-built `overbuilt`
 //   mesh, ~9,000 cells) loses money every day.
 
@@ -79,7 +83,7 @@ pub const SERVICES_DENSITY_PER_RESIDENT: [f32; 3] = [0.0, 0.4, 1.0];
 /// Traffic costs business: every commute's time beyond
 /// `TRAFFIC_FREE_FACTOR` times its free-flow estimate (rush-hour traffic in
 /// a city that works costs nothing) is output lost at
-/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second (about $36 an in-game
+/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second (about $64 an in-game
 /// hour, 40 vehicle seconds, of one worker), and the business tax on it (tax rate times that)
 /// is not paid, up to `TRAFFIC_LOSS_MAX_SHARE` of the day's business tax
 /// (`economy::TrafficLoss`, taken off the commercial and industrial tax

@@ -342,6 +342,45 @@ fn payday_conserves_money_wages_tax_and_rent() {
     assert!(tax > 0);
 }
 
+/// Payday is not the midnight step's work (#29): the step that books the day
+/// pays nobody; each household is paid at the start of its night review,
+/// in the ticks after it, exactly once; the day's residential tax is booked
+/// at midnight from the wages of everyone employed.
+#[test]
+fn households_are_paid_in_the_night_review_not_at_midnight() {
+    let mut w = town(9, 2);
+    while w.time.tick_of_day != balance::TICKS_PER_DAY - 1 {
+        w.step();
+    }
+    let paid =
+        |w: &World| -> Vec<(HouseholdId, i64)> { w.households.iter().map(|(id, h)| (id, h.ledger.wages)).collect() };
+    let expected_tax = people::residential_tax(&w);
+    let before = paid(&w);
+    w.step();
+    assert_eq!(w.time.tick_of_day, 0);
+    assert_eq!(paid(&w), before, "nobody is paid by the step at midnight");
+    assert_eq!(w.economy.last_day.residential_tax, expected_tax);
+    for _ in 0..balance::NIGHT_CHUNKS + 1 {
+        w.step();
+    }
+    let mut n = 0;
+    for (id, wages) in before {
+        let Some(h) = w.households.get(id) else { continue };
+        let want: i64 = h
+            .citizens
+            .iter()
+            .filter_map(|&c| w.citizens[c].job)
+            .map(|j| j.wage as i64)
+            .sum();
+        // (Jobs found or lost in the night aside.)
+        if h.ledger.wages - wages == want {
+            n += 1;
+        }
+        assert!(h.ledger.wages - wages <= want + 200, "{id:?} paid once");
+    }
+    assert!(n * 10 >= w.households.len() * 9, "{n} of {} paid", w.households.len());
+}
+
 #[test]
 fn every_citizen_is_in_one_place_and_counted_once() {
     let mut w = town(8, 1);

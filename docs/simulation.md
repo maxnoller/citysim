@@ -1151,7 +1151,7 @@ for what going without does.
   connection brought in today. `Budget::services` is all of them; power sold at the highway is income
   (`Budget::services_income`, part of `income()`; `taxes()` is the three taxes). `DaySummary::lines` keeps each day's.
 - Traffic losses: every commute's time beyond `TRAFFIC_FREE_FACTOR` (2.0) times its free-flow estimate is business
-  output lost at `TRAFFIC_OUTPUT_PER_S` ($0.9 a vehicle second); the tax on it is not paid, up to
+  output lost at `TRAFFIC_OUTPUT_PER_S` ($1.6 a vehicle second); the tax on it is not paid, up to
   `TRAFFIC_LOSS_MAX_SHARE` (70 %) of the day's business tax. The commercial and industrial tax lines are already net
   of it. `TrafficLoss { commutes, lost_s, business_tax }`, `per_commute_s()`; `economy.traffic_today`,
   `last_day_traffic`, `economy::traffic_loss_now(world)`, per booked day `DaySummary::traffic` (`None` for days booked
@@ -1167,7 +1167,9 @@ for what going without does.
   sensible layout stays solvent however it is built (a small deficit only on the first, empty day); money stays a
   constraint all game ($20-40k for the block-by-block player before 5,000 residents, tens of thousands at 10,000, the
   longest wait for money a few real minutes); traffic decides who comes out ahead (a road hierarchy earns back its cost;
-  the same blocks on streets only run into a deficit past 12,000 residents); a network far bigger than its town (the
+  its net keeps rising past 18,000 residents; the same blocks on streets only lose seven times its business tax to
+  traffic at 10,000 and net half as much a resident; one spine for everything stalls with traffic losses as large as
+  its net); a network far bigger than its town (the
   `overbuilt` mesh) loses money every day; zero tax is no growth button. A new town's first building appears within
   30 real seconds of its first street and zoning, residents within 45 s.
 
