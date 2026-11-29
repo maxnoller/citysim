@@ -328,7 +328,9 @@ fn turning_cars_wait_for_people_inside_the_junction_not_at_the_line() {
     let r = run_traced(&bench, 7, 60, 300, &mut |w, _, _| h = walk::debug_holds(w));
     eprintln!("holds {h:?}, {:.1} cars a minute", r.per_minute);
     // [signals own, elsewhere own, in a box, mid-block, mid-block full,
-    //  signals turn-onto, elsewhere turn-onto]
+    //  signals turn-onto, elsewhere turn-onto, right turn turn-onto]
+    // (Turning right, the tight corner, a car waits at its line for the
+    // zebra it turns onto: its body would sweep over its end.)
     assert_eq!(h[5] + h[6], 0, "held at the line for the zebra it turns onto: {h:?}");
     assert!(h[2] > 0, "turners wait in the box: {h:?}");
     assert!(h[1] > 0, "cars wait at the line for their own arm's zebra: {h:?}");

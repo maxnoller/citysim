@@ -28,6 +28,33 @@ fn main() {
             dump(&w, &format!("{out}/{name}"));
             summary(&w);
         }
+        // The district-up-front player of `tests/balance.rs`, hour by hour
+        // while it waits for money.
+        Some("district") => {
+            let mut w = World::new(7);
+            let mut p = GridPlayer::new(&Zone::APART);
+            p.build_ahead(&mut w, [8, 3, 3]);
+            while w.stats.population < 5000 && w.time.day < 20 {
+                p.act(&mut w);
+                w.step();
+                if w.time.tick.is_multiple_of(balance::TICKS_PER_HOUR as u64) {
+                    let t = citysim_sim::services::totals(&w, citysim_sim::Service::Power);
+                    println!(
+                        "day {} h {:4.1} pop {:5} money {:7} net/day {:6} power demand {:6.1} supply {:6.1} wanted {} stations {} waiting {:?}",
+                        w.time.day,
+                        w.time.hour(),
+                        w.stats.population,
+                        w.economy.money,
+                        w.economy.last_day.net(),
+                        t.demand,
+                        t.supply,
+                        citysim_sim::scenarios::power_wanted(&w),
+                        w.buildings.values().filter(|b| b.placed.is_some()).count(),
+                        p.money_wait_ticks / 50
+                    );
+                }
+            }
+        }
         // The summary of a saved city.
         Some("stats") => {
             let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");

@@ -622,7 +622,8 @@ half): always re-check ids held across frames.
   half of the road; at junctions without signals a turning car pulls into the box and waits there, short of the zebra
   it turns onto, while someone is on its half of it (the cars behind it are not held at the line for people only the
   turner must let across); at signals it waits at its line for that zebra too (a car left in the box when the green
-  ends would hold the next phase); a car
+  ends would hold the next phase), and so does a car turning right anywhere (on that tight corner its body sweeps over
+  the end of the zebra by the kerb before its front reaches it); a car
   stops short of a mid-block zebra with someone on it and does not enter it without room beyond. A car leaving a ring stops
   between ring and zebra (blocking the ring by at most a car length).
 - People never step in front of a car that cannot stop: braking distance plus two ticks plus `PED_SAFETY_M` (1.5 m),

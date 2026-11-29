@@ -263,7 +263,8 @@ pub enum HouseholdRole {
 
 /// Happiness and what it is made of, each `0.0..=1.0` (1 = content).
 /// `total` is the weighted mean (`balance::HAPPINESS_WEIGHTS`, in the field
-/// order below). Updated once a day.
+/// order below) of all but surroundings and health, which only take off
+/// (`recompute_total`). Updated once a day.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Happiness {
     pub total: f32,
@@ -325,6 +326,11 @@ pub enum HappinessPart {
 }
 
 impl HappinessPart {
+    /// Only lowers happiness (surroundings, health): full marks add nothing.
+    pub fn penalty_only(self) -> bool {
+        matches!(self, HappinessPart::Surroundings | HappinessPart::Health)
+    }
+
     pub const COUNT: usize = 9;
     pub const ALL: [HappinessPart; Self::COUNT] = [
         HappinessPart::Employment,
@@ -388,12 +394,25 @@ impl Happiness {
         best.map(|b| b.1)
     }
 
-    /// Recompute `total` from the components.
+    /// Recompute `total` from the components: the weighted mean of the first
+    /// seven, less what bad surroundings and poor health take off (their
+    /// weight times how far each falls short: clean air and quiet leave
+    /// happiness as it was, dirt and noise lower it).
     pub fn recompute_total(&mut self) {
         let w = balance::HAPPINESS_WEIGHTS;
-        let sum: f32 = w.iter().sum();
-        let t: f32 = HappinessPart::ALL.iter().map(|&p| self.part(p) * w[p.index()]).sum();
-        self.total = (t / sum).clamp(0.0, 1.0);
+        let (mean, minus) = HappinessPart::ALL.iter().fold((0.0, 0.0), |(m, l), &p| {
+            if p.penalty_only() {
+                (m, l + (1.0 - self.part(p)) * w[p.index()])
+            } else {
+                (m + self.part(p) * w[p.index()], l)
+            }
+        });
+        let sum: f32 = HappinessPart::ALL
+            .iter()
+            .filter(|p| !p.penalty_only())
+            .map(|p| w[p.index()])
+            .sum();
+        self.total = (mean / sum - minus).clamp(0.0, 1.0);
     }
 }
 

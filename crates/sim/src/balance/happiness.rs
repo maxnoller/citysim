@@ -2,6 +2,8 @@
 
 /// Weights of the happiness components `[employment, commute,
 /// affordability, access, taxes, finances, housing, surroundings, health]`.
+/// The last two only take off (`HappinessPart::penalty_only`): their weight
+/// times how far each falls short is subtracted from the mean of the rest.
 /// (The commute weighs as much as having a job: a resident stuck in
 /// traffic every day is clearly unhappy about it.)
 pub const HAPPINESS_WEIGHTS: [f32; 9] = [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04, 0.10, 0.06];

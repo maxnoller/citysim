@@ -1056,18 +1056,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !classes {
         restore_classes(&mut world);
     }
-    if !had_services {
-        // A newer build's placed buildings read through an older block: empty
-        // buildings no zone grows. The town is one without placed buildings.
-        let empty: Vec<BuildingId> = world
-            .buildings
-            .iter()
-            .filter(|(_, b)| b.placed.is_none() && b.uses.iter().all(|u| u.capacity == 0))
-            .map(|(id, _)| id)
-            .collect();
-        if !empty.is_empty() {
-            crate::growth::remove_buildings(&mut world, &empty);
-        }
+    // A newer build's placed buildings read through an older block: empty
+    // buildings no zone grows. The town is one without placed buildings.
+    // (Formats 3 and 4: once their people are adopted, below.)
+    if !had_services && version >= 5 {
+        remove_empty_buildings(&mut world);
     }
     drop(ext);
     {
@@ -1105,6 +1098,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     }
     if version < 5 {
         upgrade_people(&mut world);
+        if !had_services {
+            remove_empty_buildings(&mut world);
+            crate::stats::update(&mut world);
+        }
     }
     // People on foot: the network for these roads, then the walkers under
     // way (older saves: their walks stay timed off screen).
@@ -1263,6 +1260,20 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
     check::rings(w, &rings, part)?;
     check::walkers(w, &walkers, part)?;
     Ok(())
+}
+
+/// Buildings that hold nothing and are not placed (a placed building read
+/// through a block older than the services'): removed.
+fn remove_empty_buildings(world: &mut World) {
+    let empty: Vec<BuildingId> = world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_none() && b.uses.iter().all(|u| u.capacity == 0))
+        .map(|(id, _)| id)
+        .collect();
+    if !empty.is_empty() {
+        crate::growth::remove_buildings(world, &empty);
+    }
 }
 
 /// Older saves: give their households citizens, stock the shops, recompute

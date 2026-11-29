@@ -460,7 +460,10 @@ fn junction_entries(
                 node,
                 f.arm,
                 j.arm_of(f.to).map(|b| b as u8),
-                j.control == JunctionControl::Signal,
+                // (Turning right, the tight corner, its body sweeps over the
+                // end of the zebra it turns onto before its front reaches
+                // it: it waits at the line, as at signals.)
+                j.control == JunctionControl::Signal || f.turn == Turn::Right,
             )
             .is_none()
                 && !occupied
@@ -551,7 +554,10 @@ fn junction_entries(
                 node,
                 f.arm,
                 j.arm_of(f.to).map(|b| b as u8),
-                j.control == JunctionControl::Signal,
+                // (Turning right, the tight corner, its body sweeps over the
+                // end of the zebra it turns onto before its front reaches
+                // it: it waits at the line, as at signals.)
+                j.control == JunctionControl::Signal || f.turn == Turn::Right,
             )
         {
             ok = false;
@@ -559,7 +565,11 @@ fn junction_entries(
                 // Diagnostics: entering at signals / elsewhere, by the zebra
                 // of its own arm or the one it turns onto.
                 let own = crate::walk::held_at(walking, roads, node, f.arm, true);
-                let k = usize::from(j.control != JunctionControl::Signal) + if own { 0 } else { 5 };
+                let k = if !own && f.turn == Turn::Right && j.control != JunctionControl::Signal {
+                    7
+                } else {
+                    usize::from(j.control != JunctionControl::Signal) + if own { 0 } else { 5 }
+                };
                 cache.walk_holds[k] += 1;
                 cache.walk_waits.push(ci);
             }
