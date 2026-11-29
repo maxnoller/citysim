@@ -24,7 +24,10 @@ enum Form {
 }
 
 pub(super) fn works(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, level: u8) {
-    lot_ground(m, lot, mix(palette::YARD_CONCRETE, palette::EARTH, rng.range(0.0, 0.5)));
+    let ground = mix(palette::YARD_CONCRETE, palette::EARTH, rng.range(0.0, 0.5));
+    m.glow(Glow::Soil, super::mesh_util::SOIL_GRAVEL, |m| {
+        lot_ground(m, lot, ground)
+    });
     let wall = mix(
         rng.pick(&palette::CLADDING),
         palette::SHOP_WALLS[1],

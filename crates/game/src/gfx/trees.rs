@@ -622,7 +622,7 @@ fn rebuild_outside(
                         .max(-centre.y)
                         .max(centre.x - MAP_SIZE_M)
                         .max(centre.y - MAP_SIZE_M);
-                    if out > OUTSIDE_REACH {
+                    if out > OUTSIDE_REACH || super::water::near_river(centre, 3.0) {
                         continue;
                     }
                     if let Some((p, d)) = entry {

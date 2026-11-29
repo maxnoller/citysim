@@ -45,8 +45,8 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 - Never change a material asset that many meshes use. Bevy re-extracts and re-specialises every mesh using it,
   giving 30-60 ms frames. Per-mesh variation goes through vertex tags, `MeshTag` and the shared `DayParams` buffer.
 - No frame rebuilds the whole city:
-  - **A quality switch** applies at once; the other levels' pipelines were compiled during loading on hidden
-    warm-up cameras. What depends on quality follows `scene::QualityApplied` a few chunks a frame.
+  - **A quality switch** applies at once; the other levels' pipelines are compiled on hidden warm-up cameras
+    after the scene is shown, one level at a time (loading waits only for the level in use). What depends on quality follows `scene::QualityApplied` a few chunks a frame.
   - **Chunk re-meshing after an edit** (roads, trees) runs within one `FrameBudget` (`gfx/budget.rs`) of
     `scene::QUALITY_REMESH_MS` (2 ms) a frame. A newly loaded world is meshed all at once, behind the loading card.
   - **A road edit** refits only the buildings near the 64 m buckets of `RoadEdges` that changed.
