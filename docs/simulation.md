@@ -957,7 +957,7 @@ for what going without does.
   `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
   residential demand); it grows at 48 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
-- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([50, 20, 20] an in-game
+- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([60, 22, 22] an in-game
   hour at demand 1: as many residents and jobs an hour as when buildings held two to three times as many); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
   no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
   each use growing to the new level's capacity and never shrinking; levels up to
