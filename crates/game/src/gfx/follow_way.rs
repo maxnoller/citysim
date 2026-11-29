@@ -85,6 +85,26 @@ impl Way {
         (sa + sb) / (2.0 * h)
     }
 
+    /// Which way and how fast the rounded way (`rounded`) moves as the
+    /// body at `p` moves on, per metre: `(P(h) - P(-h)) / 2h` for the point
+    /// `P(s)` `s` metres along the way from the body (behind it if negative)
+    /// and the same half window `h` as `rounded` (`half`, or less where less
+    /// is known, the same both ways). On a straight run that is the way's
+    /// direction; round a corner it turns as the corner passes through the
+    /// window and is shorter as the corner is cut. With the half window
+    /// used; `None` where nothing is known one way.
+    pub fn pace(&mut self, p: Vec3, half: f32) -> Option<(Vec3, f32)> {
+        let start = self.find(p);
+        let rest = start.map_or(&[][..], |(_, i)| self.ahead.get(i..).unwrap_or(&[]));
+        let ahead = start.map(|(q, _)| q).into_iter().chain(rest.iter().copied());
+        let behind = self.trail.iter().rev().copied();
+        let h = along(p, ahead.clone(), half).1.min(along(p, behind.clone(), half).1);
+        if h < 1e-3 {
+            return None;
+        }
+        Some(((point_along(p, ahead, h) - point_along(p, behind, h)) / (2.0 * h), h))
+    }
+
     /// Where the way ahead starts for the body at `p`: the nearest point to
     /// it on the way ahead and the index of the next point of the way
     /// (`None` once the way is passed or not known).
@@ -144,6 +164,25 @@ fn along(p: Vec3, pts: impl Iterator<Item = Vec3>, len: f32) -> (Vec3, f32) {
     (sum, done)
 }
 
+/// The point `len` metres along the line from `p` through `pts` (its end
+/// if it is shorter).
+fn point_along(p: Vec3, pts: impl Iterator<Item = Vec3>, len: f32) -> Vec3 {
+    let mut done = 0.0;
+    let mut a = p;
+    for b in pts {
+        let l = a.distance(b);
+        if l < 1e-6 {
+            continue;
+        }
+        if done + l >= len {
+            return a + (b - a) * ((len - done) / l);
+        }
+        done += l;
+        a = b;
+    }
+    a
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +219,28 @@ mod tests {
         let mut w = way(&trail, &[[30.0, 0.0], [40.0, 0.0]]);
         let p = Vec3::new(40.0, 0.0, 0.0);
         assert!(w.rounded(p, 10.0).distance(p) < 1e-3);
+    }
+
+    #[test]
+    fn the_pace_is_the_ways_direction_and_turns_through_a_corner() {
+        let trail: Vec<[f32; 2]> = (0..=40).map(|i| [i as f32, 0.0]).collect();
+        let mut w = way(&trail, &[[40.0, 0.0], [200.0, 0.0]]);
+        let (pace, _) = w.pace(Vec3::new(40.0, 0.0, 0.0), 10.0).expect("known");
+        assert!(pace.distance(Vec3::X) < 1e-4, "{pace}");
+        // At a right-angled corner: half along each leg.
+        let mut w = way(&trail, &[[40.0, 0.0], [40.0, 100.0]]);
+        let (pace, _) = w.pace(Vec3::new(40.0, 0.0, 0.0), 10.0).expect("known");
+        assert!(pace.distance(Vec3::new(0.5, 0.0, 0.5)) < 1e-4, "{pace}");
+        // Less known behind (a new follow): the same, less, both ways.
+        let mut w = way(&[[36.0, 0.0], [40.0, 0.0]], &[[40.0, 0.0], [40.0, 100.0]]);
+        let (pace, h) = w.pace(Vec3::new(40.0, 0.0, 0.0), 10.0).expect("known");
+        assert!(
+            pace.distance(Vec3::new(0.5, 0.0, 0.5)) < 1e-4 && (h - 4.0).abs() < 1e-4,
+            "{pace} {h}"
+        );
+        // Nothing known ahead.
+        let mut w = way(&trail, &[]);
+        assert!(w.pace(Vec3::new(40.0, 0.0, 0.0), 10.0).is_none());
     }
 
     #[test]

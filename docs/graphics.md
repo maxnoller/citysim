@@ -416,13 +416,24 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   (`inspect::vehicle_path`, `Walker::ahead`, read every `WAY_EVERY_S`; the small seam between two readings dies
   away). On a straight run that is the body itself; a turn is spread over twice the window and the bend, starting
   before the body turns. Then a spring that also takes on that point's velocity (`SMOOTH_W`) spreads stops over
-  about 0.3 s. The velocity it takes on is the median of the last three frames' (`median_vel`): a drawn figure can
-  hop a metre in a frame (back from the kerb as it stops to wait, up to it as it crosses; its sideways place turned
-  on a corner's short legs), and that one frame's velocity would kick the view; a change of speed that lasts comes
-  through a frame late. `follow_tests.rs` checks both, cars' and people's turns at 12x at the normal zoom in three
-  towns (70 m: round a car's turns the view's velocity changes by up to 12 m/s a frame and its acceleration by up to
-  243 m/s² a frame, against 17 and 767 with the spring alone; round a person's 2.7 m/s and 100 m/s², against 4.1
-  and 358 when the spring took on each frame's velocity), and that a glide over 300 m starts gently.
+  about 0.3 s. The velocity it takes on is the way's pace (`Way::pace`: `(P(h) - P(-h)) / 2h` for the point `P(s)`
+  `s` metres along the way and the same window, read from the way's shape this frame, with its own seam at a new
+  reading) times the body's speed, the median of the last three frames' (`median3`): a drawn figure can hop a metre
+  in a frame (back from the kerb as it stops to wait, up to it as it crosses; its sideways place turned on a
+  corner's short legs), and that one frame's speed would kick the view; a change of speed that lasts comes through a
+  frame late. Where the window is short (a new follow, the end of the way: under `PACE_FROM_M`) it eases to the
+  median of the rounded point's own velocity (`median_vel`). Taking on that median everywhere, as before, the spring
+  was a frame late all through a turn and the rounded point's velocity from frame to frame is rough (the window
+  easing, the nearest point of the sim's way stepping from leg to leg as the drawn body cuts a corner): at 12x it
+  fell behind and swung out of corners, and a car turning soon after its last turn or a start pulled it to the edge
+  of the box, where the clamp kinked the view (#59, after the towns grew differently: 38.8 m/s and 1723 m/s² below).
+  `follow_tests.rs` checks both, cars' and people's turns at 12x at the normal zoom in six towns side by side
+  (`TURN_TOWNS`: 3, 7, 11, 17, 23, 29; 70 m): round a car's turns the view's velocity changes by up to 12.0 m/s a
+  frame and its acceleration by up to 118 m/s² a frame (12.2 and 257 in ten more towns), against 38.8 and 1723 taking
+  on the median of the rounded point's velocity and 17 and 767 with the spring alone; round a person's 2.3 m/s and
+  100 m/s² (2.6 and 103 before; 4.1 and 358 when the spring took on each frame's velocity), and that a glide over
+  300 m starts gently. After the glide in, the clamp never acted in those sixteen towns (closest: 17.46 m from a car
+  in its 17.5 m box).
 
 ## Camera
 

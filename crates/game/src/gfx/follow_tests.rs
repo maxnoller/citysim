@@ -4,7 +4,7 @@
 //! followed body holds still in the camera's view at 1x, and at 12x stays
 //! within a box round the centre while the view changes speed far more
 //! gently than the body (issue 59); round a car's or a person's turns at
-//! the normal zoom (in three towns) the view's velocity and acceleration
+//! the normal zoom (in six towns) the view's velocity and acceleration
 //! change gently from frame to frame. A glide onto a far target starts
 //! without a jolt.
 
@@ -676,9 +676,12 @@ fn turns_at_12x(town: World, frames: usize, foot: bool) -> Turns {
     out
 }
 
-/// The towns the turns are measured in (so the figures do not hang on one
-/// town's walks and drives).
-const TURN_TOWNS: [u64; 3] = [3, 11, 29];
+/// The towns the turns are measured in, side by side (so the figures do not
+/// hang on a few towns' walks and drives: a change to how towns grow moves
+/// every follow, and three towns let a camera pass by luck). Towns 7, 17
+/// and 23 are ones where a car turning soon after its last turn or a start
+/// pulled the view to the edge of its box.
+const TURN_TOWNS: [u64; 6] = [3, 7, 11, 17, 23, 29];
 
 #[test]
 fn a_followed_cars_turns_at_12x_glide() {
@@ -696,8 +699,13 @@ fn a_followed_cars_turns_at_12x_glide() {
     // frame to the next round these turns (the spring takes on a turn all at
     // once); following the mean of the way round the body, it turns before
     // the body and after it (in towns 3, 11 and 29: 12.4 and 243, against
-    // 12.0 and 277 when the spring took on each frame's velocity unfiltered;
-    // what is left is mostly braking).
+    // 12.0 and 277 when the spring took on each frame's velocity unfiltered).
+    // When towns grew differently, the spring taking on the median of that
+    // mean's velocity (a frame late through a turn) let a car pull the view
+    // to the edge of its box, where the clamp kinked it: up to 38.8 and 1723
+    // in these six towns (town 11: 12.6 and 745). Taking on the way's pace at
+    // the body's speed (`Way::pace`): 12.0 and 118; in ten more towns (1, 2,
+    // 4, 5, 6, 8, 9, 10, 12, 42) 12.2 and 257 (town 8: a car braking hard).
     assert!(
         t.focus_dv <= 14.0,
         "the view changed velocity by {} m/s in a frame",
@@ -731,6 +739,9 @@ fn a_followed_persons_turns_at_12x_glide() {
     // spring took on each frame's velocity unfiltered, a figure's hop at a
     // kerb (back from it when it stops there, up to it when it crosses, a
     // metre in a frame) kicked the view: 4.1 and 358 (`camera::median_vel`).
+    // Taking on the way's pace at the median speed: 2.3 and 100 over these
+    // six towns (2.6 and 103 before), 2.5 and 115 in ten more (a figure
+    // stopping dead at a kerb).
     assert!(
         t.focus_dv <= 3.3,
         "the view changed velocity by {} m/s in a frame",
