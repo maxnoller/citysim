@@ -206,11 +206,12 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   zoned cell, with the tool faint outlines on land that can be zoned. Hiding it hides the chunk entities.
 - `lots`: pegs and string, a faint painted border and small "lot" signs on zoned but empty land, while
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
-- `yards`: a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
+- `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
   garden one and a half times the house's depth, at most 16 m (flats share one); shops and offices a car park;
   industry a fenced storage yard (both at most three rows). The rest of a deep lot is open common green in one shade,
   so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once.
-- `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park, recomputed per face when its
+- `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park (mown lawns, a gravel path
+  loop, a path worn across the grass between the edge points furthest apart), recomputed per face when its
   signature changes. Wild trees keep out (`trees` reads `Greens`).
 - `water`: the river beyond the west edge of the map (the sim has no water; nothing can be built there): a strip
   of ground from `strip_west()` (a line of the ground grid, whose cells there are left out) to the map edge with the
