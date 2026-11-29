@@ -84,7 +84,7 @@ pub const SERVICES_DENSITY_PER_RESIDENT: [f32; 3] = [0.0, 0.4, 1.0];
 /// (`economy::TrafficLoss`, taken off the commercial and industrial tax
 /// lines).
 pub const TRAFFIC_FREE_FACTOR: f32 = 2.0;
-pub const TRAFFIC_OUTPUT_PER_S: f32 = 0.9;
+pub const TRAFFIC_OUTPUT_PER_S: f32 = 1.6;
 pub const TRAFFIC_LOSS_MAX_SHARE: f32 = 0.7;
 
 /// Debt: every midnight with money below zero cuts city services by this

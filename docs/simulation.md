@@ -461,7 +461,7 @@ half): always re-check ids held across frames.
 
 - Car following: allowed speed `(bumpers - BUMPER_GAP_M) / headway` (`drive::follow_speed`; the room between the
   rear of the car ahead and its own front, both at their real lengths; `BUMPER_GAP_M` 1 m standing), headway
-  `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the highway, `STREET_FOLLOW_HEADWAY_S` (2.2 s) on streets. Acceleration by
+  `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the highway, `STREET_FOLLOW_HEADWAY_S` (2.7 s) on streets. Acceleration by
   class, comfortable braking 4 m/s², turns at `JUNCTION_SPEED` 9 m/s times the class's turn factor, U-turns 3 m/s,
   each driver ±8 % of the allowed speed (from its seed). Lorries do not use turn pockets: they turn left from the inner
   lane.
@@ -910,11 +910,13 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 
 ### Life, happiness and leaving (`life`, `households`)
 
-- Midnight: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
+- The night: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
   taken from wages, rent is paid (`RENT_PER_PLACE` [12, 14.4, 16.8] by level, rising with residential demand), goods
   are used up, everyone ages, stages change, people over 70 may die, couples may have a child if there is room, money
-  and city services allow, grown-up children move out when a home is free, singles may pair up. The nightly review is
-  spread over `NIGHT_CHUNKS` ticks after midnight.
+  and city services allow, grown-up children move out when a home is free, singles may pair up. The nightly review,
+  payday first (`life::payday_of`), is spread over `NIGHT_CHUNKS` ticks after midnight (#29: the step at midnight only
+  books the city's budget, whose residential tax is the tax rate times the wages of everyone employed then,
+  `people::residential_tax`; each household's own tax, rounded on its wages, can differ by a few dollars).
 - Happiness parts `[employment, commute, affordability, access, taxes, finances, housing]`, weights
   `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04]. Commute happiness is the worse of its length
   (`COMMUTE_OK_S` 170 s .. `HOPELESS_COMMUTE_S` 360 s) and the worker's own last commute over its free-flow estimate
