@@ -519,6 +519,16 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             ),
                         ),
                         (
+                            UiAction::RingBrush(R::Compact),
+                            None,
+                            "Compact",
+                            tip(
+                                R::Compact,
+                                "Compact roundabout",
+                                "30 m across, two narrow lanes: fits a dense grid where avenues meet streets. Lane by exit.",
+                            ),
+                        ),
+                        (
                             UiAction::RingBrush(R::Medium),
                             None,
                             "Medium",
@@ -536,6 +546,17 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                                 R::Large,
                                 "Large roundabout",
                                 "54 m across, two wide lanes round a big island: avenues crossing.",
+                            ),
+                        ),
+                        (
+                            UiAction::RingBrush(R::Grand),
+                            None,
+                            "Grand",
+                            tip(
+                                R::Grand,
+                                "Grand roundabout",
+                                "60 m across, three lanes each kept to its exits, and a slip lane for every right turn: \
+                                 where the highway meets avenues.",
                             ),
                         ),
                     ],

@@ -28,7 +28,7 @@ pub(crate) fn fit(
     let mut arms = Vec::with_capacity(deg);
     for &s in &node.segments {
         let seg = &roads.segments[s];
-        if seg.kind == RoadKind::Highway {
+        if seg.kind == RoadKind::Highway && size != RoundaboutSize::Grand {
             return Err(RingProblem::Highway);
         }
         if size == RoundaboutSize::Mini && seg.kind != RoadKind::Street {
@@ -36,7 +36,7 @@ pub(crate) fn fit(
         }
         let other = if seg.a == n { seg.b } else { seg.a };
         let far_at = roads.nodes[other].pos;
-        let Some(setback) = reach_radius(roads, n, s, dims.outer_r + balance::RING_GIVE_WAY_OUTSIDE_M) else {
+        let Some(setback) = reach_radius(roads, n, s, dims.give_way_r()) else {
             return Err(RingProblem::NeighbourTooClose { at: far_at });
         };
         // Room before the next junction: its own box (as a ring too, if
