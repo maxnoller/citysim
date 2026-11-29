@@ -365,52 +365,66 @@ pub(super) fn street_lamps(m: &mut MeshBuilder, s: &SegLayout) {
         }
         return;
     }
-    let pole = palette::LAMP;
     let on_median = s.style.median > 0.0 && !median_lamp_spots(s).is_empty();
     let ground = if on_median { ROAD_Y + 0.13 } else { WALK_Y };
-    // The arm's height above the pavement: 8.5 m masts on avenues, 5.6 m
-    // on streets.
-    let top = if style == LampStyle::Tall { 8.5 } else { 5.6 };
     let mut last: Option<Vec2> = None;
     for (base, tip) in spots {
         if last != Some(base) {
-            let r = if style == LampStyle::Tall { 0.2 } else { 0.14 };
-            m.box_yaw(
-                lift(base, ground),
-                Vec3::new(r, WALK_Y + top + 0.1 - ground, r),
-                0.0,
-                pole,
-                pole,
-            );
+            lamp_mast(m, base, ground, style);
         }
         last = Some(base);
-        let mid = (base + tip) * 0.5;
-        let d = tip - base;
-        let yaw = -d.y.atan2(d.x);
-        m.box_yaw(
-            lift(mid, WALK_Y + top),
-            Vec3::new(d.length() + 0.1, 0.1, 0.1),
-            yaw,
-            pole,
-            pole,
-        );
-        m.box_yaw(
-            lift(tip, WALK_Y + top - 0.12),
-            Vec3::new(0.7, 0.14, 0.32),
-            yaw,
-            pole,
-            pole,
-        );
-        m.glow(Glow::Lamp, 0.0, |m| {
-            m.box_yaw(
-                lift(tip, WALK_Y + top - 0.24),
-                Vec3::new(0.56, 0.12, 0.24),
-                yaw,
-                palette::LAMP_GLASS,
-                palette::LAMP_GLASS,
-            )
-        });
+        lamp_arm(m, base, tip, style);
     }
+}
+
+/// The arm's height above the pavement: 8.5 m masts on avenues, 5.6 m on streets.
+fn lamp_top(style: LampStyle) -> f32 {
+    if style == LampStyle::Tall { 8.5 } else { 5.6 }
+}
+
+/// The mast of a `Tall` or `Arm` lamp standing at `base` on `ground`.
+pub fn lamp_mast(m: &mut MeshBuilder, base: Vec2, ground: f32, style: LampStyle) {
+    let pole = palette::LAMP;
+    let r = if style == LampStyle::Tall { 0.2 } else { 0.14 };
+    m.box_yaw(
+        lift(base, ground),
+        Vec3::new(r, WALK_Y + lamp_top(style) + 0.1 - ground, r),
+        0.0,
+        pole,
+        pole,
+    );
+}
+
+/// A lamp's arm from its mast at `base` to the head over `tip`, and the glowing head.
+pub fn lamp_arm(m: &mut MeshBuilder, base: Vec2, tip: Vec2, style: LampStyle) {
+    let pole = palette::LAMP;
+    let top = lamp_top(style);
+    let mid = (base + tip) * 0.5;
+    let d = tip - base;
+    let yaw = -d.y.atan2(d.x);
+    m.box_yaw(
+        lift(mid, WALK_Y + top),
+        Vec3::new(d.length() + 0.1, 0.1, 0.1),
+        yaw,
+        pole,
+        pole,
+    );
+    m.box_yaw(
+        lift(tip, WALK_Y + top - 0.12),
+        Vec3::new(0.7, 0.14, 0.32),
+        yaw,
+        pole,
+        pole,
+    );
+    m.glow(Glow::Lamp, 0.0, |m| {
+        m.box_yaw(
+            lift(tip, WALK_Y + top - 0.24),
+            Vec3::new(0.56, 0.12, 0.24),
+            yaw,
+            palette::LAMP_GLASS,
+            palette::LAMP_GLASS,
+        )
+    });
 }
 
 /// Soft pool of lamp light on the ground around `p` (for an additive
@@ -727,17 +741,10 @@ pub fn bus_stop(s: &SegLayout) -> Option<BusStop> {
         .map(|t| BusStop { t, side })
 }
 
-/// A glass bus shelter at the back of the pavement with a bench in it, and the stop's sign at the kerb.
-fn bus_shelter(m: &mut MeshBuilder, s: &SegLayout, b: &BusStop) {
-    let f = &s.frame;
-    let st = s.style;
-    let (_, d) = f.pose(b.t);
-    let bays = &s.bays[usize::from(b.side > 0.0)];
-    let out = citysim_sim::parking::bay_out(bays, b.t);
-    // Its open front looks at the road.
-    let face = -perp(d) * b.side;
+/// A glass bus shelter whose back wall stands at `back` along `d`, its open front looking along `face`: four
+/// posts, a roof, the glass back, a side pane with a lit poster and a bench.
+pub fn shelter(m: &mut MeshBuilder, back: Vec2, d: Vec2, face: Vec2) {
     let yaw = yaw_facing(face);
-    let back = f.at(b.t, b.side * (st.h + out + st.walk - 0.12));
     let centre = back + face * 0.55;
     let y = WALK_Y;
     let frame = palette::SIGN_POLE;
@@ -777,6 +784,19 @@ fn bus_shelter(m: &mut MeshBuilder, s: &SegLayout, b: &BusStop) {
         wood,
         wood,
     );
+}
+
+/// A glass bus shelter at the back of the pavement with a bench in it, and the stop's sign at the kerb.
+fn bus_shelter(m: &mut MeshBuilder, s: &SegLayout, b: &BusStop) {
+    let f = &s.frame;
+    let st = s.style;
+    let (_, d) = f.pose(b.t);
+    let bays = &s.bays[usize::from(b.side > 0.0)];
+    let out = citysim_sim::parking::bay_out(bays, b.t);
+    // Its open front looks at the road.
+    let face = -perp(d) * b.side;
+    let back = f.at(b.t, b.side * (st.h + out + st.walk - 0.12));
+    shelter(m, back, d, face);
     // The stop's sign at the kerb, beyond the shelter, read along the road.
     let sign = f.at(b.t + 2.4 * b.side, b.side * (st.h + out + 0.4));
     super::signs::on_pole(m, lift(sign, WALK_Y), -d * b.side, super::signs::bus_stop);

@@ -171,6 +171,21 @@ fn head_transform(c: Vec3, face: Vec2) -> Transform {
     ))
 }
 
+/// A near-side signal for the model sheet: a pole with a head facing `+z`,
+/// its red lens lit, standing at the origin.
+pub fn sheet_signal() -> MeshBuilder {
+    let mut m = MeshBuilder::new();
+    let pole = palette::LAMP;
+    m.cylinder(Vec3::Y * WALK_Y, 0.09, POLE_HEAD_Y + 0.65 - WALK_Y, 6, pole, pole);
+    let face = Vec2::Y;
+    let c = Vec3::new(0.0, POLE_HEAD_Y, 0.18);
+    housing(&mut m, c, face);
+    // The lit lens is white in the vertices (its material gives the colour
+    // in the game); here the vertices carry the red.
+    m.append(&lens_mesh(0), c, 0.0, Vec3::ONE, lin(Color::srgb(1.0, 0.16, 0.1)));
+    m
+}
+
 /// Upward triangle helper in the xz plane.
 fn tri2(m: &mut MeshBuilder, a: Vec2, b: Vec2, c: Vec2, y: f32, col: [f32; 4]) {
     m.tri_up(

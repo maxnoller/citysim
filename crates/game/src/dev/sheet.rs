@@ -3,13 +3,14 @@
 //! lamps, signals and road furniture show) and, drawn by gfx
 //! (`gfx/dev/model_sheet.rs`), every generated model lined up on the grass:
 //! each building kind at each level and lot size in several seeds (three
-//! blocks of rows, one per level of detail), every vehicle, trees, props
-//! and building sites.
+//! blocks of rows, one per level of detail), every vehicle, trees, props,
+//! building sites and the street furniture.
 //!
 //! This module is the layout both sides follow (pure data) and the named
 //! camera views `CITYSIM_STILLS_LIST` accepts (`sheet`, `res`, `com`, `ind`,
-//! `r1`..`i2`, `cars`, `green`, `props`, `sites`, `junction`, the `-far` /
-//! `-mid` variants of the building views, ...): see [`view`].
+//! `r1`..`i2`, `cars`, `green`, `props`, `sites`, `junction`, `furniture`
+//! and `fur-NAME` for each piece of street furniture, the `-far` / `-mid`
+//! variants of the building views, ...): see [`view`].
 
 // The layout is read by gfx: a ui-only build uses only the views.
 #![cfg_attr(not(feature = "gfx"), allow(dead_code))]
@@ -89,6 +90,46 @@ pub const GREEN: Vec2 = Vec2::new(1400.0, 470.0);
 pub const PROPS: Vec2 = Vec2::new(1400.0, 560.0);
 /// Building sites (stage 0 and 1 of a few lots).
 pub const SITES: Vec2 = Vec2::new(1400.0, 650.0);
+
+/// Street furniture: one row on a strip of pavement, each piece facing `+z`.
+pub const FURNITURE: Vec2 = Vec2::new(1400.0, 740.0);
+/// The pieces of street furniture in their row, the width each takes and its height (metres): signs, a near-side signal,
+/// lamps by road kind, small furniture, a tree in a grate, the bus stop, a square's fountain and market cross.
+pub const FURNITURE_ITEMS: [(&str, f32, f32); 16] = [
+    ("give-way", 4.0, 2.8),
+    ("priority", 4.0, 2.8),
+    ("zone-30", 4.0, 2.8),
+    ("pedestrian-zone", 4.0, 2.8),
+    ("parking", 4.0, 2.8),
+    ("signal", 4.0, 3.8),
+    ("mast", 7.0, 9.0),
+    ("arm-lamp", 6.0, 6.0),
+    ("lantern", 4.0, 3.9),
+    ("bollards", 4.0, 1.2),
+    ("bike-stands", 5.0, 1.2),
+    ("bench", 5.0, 1.2),
+    ("tree-grate", 5.0, 4.5),
+    ("bus-stop", 8.0, 2.8),
+    ("fountain", 8.0, 3.0),
+    ("market-cross", 6.0, 5.6),
+];
+
+/// Where a piece of street furniture stands (sim metres).
+pub fn furniture_slot(name: &str) -> Option<Vec2> {
+    let mut x = 0.0;
+    for (n, w, _) in FURNITURE_ITEMS {
+        if n == name {
+            return Some(FURNITURE + Vec2::new(x + w * 0.5, 0.0));
+        }
+        x += w;
+    }
+    None
+}
+
+/// Length of the furniture row.
+pub fn furniture_len() -> f32 {
+    FURNITURE_ITEMS.iter().map(|i| i.1).sum()
+}
 
 /// The junction's centre (sim metres): avenues along row 30 and column 70,
 /// a street crossing the row-30 avenue at column 55.
@@ -198,7 +239,20 @@ pub fn view(name: &str) -> Option<CameraPose> {
         "sites" => pose(SITES.x + 40.0, SITES.y + 10.0, 0.35, 0.6, 110.0),
         "junction" => pose(JUNCTION.x - 10.0, JUNCTION.y + 6.0, 0.6, 0.42, 60.0),
         "street" => pose(JUNCTION.x - 120.0, JUNCTION.y, 0.9, 0.3, 50.0),
-        _ => return None,
+        "furniture" => pose(FURNITURE.x + furniture_len() * 0.5, FURNITURE.y, 0.0, 0.3, 75.0),
+        _ => {
+            // `fur-NAME`: a close view of one piece of street furniture, straight at its face, near enough for
+            // its height to fill most of the picture, the focus behind it so the line of sight meets the piece
+            // high up (the view looks down a little).
+            let name = base.strip_prefix("fur-")?;
+            let p = furniture_slot(name)?;
+            let (_, _, h) = FURNITURE_ITEMS.iter().find(|i| i.0 == name)?;
+            let (yaw, pitch) = (0.0f32, 0.15f32);
+            let near = 1.3 * h + 1.5;
+            let dist = (h * 0.6 + near * pitch.tan()) / pitch.sin();
+            let back = dist * pitch.cos() - near;
+            pose(p.x - yaw.sin() * back, p.y - yaw.cos() * back, yaw, pitch, dist)
+        }
     })
 }
 
@@ -209,11 +263,26 @@ mod tests {
     #[test]
     fn every_named_view_resolves_and_slots_stay_in_the_sheet() {
         for v in [
-            "sheet", "res", "com-mid", "ind-far", "r1", "c3w-far", "i2", "cars", "junction",
+            "sheet",
+            "res",
+            "com-mid",
+            "ind-far",
+            "r1",
+            "c3w-far",
+            "i2",
+            "cars",
+            "junction",
+            "furniture",
         ] {
             assert!(view(v).is_some(), "{v}");
         }
         assert!(view("nope").is_none());
+        for (name, _, _) in FURNITURE_ITEMS {
+            assert!(view(&format!("fur-{name}")).is_some(), "{name}");
+        }
+        assert!(view("fur-nope").is_none());
+        let end = FURNITURE + Vec2::new(furniture_len(), 0.0);
+        assert!(end.cmple(AREA.1).all() && FURNITURE.cmpge(AREA.0).all());
         for kind in crate::dev::sheet::KINDS {
             for r in 0..rows(kind).len() {
                 for lod in 0..LODS {

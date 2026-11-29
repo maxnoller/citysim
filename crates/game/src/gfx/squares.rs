@@ -308,7 +308,7 @@ fn square_mesh(world: &World, edges: &super::land::RoadEdges, cells: &[CellRef])
 }
 
 /// A round stone fountain at `p`: a basin of water with a rim, a column with a bowl in the middle.
-fn fountain(m: &mut MeshBuilder, p: Vec3) {
+pub fn fountain(m: &mut MeshBuilder, p: Vec3) {
     let stone = palette::STONE;
     let ring = |r: f32, y: f32| -> Vec<Vec3> {
         (0..12)
@@ -340,7 +340,7 @@ fn fountain(m: &mut MeshBuilder, p: Vec3) {
 }
 
 /// A market cross at `p`: three steps, a slim column and a small cross on top.
-fn market_cross(m: &mut MeshBuilder, p: Vec3) {
+pub fn market_cross(m: &mut MeshBuilder, p: Vec3) {
     let stone = palette::STONE;
     for (k, w) in [2.6f32, 2.0, 1.4].into_iter().enumerate() {
         m.box_yaw(

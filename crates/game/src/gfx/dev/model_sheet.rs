@@ -3,9 +3,9 @@
 //! out (and names camera views for): each building kind at each level and
 //! lot size in several seeds, once per level of detail; every vehicle
 //! (detailed and distant, some braking); trees and bushes; yard and street
-//! props; building sites. The models come straight from the generators,
-//! without `VisibilityRange`, so every level of detail shows at any
-//! distance.
+//! props; building sites; the street furniture. The models come straight
+//! from the generators, without `VisibilityRange`, so every level of detail
+//! shows at any distance.
 
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
@@ -19,7 +19,10 @@ use crate::gfx::mesh_util::MeshBuilder;
 use crate::gfx::noise::Stream;
 use crate::gfx::palette;
 use crate::gfx::props;
+use crate::gfx::road_geom::{self, LampStyle, WALK_Y, signs};
 use crate::gfx::scene::WorldMaterials;
+use crate::gfx::signals;
+use crate::gfx::squares;
 use crate::gfx::trees;
 use crate::gfx::vehicle_gen;
 
@@ -186,5 +189,69 @@ fn spawn_sheet(
             put(building_gen::site(key, stage), at(p), 0);
         }
     }
+    // Street furniture on a strip of pavement.
+    let len = sheet::furniture_len();
+    let mut slab = MeshBuilder::new();
+    slab.cuboid2(
+        Vec3::new(sheet::FURNITURE.x - 1.0, 0.0, sheet::FURNITURE.y - 3.0),
+        Vec3::new(sheet::FURNITURE.x + len + 1.0, WALK_Y, sheet::FURNITURE.y + 3.0),
+        palette::KERB,
+        palette::SIDEWALK,
+    );
+    put(slab, Transform::default(), 0);
+    for (name, _, _) in sheet::FURNITURE_ITEMS {
+        if let Some(p) = sheet::furniture_slot(name) {
+            put(furniture_piece(name), at(p), 0);
+        }
+    }
     info!("model sheet: spawned");
+}
+
+/// One piece of the sheet's street furniture in its own frame: standing at the origin on the pavement
+/// (`WALK_Y`), facing `+z`.
+fn furniture_piece(name: &str) -> MeshBuilder {
+    let mut m = MeshBuilder::new();
+    let foot = Vec3::Y * WALK_Y;
+    let face = Vec2::Y;
+    match name {
+        "give-way" => signs::on_pole(&mut m, foot, face, signs::give_way),
+        "priority" => signs::on_pole(&mut m, foot, face, signs::priority_road),
+        "zone-30" => signs::on_pole(&mut m, foot, face, signs::zone_30),
+        "pedestrian-zone" => signs::on_pole(&mut m, foot, face, signs::pedestrian_zone),
+        "parking" => signs::on_pole(&mut m, foot, face, signs::parking),
+        "signal" => m = signals::sheet_signal(),
+        "mast" => {
+            road_geom::lamp_mast(&mut m, Vec2::ZERO, WALK_Y, LampStyle::Tall);
+            for x in [-2.4f32, 2.4] {
+                road_geom::lamp_arm(&mut m, Vec2::ZERO, Vec2::new(x, 0.0), LampStyle::Tall);
+            }
+        }
+        "arm-lamp" => {
+            road_geom::lamp_mast(&mut m, Vec2::new(-0.8, 0.0), WALK_Y, LampStyle::Arm);
+            road_geom::lamp_arm(&mut m, Vec2::new(-0.8, 0.0), Vec2::new(1.2, 0.0), LampStyle::Arm);
+        }
+        "lantern" => road_geom::lantern(&mut m, foot),
+        "bollards" => {
+            for x in [-1.0f32, 0.0, 1.0] {
+                road_geom::bollard(&mut m, foot + Vec3::X * x);
+            }
+        }
+        "bike-stands" => road_geom::bike_stands(&mut m, foot, Vec2::X, 3),
+        "bench" => {
+            road_geom::bench(&mut m, foot, face);
+            road_geom::litter_bin(&mut m, foot + Vec3::X * 1.4);
+        }
+        "tree-grate" => {
+            road_geom::tree_grate(&mut m, Vec2::ZERO, Vec2::X);
+            props::round_tree(&mut m, foot, 0.6, palette::CANOPIES[0], 0.0);
+        }
+        "bus-stop" => {
+            road_geom::shelter(&mut m, Vec2::new(-1.3, -0.8), Vec2::X, face);
+            signs::on_pole(&mut m, foot + Vec3::new(2.1, 0.0, 1.0), face, signs::bus_stop);
+        }
+        "fountain" => squares::fountain(&mut m, foot),
+        "market-cross" => squares::market_cross(&mut m, foot),
+        _ => {}
+    }
+    m
 }
