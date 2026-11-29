@@ -3,12 +3,14 @@
 
 mod budget;
 mod building_com;
+mod building_facade;
 mod building_gen;
 mod building_house;
 mod building_ind;
 mod building_res;
 mod building_slab;
 mod building_svc;
+mod building_town;
 mod building_work;
 mod buildings;
 mod camera;

@@ -37,6 +37,111 @@ pub const LOD_DZ: f32 = 260.0;
 /// detached houses and pairs).
 pub const KINDS: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
 
+/// One side of a town street: kind, form, level, lot cells.
+pub type StreetSide = (Zone, Form, u8, (u8, u8));
+
+/// The town fabric as streets, west of the other blocks: each street two
+/// rows of joined buildings facing each other (the first side's fronts
+/// towards +z, the second's towards -z), a corner building at both ends of
+/// a side of rows: (kind, form, level, lot cells) per side. Town centre and
+/// shop streets front a pedestrian street (a café's tables out).
+pub const TOWN_STREETS: [[StreetSide; 2]; 6] = [
+    [
+        (Zone::Residential, Form::Terrace, 1, (1, 2)),
+        (Zone::Residential, Form::Terrace, 2, (1, 2)),
+    ],
+    [
+        (Zone::Residential, Form::Terrace, 3, (1, 2)),
+        (Zone::Residential, Form::Row, 3, (1, 2)),
+    ],
+    [
+        (Zone::Residential, Form::Row, 3, (2, 2)),
+        (Zone::Mixed, Form::Row, 1, (1, 2)),
+    ],
+    [(Zone::Mixed, Form::Row, 2, (1, 2)), (Zone::Mixed, Form::Row, 3, (1, 2))],
+    [
+        (Zone::Commercial, Form::Row, 1, (1, 2)),
+        (Zone::Commercial, Form::Row, 2, (1, 2)),
+    ],
+    [
+        (Zone::Residential, Form::Row, 1, (1, 2)),
+        (Zone::Commercial, Form::Detached, 2, (1, 2)),
+    ],
+];
+/// Where the town streets start (the first side's west end, its lots'
+/// centre line), the distance between a street's two sides' lot centres
+/// and between streets.
+pub const TOWN: Vec2 = Vec2::new(166.0, 330.0);
+pub const STREET_W: f32 = 26.0;
+pub const STREET_DZ: f32 = 52.0;
+/// Buildings per side of a town street (between its corners).
+pub const STREET_LOTS: usize = 5;
+
+/// One building of a town street.
+#[derive(Debug, Clone, Copy)]
+pub struct StreetLot {
+    pub kind: Zone,
+    pub form: Form,
+    pub level: u8,
+    pub cells: (u8, u8),
+    pub variant: u8,
+    /// Its side street is on its left (a corner).
+    pub left: bool,
+    /// Fronts a pedestrian street.
+    pub open: bool,
+    /// Lot centre (sim metres).
+    pub at: Vec2,
+    /// Faces -z (turned half round).
+    pub turned: bool,
+    /// Its party walls (left, right) stand free: the ends of a terrace.
+    pub free: [bool; 2],
+}
+
+/// The buildings of town street `k`'s side `side` at level of detail `lod`.
+pub fn street_lots(k: usize, side: usize, lod: usize) -> Vec<StreetLot> {
+    let (kind, form, level, cells) = TOWN_STREETS[k][side];
+    let turned = side == 1;
+    let z = TOWN.y + k as f32 * STREET_DZ + side as f32 * STREET_W + lod as f32 * LOD_DZ;
+    let open = matches!(kind, Zone::Mixed | Zone::Commercial);
+    // Rows and town centre houses have corners at both ends; terraces end
+    // in their own end houses.
+    let corners = form == Form::Row;
+    let mut out = Vec::new();
+    let mut x = TOWN.x;
+    let n = STREET_LOTS + if corners { 2 } else { 0 };
+    for i in 0..n {
+        let end = corners && (i == 0 || i == n - 1);
+        let c = if end { (1, cells.1) } else { cells };
+        let w = c.0 as f32 * 8.0;
+        // The west end's side street is on the building's left when it
+        // faces +z, on its right when it is turned.
+        let west = i == 0;
+        let (w_end, e_end) = (!corners && i == 0, !corners && i == n - 1);
+        out.push(StreetLot {
+            kind,
+            form: if end { Form::Corner } else { form },
+            level,
+            cells: c,
+            variant: (i as u8 * 5 + k as u8 * 3 + side as u8) % 32,
+            left: end && (west != turned),
+            open,
+            at: Vec2::new(x + w * 0.5, z),
+            turned,
+            free: if turned { [e_end, w_end] } else { [w_end, e_end] },
+        });
+        x += w;
+    }
+    out
+}
+
+/// Where the camera looks along town street `k` at level of detail `lod`.
+pub fn street_centre(k: usize, lod: usize) -> Vec2 {
+    Vec2::new(
+        TOWN.x + 30.0,
+        TOWN.y + k as f32 * STREET_DZ + STREET_W * 0.5 + lod as f32 * LOD_DZ,
+    )
+}
+
 /// Number of levels of detail shown.
 pub const LODS: usize = 3;
 
@@ -232,12 +337,36 @@ pub fn view(name: &str) -> Option<CameraPose> {
         let b = slot(kind, r, 3, lod);
         Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0))
     };
+    let street = |k: usize| {
+        let c = street_centre(k, lod);
+        if lod == 0 {
+            pose(c.x, c.y, 1.3, 0.3, 70.0)
+        } else {
+            pose(c.x, c.y, 1.0, 0.6, 180.0)
+        }
+    };
     if let Some(r) = EDGE_ROWS.iter().position(|e| e.0 == base) {
         let (a, b) = (edge_slot(r, 0, lod), edge_slot(r, 3, lod));
         return Some(pose((a.x + b.x) * 0.5, a.y + 2.0, 0.42, 0.42, 72.0));
     }
     Some(match base {
         "sheet" => pose(830.0, 640.0, 0.2, 0.95, 820.0),
+        "town" => {
+            let c = (street_centre(0, lod) + street_centre(TOWN_STREETS.len() - 1, lod)) * 0.5;
+            pose(c.x, c.y, 0.32, 0.62, 260.0)
+        }
+        "t1" => street(0),
+        "t2" => street(1),
+        "t3" => street(2),
+        "t4" => street(3),
+        "t5" => street(4),
+        "t6" => street(5),
+        "m1" => row(Zone::Mixed, 1, (1, 2))?,
+        "m1w" => row(Zone::Mixed, 1, (2, 2))?,
+        "m2" => row(Zone::Mixed, 2, (1, 2))?,
+        "m2w" => row(Zone::Mixed, 2, (2, 2))?,
+        "m3" => row(Zone::Mixed, 3, (1, 2))?,
+        "m3w" => row(Zone::Mixed, 3, (2, 2))?,
         "res" => block(Zone::Residential),
         "com" => block(Zone::Commercial),
         "ind" => block(Zone::Industrial),
@@ -333,6 +462,23 @@ mod tests {
                 }
             }
         }
+        let first = slot(Zone::Residential, 0, 0, 0).x - COL * 0.5;
+        for k in 0..TOWN_STREETS.len() {
+            for side in 0..2 {
+                for lod in 0..LODS {
+                    for l in street_lots(k, side, lod) {
+                        let p = l.at;
+                        assert!(
+                            p.cmpge(AREA.0).all() && p.cmple(AREA.1).all(),
+                            "town {k} {side} {lod} {p}"
+                        );
+                        // Clear of the first kind's block.
+                        assert!(p.x + l.cells.0 as f32 * 4.0 < first, "{p}");
+                    }
+                }
+            }
+        }
+        assert!(view("t6-far").is_some() && view("town").is_some() && view("m3w").is_some());
         for r in 0..EDGE_ROWS.len() {
             for lod in 0..LODS {
                 let p = edge_slot(r, SEEDS - 1, lod);

@@ -87,6 +87,29 @@ fn spawn_sheet(
             }
         }
     }
+    // The town streets: rows of joined buildings facing each other, corners
+    // at the ends.
+    for k in 0..sheet::TOWN_STREETS.len() {
+        for side in 0..2 {
+            for lod in 0..sheet::LODS {
+                for l in sheet::street_lots(k, side, lod) {
+                    let flags = if l.left { building_gen::CORNER_LEFT } else { 0 }
+                        | if l.open { building_gen::OPEN_FRONT } else { 0 };
+                    let ends = if l.free[0] { building_gen::END_LEFT } else { 0 }
+                        | if l.free[1] { building_gen::END_RIGHT } else { 0 };
+                    let key = ModelKey {
+                        form: l.form,
+                        ends,
+                        ..ModelKey::of(l.kind, l.cells, l.level, l.variant | flags)
+                    };
+                    if let Some(m) = building_gen::generate_lod(key, lod) {
+                        let turn = if l.turned { std::f32::consts::PI } else { 0.0 };
+                        put(m, at(l.at).with_rotation(Quat::from_rotation_y(turn)), 0);
+                    }
+                }
+            }
+        }
+    }
     // The edge of town's models by form.
     for (r, &(_, kind, form, level, cells)) in sheet::EDGE_ROWS.iter().enumerate() {
         for seed in 0..sheet::SEEDS {
@@ -164,7 +187,7 @@ fn spawn_sheet(
     }
     {
         let mut m = MeshBuilder::new();
-        lot_props::cafe_seating(&mut m, &mut rng, -3.0, 3.0, 0.0, palette::ACCENTS[0]);
+        lot_props::cafe_seating(&mut m, &mut rng, -3.0, 3.0, 0.0, palette::AWNINGS[3], true);
         items.push(next(m));
         let mut m = MeshBuilder::new();
         lot_props::solar_panels(

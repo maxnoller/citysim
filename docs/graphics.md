@@ -23,7 +23,7 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 - `land/`: where the drawn roads are, and land fitted clear of them.
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
 - `buildings`, `building_gen`, `building_res`, `building_com`, `building_house`, `building_slab`, `building_work`,
-  `building_ind`, `building_svc`, `lot_props`, `props`, `smoke`: buildings, sites, their models (`building_svc`: the
+  `building_ind`, `building_svc`, `building_town`, `building_facade`, `lot_props`, `props`, `smoke`: buildings, sites, their models (`building_svc`: the
   buildings the player places, keyed by `ModelKey::facility`, drawn over their whole lot, no yard, no construction
   site), small props, chimney smoke.
 - `vehicles`, `vehicle_gen` (cars, the panel van, number plates), `lorry_gen` (removal vans, rigid and articulated
@@ -102,14 +102,51 @@ z-fight. Tests live in files of their own:
   that front a road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along
   an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross
   from six cells, a fountain from 24. Squares are drawn at every quality.
-- **Buildings** (`building_gen`; kinds in `building_res`: town terraces; `building_com`: shops and the town centre's
-  houses (`town_house`: a shop, café or office front, flats above in pastel
-  render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
-  floor is `building_gen::OFFICE_GROUND` in the key's variant), drawn by `Form` (`ModelKey::form`): `town_terrace`
-  (joined, the full lot width, a small front garden, pastel render, steep red or brown roof), `block_row` (a row of a
-  perimeter block of flats: four or five storeys at the back of the pavement, tall windows, balconies on the
-  courtyard side), `shop_row`, and corner buildings (the full lot depth, fronts and shop windows on both sides, a
-  hipped roof). The edge of town:
+- **Buildings** (`building_gen`, whose `generate` picks the generator by kind, form and level; `building_res`: town
+  terraces; `building_com`: shops and the wrappers of the town fabric; the town fabric in `building_town`, from the
+  parts in `building_facade`; the edge of town in `building_house`, `building_slab`, `building_work`,
+  `building_ind`, below; the player's buildings in `building_svc`). One model per `ModelKey { kind, form, cells,
+  level, variant, facility, ends }` (32 variants, plus flags in the variant's high
+  bits: `OFFICE_GROUND`, `CORNER_LEFT`, `OPEN_FRONT`, set by `buildings::model_key` from the building's uses, the
+  corner's side street and a pedestrian street or square in front; the flags change what is drawn, never the
+  random draws, so the doors stay where `walk/door_table.rs` has them) and level of detail, cached and shared: a city
+  of thousands of buildings uses a few hundred meshes. Local frame: the lot centred on the origin, `x` across, the
+  front (facing the road) towards `+z`.
+- **The town fabric** (`building_town::build`, by `Kind`): town terraces (`Zone::Residential`, `Form::Terrace`: two
+  storeys at level 1, three above; houses of their own pastel render on a stone plinth behind small front gardens,
+  one 45-50 degree tiled roof over the row with dormers or roof lights and chimneys on the party walls, back
+  gardens), rows and corners of perimeter blocks of flats (`Residential` `Row`/`Corner`: four storeys, three at level
+  1, on a rusticated plinth), the town centre's houses (`Zone::Mixed`: a shop, café or office below, two, three or
+  four storeys by level) and shop rows (`Zone::Commercial` levels 1-2: one storey under a flat roof, or two under a
+  tiled roof). Storeys come from the level only and every kind keeps one ground floor, storey and plinth height, so a
+  street's eaves and plinths line up; what varies by seed is the front and the roof: the render (`TOWN_RENDERS`;
+  a few in brick), the stone trim (`TOWN_TRIMS`, `PLINTHS`), the window axes' spacing, the heads of the windows by
+  floor (pediments, hoods, keystones), a projecting centre bay with a gabled wall dormer (Zwerchhaus) or an oriel,
+  balconies (a stone slab, brackets, an iron railing) on some street axes and more on the courtyard, the roof (a
+  mansard with dormers all round, a 35-40 degree roof with dormers or roof lights, a gable to the street on narrow town
+  houses, a ridge 4-5 m over the eaves), chimneys. A corner building turns the corner with a turret (a six- or
+  eight-sided oriel under a spire or a bell cap) or a cut corner (the corner shop's entrance in it), fronts and shop
+  windows on the side street and a roof hipped towards it (a flat top over the deep part). Party walls are blank where
+  a neighbour stands against them; an end of a row that no joined neighbour as high stands against
+  (`ModelKey::ends`, `END_LEFT` / `END_RIGHT`: `buildings::model_key` probes just beyond each side of the lot for a
+  neighbour facing the same way and compares `building_gen::joined_eave`) gets plainer windows a little further
+  apart, the plinth and cornice round the corner, attic windows in a pitched roof's gable or the mansard hipped round
+  it; like the variant's flags it never changes the draws or the doors (`door_tests::surroundings_never_move_the_doors`).
+  `building_facade`: walls built round their openings near the camera (`wall`: windows, doors and shop fronts are holes
+  with reveal faces, the glass set back 0.2 m, frames, glazing bars, curtains on some), flat with the glass on them in
+  the middle and distant models; roofs as rings stepping in by a profile (`RoofShape`, `ring_roof`; gable walls where a
+  side does not slope; chamfered corners), `dormer`, `roof_light`, `turret`, `balcony`, `stack`. Shops: a painted
+  front with pilasters, a stall riser, the display (goods by trade near: loaves, cakes, crates of fruit, buckets of
+  flowers, dressed figures, books, frames, a pharmacy's shelves, shoes, a butcher's counter) in front of the glass, a
+  recessed door; a fascia with the name (`names::shop_name`, letters 0.36 m high in the built-in face, near; a lit bar
+  further out), an awning (plain or striped, muted `AWNINGS`), a hanging sign on a wrought-iron bracket with the
+  trade's symbol (a lit green cross for a pharmacy); cafés set tables and chairs out
+  (`lot_props::cafe_seating`): two rows under square parasols where the café fronts a pedestrian street or a square
+  (`OPEN_FRONT`), one row of bistro tables against the wall elsewhere. An office ground floor
+  (`building_gen::OFFICE_GROUND`) has the name and no awning, goods or sign.
+  `building_facade::tests::town_triangle_budgets` prints the triangles per form and level (with the flags and with
+  both ends free) and keeps the middle and distant models within 10 % of the old ones.
+- **The edge of town**:
   - `building_house`: the houses zone's detached houses (`detached`) and semi-detached pairs (`semi`; a row of four
     on a wide level-1 lot), mostly white render, some pale pastel (`palette::EDGE_WHITES`, `EDGE_PASTELS`), a few in
     brick, under red or brown tiles (`EDGE_ROOFS`) at 40-52°, with roof windows in the slope, a garage or carport
@@ -135,9 +172,6 @@ z-fight. Tests live in files of their own:
     (gable to the street between piers, two side by side on a wide lot), sawtooth sheds with glazed north lights,
     warehouses in profiled metal with dock doors and an office annex, modest process plants; the works' name
     (`names::works_name`) over the door on a sign board or painted on the gable.
-
-  One model per `ModelKey { kind, cells, level, variant }` (32 variants) and level of detail, cached and shared: a
-  city of thousands of buildings uses a few hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`, `lorry_gen`): the types of a Western European street. Cars lofted from a side profile
   (`vehicle_gen::car_model`, `SHAPES`): the compact hatchback, the saloon, the five-door liftback, the compact
   crossover, the estate, the people carrier, and the panel van (high roof, short sloping bonnet, sliding side door;
@@ -340,7 +374,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
   garden one and a half times the house's depth, at most 16 m (flats share one); shops and offices a car park;
-  industry a fenced storage yard (both at most three rows). Car park stalls are marked where the sim's lot spaces
+  industry a fenced storage yard (both at most three rows). Behind the rows and corners of perimeter blocks
+  (`Form::Row`, `Corner`) a courtyard: setts along the back of the houses, a path over the lawn, bins behind a timber
+  screen, bicycles at a stand (`lot_props::bike`), a tree and a bench, a shed and a washing line on some. Car park stalls are marked where the sim's lot spaces
   are (`parking::lot_spots`: the model's own spaces, then up to `WORK_YARD_ROWS` rows in a shop's yard, a works' first
   row); models publish their driveway and bay spaces (`MeshModel::spots`, written into `walk/door_table.rs` with the
   doors) and draw no cars of their own: the parked cars are the sim's. The rest of a deep lot is open common green in one shade,
