@@ -150,6 +150,33 @@ pub fn plot(world: &World, facility: Facility, cell: CellRef, facing: Facing) ->
     })
 }
 
+/// The footprint `facility` would have laid out from front cell `cell`
+/// facing `facing`, whether or not it may stand there (the tool's ghost).
+pub fn layout(world: &World, facility: Facility, cell: CellRef, facing: Facing) -> Option<Footprint> {
+    let l = world.zoning.lattice(cell.lattice)?;
+    let cells = cells_of(facility, cell, facing);
+    let (mut lo, mut hi) = ([cells[0].i, cells[0].j], [cells[0].i, cells[0].j]);
+    for c in &cells {
+        lo = [lo[0].min(c.i), lo[1].min(c.j)];
+        hi = [hi[0].max(c.i), hi[1].max(c.j)];
+    }
+    Some(crate::lots::placed(
+        world,
+        Footprint::new(cell.lattice, l, lo, hi, facing),
+    ))
+}
+
+/// The buildings standing on the lot `facility` would take, in id order.
+pub fn in_the_way(world: &World, facility: Facility, cell: CellRef, facing: Facing) -> Vec<BuildingId> {
+    let mut out: Vec<BuildingId> = cells_of(facility, cell, facing)
+        .into_iter()
+        .filter_map(|c| world.zoning.cell(c).and_then(|x| x.building))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Where the placing tool puts `facility` for the pointer at `pos`: the lot
 /// (front cell and facing) whose middle is nearest `pos` among the front
 /// rows of the roads within reach. `turn` picks another road side or corner

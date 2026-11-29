@@ -12,6 +12,9 @@ pub enum OverlayMode {
     Traffic,
     /// How full the kerbs and car parks are.
     Parking,
+    /// A networked city service: who is served and who goes without, and
+    /// where its providers stand.
+    Service(citysim_sim::Service),
 }
 
 /// Traffic overlay bands for a segment direction's `congestion_in` (load /

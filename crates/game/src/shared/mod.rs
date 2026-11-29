@@ -43,6 +43,7 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use citysim_sim::command::{NodeChange, PieceChange};
+use citysim_sim::services::Facility;
 use citysim_sim::{
     BuildingId, Cell, CellRef, CitizenId, Command, CommandError, Curve, NodeId, Outcome, RoadKind, SegmentId,
     TICKS_PER_SECOND, VehicleId, World, Zone,

@@ -813,6 +813,23 @@ fn steps() -> Vec<Step> {
         // The junction tool with a roundabout size: a junction where it
         // fits, one where it does not, one where it takes buildings down,
         // and an existing roundabout (`CITYSIM_DEMO=rings`).
+        // The placing tool: a car park where it fits, a gas power station
+        // where houses are in the way, a pumping station away from the river.
+        Step {
+            name: "place-ok",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::CarPark, true),
+        },
+        Step {
+            name: "place-refused",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::GasPlant, false),
+        },
+        Step {
+            name: "place-water",
+            wait: 1.5,
+            setup: |w| place_shot(w, citysim_sim::Facility::WaterTower, true),
+        },
         Step {
             name: "ring-fits",
             wait: 1.5,
@@ -2036,4 +2053,32 @@ fn ring_shot(w: &mut World, want: fn(&Result<citysim_sim::Preview, citysim_sim::
     w.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = Some(size);
     look(w, at, dist_m);
     point(w, Some(at));
+}
+
+/// The placing tool over a lot near the middle of the town where `facility` may stand (`ok`), or where buildings
+/// stand in its way.
+fn place_shot(w: &mut World, facility: citysim_sim::Facility, ok: bool) {
+    reset(w);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Place(facility);
+    w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = facility.spec().group;
+    let s = sim(w);
+    let f = town_focus(w);
+    let mut cells: Vec<(f32, [f32; 2])> = s
+        .zoning
+        .cells()
+        .filter(|(_, x)| x.usable() && x.fronts != 0)
+        .filter_map(|(c, _)| s.zoning.cell_center(c).map(|p| (dist(p, f), p)))
+        .collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let pick = cells.into_iter().find_map(|(_, p)| {
+        let (cell, facing) = citysim_sim::services::snap(s, facility, p, 0)?;
+        let fits = citysim_sim::services::plot(s, facility, cell, facing).is_ok();
+        let blocked = !citysim_sim::services::in_the_way(s, facility, cell, facing).is_empty();
+        let fp = citysim_sim::services::layout(s, facility, cell, facing)?;
+        ((ok && fits) || (!ok && blocked)).then_some(fp.center)
+    });
+    if let Some(p) = pick {
+        look(w, p, 130.0);
+        point(w, Some(p));
+    }
 }

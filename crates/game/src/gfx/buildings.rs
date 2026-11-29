@@ -462,6 +462,10 @@ const FILL_PER_FRAME: usize = 160;
 
 /// Rows of a lot the building itself stands on (the rest is its yard).
 fn built_rows(b: &Building) -> i32 {
+    // A placed building's model covers its whole lot.
+    if b.is_placed() {
+        return b.size().1;
+    }
     b.size().1.min(citysim_sim::balance::BUILT_DEPTH as i32)
 }
 
@@ -546,6 +550,7 @@ pub fn model_key(b: &Building) -> ModelKey {
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
         variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
+        facility: b.placed.map(|p| p.facility),
     }
 }
 

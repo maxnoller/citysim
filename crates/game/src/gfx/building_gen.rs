@@ -42,6 +42,8 @@ pub struct ModelKey {
     pub cells: (u8, u8),
     pub level: u8,
     pub variant: u8,
+    /// A building the player placed (`citysim_sim::services`): its model is the facility's.
+    pub facility: Option<citysim_sim::Facility>,
 }
 
 impl ModelKey {
@@ -53,6 +55,7 @@ impl ModelKey {
             cells,
             level,
             variant,
+            facility: None,
         }
     }
 }
@@ -1147,6 +1150,11 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         z0: -d * 0.5,
         z1: d * 0.5,
     };
+    if let Some(f) = key.facility {
+        let mut rng = Stream::new(key.variant as u32 * 7919 + f.index() as u32 * 1_000_033 + 77);
+        super::building_svc::model(&mut m, &mut rng, lot, f);
+        return m;
+    }
     let kind_salt = match key.kind {
         Zone::Residential => 1,
         Zone::Commercial => 2,
@@ -1840,6 +1848,7 @@ mod setback_report {
                     cells,
                     level,
                     variant,
+                    facility: None,
                 };
                 let m = generate(key, Lod::Near);
                 let front = cells.1 as f32 * citysim_sim::CELL_SIZE * 0.5;

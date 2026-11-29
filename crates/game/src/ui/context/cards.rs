@@ -12,6 +12,10 @@ pub fn readout_card(r: &Readout) -> Card {
         Symbol::Upgrade => (icon::ROUTE, t::ACCENT),
         Symbol::Zone(z) => (zone_icon(z), t::zone_color(z)),
         Symbol::Bulldoze => (icon::BULLDOZE, t::NEGATIVE),
+        Symbol::Place(f) => (
+            icon::facility(f),
+            f.spec().provides.map_or(t::ACCENT, |p| t::service_color(p.0)),
+        ),
     };
     let mut card = Card::new(glyph, color);
     card.title = r.title.clone();
@@ -143,6 +147,10 @@ pub fn tool_card(
         ActiveTool::Bulldoze => {
             state.cursor.filter(|_| state.on_map || state.busy())?;
             readout::bulldoze(plan, world, modes.bulldoze).map(|r| readout_card(&r))
+        }
+        ActiveTool::Place(_) => {
+            state.cursor.filter(|_| state.on_map)?;
+            readout::place(plan, world).map(|r| readout_card(&r))
         }
     }
 }
