@@ -145,8 +145,11 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
         // commute is door to door: the walks to and from the parked car
         // (each up to `PARK_WALK_MAX_M`, together about an hour of the day,
         // people walking in real time) are part of it.)
+        // (15 % over four hours, 160 s of travel: at European densities the
+        // same town covers three times the land, and a commute across it at
+        // free flow takes three hours of the day.)
         assert!(over8 < 0.005, "{t:?}");
-        assert!(over4 < 0.08, "{t:?}");
+        assert!(over4 < 0.15, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");
     }
 }

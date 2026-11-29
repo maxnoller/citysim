@@ -28,15 +28,18 @@
 // * A network far bigger than its town needs (the pre-built `overbuilt`
 //   mesh, ~9,000 cells) loses money every day.
 
-/// Money at the start of a new game: the first 460 road cells.
+/// Money at the start of a new game: the first 660 road cells.
 pub const STARTING_MONEY: i64 = 30_000;
 /// Cost of one cell of newly built road (per cell-to-cell piece of length).
 /// The main money sink: an expanding city spends most of its surplus here.
-pub const ROAD_COST_PER_CELL: i64 = 65;
+/// (A town of European densities needs about 0.2 cells of road a resident,
+/// half as much again as the denser town before: the road a resident costs
+/// stayed where it was.)
+pub const ROAD_COST_PER_CELL: i64 = 45;
 /// Cost of one cell of avenue (a hierarchy must be affordable to the player
 /// who builds it). Upgrading a street to an avenue costs the difference;
 /// downgrading is free (no refund).
-pub const AVENUE_COST_PER_CELL: i64 = 75;
+pub const AVENUE_COST_PER_CELL: i64 = 52;
 /// Cost per cell cleared by the bulldozer (road cell or building cell).
 pub const BULLDOZE_COST_PER_CELL: i64 = 1;
 /// Daily upkeep per road cell (charged at midnight; can push money negative).

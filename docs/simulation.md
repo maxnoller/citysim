@@ -99,7 +99,7 @@ half): always re-check ids held across frames.
 | Lane centres, m right of the centre line (`lane_offset_m`) | 1.4 | 5.125 (kerb), 2.375; pocket 0.0 | 4.35, 1.55 |
 | Half carriageway width (`half_width_m`) | 2.75 | 6.5 (2 m median, ±1 m) | 6.0 (2.8 m lanes: two lorries side by side) |
 | Speed limit | 11.1 m/s (40 km/h) | 16.7 m/s (60 km/h) | 27.8 m/s (100 km/h) |
-| Build, $ per cell (8 m) | 65 (`ROAD_COST_PER_CELL`) | 75 (`AVENUE_COST_PER_CELL`) | - |
+| Build, $ per cell (8 m) | 45 (`ROAD_COST_PER_CELL`) | 52 (`AVENUE_COST_PER_CELL`) | - |
 | Upkeep, $ per cell per day | 4 | 6 | 4 |
 | Tightest centre-line radius (`min_radius_m`) | 12 m | 24 m | 24 m |
 | Pavement each side (`walk::pavement_m`) | 1.25 m | 1.5 m | none |
@@ -116,9 +116,9 @@ half): always re-check ids held across frames.
 
 - European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
   - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
-    1.1 m), 30 km/h, 1.75 m pavements, $45 a cell, upkeep $3, tightest radius 10 m;
+    1.1 m), 30 km/h, 1.75 m pavements, $32 a cell, upkeep $3, tightest radius 10 m;
   - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
-    2 m pavements, $80 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
+    2 m pavements, $55 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
     (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
   - Both keep the 4 m half reserve (carriageway and pavement fill it). Priority rank 0, like a street.
   - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
@@ -770,7 +770,8 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   cells and never moves a building. A building always fronts a road connected to the highway (its front cells are front-row cells of that road's
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
-  Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+  Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %), houses a lot two cells wide
+  (50 %: a detached house in its garden).
 - Squares (`Zone::Square`): painted with the zone tools on block land; nothing grows on them; drawn paved with trees
   and benches. A building facing a square or standing on a pedestrian street (`inspect::faces_a_plaza`, `day::on_a_plaza`:
   square land across the road in front or beside the lot, or a pedestrian street as its access) counts as
@@ -787,24 +788,35 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 - Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, `growth::form_for`): chosen within the
   zone's density from the lot and the neighbours, as above; town centre and shops stand in rows (a corner building on
   a corner lot, its front cell fronting two roads); industry is free-standing. Housing capacity follows the form
-  (`HOMES_PER_CELL` per built cell by level: detached [3, 4, 5], semi-detached [4, 5, 6], terraces [5, 9, 12], rows and
-  corners [5, 9, 18]). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
+  (`HOMES_PER_CELL` per built cell by level, rounded to whole residents, `growth::homes_on`: detached and
+  semi-detached [0.75, 1.0, 1.25], terraces [1.0, 1.25, 2.0], rows [1.0, 1.25, 4.5], corners [1.0, 1.25, 3.0]; see
+  "Densities" below). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
   front of the lot, joined to their neighbours, the garden or courtyard behind. `Form::default_for(zone, level)` is
   the form of a building from an older save.
-- Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
+- Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [2, 2, 2] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
-  it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
+  it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 2]), flats on top (`MIXED_HOMES_PER_CELL` [1.0, 2.0, 3.5] residents:
+  one floor at level 1, two at 2, three or four at 3).
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
   `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
-  residential demand); it grows at 16 an hour at demand 1, up to
+  residential demand); it grows at 40 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
-- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
-  hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
+- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([50, 20, 20] an in-game
+  hour at demand 1: as many residents and jobs an hour as when buildings held two to three times as many); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
   no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
   each use growing to the new level's capacity and never shrinking; levels up to
-  `MAX_LEVEL` [3, 3, 2]. Capacity per cell `CAPACITY_PER_CELL`: residents [4, 9, 18], shop jobs [4, 8, 13], industry
-  jobs [5, 10, 10] by level. Candidate lists change only with zoning or roads.
+  `MAX_LEVEL` [3, 3, 2]. Jobs per built cell `CAPACITY_PER_CELL`: shops and offices [2, 4, 8] (a shop floor of one or
+  two storeys, offices of four), industry [3, 5, 5] by level (its residents row [2, 2, 5] is only the town-housing
+  default of `uses_for`). Candidate lists change only with zoning or roads.
+- Densities (#101): each housing form on the lot it grows on is as dense as its Western European counterpart, net
+  (residents per hectare of lot), measured in the avenue city (`--example density`): rows of a perimeter block
+  (level-3 town housing, 4-5 storeys, a lot three or four rows deep with its courtyard) about 530, corner buildings
+  470 (300-600 in European towns); terraces 120-165 (80-150); houses 90-130 on the scripted grid's lots of three or four
+  rows, 40-60 on a garden lot two cells wide and five or six deep (30-60); the town centre's flats over the shop about
+  560. Per hectare of zoned housing land (empty and leftover cells included) the avenue city holds about 300 (1,088
+  before), and a town of 10,000 stands on 38 ha of housing lots (11 ha before). A building keeps the capacity it was
+  built with: the homes of an older save keep their residents.
 - Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
   checked every in-game hour, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS` (2)
   consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
@@ -880,7 +892,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   spread over `NIGHT_CHUNKS` ticks after midnight.
 - Happiness parts `[employment, commute, affordability, access, taxes, finances, housing]`, weights
   `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04]. Commute happiness is the worse of its length
-  (`COMMUTE_OK_S` 130 s .. `HOPELESS_COMMUTE_S` 300 s) and the worker's own last commute over its free-flow estimate
+  (`COMMUTE_OK_S` 170 s .. `HOPELESS_COMMUTE_S` 360 s) and the worker's own last commute over its free-flow estimate
   plus `COMMUTE_RATIO_SLACK_S` (15 s): full up to `COMMUTE_RATIO_OK` (1.3), none at `COMMUTE_RATIO_BAD` (3.0)
   (`life::commute_ratio`). Below `UNHAPPY_BELOW` (0.65) a citizen counts as unhappy.
 - Leaving: a household below `UNHAPPY_LEAVE_BELOW` (0.45) for 2 midnights, after `HOPELESS_COMMUTES_TO_LEAVE` (3)
@@ -956,7 +968,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 
 ## Money (`economy`)
 
-- Start: `STARTING_MONEY` $30,000, `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
+- Start: `STARTING_MONEY` $30,000 (about 660 cells of street), `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
   big expense (roads by the metre, roundabouts by size); signals cost nothing to build.
 - `Budget { residential_tax, commercial_tax, industrial_tax, road_upkeep, services }` with `income()`, `expenses()`
   (upkeep + services), `net()`. `economy.last_day` is yesterday's, `economy::budget_now(world)` today so far,
@@ -1099,8 +1111,11 @@ damaged-save searches check it). A resident leaving the city, or put back by und
 ## Scenarios, tests and tools
 
 - Scripted cities, built only through commands (`scenarios`): `GridPlayer` (`new(zones)`, `hierarchy()`,
-  `single_artery()`, `act`, `build_ahead`; keeps $5,000 beyond the price of its next block; every block hangs off the
-  `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
+  `single_artery()`, `dense_map()`, `act`, `build_ahead`; town blocks of 10 x 8 cells in the five rows on each side of
+  the trunk, blocks of houses 10 x 12 beyond, 22 columns, `row_depth`, `hierarchy_row`; handed out nearest the gateway
+  first; up to two blocks a zone an hour while fewer than 40 front-row cells of it are free; keeps $5,000 beyond the
+  price of its next block; every block hangs off the `x = 20` spine; `dense_map` keeps the yardstick's 10 x 5 blocks,
+  all town housing), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
   `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
   `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `town_centre(w, mixed)` (a compact grid town zoned as a town centre or
   apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle,

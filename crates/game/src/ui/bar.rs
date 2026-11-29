@@ -1311,7 +1311,7 @@ mod tests {
             balance::TICKS_PER_DAY / crate::shared::SPEEDS[3] / citysim_sim::TICKS_PER_SECOND,
             80
         );
-        assert_eq!(balance::COMMUTE_OK_S, 130.0);
+        assert_eq!(balance::COMMUTE_OK_S, 170.0);
     }
 
     #[test]

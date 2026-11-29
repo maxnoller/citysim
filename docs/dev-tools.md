@@ -74,7 +74,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
+| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues (ends near 2,400) | 2,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 

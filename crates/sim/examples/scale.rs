@@ -100,10 +100,16 @@ fn main() {
 fn free_cells(w: &World) -> [u32; 3] {
     let mut n = [0; 3];
     for (_, c) in w.zoning.cells() {
+        // Houses are the outer rows of the same housing.
+        let i = match c.zone {
+            Some(Zone::Houses) => Some(0),
+            Some(z) => Some(z as usize).filter(|&i| i < 3),
+            None => None,
+        };
         if c.free()
-            && let Some(z) = c.zone
+            && let Some(i) = i
         {
-            n[z as usize] += 1;
+            n[i] += 1;
         }
     }
     n

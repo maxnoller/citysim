@@ -42,7 +42,7 @@ Parts 2 and 3 are a record: their numbers and paths are those of commit `81c8add
   - The only randomness is `world.rng`.
   - No hash-map iteration order ever reaches the state.
   - Float maths that feeds the state goes through `libm`.
-  - Determinism is pinned by `long_scripted_run_has_a_pinned_checksum`: a hash of the save bytes after half a day of a scripted city.
+  - Determinism is pinned by `long_scripted_run_has_a_pinned_checksum`: a hash of the save bytes after a day of a scripted city.
 - **`crates/game`** is the Bevy front end. It is one binary with four parts:
   - **`shared`**: the contract.
   - **`gfx`**: drawing and the camera.

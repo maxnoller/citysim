@@ -11,7 +11,8 @@ use crate::{Cell, Command, RoadKind, World, Zone, balance, geom, scenarios};
 const DAY: u64 = balance::TICKS_PER_DAY as u64;
 const HOUR: u64 = balance::TICKS_PER_HOUR as u64;
 
-/// A growing street grid at `until` ticks.
+/// A growing street grid at `until` ticks. (A town has a few thousand
+/// residents by its third day.)
 fn grid_town(seed: u64, until: u64) -> World {
     let mut w = World::new(seed);
     let mut p = GridPlayer::new(&Zone::ALL);
@@ -56,7 +57,7 @@ fn every_car_stands_in_one_place_and_never_on_another() {
 
 #[test]
 fn drivers_walk_to_their_car_and_from_it_to_the_door() {
-    let mut w = grid_town(22, DAY + 7 * HOUR);
+    let mut w = grid_town(22, 2 * DAY + 7 * HOUR);
     let mut seen = [false; 4];
     for _ in 0..2 * HOUR {
         w.step();
@@ -90,9 +91,11 @@ fn drivers_walk_to_their_car_and_from_it_to_the_door() {
 
 #[test]
 fn the_car_a_driver_takes_is_the_one_they_parked() {
-    let mut w = grid_town(23, DAY + 6 * HOUR);
+    let mut w = grid_town(23, 2 * DAY + 6 * HOUR);
     // Drivers who just parked: where their car stands.
-    let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey)> = Default::default();
+    // (With the roads version then: a road edit may take a kerb space away,
+    // and its car is parked again near where it stood.)
+    let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey, u64)> = Default::default();
     let mut confirmed = 0;
     // (06:00 to 19:00: parked at work in the morning, home in the evening.)
     for _ in 0..13 * HOUR {
@@ -105,13 +108,17 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
                 && !matches!(w.parking.trips.get(&c).map(|t| t.leg), Some(Leg::Searching(_)))
                 && let Some(CarAt::Spot(s)) = w.parking.cars.get(&car).map(|x| x.at)
             {
-                parked.insert(c, (car, s));
+                parked.insert(c, (car, s, w.versions.roads));
             }
         }
+        // (A car someone else of the household took in the meantime, on the
+        // map or off it, is not where they left it.)
+        parked.retain(|_, (car, s, _)| w.parking.cars.get(car).map(|x| x.at) == Some(CarAt::Spot(*s)));
         // Setting off again: the same car, from that space.
         for (&c, t) in &w.parking.trips {
-            if let Some(&(car, s)) = parked.get(&c)
+            if let Some(&(car, s, roads)) = parked.get(&c)
                 && t.leg == Leg::ToCar
+                && roads == w.versions.roads
             {
                 assert_eq!(t.car, car, "{c:?} takes their own car");
                 assert_eq!(w.parking.cars[&car].at, CarAt::Spot(s), "where they left it");
@@ -313,7 +320,7 @@ fn an_old_save_gets_its_cars_parked_near_home() {
 
 #[test]
 fn car_trips_under_way_survive_save_and_load_in_lockstep() {
-    let mut w = grid_town(28, DAY + 8 * HOUR + HOUR / 3);
+    let mut w = grid_town(28, 2 * DAY + 8 * HOUR + HOUR / 3);
     let legs = |w: &World| {
         let mut l = [0; 4];
         for t in w.parking.trips.values() {
@@ -337,7 +344,7 @@ fn car_trips_under_way_survive_save_and_load_in_lockstep() {
     assert!(loaded == w, "the loaded city went its own way");
     parking::check(&loaded).unwrap();
     // The same town grown twice is the same.
-    let twice = grid_town(28, DAY + 8 * HOUR + HOUR / 3);
+    let twice = grid_town(28, 2 * DAY + 8 * HOUR + HOUR / 3);
     let mut a = twice.clone();
     let mut b = twice;
     for _ in 0..HOUR / 4 {
@@ -375,7 +382,7 @@ fn a_household_moving_in_brings_its_car_and_parks_it() {
 /// (they walk there instead), unless walking is not for them today.
 #[test]
 fn nobody_walks_to_their_car_to_drive_round_the_corner() {
-    let mut w = grid_town(30, DAY + 7 * HOUR);
+    let mut w = grid_town(30, 2 * DAY + 7 * HOUR);
     let (mut trips, mut near) = (0, 0);
     let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
     for _ in 0..8 * HOUR {

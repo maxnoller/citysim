@@ -97,7 +97,7 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
             run_to_hour(&mut w, hour, |_| {});
         }
         DemoKind::European => {
-            let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(5_000);
+            let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(2_000);
             scenarios::prebuilt(&mut w, scenarios::european);
             while w.stats.population < target && w.time.day <= MAX_DAYS {
                 w.step();

@@ -51,8 +51,12 @@ European towns:
 | semi-detached houses, net | 30-60 |
 | whole cities: Paris 210, Munich 47, Berlin 41 (their whole area, forests included) | |
 
-The game's housing is two to four times as dense as the European forms it should look like (an 8 m cell of level-3
-housing holds 18 residents: 2,800 per hectare of building). The owner's look (perimeter blocks in town, terraces and
+The game's housing was two to four times as dense as the European forms it should look like (an 8 m cell of level-3
+housing held 18 residents: 2,800 per hectare of building). Since stage 8 (#101) each form is inside its European
+range on the lot it grows on: rows of a perimeter block about 530 residents per hectare net, terraces 120-165, houses
+90-130 on the scripted grid's shallow lots and 40-60 on garden lots; the avenue city holds about 300 per hectare of
+zoned housing land, and a town of 10,000 stands on 38 ha of housing lots instead of 11 (`docs/simulation.md`,
+"Densities"). The owner's look (perimeter blocks in town, terraces and
 semis at the edge, a share of slabs in green space) gives, for a million residents:
 
 | form | share of residents | net density | residential land |

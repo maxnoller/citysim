@@ -22,7 +22,7 @@ pub const MOVE_IN_NIGHT_SHARE: f32 = 0.2;
 pub const MOVE_IN_MIN_DEMAND: f32 = -0.25;
 /// A car commute longer than this (vehicle seconds, door to door: waiting
 /// to pull out included) is hopeless ...
-pub const HOPELESS_COMMUTE_S: f32 = 300.0;
+pub const HOPELESS_COMMUTE_S: f32 = 360.0;
 /// ... and after this many hopeless commutes in a row the household leaves.
 pub const HOPELESS_COMMUTES_TO_LEAVE: u8 = 3;
 /// Leaving households drive out to the highway.

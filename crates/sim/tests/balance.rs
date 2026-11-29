@@ -304,8 +304,11 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // it a little below.)
     assert!(lowest >= hundred_cells * 9 / 10, "lowest cash ${lowest}");
     // Money is a constraint: the longest wait is a few real minutes at most.
+    // (Five: the blocks of a European grid hold courtyards and gardens, a
+    // block costs more road than it did, and the player waits for its price
+    // on the second and third days.)
     let waited = real_s(p.longest_money_wait_ticks);
-    assert!(waited <= 240.0, "waited {waited:.0} s for money");
+    assert!(waited <= 300.0, "waited {waited:.0} s for money");
     // 100 road cells are a few real minutes of net income at 5,000
     // residents (a sixth to over half of a 16-minute day: shops and works
     // pay on the hours their workers actually get in).
@@ -336,7 +339,11 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
-    assert!(real_s(p.longest_money_wait_ticks) <= 60.0);
+    // (Its district holds about a day's growth of a European town; after
+    // that it waits for money like the block-by-block player.)
+    let waited = real_s(p.longest_money_wait_ticks);
+    eprintln!("waited at most {waited:.0} s for money");
+    assert!(waited <= 300.0, "waited {waited:.0} s");
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on
