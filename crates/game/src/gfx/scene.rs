@@ -6,6 +6,7 @@
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
@@ -525,7 +526,10 @@ fn spawn_warm_up(
     }
 }
 
-/// Put the per-quality camera components on `ec`.
+/// Put the per-quality camera components on `ec`, so that a camera switched
+/// to `s` carries exactly what a new warm-up camera at `s` does (the view's
+/// part of every pipeline key comes from these: a component left over from
+/// another level would need pipelines the warm-up never compiled).
 fn insert_quality(ec: &mut EntityCommands, s: &QualitySettings) {
     ec.insert(s.msaa);
     if s.ssao {
@@ -535,7 +539,9 @@ fn insert_quality(ec: &mut EntityCommands, s: &QualitySettings) {
             ..default()
         });
     } else {
-        ec.remove::<ScreenSpaceAmbientOcclusion>();
+        // SSAO brought the depth and normal prepasses (required
+        // components): they go with it.
+        ec.remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
     }
     if s.smaa {
         ec.insert(Smaa {
@@ -741,3 +747,45 @@ fn tune_fog_and_shadows(
 }
 
 use bevy::light::CascadeShadowConfig;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::world::CommandQueue;
+
+    fn set(world: &mut World, e: Entity, q: GraphicsQuality) {
+        let mut queue = CommandQueue::default();
+        insert_quality(&mut Commands::new(&mut queue, world).entity(e), &quality_settings(q));
+        queue.apply(world);
+    }
+
+    /// The camera's components (sorted ids) and its MSAA.
+    fn look(world: &World, e: Entity) -> (Vec<bevy::ecs::component::ComponentId>, Option<Msaa>) {
+        let mut ids = world.entity(e).archetype().components().to_vec();
+        ids.sort();
+        (ids, world.get::<Msaa>(e).copied())
+    }
+
+    #[test]
+    fn a_switched_camera_carries_what_the_warm_up_camera_of_its_level_does() {
+        // The quality script's order from High: every pair of levels both
+        // ways. After each switch the world camera must look to the renderer
+        // exactly like a new warm-up camera at that level (the view's part of
+        // every pipeline key), or the switch compiles pipelines the warm-up
+        // never reached (issue 33: the prepasses SSAO brings stayed on).
+        use GraphicsQuality::*;
+        let mut world = World::new();
+        let main = world.spawn((Camera3d::default(), camera_look())).id();
+        set(&mut world, main, High);
+        for q in [Low, Medium, High, Medium, Low, High, Low, Medium, High, Low] {
+            set(&mut world, main, q);
+            let warm = world.spawn((Camera3d::default(), camera_look())).id();
+            set(&mut world, warm, q);
+            assert!(
+                look(&world, main) == look(&world, warm),
+                "{q:?}: the switched camera differs"
+            );
+            world.despawn(warm);
+        }
+    }
+}
