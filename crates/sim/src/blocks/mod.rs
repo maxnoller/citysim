@@ -68,6 +68,7 @@ fn record_change(world: &mut World, changed: &BTreeSet<SegmentId>) {
     if let Some(redo) = &mut world.walking.redo {
         redo.extend(ch.boxes.iter().copied());
     }
+    crate::changes::note_all(world, crate::changes::Kind::Roads, &ch.boxes);
     world.cache.road_change = Some(ch);
 }
 
@@ -219,5 +220,6 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     let doomed = resolve(world, &boxes);
     gc_lattices(&mut world.zoning);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     doomed
 }

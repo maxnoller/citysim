@@ -34,6 +34,7 @@ pub(crate) mod blocks;
 pub(crate) mod build;
 mod buildings;
 pub mod capacity;
+pub mod changes;
 pub mod citizens;
 pub mod command;
 pub mod curve;

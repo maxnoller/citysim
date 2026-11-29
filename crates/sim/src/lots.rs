@@ -271,6 +271,7 @@ fn refresh_around(world: &mut World, fps: &[Footprint]) {
         debug_assert!(doomed.is_empty(), "a building over a road");
     } else {
         world.versions.grid += 1;
+        crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     }
 }
 
