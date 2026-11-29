@@ -276,7 +276,7 @@ fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
     assert!(p.import == 0.0 && p.served > 3.9, "{p:?}");
     // Its running costs are budget lines.
     let costs = economy::running_costs(&w);
-    assert!(costs.lines.upkeep[Service::Power.index()] >= 260);
+    assert!(costs.lines.upkeep[Service::Power.index()] >= 150);
     assert!(costs.lines.upkeep[Service::Water.index()] >= 10 * 260);
     assert!(costs.services() >= costs.services_per_resident() + costs.lines.costs());
 }

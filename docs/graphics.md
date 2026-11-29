@@ -236,6 +236,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `cursor`: the placing tool's ghost (`ToolPreview::placing`): the lot filled and outlined (its front edge stronger),
   the model washed in the tool's colour, the trouble spot ringed.
 - `parked`: a garage's cars stand on its decks (`parking::spot_height`).
+- Brown-outs (`buildings::brownout`): the models of a building that goes without power carry `MeshTag` bit 1
+  (`TAG_DARK`); `city.wesl` keeps its windows, shop fronts, signs, lamps and far body dark. Refreshed at every
+  sharing-out and every 20 frames (near models come and go). The power stations' stacks smoke.
 - `overlay` (traffic map): a light veil and a strip per direction of every segment, coloured by `congestion_in`:
   green below `CONGESTION_BUSY`, amber up to `CONGESTION_JAM`, red from it (the bands of the ui legend). Strips stop
   at junction edges.

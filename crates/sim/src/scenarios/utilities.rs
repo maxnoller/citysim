@@ -126,7 +126,7 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
 }
 
 /// After a static layout is built (inside `prebuilt`): enough power stations for its zoned land once it is
-/// grown (a level-2 town on every zoned cell), so a town that is only stepped is never short.
+/// grown (about a level-3 town on half the zoned cells), so a town that is only stepped is never short.
 pub fn supply_for_layout(w: &mut World) {
     let mut kw = 0.0f32;
     for (_, x) in w.zoning.cells() {
@@ -141,9 +141,9 @@ pub fn supply_for_layout(w: &mut World) {
             _ => 0.0,
         };
     }
-    // Lots are a front and a yard: about half the cells carry a building.
-    let need = kw * 0.5 / 1000.0;
-    for _ in 0..12 {
+    // Lots are a front and a yard: about half the cells carry a building, at up to level 3.
+    let need = kw / 1000.0;
+    for _ in 0..40 {
         if firm_power(w) >= need {
             break;
         }

@@ -8,7 +8,7 @@
 /// hour.
 pub const IMPORT_CAPACITY: [f32; 3] = [3.0, 14.0, 14.0];
 /// What a unit-hour bought through it costs, dollars `[MWh, m³, m³]`
-/// (dearer than making it: gas burns at 35 a megawatt-hour, on top of the
+/// (dearer than making it: gas burns at 42 a megawatt-hour, on top of the
 /// station's upkeep).
 pub const IMPORT_PRICE: [f32; 3] = [55.0, 2.6, 2.2];
 /// What a megawatt-hour of spare power sells for at the highway, and the

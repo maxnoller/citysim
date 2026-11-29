@@ -909,40 +909,13 @@ fn animate_buildings(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn front_rotation_turns_the_model_front_towards_the_sim_front() {
-        for k in 0..16 {
-            let r = k as f32 * 0.4 - 3.0;
-            let front = front_rotation(r) * Vec3::Z;
-            assert!(front.distance(Vec3::new(r.cos(), 0.0, r.sin())) < 1e-5, "{r}");
-            // The lot frame's x is the model's x.
-            let lot = Lot {
-                c: Vec2::ZERO,
-                f: Vec2::new(r.cos(), r.sin()),
-                half: Vec2::ONE,
-            };
-            let x = front_rotation(r) * Vec3::X;
-            assert!(lot.world(Vec2::X).distance(Vec2::new(x.x, x.z)) < 1e-5, "{r}");
-        }
-    }
-
-    #[test]
-    fn grow_easing_ends_at_one() {
-        assert!(ease_out_back(0.0).abs() < 1e-6);
-        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-6);
-    }
-}
-
 /// `MeshTag` bit of a building's models: it has no power, so its windows, shop fronts, signs and lamps stay dark
 /// at night (`city.wesl`).
 pub const TAG_DARK: u32 = 2;
 
 /// Buildings that go without power: their models (middle, far and near, however often they are rebuilt) carry
 /// `TAG_DARK`; the others none. Only the buildings whose state changed, or whose entities are new, are touched.
+#[allow(clippy::too_many_arguments)]
 fn brownout(
     mut commands: Commands,
     sim: Res<SimWorld>,
@@ -986,4 +959,32 @@ fn brownout(
         set(&mut commands, e, true);
     }
     *dark = now;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_rotation_turns_the_model_front_towards_the_sim_front() {
+        for k in 0..16 {
+            let r = k as f32 * 0.4 - 3.0;
+            let front = front_rotation(r) * Vec3::Z;
+            assert!(front.distance(Vec3::new(r.cos(), 0.0, r.sin())) < 1e-5, "{r}");
+            // The lot frame's x is the model's x.
+            let lot = Lot {
+                c: Vec2::ZERO,
+                f: Vec2::new(r.cos(), r.sin()),
+                half: Vec2::ONE,
+            };
+            let x = front_rotation(r) * Vec3::X;
+            assert!(lot.world(Vec2::X).distance(Vec2::new(x.x, x.z)) < 1e-5, "{r}");
+        }
+    }
+
+    #[test]
+    fn grow_easing_ends_at_one() {
+        assert!(ease_out_back(0.0).abs() < 1e-6);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-6);
+    }
 }
