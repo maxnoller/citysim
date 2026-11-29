@@ -129,13 +129,13 @@ street furniture on a strip of pavement (the continental signs, a near-side sign
 cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross). Models skip
 `VisibilityRange`, so every level shows at any distance. The world is held paused so nothing moves between shots.
 
-Town streets west of the others (`sheet::TOWN_STREETS`) show the town fabric as it stands in a town: five streets,
-each two sides of joined buildings facing each other (town terraces L1-L3, block rows, town centre houses L1-L3, shop
-rows L1-L2), rows ending in a corner building at both ends; town centre and shop streets front a pedestrian street
-(cafés' tables out).
+Town streets west of the others (`sheet::TOWN_STREETS`) show the town fabric as it stands in a town: six streets, each
+two sides of joined buildings facing each other (town terraces L1-L3, block rows L1 and L3, town centre houses L1-L3,
+shop rows L1-L2, free-standing shops L2), rows ending in a corner building at both ends; town centre and shop streets
+front a pedestrian street (cafés' tables out).
 
 Named still views: `sheet`, `res`, `com`, `ind`, `town`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w m1 m1w m2
-m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t5` (the town streets, from the street;
+m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t6` (the town streets, from the street;
 from above at `-mid`/`-far`), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`, `furniture` (the
 furniture row) and `fur-NAME`, a close view of one piece (`give-way priority zone-30 pedestrian-zone parking signal
 mast arm-lamp lantern bollards bike-stands bench tree-grate bus-stop fountain market-cross`). The edge of town's

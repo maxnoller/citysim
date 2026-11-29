@@ -45,7 +45,7 @@ pub type StreetSide = (Zone, Form, u8, (u8, u8));
 /// towards +z, the second's towards -z), a corner building at both ends of
 /// a side of rows: (kind, form, level, lot cells) per side. Town centre and
 /// shop streets front a pedestrian street (a café's tables out).
-pub const TOWN_STREETS: [[StreetSide; 2]; 5] = [
+pub const TOWN_STREETS: [[StreetSide; 2]; 6] = [
     [
         (Zone::Residential, Form::Terrace, 1, (1, 2)),
         (Zone::Residential, Form::Terrace, 2, (1, 2)),
@@ -62,6 +62,10 @@ pub const TOWN_STREETS: [[StreetSide; 2]; 5] = [
     [
         (Zone::Commercial, Form::Row, 1, (1, 2)),
         (Zone::Commercial, Form::Row, 2, (1, 2)),
+    ],
+    [
+        (Zone::Residential, Form::Row, 1, (1, 2)),
+        (Zone::Commercial, Form::Detached, 2, (1, 2)),
     ],
 ];
 /// Where the town streets start (the first side's west end, its lots'
@@ -356,6 +360,7 @@ pub fn view(name: &str) -> Option<CameraPose> {
         "t3" => street(2),
         "t4" => street(3),
         "t5" => street(4),
+        "t6" => street(5),
         "m1" => row(Zone::Mixed, 1, (1, 2))?,
         "m1w" => row(Zone::Mixed, 1, (2, 2))?,
         "m2" => row(Zone::Mixed, 2, (1, 2))?,
@@ -473,7 +478,7 @@ mod tests {
                 }
             }
         }
-        assert!(view("t5-far").is_some() && view("town").is_some() && view("m3w").is_some());
+        assert!(view("t6-far").is_some() && view("town").is_some() && view("m3w").is_some());
         for r in 0..EDGE_ROWS.len() {
             for lod in 0..LODS {
                 let p = edge_slot(r, SEEDS - 1, lod);
