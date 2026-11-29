@@ -289,8 +289,13 @@ fn an_old_save_gets_its_cars_parked_near_home() {
     let mut w = w0.clone();
     // As a save from before parking: no cars, no car trips.
     w.parking = Default::default();
-    for _ in 0..balance::CAR_SWEEP_TICKS + 1 {
+    // Until the sweep has just made every household's cars (a household
+    // moving in later gets its car at the next one, or when it is taken).
+    loop {
         w.step();
+        if w.time.tick.is_multiple_of(balance::CAR_SWEEP_TICKS) {
+            break;
+        }
     }
     parking::check(&w).unwrap();
     let owned: u32 = w.households.values().map(|h| h.cars as u32).sum();

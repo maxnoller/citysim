@@ -489,7 +489,9 @@ half): always re-check ids held across frames.
   a node a changed road meets, or bound for a place within the access search (`ACCESS_SEARCH_CELLS` + 1 cells) of a
   changed piece. Broken routes go to the front of the queue. Cars elsewhere keep their routes (a new road far from
   them is not considered until their next trip). A road change not made by a command and not noted (none today)
-  queues every car.
+  queues every car. A car in a junction box the edit changed keeps its movement if the new junction has it (at its
+  line, as far in as before) or is put back at the line it came from; the cars behind it on that lane are moved back
+  as far as its body needs (`traffic::sync`, `make_room`: a ring built under traffic).
 
 ### Driving rules
 

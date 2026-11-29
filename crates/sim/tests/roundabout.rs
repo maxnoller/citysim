@@ -839,3 +839,43 @@ fn a_grand_ring_takes_the_highway_with_slip_lanes_for_right_turns() {
         assert!(lane == 1 || lane == 2, "{lane}");
     }
 }
+
+/// Rings built at a busy town's junctions in the morning rush: the cars in
+/// the boxes they replace are put back at their lines or kept just inside,
+/// and the cars waiting behind them give way to their bodies (#28: a car
+/// put back at the line stood inside the one already waiting there).
+#[test]
+fn rings_built_under_traffic_leave_no_body_inside_another() {
+    use citysim_sim::scenarios::{self, GridPlayer};
+    use common::{DAY, HOUR};
+    let found = common::par_map([1u64, 2, 3, 4], |seed| {
+        let mut w = World::new(seed);
+        let mut p = GridPlayer::new(&Zone::ALL);
+        while w.time.tick < 5 * DAY + 7 * HOUR + HOUR / 2 - balance::START_TICK_OF_DAY as u64 {
+            p.act(&mut w);
+            w.step();
+        }
+        let cars = w.vehicles.len();
+        // (As many as fit: money is no object here.)
+        w.economy.money = w.economy.money.max(5_000_000);
+        let (built, _) = scenarios::add_roundabouts_of(&mut w, &[], &[R::Small, R::Mini], 20_000);
+        assert!(built > 5, "{built} rings");
+        let mut worst = (0usize, 0.0f32);
+        for _ in 0..40 {
+            p.act(&mut w);
+            w.step();
+            let bodies = traffic::car_bodies(&w);
+            let hits = traffic::overlapping_bodies(&bodies, 0.05);
+            worst = (worst.0 + hits.len(), hits.iter().fold(worst.1, |m, h| m.max(h.2)));
+        }
+        (cars, worst)
+    });
+    for (seed, (cars, (pairs, deepest))) in found.into_iter().enumerate() {
+        assert!(cars > 150, "seed {}: a busy town ({cars} cars)", seed + 1);
+        assert!(
+            pairs == 0,
+            "seed {}: {pairs} pair-ticks overlap, deepest {deepest:.2} m",
+            seed + 1
+        );
+    }
+}
