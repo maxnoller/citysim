@@ -161,6 +161,9 @@ What the tools do:
 
 ## Selection, route and following
 
+- A building's card and panel read its uses (`Building::uses`): the title names them from the street up ("Shops &
+  flats"), one bar per use (homes: residents; shop floor, offices, workshop: jobs filled), then who is in, rent,
+  wages and shelves where they apply (`ui/people/words.rs` `use_word`, `uses_title`).
 - Inspect clicks pin what they hit (`WorldHighlight::selected`). The **side panel** (`panel/`, `PanelArea`) shows a
   person, a home, a workplace, a car, a road stretch or a junction, with back and links between views (`PeopleView`).
   - Its content is a `people::Sheet` with a headline, a portrait or symbol, the trip bar (with lateness), mood
@@ -231,7 +234,9 @@ What the tools do:
 - `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
   name and key, a description, a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions and maps only (`pages.rs`; the bulldozer
-  has none).
+  has none). The zones page offers housing, town centre, shops and offices, industry and de-zone (key Z cycles them
+  in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
+  centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
 - `city/`, the city window: statistics, people and budget pages in one plate between the top edge and the bar,

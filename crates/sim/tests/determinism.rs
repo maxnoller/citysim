@@ -40,4 +40,4 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-const PINNED_CHECKSUM: u64 = 0x4a829cf4557fec8b;
+const PINNED_CHECKSUM: u64 = 0xb3a317161ec611f4;

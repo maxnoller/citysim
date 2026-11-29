@@ -81,7 +81,7 @@ fn main() {
                         .fold(f32::INFINITY, f32::min);
                     println!(
                         "{s:?} {kind:?} straight={straight} len={len:.0}: {e} ({:?} lvl {} corner-dist {d:.2} m)",
-                        b.kind, b.level
+                        b.zone, b.level
                     );
                     let fp = b.footprint;
                     println!(

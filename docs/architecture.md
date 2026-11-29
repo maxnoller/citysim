@@ -59,8 +59,8 @@ and entry points; its submodules hold one job each, and the old public paths sti
 |---|---|---|
 | state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; undo of demolitions |
-| land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block, buildings growing on lots |
-| people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
+| land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces`, `lots`, `growth`, `buildings` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build |
+| people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
 | views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
 | persistence | `save/` (`mod`: format and extension blocks; `v3`, `v4`: frozen layouts of formats 3 and 4; `frozen`: their grid-era types) | the save format |
@@ -119,13 +119,14 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((8, ExtensionV8))  optional; older readers ignore trailing bytes
+                                   | postcard((10, ExtensionV10)) optional; older readers ignore trailing bytes
 
-ExtensionV8 { v7: ExtensionV7 { v6: ExtensionV6 { v5: .. { v1: ExtensionV1 { .. } .. }, walkers .. }, rings .. }, walk_redo }
-  block 1 budgets, unreachable_since      block 5 per-day traffic losses, advanced_today
-  block 2 junction minor-road counters    block 6 walkers, crossing timers, walk stats
-  block 3 traffic losses, trip times      block 7 roundabouts and their upkeep
-  block 4 strips of curved roads          block 8 where roads changed since the walkers found their way
+ExtensionV10 { v9: ExtensionV9 { v8: ExtensionV8 { v7: ExtensionV7 { v6: .. { v1: ExtensionV1 { .. } .. }, rings .. }, uses, jobs }, mixed .. }, walk_redo }
+  block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
+  block 2 junction minor-road counters    block 7 roundabouts and their upkeep
+  block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
+  block 4 strips of curved roads          block 9 the town centre, trips by mode
+  block 5 per-day traffic losses, advanced_today   block 10 where roads changed since the walkers found their way
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
@@ -369,11 +370,11 @@ Behaviour does not change: the pinned checksum, the headless CSVs, the save byte
 
 | direction | what the structure needs |
 |---|---|
-| Mixed-use zoning in a Western European look | `Building` grows from one `kind` to several uses. `buildings`, `growth`, `economy`, `day` (destinations) and the gfx generators each switch on `kind` today; the land code (`zoning`, `blocks`, `faces`, `growth`) is one tangle of mutual dependencies that needs a clear lot API first |
+| Mixed-use zoning in a Western European look | done in the first part: a `Building` holds several uses (`Uses`), the rules ask what it has; the land code has a lot API (`lots`), so zoning and blocks no longer reach into growth |
 | A map many times larger, up to a million residents | per-tick and per-edit costs independent of city size (section 2, item 6); citizens stepped at more than one level of detail, so `day` needs one place that decides who is simulated in detail; spatial indices; gfx streaming by chunk |
 | Buildings placed by hand, with coverage and budgets | a `Command` per placement (the command / plan / execute split is ready); coverage as derived state keyed on versions, like `derived`; budgets as lines in `economy::Budget` |
 | Land value and pollution as fields | a field type over cells, rebuilt lazily like `derived`, saved in an extension block if it carries history |
-| Public transport lines | trips that change mode: today a trip has one mode, decided in three places |
+| Public transport lines | trips that change mode: a trip has one mode, chosen in one place (`day::mode`), where a transit mode would go |
 | Unique buildings | a building kind outside zoning growth; the restore and clearing rules already treat buildings by record |
 
 ## 4. What the pass did (branches `refactor-1-sim` … `refactor-5-docs`)
@@ -420,8 +421,8 @@ Still as described in section 2, for later rounds:
 - `drive::step` is one function of about 1,100 lines.
 - Every road edit rebuilds the walking network (only the cars and walkers near the edit find their way again since
   the scale work; see `docs/performance.md`).
-- Previews scan the whole city.
-- Destination choice and trip mode are spread over several modules, with differing rules.
+- Previews scan only what is near (spatial indices since the scale work).
+- (Since done: one destination sampler, one mode choice and one off-map arrival rule in `day/choose.rs`, #75.)
 - gfx's per-module caches have no single dependency graph.
 - The gfx vehicle pose differs slightly from `drive::vehicle_pose`.
 - ui decisions match label strings.

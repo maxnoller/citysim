@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{World, balance};
+use crate::{Business, World, Zone, balance};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Stats {
@@ -28,17 +28,22 @@ pub struct Stats {
     /// town), `0.0..=1.0`.
     #[serde(default)]
     pub unemployment: f32,
-    /// Resident capacity of all residential buildings.
+    /// Places for residents in all buildings' homes.
     #[serde(default)]
     pub residential_capacity: u32,
-    /// Job places by kind.
+    /// Job places by tax line (shop floors and offices; industry).
     #[serde(default)]
     pub commercial_jobs: u32,
     #[serde(default)]
     pub industrial_jobs: u32,
-    /// Buildings by kind `[residential, commercial, industrial]`.
+    /// Buildings by the zone they grew on `[residential, commercial,
+    /// industrial]`.
     #[serde(default)]
     pub buildings_by_kind: [u32; 3],
+    /// Town-centre buildings (`Zone::Mixed`; not in `buildings_by_kind`,
+    /// whose layout the save keeps; recounted on load).
+    #[serde(skip)]
+    pub buildings_mixed: u32,
     /// Moving average of car commute durations, vehicle seconds (at 1x
     /// equal to real seconds).
     #[serde(default)]
@@ -90,18 +95,6 @@ pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
     )
 }
 
-/// Buildings by kind, residential capacity, commercial and industrial job
-/// places.
-fn building_sums(world: &World) -> [u32; 6] {
-    let mut v = [0u32; 6];
-    for b in world.buildings.values() {
-        let k = crate::derived::zone_index(b.kind);
-        v[k] += 1;
-        v[3 + k] += b.capacity;
-    }
-    v
-}
-
 /// Recompute what can be derived cheaply from state.
 pub(crate) fn update(world: &mut World) {
     let road_cells = world.cache.road_cells(&world.roads, world.versions.roads);
@@ -117,14 +110,19 @@ pub(crate) fn update(world: &mut World) {
         waiting_departures: world.traffic.pending.len() as u32,
         ..Stats::default()
     };
-    [
-        s.buildings_by_kind[0],
-        s.buildings_by_kind[1],
-        s.buildings_by_kind[2],
-        s.residential_capacity,
-        s.commercial_jobs,
-        s.industrial_jobs,
-    ] = building_sums(world);
+    for b in world.buildings.values() {
+        match b.zone {
+            Zone::Mixed => s.buildings_mixed += 1,
+            z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
+        }
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => s.residential_capacity += u.capacity,
+                Some(Business::Commercial) => s.commercial_jobs += u.capacity,
+                Some(Business::Industrial) => s.industrial_jobs += u.capacity,
+            }
+        }
+    }
     s.jobs = s.commercial_jobs + s.industrial_jobs;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);

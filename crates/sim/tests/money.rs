@@ -10,7 +10,7 @@ use common::*;
 /// A small working town that pays its way.
 fn small_town(seed: u64) -> (World, GridPlayer) {
     let mut w = World::new(seed);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     for _ in 0..3 * DAY {
         p.act(&mut w);
         w.step();

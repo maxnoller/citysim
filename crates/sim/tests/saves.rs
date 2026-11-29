@@ -26,11 +26,14 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     }
     let mk = |cell: Cell, w: &mut World| {
         let id = w.buildings.insert(Building {
-            kind: Zone::Residential,
+            zone: Zone::Residential,
             footprint: citysim_sim::Footprint::world(CellRect::single(cell), Facing::PlusY),
             level: 1,
-            capacity: 4,
-            occupied: 0,
+            uses: citysim_sim::Uses::of(&[citysim_sim::UseSlot {
+                kind: citysim_sim::Use::Homes,
+                capacity: 4,
+                occupied: 0,
+            }]),
             facing: Facing::PlusY,
             seed: 1,
             created_tick: 0,
@@ -42,7 +45,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     let f = mk(front, &mut w);
     let b = mk(back, &mut w);
     let hh = w.households.insert(Household::without_citizens(b, 2, 3));
-    w.buildings[b].occupied = 2;
+    w.buildings[b].slot_mut(citysim_sim::Use::Homes).unwrap().occupied = 2;
     w.versions.buildings += 1;
     w.versions.grid += 1;
     let old = citysim_sim::save::v3::save_as_v3(&w);
@@ -51,7 +54,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     assert!(!loaded.buildings.contains_key(b), "second-row building merged");
     let fb = &loaded.buildings[f];
     assert_eq!(fb.footprint.rect(), CellRect::from_corners(back, front));
-    assert_eq!((fb.capacity, fb.occupied), (8, 2));
+    assert_eq!((fb.home_capacity(), fb.residents()), (8, 2));
     assert_eq!(loaded.households[hh].home, f);
     assert_eq!(loaded.growth.legacy_lots_merged, 1);
     loaded.check_invariants().unwrap();

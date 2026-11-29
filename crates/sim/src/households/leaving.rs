@@ -40,7 +40,7 @@ pub(crate) fn leave(world: &mut World, id: HouseholdId, drive_out: bool) {
     if let Some(b) = world.buildings.get_mut(home) {
         // Members of a legacy household without citizens.
         if n == 0 {
-            b.occupied = b.occupied.saturating_sub(h.members as u32);
+            b.leave_home(h.members as u32);
         }
     }
     for v in world.vehicles.values_mut() {
@@ -74,12 +74,12 @@ pub(crate) fn relocate(world: &mut World, id: HouseholdId, to: BuildingId) {
         return;
     }
     if let Some(b) = world.buildings.get_mut(from) {
-        b.occupied = b.occupied.saturating_sub(n);
+        b.leave_home(n);
     }
     if let Some(p) = world.people.places.get_mut(from) {
         p.households.retain(|&x| x != id);
     }
-    world.buildings[to].occupied += n;
+    world.buildings[to].enter_home(n);
     people::place(world, to).households.push(id);
     world.households[id].home = to;
     let now = world.time.tick;

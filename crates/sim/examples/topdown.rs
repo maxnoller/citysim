@@ -245,6 +245,7 @@ fn zone_rgb(z: Zone) -> Rgb {
         Zone::Residential => [96, 176, 104],
         Zone::Commercial => [92, 140, 220],
         Zone::Industrial => [214, 170, 70],
+        Zone::Mixed => [196, 110, 84],
     }
 }
 
@@ -346,7 +347,7 @@ fn draw_world_opts(c: &mut Canvas, w: &World, v: &View, show_zones: bool, cars: 
             [p[0] + d[0] / l * k, p[1] + d[1] / l * k]
         };
         let qi = q.map(|p| inset(p, 1.2));
-        let base = zone_rgb(b.kind);
+        let base = zone_rgb(b.zone);
         let col = mix(base, [30, 30, 30], 0.35 - 0.12 * b.level as f32);
         c.poly(&qi.map(|p| v.px(p)), col, 1.0);
         // Front side: a bright band along the front edge.

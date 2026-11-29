@@ -90,7 +90,7 @@ pub(super) fn arrival_ages(world: &mut World, kind: HouseholdKind, room: u32) ->
 /// city): one in buildings of `balance::RESERVE_FROM_CAPACITY` places or
 /// more.
 pub(crate) fn reserve(b: &crate::Building) -> u32 {
-    u32::from(b.capacity >= balance::RESERVE_FROM_CAPACITY)
+    u32::from(b.home_capacity() >= balance::RESERVE_FROM_CAPACITY)
 }
 
 /// Daily costs a household of `n` expects (rent at level 1, goods), for
@@ -132,39 +132,24 @@ pub(crate) fn arrivals(world: &mut World) {
     if g.move_in_acc < 1.0 {
         return;
     }
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    let homes: Vec<BuildingId> = world
-        .buildings
-        .iter()
-        .filter(|(_, b)| b.kind == Zone::Residential && b.occupied + reserve(b) < b.capacity)
-        .filter(|(_, b)| connected(world, b.footprint))
-        .map(|(id, _)| id)
-        .collect();
     while world.growth.move_in_acc >= 1.0 {
         world.growth.move_in_acc -= 1.0;
-        if homes.is_empty() {
-            world.growth.move_in_acc = 0.0;
-            break;
-        }
         let w = arrival_weights(world);
         let kind = HouseholdKind::ALL[pick(world, &w)];
         let mut ages = arrival_ages(world, kind, u32::MAX);
-        // A home it fits in (the roomiest of a few if none does).
-        let mut best: Option<(u32, BuildingId)> = None;
-        for _ in 0..balance::HOME_SEARCH_SAMPLES {
-            let h = homes[world.rng.below(homes.len() as u32) as usize];
-            let b = &world.buildings[h];
-            let room = b.capacity.saturating_sub(b.occupied + reserve(b));
-            if room >= ages.len() as u32 {
-                best = Some((room, h));
-                break;
-            }
-            if room > 0 && best.is_none_or(|b| room > b.0) {
-                best = Some((room, h));
-            }
-        }
-        let Some((room, home)) = best else { continue };
-        ages.truncate(room as usize);
+        // A home it fits in (the one with the least missing room of a few:
+        // the first that fits).
+        let n = ages.len() as u32;
+        let room = |b: &crate::Building| b.home_capacity().saturating_sub(b.residents() + reserve(b));
+        let home = crate::day::pick_home(world, 1, None, 0.0, |_, _, b| {
+            let r = room(b);
+            (r > 0).then(|| n.saturating_sub(r) as f32)
+        });
+        let Some(home) = home else {
+            world.growth.move_in_acc = 0.0;
+            break;
+        };
+        ages.truncate(room(&world.buildings[home]) as usize);
         arrive(world, home, &ages);
     }
 }

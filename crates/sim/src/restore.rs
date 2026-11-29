@@ -23,7 +23,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::citizens::{Activity, Citizen, CitizenId, Location, Shift};
-use crate::grid::Zone;
 use crate::households::Household;
 use crate::zoning::CellRef;
 use crate::{Building, BuildingId, Footprint, World, balance, geom};
@@ -61,6 +60,8 @@ pub struct WorkerRecord {
     /// check that it is the same person).
     pub seed: u32,
     pub shift: Shift,
+    /// The use of the building they worked for.
+    pub work: crate::Use,
 }
 
 impl BuildingRecord {
@@ -136,6 +137,7 @@ impl World {
                     citizen: cid,
                     seed: c.seed,
                     shift: c.job?.shift,
+                    work: c.job?.work,
                 })
             })
             .collect();
@@ -193,7 +195,7 @@ pub(crate) fn plan(world: &World, rec: &BuildingRecord) -> Result<Footprint, Res
             now.iter().map(|c| c.j).max().unwrap_or(0),
         ];
         let l = world.zoning.lattice(lattice).ok_or(RestoreProblem::LandChanged)?;
-        let nf = crate::growth::placed(world, Footprint::new(lattice, l, lo, hi, b.facing));
+        let nf = crate::lots::placed(world, Footprint::new(lattice, l, lo, hi, b.facing));
         if nf.area() != fp.area() {
             return Err(RestoreProblem::LandChanged);
         }
@@ -209,14 +211,14 @@ pub(crate) fn plan(world: &World, rec: &BuildingRecord) -> Result<Footprint, Res
         }
         if !x.usable() {
             problem = problem.or(Some(RestoreProblem::LandChanged));
-        } else if x.zone != Some(b.kind) {
+        } else if x.zone != Some(b.zone) {
             problem = problem.or(Some(RestoreProblem::Rezoned));
         }
     }
     if let Some(p) = problem {
         return Err(p);
     }
-    if !crate::growth::has_frontage(world, &fp, b.facing) || !connected(world, &fp) {
+    if !crate::lots::has_frontage(world, &fp, b.facing) || !connected(world, &fp) {
         return Err(RestoreProblem::NoRoad);
     }
     Ok(fp)
@@ -260,22 +262,23 @@ fn connected(world: &World, fp: &Footprint) -> bool {
 
 /// Put the building back on `fp` (from [`plan`]). Returns its new id.
 pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) -> BuildingId {
+    let mut uses = rec.building.uses;
+    for u in uses.iter_mut() {
+        u.occupied = 0;
+    }
     world.cache.buildings_ix.clear();
     let id = world.buildings.insert(Building {
         footprint: fp,
-        occupied: 0,
+        uses,
         ..rec.building.clone()
     });
     world.growth.meta.insert(id, Default::default());
     world.versions.buildings += 1;
-    crate::growth::place_cells(world, id);
+    crate::lots::place_cells(world, id);
     world.versions.grid += 1;
-    if rec.building.kind == Zone::Commercial {
-        crate::errands::stock_up(world, id);
-    }
+    crate::errands::stock_up(world, id);
     world.economy.money += refund(rec);
     let now = world.time.tick;
-    let capacity = rec.building.capacity;
     for hr in &rec.households {
         let mut h = hr.household.clone();
         h.home = id;
@@ -287,7 +290,7 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
         h.state = Default::default();
         let hid = crate::households::insert(world, h);
         for m in &hr.members {
-            if world.buildings[id].occupied >= capacity {
+            if !world.buildings[id].room_for(1) {
                 break;
             }
             let old_job = m.job;
@@ -305,9 +308,10 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
                 && world
                     .buildings
                     .get(j.workplace)
-                    .is_some_and(|w| w.occupied < w.capacity && w.kind != Zone::Residential)
+                    .and_then(|w| w.uses.get(j.work))
+                    .is_some_and(|s| s.kind.is_work() && s.occupied < s.capacity)
             {
-                crate::people::hire(world, cid, j.workplace, j.shift);
+                crate::people::hire(world, cid, j.workplace, j.work, j.shift);
                 crate::people::update(world, cid, |c| {
                     if let Some(now) = c.job.as_mut() {
                         now.since_day = j.since_day;
@@ -325,17 +329,18 @@ pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) ->
             crate::people::refresh_household(world, hid);
         }
     }
-    if rec.building.kind != Zone::Residential {
-        for w in &rec.workers {
-            let free = world.buildings[id].occupied < capacity;
-            if free
-                && world
-                    .citizens
-                    .get(w.citizen)
-                    .is_some_and(|c| c.seed == w.seed && c.job_seeker())
-            {
-                crate::people::hire(world, w.citizen, id, w.shift);
-            }
+    for w in &rec.workers {
+        let free = world.buildings[id]
+            .uses
+            .get(w.work)
+            .is_some_and(|s| s.occupied < s.capacity);
+        if free
+            && world
+                .citizens
+                .get(w.citizen)
+                .is_some_and(|c| c.seed == w.seed && c.job_seeker())
+        {
+            crate::people::hire(world, w.citizen, id, w.work, w.shift);
         }
     }
     id

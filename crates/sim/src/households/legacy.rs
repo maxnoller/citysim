@@ -45,7 +45,7 @@ pub(super) fn populate(world: &mut World, hid: HouseholdId) {
     }
     let n = (h.members.max(1) as u32).min(8);
     let (seed, job, state, vehicle) = (h.seed, h.job, h.state, h.vehicle);
-    let job = job.filter(|j| world.buildings.get(*j).is_some_and(|b| b.kind != Zone::Residential));
+    let job = job.filter(|j| world.buildings.get(*j).is_some_and(|b| b.has_jobs()));
     // Ages: seniors only if nobody works.
     let r = habit(seed, 0x1E6A);
     let head = HouseholdRole::Head;
@@ -72,11 +72,14 @@ pub(super) fn populate(world: &mut World, hid: HouseholdId) {
         }
     }
     // The legacy counts move to the citizens.
-    let hb = &mut world.buildings[home];
-    hb.occupied = hb.occupied.saturating_sub(n);
-    if let Some(j) = job {
-        let jb = &mut world.buildings[j];
-        jb.occupied = jb.occupied.saturating_sub(1);
+    if let Some(h) = world.buildings[home].slot_mut(Use::Homes) {
+        h.occupied = h.occupied.saturating_sub(n);
+    }
+    let job = job.map(|j| (j, world.buildings[j].uses.work().next().map_or(Use::Shops, |s| s.kind)));
+    if let Some((j, work)) = job
+        && let Some(s) = world.buildings[j].slot_mut(work)
+    {
+        s.occupied = s.occupied.saturating_sub(1);
     }
     let rent = crate::life::rent_for(world, home, n);
     let money = (expected_daily_costs(n, rent) as f32 * balance::LEGACY_SAVINGS_DAYS).round() as i64;
@@ -115,9 +118,9 @@ pub(super) fn populate(world: &mut World, hid: HouseholdId) {
         .iter()
         .copied()
         .find(|&id| world.citizens[id].stage == LifeStage::Adult);
-    if let (Some(j), Some(w)) = (job, worker) {
-        let shift = crate::life::shift_for(world, j, false);
-        people::hire(world, w, j, shift);
+    if let (Some((j, work)), Some(w)) = (job, worker) {
+        let shift = crate::life::shift_for(world, j, work, false);
+        people::hire(world, w, j, work, shift);
     }
     crate::life::settle_household(world, hid);
     // Where they are: the worker as the old household state says.
@@ -130,9 +133,9 @@ pub(super) fn populate(world: &mut World, hid: HouseholdId) {
     match (state, trip) {
         (_, Some((v, purpose))) if world.citizens[who].drives() => {
             let (from, to) = match purpose {
-                TripPurpose::ToWork => (Some(home), job.unwrap_or(home)),
+                TripPurpose::ToWork => (Some(home), job.map_or(home, |j| j.0)),
                 TripPurpose::MoveIn => (None, home),
-                _ => (job, home),
+                _ => (job.map(|j| j.0), home),
             };
             if let Some(t) = world.traffic.trips.get_mut(v) {
                 t.citizen = Some(who);

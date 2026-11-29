@@ -419,6 +419,15 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "maps-zones",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Zones;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
             // T with the maps drawer open turns the traffic map off; the
             // drawer shows "Off".
             name: "maps-traffic-off-by-key",
@@ -462,7 +471,7 @@ fn steps() -> Vec<Step> {
                 reset(w);
                 w.resource_mut::<UiState>().perf = PerfDetail::Full;
                 w.resource_mut::<UiState>().window = Some(CityPage::Budget);
-                if let Some(id) = building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3) {
+                if let Some(id) = building_where(w, |b| b.residents() >= 3) {
                     w.write_message(UiAction::Place(id));
                 }
             },
@@ -513,7 +522,7 @@ fn steps() -> Vec<Step> {
             wait: 1.0,
             setup: |w| {
                 reset(w);
-                let b = building_where(w, |b| b.kind == Zone::Residential && b.level > 1 && b.occupied > 0);
+                let b = building_where(w, |b| b.has_homes() && b.level > 1 && b.residents() > 0);
                 let p = building_pos(w, b);
                 point(w, p);
             },
@@ -523,7 +532,7 @@ fn steps() -> Vec<Step> {
             wait: 1.0,
             setup: |w| {
                 reset(w);
-                let p = building_pos(w, building_where(w, |b| b.kind == Zone::Commercial));
+                let p = building_pos(w, building_where(w, |b| b.has_customers()));
                 point(w, p);
             },
         },
@@ -537,7 +546,7 @@ fn steps() -> Vec<Step> {
                 // network 7 in-game hours ago (paused, so the hourly check
                 // does not clear it again).
                 w.resource_mut::<SimClock>().paused = true;
-                let b = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 0);
+                let b = building_where(w, |b| b.residents() > 0);
                 let p = building_pos(w, b);
                 let world = &mut w.resource_mut::<SimWorld>().into_inner().world;
                 if let Some(id) = b {
@@ -775,6 +784,24 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "zone-mixed",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = street_spot(w, false) else { return };
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Mixed));
+                w.resource_mut::<ToolModes>().zone = ZoneMode::Paint;
+                let r = right_of(d);
+                let cells: Vec<_> = (0..12)
+                    .filter_map(|k| sim(w).zoning.cell_at(add(add(p, d, -30.0 + k as f32 * 5.0), r, 10.0)))
+                    .collect();
+                press(w, add(p, r, 10.0));
+                w.resource_mut::<ToolState>().stroke = cells;
+                point(w, Some(add(add(p, d, 30.0), r, 10.0)));
+                look(w, p, 160.0);
+            },
+        },
+        Step {
             name: "zone-frontage-curve",
             wait: 1.2,
             setup: |w| {
@@ -915,8 +942,7 @@ fn steps() -> Vec<Step> {
                 reset(w);
                 *w.resource_mut::<ActiveTool>() = ActiveTool::Bulldoze;
                 w.resource_mut::<ToolModes>().bulldoze = BulldozeMode::Road;
-                let Some(b) = building_pos(w, building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3))
-                else {
+                let Some(b) = building_pos(w, building_where(w, |b| b.residents() >= 3)) else {
                     return;
                 };
                 point(w, Some(b));
@@ -966,7 +992,7 @@ fn steps() -> Vec<Step> {
             setup: |w| {
                 reset(w);
                 w.resource_mut::<UiState>().perf = PerfDetail::Full;
-                if let Some(b) = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 0) {
+                if let Some(b) = building_where(w, |b| b.residents() > 0) {
                     w.write_message(UiAction::Place(b));
                 }
                 w.write_message(UiAction::Stats);
@@ -1037,7 +1063,7 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                let Some(id) = building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3) else {
+                let Some(id) = building_where(w, |b| b.residents() >= 3) else {
                     return;
                 };
                 w.write_message(UiAction::Place(id));
@@ -1050,12 +1076,36 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                let Some(id) = building_where(w, |b| b.kind != Zone::Residential && b.occupied >= 4) else {
+                let Some(id) = building_where(w, |b| b.uses.workers() >= 4) else {
                     return;
                 };
                 w.write_message(UiAction::Place(id));
                 let p = building_pos(w, Some(id)).unwrap_or_default();
                 look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "people-mixed",
+            wait: 1.5,
+            setup: |w| {
+                reset(w);
+                let Some(id) = building_where(w, |b| b.uses.len() >= 2 && b.residents() >= 3 && b.uses.workers() >= 1)
+                else {
+                    return;
+                };
+                w.write_message(UiAction::Place(id));
+                let p = building_pos(w, Some(id)).unwrap_or_default();
+                look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "inspect-mixed",
+            wait: 1.0,
+            setup: |w| {
+                reset(w);
+                let b = building_where(w, |b| b.uses.len() >= 2 && b.residents() > 0);
+                let p = building_pos(w, b);
+                point(w, p);
             },
         },
         Step {
@@ -1174,7 +1224,7 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                if let Some(b) = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 4) {
+                if let Some(b) = building_where(w, |b| b.residents() > 4) {
                     w.write_message(UiAction::Place(b));
                 }
                 w.resource_mut::<SimClock>().paused = true;
@@ -1621,7 +1671,7 @@ fn tour_setup(w: &mut World) {
     let c = Curve::through_corner(a, corner, end);
     let mid = c.pose_at(c.length() * 0.5, 0.0);
     let beside = add(mid.pos, right_of(mid.dir), 12.0);
-    let house = building_pos(w, building_where(w, |b| b.kind == Zone::Residential)).unwrap_or(o);
+    let house = building_pos(w, building_where(w, |b| b.zone == Zone::Residential)).unwrap_or(o);
     let mut data = w.resource_mut::<TourData>();
     data.points = vec![a, corner, end, beside, house];
     data.focus = Some(o);

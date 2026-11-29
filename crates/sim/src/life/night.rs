@@ -14,6 +14,8 @@ pub(crate) fn night(world: &mut World) {
         p.events_yesterday = p.events_today;
         p.events_today = Default::default();
         p.trips_yesterday = p.trips_today;
+        p.modes_yesterday = p.modes_today;
+        p.modes_today = Default::default();
         p.trips_today = Default::default();
         p.trips_by_hour_yesterday = p.trips_by_hour;
         p.trips_by_hour = Default::default();
@@ -323,7 +325,7 @@ pub(crate) fn events(world: &mut World, hid: HouseholdId) {
         .filter(|&m| world.citizens[m].role == HouseholdRole::Head)
         .collect();
     let children = members.len() - heads.len();
-    let room = world.buildings.get(home).is_some_and(|b| b.occupied < b.capacity);
+    let room = world.buildings.get(home).is_some_and(|b| b.room_for(1));
     // A child is born.
     let parents_age = heads.iter().any(|&m| {
         let y = world.citizens[m].age_years();
@@ -432,7 +434,7 @@ pub(crate) fn events(world: &mut World, hid: HouseholdId) {
             let other_home = o.home;
             let (stay, go) = if room {
                 (hid, other)
-            } else if world.buildings.get(other_home).is_some_and(|b| b.occupied < b.capacity) {
+            } else if world.buildings.get(other_home).is_some_and(|b| b.room_for(1)) {
                 (other, hid)
             } else {
                 continue;

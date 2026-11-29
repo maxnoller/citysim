@@ -20,7 +20,7 @@ use crate::citizens::{Activity, CitizenId, HouseholdRole, LifeEvent, LifeStage, 
 use crate::derived::rect_center;
 use crate::households::{self, HouseholdKind};
 use crate::people::{self, habit, hours};
-use crate::{BuildingId, HouseholdId, World, Zone, balance, geom};
+use crate::{BuildingId, HouseholdId, Use, World, balance, geom};
 
 mod happiness;
 mod homes;

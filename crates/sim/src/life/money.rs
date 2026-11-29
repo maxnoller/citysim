@@ -91,9 +91,9 @@ pub(super) fn transfer(world: &mut World, id: CitizenId, to: HouseholdId) {
         world.households[from].shopper = None;
     }
     if let Some(b) = world.buildings.get_mut(old_home) {
-        b.occupied = b.occupied.saturating_sub(1);
+        b.leave_home(1);
     }
-    world.buildings[new_home].occupied += 1;
+    world.buildings[new_home].enter_home(1);
     world.households[to].citizens.push(id);
     let loc = world.citizens[id].location;
     people::update(world, id, |c| {

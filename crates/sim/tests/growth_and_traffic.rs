@@ -80,8 +80,8 @@ fn growth_needs_a_road_connection_to_the_highway() {
     let cells: i32 = w.buildings.values().map(|b| b.size().0 * b.size().1).sum();
     assert!(cells >= 5, "grows once connected: {cells} cells");
     for (_, b) in w.buildings.iter() {
-        assert_eq!(b.kind, Zone::Residential);
-        assert!(b.level >= 1 && b.capacity > 0);
+        assert_eq!(b.zone, Zone::Residential);
+        assert!(b.level >= 1 && b.home_capacity() > 0);
         // Facing points at a road within reach.
         let (dx, dy) = b.facing.offset();
         let front = (1..=2).any(|k| w.grid_view().is_road(b.footprint.rect().min.offset(dx * k, dy * k)));
@@ -318,7 +318,7 @@ fn bulldozing_under_traffic_never_panics() {
     let mut p = Some(GridPlayer::new(&Zone::ALL));
     run_to(&mut w, &mut p, 2 * DAY + 2 * HOUR);
     assert!(w.vehicles.len() > 20);
-    let occupied = w.buildings.values().filter(|b| b.occupied > 0).count();
+    let occupied = w.buildings.values().filter(|b| !b.uses.empty()).count();
     assert!(occupied > 10);
     w.economy.money = 1_000_000;
     let mut rng = Rng::new(99);
