@@ -16,7 +16,8 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   mapping, fog, shadows, AO, anti-aliasing) by `GraphicsQuality`, `WorldMaterials`, the quality switch.
 - `daynight`: sun, moon, sky, fog, ambient and stars from the sim's time of day; the city material's night inputs.
 - `city_material`: `CityMaterial` and `SkyMaterial`.
-- `camera`: the orbit camera, following, `CameraOverride`, `CameraGoTo`.
+- `camera`: the orbit camera, following (the way round a followed body at 6x and 12x: `follow_way`),
+  `CameraOverride`, `CameraGoTo`.
 - `roads`, `road_geom/`, `ring_geom`, `signals`: roads, junctions, rings, markings, furniture, lamp light pools,
   traffic lights and give-way signs.
 - `land/`: where the drawn roads are, and land fitted clear of them.
@@ -318,10 +319,15 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   the fallback). It glides onto a new target through two critically damped springs in series (an offset pulled
   towards a goal that springs to zero), starting at the camera's own speed with no acceleration, slower the further
   the target (`glide_rate`), then locks to it up to 3x, so the followed thing holds still on screen. At 6x and 12x
-  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead: a spring that also takes on the target's
-  velocity (`SMOOTH_W`), so straight runs have no lag and turns and stops are spread over about 0.3 s, never more
-  than `smooth_box` (a quarter of the camera distance) behind. `follow_tests.rs` checks both, and that a glide over
-  300 m starts gently.
+  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead, never more than `smooth_box` (a quarter of the
+  camera distance) from the body. First the way is rounded (`follow_way.rs`): the mean of the target's way over
+  `look_half` (1.2 boxes) either side of the body, behind where it was drawn, ahead the way the sim gives
+  (`inspect::vehicle_path`, `Walker::ahead`, read every `WAY_EVERY_S`; the small seam between two readings dies
+  away). On a straight run that is the body itself; a turn is spread over twice the window and the bend, starting
+  before the body turns. Then a spring that also takes on that point's velocity (`SMOOTH_W`) spreads stops over
+  about 0.3 s. `follow_tests.rs` checks both, a car's and a person's turns at 12x at the normal zoom (70 m: round a
+  car's turns the view's velocity changes by up to 11 m/s a frame and its acceleration by up to 245 m/s² a frame,
+  against 17 and 767 with the spring alone), and that a glide over 300 m starts gently.
 
 ## Camera
 

@@ -13,6 +13,7 @@ mod cursor;
 mod daynight;
 mod dev;
 mod follow;
+mod follow_way;
 mod greens;
 mod guides;
 mod land;
