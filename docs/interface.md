@@ -296,7 +296,10 @@ ignored while the menu is open or the keyboard is in a plate.
   little slower than the window on bigger screens and shrinks it slower on smaller ones.
 - The player's size (`UI_SCALES`) multiplies the scale, but it is held back so `theme::MIN_LAYOUT` (1380x700 logical)
   always fits.
-- Below a logical width of 1660 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+- Below a logical width of 1800 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+  The drawer compacts with it (`tray::compact_tray`): less padding, narrower items, closer figures, no locked
+  Highway item, and the zones page shows only its cell count. The widest pages at the narrowest layouts are capture
+  states (`tight-roads`, `tight-zones` just above the threshold; `min-roads`, `min-zones` at `MIN_LAYOUT`).
   Where even that is too narrow, the tool slots move into the room between the vitals and the clock.
 
 ## Settings and saves

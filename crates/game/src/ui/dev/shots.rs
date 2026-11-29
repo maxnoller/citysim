@@ -297,6 +297,39 @@ fn home_front(w: &World, kind: RoadKind) -> Option<([f32; 2], [f32; 2])> {
     })
 }
 
+/// Reset, then a window of `w` x `h` at interface size `scale` (an index into `settings::UI_SCALES`).
+fn window_at(world: &mut World, w: u32, h: u32, scale: usize) {
+    reset(world);
+    world.resource_mut::<UiState>().ui_scale = scale;
+    if let Ok(mut win) = world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+    {
+        win.resolution.set(w as f32, h as f32);
+    }
+}
+
+/// An avenue curve being drawn across open land (as `road-curve`: its price has four digits).
+fn avenue_curve(w: &mut World) {
+    let Some(o) = open_land(w, 150.0) else { return };
+    let a = add(o, [-1.0, 0.0], 130.0);
+    let corner = add(o, [0.0, -1.0], 40.0);
+    let d = rotate(citysim_sim::curve::unit([corner[0] - a[0], corner[1] - a[1]]), 90.0);
+    drawing(w, RoadMode::Curve, Shape::Curve, &[a, corner], &[]);
+    *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+    point(w, Some(add(add(corner, d, 110.0), [d[1], -d[0]], 3.0)));
+    look(w, add(o, [-1.0, 0.0], 30.0), 380.0);
+}
+
+/// The zone fill tool beside a street (as `zone-fill`).
+fn zone_fill(w: &mut World) {
+    let Some((p, d)) = street_spot(w, false) else { return };
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
+    w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
+    point(w, Some(add(p, right_of(d), 12.0)));
+    look(w, p, 260.0);
+}
+
 /// Centre and half-size of a set of points.
 fn extent(pts: &[[f32; 2]]) -> ([f32; 2], f32) {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -1567,6 +1600,40 @@ fn steps() -> Vec<Step> {
                 if let Some(id) = who {
                     w.write_message(UiAction::Person(id));
                 }
+            },
+        },
+        // The drawer at the narrowest wide layout (just above `theme::COMPACT_W`) and at the narrowest compact one
+        // (`theme::MIN_LAYOUT`: 1280x720 at 130 %), each with its widest page: roads with a four-digit price, zones.
+        Step {
+            name: "tight-roads",
+            wait: 2.0,
+            setup: |w| {
+                window_at(w, 1650, 928, 1);
+                avenue_curve(w);
+            },
+        },
+        Step {
+            name: "tight-zones",
+            wait: 1.5,
+            setup: |w| {
+                window_at(w, 1650, 928, 1);
+                zone_fill(w);
+            },
+        },
+        Step {
+            name: "min-roads",
+            wait: 2.0,
+            setup: |w| {
+                window_at(w, 1280, 720, 3);
+                avenue_curve(w);
+            },
+        },
+        Step {
+            name: "min-zones",
+            wait: 1.5,
+            setup: |w| {
+                window_at(w, 1280, 720, 3);
+                zone_fill(w);
             },
         },
     ]
