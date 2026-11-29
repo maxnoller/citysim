@@ -158,7 +158,6 @@ pub fn office_name(seed: u32) -> String {
 }
 
 /// The name over a works from a seed.
-#[allow(dead_code)] // the works restyle puts it over their doors
 pub fn works_name(seed: u32) -> String {
     let h = hash(seed ^ 0x1656_67b1);
     format!("{} {}", pick(&WORKS, h), pick(&FAMILIES, h >> 8))
