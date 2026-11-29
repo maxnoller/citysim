@@ -86,6 +86,11 @@ pub enum Glow {
     /// alpha 0..1 across from the footway. A white edge line and bicycle
     /// symbols.
     Cycle = 32,
+    /// Granite setts of pedestrian streets and squares: `uv.y` metres along,
+    /// alpha metres across (any frame: squares use world `x` and `z`).
+    /// Small setts laid in segmental arcs, with a darker granite band where
+    /// the across coordinate is negative (a gutter or border).
+    Setts = 33,
 }
 
 /// `Glow::Ground` modes (`uv.y`): open grass (meadow, dry patches,

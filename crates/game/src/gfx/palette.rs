@@ -52,6 +52,21 @@ pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
 /// Motorway direction signs.
 pub const SIGN_BLUE: Color = c(0x1F4F9C);
+/// Road signs (continental): the white face, red rims, the priority road's
+/// yellow, black lettering, the grey poles and backs, the bus stop's green.
+pub const SIGN_WHITE: Color = c(0xF1EFE8);
+pub const SIGN_RED: Color = c(0xC8322B);
+pub const SIGN_YELLOW: Color = c(0xF2BE2C);
+pub const SIGN_BLACK: Color = c(0x202225);
+pub const SIGN_POLE: Color = c(0xA9AEB2);
+pub const SIGN_BACK: Color = c(0x8E9396);
+pub const BUS_GREEN: Color = c(0x1F7A4A);
+/// Old-style street lanterns and their posts (dark green-grey cast iron).
+pub const LANTERN: Color = c(0x2F3A36);
+/// Tree grates and bollards: cast iron.
+pub const CAST_IRON: Color = c(0x3A3D40);
+/// Bus shelter glass (opaque in this look: a pale blue-grey).
+pub const SHELTER_GLASS: Color = c(0xA9C3CF);
 /// Red surfacing of cycle tracks.
 pub const CYCLE_TRACK: Color = c(0xA5503F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);

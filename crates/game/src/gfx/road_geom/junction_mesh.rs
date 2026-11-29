@@ -149,6 +149,15 @@ pub(super) fn asphalt_of(arms: &[Arm]) -> [f32; 4] {
     })
 }
 
+/// The surface of a box, cap or filler between these arms: setts where every arm is paved, else asphalt.
+pub(super) fn box_surface(m: &mut MeshBuilder, center: Vec2, ring: &[Vec2], arms: &[Arm]) {
+    if !arms.is_empty() && arms.iter().all(|a| a.style.paved) {
+        surface::setts_fan(m, center, ring);
+    } else {
+        surface::box_fan(m, center, ring, asphalt_of(arms), open_road(arms));
+    }
+}
+
 /// Any arm a highway: its box is open asphalt (no gutter).
 pub(super) fn open_road(arms: &[Arm]) -> bool {
     arms.iter().any(|a| a.style.highway)
@@ -220,7 +229,7 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
             }
         }
     }
-    surface::box_fan(m, node.pos, &ring, asphalt_of(arms), open_road(arms));
+    box_surface(m, node.pos, &ring, arms);
     // Zebra crossings just inside each arm's cut (the sim keeps its margin
     // between the stop line and the crossing carriageways free for them).
     let white = lin(palette::MARKING);
@@ -275,7 +284,7 @@ pub(super) fn mesh_end(m: &mut MeshBuilder, node: &NodeLayout) {
     // Half circle from the right kerb round the back to the left kerb.
     let a0 = angle(n);
     let pts = arc(node.pos, st.h, a0, PI);
-    surface::box_fan(m, node.pos, &pts, asphalt_of(&node.arms), open_road(&node.arms));
+    box_surface(m, node.pos, &pts, &node.arms);
     if st.walk > 0.0 {
         let outer = arc(node.pos, st.outer(), a0, PI);
         walk_strip(m, &pts, &outer);
@@ -320,7 +329,7 @@ pub(super) fn mesh_through(m: &mut MeshBuilder, node: &NodeLayout) {
         sweep += TAU;
     }
     let road = arc(node.pos, st.h, sweep_a, sweep);
-    surface::box_fan(m, node.pos, &road, asphalt_of(&node.arms), open_road(&node.arms));
+    box_surface(m, node.pos, &road, &node.arms);
     if st.walk > 0.0 {
         let outer = arc(node.pos, st.outer(), sweep_a, sweep);
         walk_strip(m, &road, &outer);

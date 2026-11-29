@@ -1,7 +1,10 @@
 //! Junction control as the player sees it: traffic lights at every
 //! signalled junction (a pole at each approach's stop line, a mast arm over
 //! avenues) whose heads show exactly the aspect the sim reports, and
-//! give-way markings and signs on the yielding arms of priority junctions.
+//! give-way markings and signs on the yielding arms of priority junctions and
+//! roundabouts, the priority road's diamond on the major arms, and the signs
+//! (and bollards) where a 30 zone or a pedestrian zone begins
+//! (`road_geom::signs`).
 //!
 //! Static furniture (poles, housings, signs, shark teeth) is one mesh per
 //! junction, rebuilt only when that junction's control or geometry changes
@@ -16,12 +19,12 @@ use std::hash::{Hash, Hasher};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use citysim_sim::junction::{self, JunctionControl};
-use citysim_sim::{Aspect, NodeId, SegmentId};
+use citysim_sim::{Aspect, NodeId, RoadKind, SegmentId};
 
 use super::city_material::{CityMaterial, city_material};
 use super::mesh_util::{Glow, MeshBuilder};
 use super::palette::{self, lin};
-use super::road_geom::{self, MARK_Y, NodeLayout, WALK_Y};
+use super::road_geom::{self, MARK_Y, NodeLayout, WALK_Y, signs};
 use super::scene::WorldMaterials;
 use crate::shared::{GameSet, SimWorld};
 
@@ -245,7 +248,10 @@ fn furniture(
             }
             // Every arm of a roundabout gives way to the ring.
             JunctionControl::Priority | JunctionControl::Roundabout => {
+                let foot = Vec3::new(base.x, WALK_Y, base.y);
                 if control == JunctionControl::Priority && major.get(&arm.seg).copied().unwrap_or(true) {
+                    // The major road: the priority road's yellow diamond.
+                    signs::on_pole(&mut m, foot, arm.dir, signs::priority_road);
                     continue;
                 }
                 // Give-way line (dashed) with triangles ("shark teeth")
@@ -265,34 +271,46 @@ fn furniture(
                     m.glow(Glow::Paint, 0.0, |m| tri2(m, a, b, tip, MARK_Y + 0.004, white));
                     o += 0.7;
                 }
-                // Give-way sign: red-bordered white triangle, point down.
-                let foot = Vec3::new(base.x, WALK_Y, base.y);
-                m.cylinder(foot, 0.05, 2.35, 5, palette::GUARDRAIL, palette::GUARDRAIL);
-                let face = Vec3::new(arm.dir.x, 0.0, arm.dir.y);
-                let side = Vec3::new(right.x, 0.0, right.y);
-                let c = foot + Vec3::Y * 2.2 + face * 0.06;
-                let (r, w) = (0.42, 0.28);
-                let red = Color::srgb_u32(0xC8322B);
-                // Front (towards the driver) and back faces.
-                let (p0, p1, p2) = (
-                    c + Vec3::Y * 0.24 + side * r,
-                    c + Vec3::Y * 0.24 - side * r,
-                    c - Vec3::Y * 0.48,
-                );
-                m.glow(Glow::Sign, 0.0, |m| {
-                    m.tri_facing(p0, p1, p2, face, red);
-                });
-                m.tri_facing(p0, p1, p2, -face, palette::GUARDRAIL);
-                let (q0, q1, q2) = (
-                    c + Vec3::Y * 0.17 + side * w + face * 0.01,
-                    c + Vec3::Y * 0.17 - side * w + face * 0.01,
-                    c - Vec3::Y * 0.32 + face * 0.01,
-                );
-                m.tri_facing(q0, q1, q2, face, palette::MARKING);
+                signs::on_pole(&mut m, foot, arm.dir, signs::give_way);
             }
         }
     }
+    zone_entries(&mut m, node);
     (m, heads)
+}
+
+/// Entries to a 30 zone (narrow residential streets) and to a pedestrian zone: the zone's sign on the right
+/// of the way in, facing whoever turns in from the junction, where the junction has an arm outside the zone;
+/// and at a pedestrian street's entry a bollard either side of the way delivery vans use.
+fn zone_entries(m: &mut MeshBuilder, node: &NodeLayout) {
+    let outside = |kind: RoadKind| {
+        node.arms
+            .iter()
+            .any(|a| a.kind != kind && a.kind != RoadKind::Pedestrian && !a.style.highway)
+    };
+    for arm in &node.arms {
+        let st = arm.style;
+        let draw: fn(&mut MeshBuilder, &signs::Plate) = match arm.kind {
+            RoadKind::Narrow if outside(RoadKind::Narrow) => signs::zone_30,
+            RoadKind::Pedestrian if outside(RoadKind::Pedestrian) => signs::pedestrian_zone,
+            _ => continue,
+        };
+        // Right of the way in (away from the node) is `perp(dir)`; beyond a
+        // roundabout's zebra out on the arm.
+        let along = if node.ring.is_some() {
+            super::ring_geom::ZEBRA_SPAN.1 + 1.2
+        } else {
+            1.8
+        };
+        let p = arm.at(along, st.h + 0.45);
+        signs::on_pole(m, Vec3::new(p.x, WALK_Y, p.y), -arm.dir, draw);
+        if arm.kind == RoadKind::Pedestrian {
+            for o in [-1.0f32, 1.0] {
+                let q = arm.at(along - 0.6, o * (st.h - 0.35));
+                road_geom::bollard(m, Vec3::new(q.x, road_geom::ROAD_Y, q.y));
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -336,6 +354,9 @@ fn sync_junctions(
         road_geom::hash_node(node, &mut h);
         for a in &j.arms {
             a.major.hash(&mut h);
+        }
+        for a in &node.arms {
+            a.kind.hash(&mut h);
         }
         let hash = h.finish();
         seen.push(n);

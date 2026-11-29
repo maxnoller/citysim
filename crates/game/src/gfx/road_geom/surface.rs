@@ -29,8 +29,8 @@ pub fn asphalt_tag(st: &Style) -> Glow {
     if st.highway {
         Glow::AsphaltOpen
     } else if st.paved {
-        // Paving: a plain surface, no asphalt wear.
-        Glow::Body
+        // Setts, no asphalt wear.
+        Glow::Setts
     } else {
         Glow::Asphalt
     }
@@ -50,7 +50,15 @@ pub fn asphalt(m: &mut MeshBuilder, f: &Frame, t0: f32, t1: f32, st: &Style) {
         palette::ASPHALT
     });
     let lw = lane_w(st);
-    let lane = |o: f32| (st.h - o.abs()) / lw;
+    // Lanes; on a paved street metres across from the gutter (a band of
+    // darker setts along each kerb, `SETTS_GUTTER` wide).
+    let lane = |o: f32| {
+        if st.paved {
+            st.h - o.abs() - SETTS_GUTTER
+        } else {
+            (st.h - o.abs()) / lw
+        }
+    };
     let mut halves = vec![(-st.h, 0.0), (0.0, st.h)];
     if st.highway {
         halves.push((-st.h - SHOULDER, -st.h));
@@ -132,6 +140,23 @@ pub fn box_fan(m: &mut MeshBuilder, center: Vec2, ring: &[Vec2], col: [f32; 4], 
                     (lift(a, ROAD_Y), col, [0.0, BOX_LANE]),
                     (lift(b, ROAD_Y), col, [0.0, BOX_LANE]),
                 ]);
+            }
+        }
+    });
+}
+
+/// Width of the band of darker setts along a paved street's kerbs.
+pub const SETTS_GUTTER: f32 = 0.48;
+
+/// A paved junction box (every arm a pedestrian street): setts in world coordinates.
+pub fn setts_fan(m: &mut MeshBuilder, center: Vec2, ring: &[Vec2]) {
+    let col = lin(palette::PAVING);
+    m.glow(Glow::Setts, 0.0, |m| {
+        let v = |p: Vec2| (lift(p, ROAD_Y), col, [p.x, p.y]);
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            if (a - center).perp_dot(b - center).abs() > 1e-6 {
+                m.tri_surf_up([v(center), v(a), v(b)]);
             }
         }
     });

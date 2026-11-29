@@ -1,5 +1,6 @@
 //! Squares: the cells zoned `Zone::Square`, drawn as a paved public place
-//! (stone setts in two shades, a few trees in planted squares, benches),
+//! (granite setts in arcs, trees in grates, benches, lanterns, cycle stands,
+//! bollards along the roads, a fountain or a market cross in a larger one),
 //! over the land and under the zone overlay. In chunks that follow the
 //! world (`follow.rs`): an edit redoes the chunks it reached.
 
@@ -9,10 +10,11 @@ use bevy::prelude::*;
 use citysim_sim::{CellRef, World, Zone};
 
 use super::follow::{DirtyChunks, Rebuild, RebuildBudget, WorldChanges};
-use super::mesh_util::MeshBuilder;
+use super::mesh_util::{Glow, MeshBuilder};
 use super::noise;
 use super::palette::{self, lin, shade};
 use super::props;
+use super::road_geom;
 use super::scene::WorldMaterials;
 use crate::shared::{GameSet, SimWorld};
 
@@ -20,8 +22,9 @@ use crate::shared::{GameSet, SimWorld};
 const Y_PAVING: f32 = 0.04;
 /// Side of a chunk (metres).
 const CHUNK_M: f32 = 128.0;
-/// How far a change can show in a square (a road beside it takes cells).
-const REACH_M: f32 = 8.0;
+/// How far a change can show in a square (a road beside it takes cells; a
+/// square's middle, where its fountain stands, moves as cells join or go).
+const REACH_M: f32 = 48.0;
 
 #[derive(Default)]
 struct SquareChunks {
@@ -56,8 +59,9 @@ fn square_cell(world: &World, c: CellRef) -> Option<(Vec<Vec3>, Vec3, IVec2)> {
 fn cells_of_chunk(world: &World, c: IVec2) -> Vec<CellRef> {
     // A little wider than the chunk: a cell is drawn where its corners'
     // centre falls.
-    let (x0, z0) = (c.x as f32 * CHUNK_M - REACH_M, c.y as f32 * CHUNK_M - REACH_M);
-    let (x1, z1) = (x0 + CHUNK_M + 2.0 * REACH_M, z0 + CHUNK_M + 2.0 * REACH_M);
+    const PAD: f32 = 8.0;
+    let (x0, z0) = (c.x as f32 * CHUNK_M - PAD, c.y as f32 * CHUNK_M - PAD);
+    let (x1, z1) = (x0 + CHUNK_M + 2.0 * PAD, z0 + CHUNK_M + 2.0 * PAD);
     citysim_sim::zoning::cells_in_quad(world, &[[x0, z0], [x1, z0], [x1, z1], [x0, z1]])
         .into_iter()
         .filter(|&cell| square_cell(world, cell).is_some_and(|(_, _, k)| k == c))
@@ -142,32 +146,199 @@ fn update_squares(
     }
 }
 
-/// The paving, trees and benches of these square cells.
+/// Cells of a square with at least this many (in one chunk) get a fountain or a market cross in the middle.
+const FEATURE_CELLS: usize = 6;
+
+/// The whole square `c` belongs to: the square cells joined to it side by side in its lattice (in any chunk).
+fn square_of(world: &World, c: CellRef) -> Vec<CellRef> {
+    let is_square = |c: CellRef| {
+        world
+            .zoning
+            .cell(c)
+            .is_some_and(|x| x.zone == Some(Zone::Square) && x.usable())
+    };
+    let mut seen = std::collections::BTreeSet::from([c]);
+    let mut todo = vec![c];
+    while let Some(c) = todo.pop() {
+        for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let n = c.offset(di, dj);
+            // A town square is a few dozen cells at most; stop well beyond.
+            if seen.len() < 4096 && !seen.contains(&n) && is_square(n) {
+                seen.insert(n);
+                todo.push(n);
+            }
+        }
+    }
+    seen.into_iter().collect()
+}
+
+/// Where a square's fountain or market cross stands: the cell nearest the middle of a square of at least
+/// [`FEATURE_CELLS`] cells.
+fn feature_cell(world: &World, square: &[CellRef]) -> Option<CellRef> {
+    if square.len() < FEATURE_CELLS {
+        return None;
+    }
+    let centres: Vec<(CellRef, Vec3)> = square
+        .iter()
+        .filter_map(|&c| square_cell(world, c).map(|(_, centre, _)| (c, centre)))
+        .collect();
+    let mid = centres.iter().map(|p| p.1).sum::<Vec3>() / centres.len().max(1) as f32;
+    centres
+        .iter()
+        .min_by(|a, b| {
+            a.1.distance_squared(mid)
+                .total_cmp(&b.1.distance_squared(mid))
+                .then(a.0.cmp(&b.0))
+        })
+        .map(|p| p.0)
+}
+
+/// The paving, trees, benches, lanterns and bollards of these square cells, and a fountain or a market cross in
+/// the middle of a larger square.
 fn square_mesh(world: &World, cells: &[CellRef]) -> Option<Mesh> {
+    use citysim_sim::Facing;
     let mut m = MeshBuilder::new();
-    let stone = palette::PAVING;
-    for &c in cells {
-        let Some((ring, centre, _)) = square_cell(world, c) else {
+    let stone = lin(palette::PAVING);
+    let rings: Vec<(CellRef, Vec<Vec3>, Vec3)> = cells
+        .iter()
+        .filter_map(|&c| square_cell(world, c).map(|(ring, centre, _)| (c, ring, centre)))
+        .collect();
+    // Setts in world coordinates, so neighbouring cells and chunks join.
+    m.glow(Glow::Setts, 0.0, |m| {
+        for (_, ring, centre) in &rings {
+            let v = |p: Vec3| (p, stone, [p.x, p.z]);
+            for i in 0..ring.len() {
+                m.tri_surf_up([v(*centre), v(ring[i]), v(ring[(i + 1) % ring.len()])]);
+            }
+        }
+    });
+    // The middle of each larger square (the whole square, wherever it
+    // reaches; drawn by the chunk of its middle cell).
+    let mut features: Vec<usize> = Vec::new();
+    let mut done: std::collections::BTreeSet<CellRef> = std::collections::BTreeSet::new();
+    for (c, _, _) in &rings {
+        if done.contains(c) {
+            continue;
+        }
+        let square = square_of(world, *c);
+        done.extend(square.iter().copied());
+        let Some(at) = feature_cell(world, &square) else {
             continue;
         };
-        let h = noise::hash2(c.i, c.j, 0x5A0A);
-        let tone = if (c.i + c.j).rem_euclid(2) == 0 { 1.0 } else { 0.94 };
-        m.fan_up(centre, &ring, lin(shade(stone, tone)));
-        // A tree in every third cell, a bench beside some of the others.
-        let yaw = (h % 628) as f32 / 100.0;
-        match (c.i * 2 + c.j).rem_euclid(3) {
-            0 => props::round_tree(&mut m, centre.with_y(0.0), 0.9, palette::HEDGE, yaw),
-            1 if h.is_multiple_of(2) => {
-                m.box_yaw(
-                    centre.with_y(0.0),
-                    Vec3::new(1.6, 0.45, 0.5),
-                    yaw,
-                    palette::METAL_DARK,
-                    shade(palette::STONE, 0.8),
-                );
+        let Some(k) = rings.iter().position(|r| r.0 == at) else {
+            continue;
+        };
+        features.push(k);
+        let p = rings[k].2.with_y(Y_PAVING);
+        if noise::hash2(at.i, at.j, 0xF0A7).is_multiple_of(3) {
+            market_cross(&mut m, p);
+        } else {
+            fountain(&mut m, p);
+        }
+    }
+    for (k, (c, ring, centre)) in rings.iter().enumerate() {
+        let c = *c;
+        let ground = centre.with_y(Y_PAVING);
+        // Bollards along the edges that face a road, a little in from the edge.
+        if let Some(cell) = world.zoning.cell(c) {
+            for (f, (a, b)) in [
+                (Facing::MinusY, (0, 1)),
+                (Facing::PlusX, (1, 2)),
+                (Facing::PlusY, (2, 3)),
+                (Facing::MinusX, (3, 0)),
+            ] {
+                if !cell.fronts_on(f) {
+                    continue;
+                }
+                let (a, b) = (ring[a], ring[b]);
+                let len = a.distance(b);
+                let n = (len / 2.0).floor().max(1.0) as usize;
+                for i in 0..n {
+                    let q = a.lerp(b, (i as f32 + 0.5) / n as f32);
+                    let q = q + (ground - q).normalize_or_zero() * 0.4;
+                    road_geom::bollard(&mut m, q.with_y(Y_PAVING));
+                }
             }
-            _ => {}
+        }
+        if features.contains(&k) {
+            continue;
+        }
+        let h = noise::hash2(c.i, c.j, 0x5A0A);
+        // A tree in a grate in every third cell; benches facing it, a
+        // lantern, cycle stands or a bin in the others.
+        let yaw = (h % 628) as f32 / 100.0;
+        let face = Vec2::from_angle(yaw);
+        match (c.i * 2 + c.j).rem_euclid(3) {
+            0 => {
+                road_geom::tree_grate(&mut m, Vec2::new(ground.x, ground.z), face);
+                props::round_tree(&mut m, ground, 0.9, palette::HEDGE, yaw);
+            }
+            1 => match h % 4 {
+                0 | 1 => {
+                    road_geom::bench(&mut m, ground, face);
+                    road_geom::litter_bin(&mut m, ground + Vec3::new(-face.y, 0.0, face.x) * 1.3);
+                }
+                2 => road_geom::lantern(&mut m, ground),
+                _ => {}
+            },
+            _ => match h % 5 {
+                0 => road_geom::bike_stands(&mut m, ground, face, 4),
+                1 => road_geom::lantern(&mut m, ground),
+                _ => {}
+            },
         }
     }
     (!m.is_empty()).then(|| m.build())
+}
+
+/// A round stone fountain at `p`: a basin of water with a rim, a column with a bowl in the middle.
+fn fountain(m: &mut MeshBuilder, p: Vec3) {
+    let stone = palette::STONE;
+    let ring = |r: f32, y: f32| -> Vec<Vec3> {
+        (0..12)
+            .map(|k| {
+                let d = Vec2::from_angle(k as f32 / 12.0 * std::f32::consts::TAU);
+                p + Vec3::new(d.x * r, y, d.y * r)
+            })
+            .collect()
+    };
+    m.cylinder(p, 2.6, 0.5, 12, shade(stone, 0.9), stone);
+    // The water inside the rim: metres from the rim and the depth share for
+    // the water shader.
+    let water = lin(palette::WATER);
+    let (inner, mid) = (ring(2.3, 0.52), p + Vec3::Y * 0.52);
+    m.glow(Glow::Water, 0.0, |m| {
+        for i in 0..inner.len() {
+            let j = (i + 1) % inner.len();
+            m.tri_surf_up([
+                (mid, water, [2.3, 1.0]),
+                (inner[i], water, [0.0, 0.0]),
+                (inner[j], water, [0.0, 0.0]),
+            ]);
+        }
+    });
+    m.cylinder(p, 0.35, 1.6, 8, stone, stone);
+    m.cylinder(p + Vec3::Y * 1.6, 0.9, 0.18, 8, shade(stone, 0.95), stone);
+    m.cylinder(p + Vec3::Y * 1.78, 0.14, 0.9, 6, stone, stone);
+    m.cone(p + Vec3::Y * 2.68, 0.22, 0.35, 6, shade(stone, 1.05), 0.0);
+}
+
+/// A market cross at `p`: three steps, a slim column and a small cross on top.
+fn market_cross(m: &mut MeshBuilder, p: Vec3) {
+    let stone = palette::STONE;
+    for (k, w) in [2.6f32, 2.0, 1.4].into_iter().enumerate() {
+        m.box_yaw(
+            p + Vec3::Y * (k as f32 * 0.22),
+            Vec3::new(w, 0.22, w),
+            0.0,
+            shade(stone, 0.9),
+            stone,
+        );
+    }
+    let top = p + Vec3::Y * 0.66;
+    m.box_yaw(top, Vec3::new(0.6, 0.5, 0.6), 0.0, shade(stone, 0.95), stone);
+    m.cylinder(top + Vec3::Y * 0.5, 0.17, 3.4, 8, stone, stone);
+    let head = top + Vec3::Y * 3.9;
+    m.box_yaw(head, Vec3::new(0.14, 1.0, 0.14), 0.0, stone, stone);
+    m.box_yaw(head + Vec3::Y * 0.55, Vec3::new(0.62, 0.14, 0.14), 0.0, stone, stone);
 }

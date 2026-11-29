@@ -385,6 +385,44 @@ fn paving_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a_in: f32, ft: f32, fa: 
     return base * mix(dirt, k * dirt * (1.0 - 0.22 * joint), f);
 }
 
+// Granite setts (`Glow::Setts`): `t` metres along, `a` metres across. Small
+// setts laid in segmental arcs (rows bent into scallops 1.8 m wide), each
+// sett its own shade of grey or buff; where `a` is negative a band of
+// larger, darker setts in straight rows (a gutter or a border).
+fn setts_color(base: vec3<f32>, wp: vec3<f32>, t: f32, a: f32, ft: f32, fa: f32) -> vec3<f32> {
+    var g: vec2<f32>;
+    var tone = 1.0;
+    var size = 0.11;
+    if a < 0.0 {
+        size = 0.16;
+        g = vec2<f32>(t / size + 0.5 * floor(-a / size), -a / size);
+        tone = 0.8;
+    } else {
+        let u = fract(t / 1.8) * 2.0 - 1.0;
+        let r = (a + 0.42 * (1.0 - u * u)) / size;
+        g = vec2<f32>(t / (size * 1.1) + 0.5 * floor(r), r);
+    }
+    let id = floor(g);
+    let h = hash21(id + vec2<f32>(7.0, 2.0));
+    let h2 = hash21(id + vec2<f32>(1.0, 9.0));
+    let joint = max(1.0 - smoothstep(0.0, 0.1, line_dist(g.x)), 1.0 - smoothstep(0.0, 0.1, line_dist(g.y)));
+    let f = pattern_fade(max(ft, fa) / size);
+    let buff = vec3<f32>(1.04, 1.0, 0.92);
+    let grey = vec3<f32>(0.93, 0.95, 0.98);
+    let sett = base * mix(grey, buff, h2) * (0.84 + 0.24 * h);
+    let dirt = 0.94 + 0.1 * vnoise(wp.xz / 5.0);
+    var c = tone * dirt * mix(base * 0.93, sett * (1.0 - 0.38 * joint), f);
+    // Bands of darker granite every 6 m both ways, read from further off.
+    if a >= 0.0 {
+        let band = max(
+            1.0 - smoothstep(0.022, 0.03, line_dist(t / 6.0)),
+            1.0 - smoothstep(0.022, 0.03, line_dist(a / 6.0)),
+        );
+        c = mix(c, base * 0.72, band * pattern_fade(max(ft, fa) / 0.6));
+    }
+    return c;
+}
+
 // Kerb stones: granite, a metre long, each a little different.
 fn kerb_color(base: vec3<f32>, wp: vec3<f32>, t: f32, ft: f32) -> vec3<f32> {
     let id = floor(t);
@@ -554,6 +592,8 @@ fn fragment(
         pbr_input.material.base_color = vec4<f32>(col, 1.0);
     } else if kind == 27u {
         pbr_input.material.base_color = vec4<f32>(paving_color(base, wp, cu, ca, fcu, fca), 1.0);
+    } else if kind == 33u {
+        pbr_input.material.base_color = vec4<f32>(setts_color(base, wp, cu, ca, fcu, fca), 1.0);
     } else if kind == 28u {
         pbr_input.material.base_color = vec4<f32>(kerb_color(base, wp, cu, fcu), 1.0);
     } else if kind == 30u {

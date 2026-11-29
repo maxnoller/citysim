@@ -1,11 +1,13 @@
-//! Street furniture and markings beyond the carriageway: medians, turn arrows and pocket marks, lamps and their
-//! light pools, sign gantries, guardrails.
+//! Street furniture and markings beyond the carriageway: medians, turn arrows and pocket marks, lamps by road kind
+//! (masts, arm lamps, lanterns) and their light pools, sign gantries, guardrails, benches, bins, cycle stands,
+//! bollards, trees in grates, parking signs by the kerb bays and bus stops.
 
 use super::*;
 
 /// Wear and street furniture along a segment: asphalt patches, manhole
-/// covers and drains (always), and on the sidewalks benches with bins,
-/// hydrants, bollards and, along avenues, street trees (`furniture` 0..1
+/// covers and drains (always), parking signs and bus stops (always), and on
+/// the sidewalks benches with bins, cycle stands, advertising columns,
+/// bollards and, along avenues, street trees in grates (`furniture` 0..1
 /// thins them out: graphics quality). Kept clear of the junction cuts and
 /// of the lamps.
 pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
@@ -18,6 +20,7 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     let h = st.h;
     let mut rng = crate::gfx::noise::Stream::new(seg_seed(s));
     if st.paved {
+        paved_detail(m, s, furniture);
         return;
     }
     // Patches of newer and older asphalt are the shader's (`Glow::Asphalt`);
@@ -68,10 +71,25 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
             t += 24.0;
         }
     }
-    if furniture <= 0.0 || st.walk <= 0.0 {
+    if st.walk <= 0.0 {
         return;
     }
-    let lamps: Vec<Vec2> = lamp_spots(s).into_iter().map(|(b, _)| b).collect();
+    // Signs are drawn at every quality: parking by each run of kerb bays.
+    parking_signs(m, s);
+    let stop = bus_stop(s);
+    if let Some(b) = &stop {
+        bus_shelter(m, s, b);
+    }
+    if furniture <= 0.0 {
+        return;
+    }
+    let mut lamps: Vec<Vec2> = lamp_spots(s).into_iter().map(|(b, _)| b).collect();
+    if let Some(b) = &stop {
+        lamps.extend([
+            f.at(b.t - 2.0, b.side * off_side(s)),
+            f.at(b.t + 2.0, b.side * off_side(s)),
+        ]);
+    }
     let clear = |p: Vec2| lamps.iter().all(|l| l.distance(p) > 2.5) && clear_of(s, p, 2.6);
     let off = h + st.walk * 0.55;
     // Street trees along avenue sidewalks.
@@ -82,11 +100,7 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
                 let p = f.at(t, side * (h + st.walk * 0.5));
                 if clear(p) {
                     let canopy = rng.pick(&palette::CANOPIES);
-                    m.cuboid(
-                        lift(p - Vec2::splat(0.5), WALK_Y + 0.005),
-                        lift(p + Vec2::splat(0.5), WALK_Y + 0.02),
-                        shade(palette::EARTH, 0.6),
-                    );
+                    tree_grate(m, p, f.pose(t).1);
                     crate::gfx::props::round_tree(
                         m,
                         lift(p, WALK_Y),
@@ -109,28 +123,14 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
         if rng.f() < furniture && clear(p) {
             // Facing the road: towards -side * n.
             let face = -n * side;
-            let yaw = -face.y.atan2(face.x) + std::f32::consts::FRAC_PI_2;
             let y = WALK_Y;
             if roll < 0.4 {
                 // Bench and a bin beside it.
-                let wood = Color::srgb_u32(0x9C7650);
-                let iron = Color::srgb_u32(0x33373B);
-                let back = p - face * 0.25;
-                m.box_yaw(lift(p, y + 0.42), Vec3::new(1.6, 0.06, 0.45), yaw, wood, wood);
-                m.box_yaw(lift(back, y + 0.48), Vec3::new(1.6, 0.4, 0.06), yaw, wood, wood);
-                for k in [-0.7f32, 0.7] {
-                    let q = p + d * k;
-                    m.box_yaw(lift(q, y), Vec3::new(0.06, 0.44, 0.45), yaw, iron, iron);
-                }
-                let b = p + d * 1.3;
-                m.cylinder(lift(b, y), 0.22, 0.85, 6, iron, shade(iron, 1.3));
+                bench(m, lift(p, y), face);
+                litter_bin(m, lift(p + d * 1.3, y));
             } else if roll < 0.52 {
                 // Cycle stands: three steel hoops along the kerb.
-                let steel = Color::srgb_u32(0x6E7378);
-                for k in [-0.8f32, 0.0, 0.8] {
-                    let q = p + d * k;
-                    m.box_yaw(lift(q, y), Vec3::new(0.04, 0.8, 0.65), yaw, steel, steel);
-                }
+                bike_stands(m, lift(p, y), d, 3);
             } else if roll < 0.62 {
                 // Advertising column: posters under a little dome.
                 let green = Color::srgb_u32(0x2F5D49);
@@ -145,15 +145,12 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
                 m.cylinder(lift(c, y), 0.55, 2.3, 6, paper[k % 4], green);
                 m.cone(lift(c, y + 2.3), 0.62, 0.4, 6, green, 0.0);
             } else if roll < 0.8 {
-                // Litter bin with a dark lid.
-                let green = Color::srgb_u32(0x2F5D49);
-                m.cylinder(lift(p, y), 0.24, 0.95, 6, green, shade(green, 0.7));
+                litter_bin(m, lift(p, y));
             } else {
                 // Bollards along the kerb.
-                let post = Color::srgb_u32(0x4A4E52);
                 for k in [-1.2f32, 0.0, 1.2] {
                     let q = f.at(t + k, side * (h + 0.35));
-                    m.cylinder(lift(q, y), 0.08, 0.85, 5, post, palette::GUARDRAIL);
+                    bollard(m, lift(q, y));
                 }
             }
         }
@@ -274,7 +271,7 @@ pub(super) fn turn_pocket_marks(m: &mut MeshBuilder, s: &SegLayout, forward: boo
 
 /// Street lamp positions along a segment: (pole base, lamp head) on
 /// alternating sides, clear of the junction cuts. Empty for roads without
-/// sidewalks.
+/// sidewalks. A lantern's head is over its base.
 pub fn lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
     if s.style.walk <= 0.0 {
         return Vec::new();
@@ -287,14 +284,20 @@ pub fn lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
             return spots;
         }
     }
+    let style = lamp_style(s.kind);
     let f = &s.frame;
-    let off = s.style.h + s.style.walk * 0.62;
+    // Lanterns stand nearer the kerb; their light falls round them.
+    let (off, reach, spacing) = match style {
+        LampStyle::Lantern => (s.style.h + s.style.walk * 0.3, 0.0, 22.0),
+        LampStyle::Tall => (s.style.h + s.style.walk * 0.62, 1.8, 30.0),
+        LampStyle::Arm => (s.style.h + s.style.walk * 0.62, 1.1, 26.0),
+    };
     let (t0, t1) = s.span();
     let (a, b) = (t0 + 5.0, t1 - 5.0);
     if b <= a {
         return Vec::new();
     }
-    let count = ((b - a) / 26.0).floor() as usize + 1;
+    let count = ((b - a) / spacing).floor() as usize + 1;
     (0..count)
         .map(|k| {
             let t = if count == 1 {
@@ -304,7 +307,7 @@ pub fn lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
             };
             let (p, _) = f.pose(t);
             // Alternate sides, phase from the position so neighbours agree.
-            let side = if (p.dot(Vec2::ONE) / 26.0).round() as i32 % 2 == 0 {
+            let side = if (p.dot(Vec2::ONE) / spacing).round() as i32 % 2 == 0 {
                 1.0
             } else {
                 -1.0
@@ -320,12 +323,12 @@ pub fn lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
             // (Round kerb bays: on the pavement beyond them.)
             let bays = &s.bays[usize::from(side > 0.0)];
             let base = p + n * side * (off + citysim_sim::parking::bay_out(bays, t));
-            (base, base - n * side * 1.1)
+            (base, base - n * side * reach)
         })
         .collect()
 }
 
-/// Avenue lamps: double-armed poles on the median, one head over each
+/// Avenue lamps: tall double-armed masts on the median, one head over each
 /// carriageway.
 pub(super) fn median_lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
     let f = &s.frame;
@@ -335,7 +338,7 @@ pub(super) fn median_lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
     if t1 <= t0 {
         return Vec::new();
     }
-    let count = ((t1 - t0) / 30.0).floor() as usize + 1;
+    let count = ((t1 - t0) / 32.0).floor() as usize + 1;
     let mut out = Vec::new();
     for k in 0..count {
         let t = if count == 1 {
@@ -345,23 +348,36 @@ pub(super) fn median_lamp_spots(s: &SegLayout) -> Vec<(Vec2, Vec2)> {
         };
         let (base, d) = f.pose(t);
         let n = perp(d);
-        out.push((base, base + n * 2.6));
-        out.push((base, base - n * 2.6));
+        out.push((base, base + n * 3.0));
+        out.push((base, base - n * 3.0));
     }
     out
 }
 
-/// Street lamps: pole, arm over the road and a glowing head.
+/// Street lamps by the road's kind (`lamp_style`): masts with arms over the
+/// road and glowing heads, or post-top lanterns.
 pub(super) fn street_lamps(m: &mut MeshBuilder, s: &SegLayout) {
+    let style = lamp_style(s.kind);
+    let spots = lamp_spots(s);
+    if style == LampStyle::Lantern {
+        for (base, _) in spots {
+            lantern(m, lift(base, WALK_Y));
+        }
+        return;
+    }
     let pole = palette::LAMP;
     let on_median = s.style.median > 0.0 && !median_lamp_spots(s).is_empty();
     let ground = if on_median { ROAD_Y + 0.13 } else { WALK_Y };
+    // The arm's height above the pavement: 8.5 m masts on avenues, 5.6 m
+    // on streets.
+    let top = if style == LampStyle::Tall { 8.5 } else { 5.6 };
     let mut last: Option<Vec2> = None;
-    for (base, tip) in lamp_spots(s) {
+    for (base, tip) in spots {
         if last != Some(base) {
+            let r = if style == LampStyle::Tall { 0.2 } else { 0.14 };
             m.box_yaw(
                 lift(base, ground),
-                Vec3::new(0.14, WALK_Y + 4.6 - ground, 0.14),
+                Vec3::new(r, WALK_Y + top + 0.1 - ground, r),
                 0.0,
                 pole,
                 pole,
@@ -372,17 +388,23 @@ pub(super) fn street_lamps(m: &mut MeshBuilder, s: &SegLayout) {
         let d = tip - base;
         let yaw = -d.y.atan2(d.x);
         m.box_yaw(
-            lift(mid, WALK_Y + 4.5),
+            lift(mid, WALK_Y + top),
             Vec3::new(d.length() + 0.1, 0.1, 0.1),
             yaw,
             pole,
             pole,
         );
-        m.box_yaw(lift(tip, WALK_Y + 4.38), Vec3::new(0.62, 0.14, 0.32), yaw, pole, pole);
+        m.box_yaw(
+            lift(tip, WALK_Y + top - 0.12),
+            Vec3::new(0.7, 0.14, 0.32),
+            yaw,
+            pole,
+            pole,
+        );
         m.glow(Glow::Lamp, 0.0, |m| {
             m.box_yaw(
-                lift(tip, WALK_Y + 4.26),
-                Vec3::new(0.5, 0.12, 0.24),
+                lift(tip, WALK_Y + top - 0.24),
+                Vec3::new(0.56, 0.12, 0.24),
                 yaw,
                 palette::LAMP_GLASS,
                 palette::LAMP_GLASS,
@@ -490,4 +512,267 @@ pub(super) fn guardrail(m: &mut MeshBuilder, f: &Frame, side: f32, off: f32, t0:
         }
         t += 4.0;
     }
+}
+
+/// Yaw of a model whose front (`+z`) looks along `face` (xz).
+fn yaw_facing(face: Vec2) -> f32 {
+    -face.y.atan2(face.x) + std::f32::consts::FRAC_PI_2
+}
+
+/// A bench on iron legs at `p` (on the ground), its seat looking along `face`.
+pub fn bench(m: &mut MeshBuilder, p: Vec3, face: Vec2) {
+    let wood = Color::srgb_u32(0x9C7650);
+    let iron = Color::srgb_u32(0x33373B);
+    let yaw = yaw_facing(face);
+    let along = perp(face);
+    let back = p - lift(face * 0.25, 0.0);
+    m.box_yaw(p + Vec3::Y * 0.42, Vec3::new(1.6, 0.06, 0.45), yaw, wood, wood);
+    m.box_yaw(back + Vec3::Y * 0.48, Vec3::new(1.6, 0.4, 0.06), yaw, wood, wood);
+    for k in [-0.7f32, 0.7] {
+        m.box_yaw(p + lift(along * k, 0.0), Vec3::new(0.06, 0.44, 0.45), yaw, iron, iron);
+    }
+}
+
+/// A litter bin with a dark lid at `p`.
+pub fn litter_bin(m: &mut MeshBuilder, p: Vec3) {
+    let green = Color::srgb_u32(0x2F5D49);
+    m.cylinder(p, 0.24, 0.95, 6, green, shade(green, 0.7));
+}
+
+/// `n` steel hoops for bicycles in a row along `d`, centred at `p`.
+pub fn bike_stands(m: &mut MeshBuilder, p: Vec3, d: Vec2, n: usize) {
+    let steel = Color::srgb_u32(0x6E7378);
+    // The model's x runs across the row.
+    let yaw = yaw_facing(d);
+    let across = perp(d);
+    for k in 0..n {
+        // A hoop across the row: two legs and a bar over them.
+        let q = p + lift(d * (k as f32 - (n as f32 - 1.0) * 0.5) * 0.8, 0.0);
+        for o in [-0.3f32, 0.3] {
+            m.box_yaw(
+                q + lift(across * o, 0.0),
+                Vec3::new(0.05, 0.78, 0.05),
+                yaw,
+                steel,
+                steel,
+            );
+        }
+        m.box_yaw(q + Vec3::Y * 0.74, Vec3::new(0.65, 0.05, 0.05), yaw, steel, steel);
+    }
+}
+
+/// A cast-iron bollard with a light cap at `p`.
+pub fn bollard(m: &mut MeshBuilder, p: Vec3) {
+    m.cylinder(p, 0.08, 0.85, 5, palette::CAST_IRON, palette::GUARDRAIL);
+}
+
+/// A tree's square cut-out in the pavement at `p` (the street running along `d`): dark soil under a cast-iron
+/// grate, its frame and two bars.
+pub fn tree_grate(m: &mut MeshBuilder, p: Vec2, d: Vec2) {
+    let n = perp(d);
+    let sq = |c: Vec2, a: f32, b: f32| {
+        [
+            c - d * a - n * b,
+            c + d * a - n * b,
+            c + d * a + n * b,
+            c - d * a + n * b,
+        ]
+    };
+    let y = WALK_Y + 0.006;
+    m.quad_up(sq(p, 0.6, 0.6).map(|v| lift(v, y)), lin(shade(palette::EARTH, 0.45)));
+    let iron = lin(palette::CAST_IRON);
+    let y = y + 0.004;
+    for k in [-1.0f32, 1.0] {
+        m.quad_up(sq(p + d * k * 0.55, 0.05, 0.6).map(|v| lift(v, y)), iron);
+        m.quad_up(sq(p + n * k * 0.55, 0.5, 0.05).map(|v| lift(v, y)), iron);
+        m.quad_up(sq(p + d * k * 0.2, 0.03, 0.5).map(|v| lift(v, y)), iron);
+    }
+}
+
+/// A low post-top lantern (old town streets, pedestrian streets, squares) standing at `p`: a plinth, a slim
+/// cast-iron post and a glazed lantern under a pointed cap.
+pub fn lantern(m: &mut MeshBuilder, p: Vec3) {
+    let iron = palette::LANTERN;
+    m.cylinder(p, 0.12, 0.5, 6, iron, iron);
+    m.cylinder(p + Vec3::Y * 0.5, 0.055, 2.75, 6, iron, iron);
+    let top = p + Vec3::Y * LANTERN_Y;
+    m.box_yaw(top - Vec3::Y * 0.06, Vec3::new(0.3, 0.06, 0.3), 0.0, iron, iron);
+    m.glow(Glow::Lamp, 0.0, |m| {
+        m.box_yaw(
+            top,
+            Vec3::new(0.26, 0.38, 0.26),
+            0.0,
+            palette::LAMP_GLASS,
+            palette::LAMP_GLASS,
+        )
+    });
+    m.cone(top + Vec3::Y * 0.38, 0.24, 0.26, 4, iron, 0.125);
+}
+
+/// Height of a lantern's glass above its foot.
+const LANTERN_Y: f32 = 3.3;
+
+/// Which lamps a road has: tall single- or double-armed masts along avenues, medium arm lamps along streets,
+/// low post-top lanterns along narrow and pedestrian streets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LampStyle {
+    Tall,
+    Arm,
+    Lantern,
+}
+
+pub fn lamp_style(kind: RoadKind) -> LampStyle {
+    match kind {
+        RoadKind::Avenue => LampStyle::Tall,
+        RoadKind::Narrow | RoadKind::Pedestrian => LampStyle::Lantern,
+        _ => LampStyle::Arm,
+    }
+}
+
+/// Offset of a pavement's furniture line from the centre line (a bus stop's sign, parking signs stand nearer
+/// the kerb).
+fn off_side(s: &SegLayout) -> f32 {
+    s.style.h + s.style.walk * 0.55
+}
+
+/// Furniture of a pedestrian street (`furniture` 0..1 thins it out): along both paved sides benches facing the
+/// way, litter bins, cycle stands and small trees in grates, clear of the lanterns and the shops' doors.
+fn paved_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
+    if furniture <= 0.0 {
+        return;
+    }
+    let f = &s.frame;
+    let st = s.style;
+    let (t0, t1) = (s.s_a + 4.0, s.len() - s.s_b - 4.0);
+    let lamps: Vec<Vec2> = lamp_spots(s).into_iter().map(|(b, _)| b).collect();
+    let clear = |p: Vec2| lamps.iter().all(|l| l.distance(p) > 2.0) && clear_of(s, p, 2.2);
+    let mut rng = crate::gfx::noise::Stream::new(seg_seed(s) ^ 0xBE7C);
+    let off = st.h + st.walk * 0.5;
+    let mut t = t0 + rng.range(2.0, 7.0);
+    while t < t1 {
+        let side = if rng.chance(0.5) { 1.0f32 } else { -1.0 };
+        let roll = rng.f();
+        let (_, d) = f.pose(t);
+        let p = f.at(t, side * off);
+        if rng.f() < furniture && clear(p) {
+            let face = -perp(d) * side;
+            let y = WALK_Y;
+            if roll < 0.35 {
+                bench(m, lift(p, y), face);
+                litter_bin(m, lift(p + d * 1.2, y));
+            } else if roll < 0.5 {
+                bike_stands(m, lift(p, y), d, 4);
+            } else if roll < 0.65 {
+                litter_bin(m, lift(p, y));
+            } else if furniture > 0.6 {
+                tree_grate(m, p, d);
+                let canopy = rng.pick(&palette::CANOPIES);
+                crate::gfx::props::round_tree(m, lift(p, WALK_Y), rng.range(0.45, 0.55), canopy, rng.range(0.0, 6.0));
+            }
+        }
+        t += rng.range(7.0, 13.0);
+    }
+}
+
+/// A parking sign at the start of each run of kerb bays, for the traffic beside it (right of travel).
+fn parking_signs(m: &mut MeshBuilder, s: &SegLayout) {
+    let f = &s.frame;
+    for (k, bays) in s.bays.iter().enumerate() {
+        // Side 1 is right of `a -> b`: travel `a -> b`, the run starts at its low end.
+        let side = if k == 1 { 1.0f32 } else { -1.0 };
+        for &(a, b) in bays {
+            let t = if side > 0.0 { a - 0.4 } else { b + 0.4 };
+            let (_, d) = f.pose(t);
+            let p = f.at(t, side * (s.style.h + 0.35));
+            if clear_of(s, p, 1.0) {
+                super::signs::on_pole(m, lift(p, WALK_Y), -d * side, super::signs::parking);
+            }
+        }
+    }
+}
+
+/// A bus stop on a street or an avenue: metres along and the side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BusStop {
+    pub t: f32,
+    pub side: f32,
+}
+
+/// The bus stop of a segment, if it has one: about one long street or avenue in four (by the segment's own seed,
+/// so it stays), half way along on a side picked by the seed, clear of driveways. Kept for public transport to
+/// come; for now a shelter and the stop's sign.
+pub fn bus_stop(s: &SegLayout) -> Option<BusStop> {
+    if !matches!(s.kind, RoadKind::Street | RoadKind::Avenue) || s.id.is_none() {
+        return None;
+    }
+    let (t0, t1) = s.span();
+    if t1 - t0 < 70.0 {
+        return None;
+    }
+    let h = crate::gfx::noise::hash2(seg_seed(s) as i32, 17, 0xB05);
+    if !h.is_multiple_of(4) {
+        return None;
+    }
+    let side = if h & 16 == 0 { 1.0 } else { -1.0 };
+    let mid = (t0 + t1) * 0.5;
+    [0.0f32, 6.0, -6.0, 12.0, -12.0]
+        .into_iter()
+        .map(|k| mid + k)
+        .find(|&t| clear_of(s, s.frame.at(t, side * off_side(s)), 3.5))
+        .map(|t| BusStop { t, side })
+}
+
+/// A glass bus shelter at the back of the pavement with a bench in it, and the stop's sign at the kerb.
+fn bus_shelter(m: &mut MeshBuilder, s: &SegLayout, b: &BusStop) {
+    let f = &s.frame;
+    let st = s.style;
+    let (_, d) = f.pose(b.t);
+    let bays = &s.bays[usize::from(b.side > 0.0)];
+    let out = citysim_sim::parking::bay_out(bays, b.t);
+    // Its open front looks at the road.
+    let face = -perp(d) * b.side;
+    let yaw = yaw_facing(face);
+    let back = f.at(b.t, b.side * (st.h + out + st.walk - 0.12));
+    let centre = back + face * 0.55;
+    let y = WALK_Y;
+    let frame = palette::SIGN_POLE;
+    let glass = palette::SHELTER_GLASS;
+    for k in [-1.45f32, 1.45] {
+        for o in [0.0f32, 1.0] {
+            let q = back + d * k + face * o;
+            m.box_yaw(lift(q, y), Vec3::new(0.06, 2.3, 0.06), yaw, frame, frame);
+        }
+    }
+    m.box_yaw(
+        lift(centre, y + 2.3),
+        Vec3::new(3.2, 0.1, 1.3),
+        yaw,
+        frame,
+        shade(frame, 1.08),
+    );
+    m.box_yaw(lift(back, y + 0.15), Vec3::new(2.84, 2.0, 0.03), yaw, glass, glass);
+    // A side pane with a lit poster.
+    let side = back + d * 1.45 + face * 0.5;
+    let side_yaw = yaw_facing(d);
+    m.box_yaw(lift(side, y + 0.15), Vec3::new(0.94, 2.0, 0.03), side_yaw, glass, glass);
+    m.glow(Glow::Sign, 0.0, |m| {
+        m.box_yaw(
+            lift(side - d * 0.025, y + 0.5),
+            Vec3::new(0.7, 1.2, 0.02),
+            side_yaw,
+            Color::srgb_u32(0xE9E1CC),
+            Color::srgb_u32(0xE9E1CC),
+        )
+    });
+    let wood = Color::srgb_u32(0x9C7650);
+    m.box_yaw(
+        lift(back + face * 0.3, y + 0.44),
+        Vec3::new(2.2, 0.05, 0.36),
+        yaw,
+        wood,
+        wood,
+    );
+    // The stop's sign at the kerb, beyond the shelter, read along the road.
+    let sign = f.at(b.t + 2.4 * b.side, b.side * (st.h + out + 0.4));
+    super::signs::on_pole(m, lift(sign, WALK_Y), -d * b.side, super::signs::bus_stop);
 }
