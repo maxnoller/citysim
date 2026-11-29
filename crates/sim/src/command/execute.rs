@@ -7,7 +7,11 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
     match plan {
         Plan::Road { plan, .. } => {
             // The buildings in the way go first (as the bulldozer takes
-            // them: residents leave, staff lose the job).
+            // them: residents leave, staff lose the job); those with only
+            // their yard in the way keep a shorter lot.
+            for &(id, fp) in &plan.shortens {
+                build::shorten(world, id, fp);
+            }
             crate::growth::remove_buildings(world, &plan.clears);
             // Redrawing a road as it is changes nothing (and splits nothing).
             if !preview.pieces.is_empty() {
@@ -66,6 +70,21 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
             if !cells.is_empty() {
                 world.versions.grid += 1;
                 world.zoning.zones_version += 1;
+                let areas: Vec<crate::changes::Area> = cells
+                    .iter()
+                    .filter_map(|&c| {
+                        let l = world.zoning.lattice(c.lattice)?;
+                        let q = l.cell_corners(c.i, c.j);
+                        let lo = q
+                            .iter()
+                            .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+                        let hi = q
+                            .iter()
+                            .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+                        Some((lo, hi))
+                    })
+                    .collect();
+                crate::changes::note_all(world, crate::changes::Kind::Grid, &areas);
             }
         }
         Plan::Tax(r) => world.economy.tax_rate = r,
@@ -92,6 +111,7 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
                 world.economy.money += amount;
             }
         }
+        Plan::Undo { rec, plan } => crate::undo::execute(world, &rec, &plan),
         Plan::Junction { change, .. } => {
             crate::traffic::sync_junctions(world);
             if let Some(j) = world.traffic.junction_states.get_mut(change.node) {

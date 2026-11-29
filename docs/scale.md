@@ -1,0 +1,280 @@
+# A city of a million: the design
+
+The owner asked for cities of about a million residents (issue #40). This document says how to get there from the
+game as it is, stage by stage, and backs each claim with a measurement. It is a design: nothing in it is built yet
+beyond the groundwork of the `scale-1-sim` and `scale-2-edits` branches (the yardstick, spatial indices, edits that
+touch only what is near, the change log and the gfx framework that follows it).
+
+Every figure below comes from a command in this repository, run on an 8-core cloud machine (release build; that
+machine's speed swings by up to 50 % between identical runs, so times are given as ranges or as instruction counts
+where it matters). The tools:
+- `cargo run -p citysim_sim --release --example scale -- grow|measure` (the yardstick, `docs/dev-tools.md`);
+- `cargo run -p citysim_sim --release --example million -- memory|density|flows|routes` (the measurements and
+  prototypes of this document);
+- `CITYSIM_BENCH_SCRIPT=edits` (the game's reaction to an edit, per gfx system).
+
+## 1. Where it stands
+
+The scale yardstick grows one city over the whole of today's 2 km map (the hierarchy layout's blocks, every piece of
+land zoned) and measures it at 20,000 to 356,000 residents. Today's map holds about 356,000 residents that way
+(22,424 buildings, 2,281 road pieces): the map is the limit, not the simulation.
+
+| at 356,000 residents | `main` before the scale work | after `scale-1-sim` |
+|---|---|---|
+| a tick, 06:00-08:00 (mean) | 2.5-3.4 ms; 15.3 M instructions | 2.0-3.0 ms; 14.1 M instructions (-8 %) |
+| the step at midnight | 42 ms | 20-25 ms (payday is 13-16 ms of it) |
+| one road edit (apply and next step's extra) | 36-46 ms | 10-11 ms |
+| previewing a 100-cell street | 0.9 ms | 0.08 ms |
+| loading | 180 ms (quadratic checks) | 175 ms, linear (decoding is 110 ms) |
+
+A tick costs 7-10 ns per resident at 356,000 against 20-24 ns at 20,000: what grows with the city is the traffic (cars
+are capped, `VEHICLES_PER_1000`), the people's days (`day::tick`, a tenth of the citizens a tick) and the bookkeeping.
+A million detailed residents would cost about 7-9 ms a tick by the same slope (2.5 ms at 356,000 plus 7-10 ns per
+extra resident): at 12x, 16 ticks a frame, 144 ms a frame. **Every citizen simulated in full is out of reach; levels of
+detail are needed (section 4).**
+
+## 2. The map
+
+### How large
+
+Residents per hectare (ha = 100 m x 100 m), measured in today's game (`million density`) and taken from Western
+European towns:
+
+| | residents / ha |
+|---|---|
+| the game today, level-3 housing, per ha of residential zoning (hierarchy city, 18,000) | 1,088 |
+| the same, per ha of the built-up area (roads, jobs, parks included) | 411 |
+| the dense yardstick city (356,000), per ha of the whole built-up box | 1,025 |
+| perimeter blocks of 4-5 storeys round courtyards (Gründerzeit, Haussmann), net | 300-600 |
+| post-war slab blocks in green space, net | 150-300 |
+| rendered terraces, net | 80-150 |
+| semi-detached houses, net | 30-60 |
+| whole cities: Paris 210, Munich 47, Berlin 41 (their whole area, forests included) | |
+
+The game's housing is two to four times as dense as the European forms it should look like (an 8 m cell of level-3
+housing holds 18 residents: 2,800 per hectare of building). The owner's look (perimeter blocks in town, terraces and
+semis at the edge, a share of slabs in green space) gives, for a million residents:
+
+| form | share of residents | net density | residential land |
+|---|---|---|---|
+| perimeter blocks | 45 % | 400 / ha | 1,125 ha |
+| slab blocks in green | 15 % | 250 / ha | 600 ha |
+| terraces | 25 % | 120 / ha | 2,083 ha |
+| semis | 15 % | 45 / ha | 3,333 ha |
+| | | | 7,141 ha |
+
+Housing is about 45 % of a European city's built-up land (streets about 20 %, work and shops 20 %, parks and public
+land 15 %), so the city needs about 15,900 ha: **a map of about 12.5 km x 12.5 km** (63 residents per ha gross,
+between Munich and Paris). That is **1,536 x 1,536 cells of 8 m, 36 times
+today's area**. At today's game densities the same million would fit on 5 km x 5 km; the densities are a balance
+decision (`europe-*` stages), the map size follows them.
+
+### Terrain, cells, coordinates
+
+- **Cells**: 2.36 million world cells. Whole-map arrays exist today (`Derived::conn_world`, the road cell index's CSR
+  table over `MAP_CELLS²`, `grid::TILES`, `blocks::Mask`, `walk` buckets); at 1,536² they cost 2-10 MB each and,
+  where an edit rebuilds them (the road index's counting sort, `ensure_zoning`), 2-5 ms. They become per-piece (2.2).
+- **Coordinates**: sim metres in `f32`. The spacing of `f32` is 0.24 mm at 2 km, 0.49 mm at 6 km and 0.98 mm at 12 km,
+  while `geom::POS_EPS`, the tolerance of "same position" and "on a segment", is 1 mm. At 12 km two positions one step
+  apart are as far apart as the tolerance: node matching and splitting would fail at the far side of the map. Either
+  positions become piece-local (`i16` piece and `f32` within its 512 m: 0.03 mm spacing) or the tolerance grows to
+  5 mm with the map. The determinism rules are unaffected either way (`libm`, fixed order). The renderer works in
+  `f32` too (Bevy's `Transform`); at 12.5 km that is 1 mm, enough for drawing (jitter starts at tens of km).
+- **Terrain**: flat today, one river (`gfx/water.rs`). A larger map is the place for a heightfield per piece; it is
+  not needed for the scale itself and is left out of the stages.
+
+### 2.2 The map in pieces
+
+One grid of **pieces of 512 m (64 x 64 cells): 24 x 24 = 576 pieces** organises the simulation's derived state, the
+drawing and the save:
+
+![The 12.3 km map in 512 m pieces, today's 2 km map, a detail area and its ring](scale/map-pieces.png)
+
+- **Simulation**: today's tile indices (`spatial::TileIndex`, 32 m tiles) and derived arrays become per piece; an edit
+  rebuilds the pieces it touched (the change log of `scale-2-edits` already says which). The rules see one map.
+- **Drawing**: road and land chunks (128-256 m) group into pieces; a piece far from the camera is drawn as one merged
+  mesh (section 6); pieces stream in and out of the caches by distance.
+- **Saving**: the save keeps one body (compatibility), the per-piece parts are extension blocks (section 8).
+
+## 3. What scale-1 and scale-2 already give
+
+- Spatial indices for previews, clearing, bulldozing and zoning lookups visit only what is near (in id order, so
+  results did not move).
+- An edit re-plans only the cars and walkers near it, keeps junction inputs, driving tables and arc tables across a
+  load, and re-samples only changed road pieces.
+- `World::changes_since` says what each change touched; `gfx/follow.rs` turns it into dirty chunks per cache and one
+  shared, ordered rebuild budget (`follow::REBUILD_MS`).
+- Still whole-network on every road edit (measured, each 0.3-2 ms at 356,000 on 2 km): the walking network's rebuild,
+  `Derived::ensure_zoning`, `blocks::resolve`'s context, the greens' face walk, the road layout and its chunk hashes,
+  junction furniture, `zoning::LandShapes::new`. On a 36 times larger map each grows with it unless made per piece.
+
+## 4. Citizens at more than one level of detail
+
+`day::tick` steps every citizen the same way today. A million needs three levels:
+
+![Citizens at three levels of detail](scale/levels-of-detail.png)
+
+
+| level | who | what is kept | cost measured |
+|---|---|---|---|
+| **0, on the street** | households in the **detail area** (the pieces round the focus, about 3 x 3 km) | everything as today: citizens, cars and walkers with bodies, trips on the road | today's sim: 7-24 ns per resident a tick, 435 B per resident |
+| **1, individual, off the street** | households in a ring round the detail area | the citizen records (`Citizen`, `Household`), days and life events as today, every trip timed off screen (the "off screen" trips the game already has) | the same records (224 B a citizen, 304 B a household), no car or walker; `day::tick` cost only |
+| **2, a count in a flow** | everyone else | per citizen 12 bytes: home and work district, the minutes they leave for work and for home, the commute's length, where they are | prototype: 26 B a citizen with its departure index; a day of a million in 14-19 ms, under 1 µs a tick on average, 0.45-0.55 ms at the busiest minute |
+
+The prototype (`million flows`) keeps the level-2 citizens in arrays, indexes their departures by minute and, each
+minute, moves those leaving into a flow between districts and schedules their arrival; the flows are the traffic they
+put on the main roads (section 5).
+
+- **Who decides**: the detail area is **state**, set by a command (`Command::SetFocus { piece }`, sent by the game
+  when the camera settles somewhere else), taking effect at the next whole hour. It is in the save and in a replay, so
+  the simulation stays deterministic whatever the camera does; two machines given the same commands agree.
+- **Moving between levels without the totals jumping**: what the player sees as totals is owned by the household,
+  whatever its level: money and its ledger, the job (a job place counts as filled at every level), membership,
+  ages. Going down (0 to 1 to 2) only forgets what is not totals: positions, the car and walker bodies (a trip under
+  way finishes off screen, as `day::continue_off_screen` already does), schedules (replaced by the household's two
+  minutes). Going up regenerates the individuals deterministically from the household's seed and its compact record
+  (the generation code of `households::adopt`, which already turns old member counts into citizens), places them where
+  their schedule says, and lets them start trips at their next departure. The traffic a level-2 commute puts on a
+  road is the same expected load whether it is a body or a flow (section 5), so congestion does not jump either.
+- **What is deterministic**: levels change only at hour boundaries and only by state; level-2 stepping is integer
+  counting in a fixed order; regeneration draws from per-household seeds, not from `world.rng`'s running stream.
+- **The seam in the code**: `day::tick`, `life::night` and `households::arrivals` gain a level check per household;
+  `inspect` answers for level-2 households from their record. The first stage (8.3) adds the level field with every
+  household at level 0, which must leave the checksum where it is.
+
+## 5. Traffic at that size
+
+- **Route planning** (`million routes`): on a 2 km street grid, A* between random points costs 20 µs and 482
+  expansions; on a 12 km grid, 754 µs and 17,820 expansions, more than seven ticks of today's budget
+  (`PATH_EXPANSIONS_PER_TICK` 2,500) for one trip. Through 1 km districts (A* to the edge of the first district, a
+  search over the 144-district graph, A* from the last district's edge) it costs 20 µs and 555 expansions whatever
+  the size. Plan: **two-level routing**, districts of about 1 km with their crossing times kept up to date from the
+  segment loads (per piece, after edits), streets only at the ends. A trip of level 0 uses it; level 1 and 2 trips
+  never plan streets at all.
+- **Loads**: a million residents make about 2.5 million trips a day, 130 a tick. Only level-0 trips (the detail area,
+  some 5-10 % of the city) become cars with bodies (today's cap of 125 per 1,000 residents applied to the detail
+  area). Flows of levels 1 and 2 are assigned to the district graph's main links (avenues and highways) as cars per
+  hour, added to `RoadSegment::load` as background traffic that routing costs and the traffic overlay see.
+- **Junctions**: full junction simulation (signals, gaps, boxes) only in the detail area; elsewhere a junction's delay
+  is a volume-delay function of its flows (the same `ROUTE_*` waits routing uses now).
+- **Far away**: a district's traffic is its flows; drawn as cars spawned along the main roads near the camera's view
+  from the flow rates (no route, no rules), so a busy avenue far away looks busy.
+
+## 6. Drawing it
+
+![What is drawn at which distance](scale/draw-distances.png)
+
+
+| distance | buildings | roads and land | trees | cars and people |
+|---|---|---|---|---|
+| 0-150 m | near models (today: `near_distance` 150 / 110 / 0 m by quality) | chunks, full detail | near | near models; people to 130 m |
+| 150-450 m | middle models | chunks | near | far models; people to 420 m |
+| 450 m-1.5 km | far models (today `LOD_DISTANCE` 430-470 m) | chunks | far (600-650 m) | far cars on main roads only |
+| 1.5-5 km | one merged mesh per 512 m piece: footprints extruded to height, roofs by colour, no windows | merged per piece, no markings | one textured canopy mesh per piece | none |
+| over 5 km | piece silhouettes and the ground | ground by use | none | none |
+
+- **How many of the million are on screen**: measured shares in the yardstick city in the morning rush: 1.9 % of
+  residents on foot, 0.7 % in cars. At the planned 63 residents per hectare, the land within 420 m of the camera
+  (0.55 km², as far as people are drawn) holds about 3,500 residents: some 65 people and 25 cars, whatever the size
+  of the city. Cars on main roads are drawn to 1.5 km (7 km², 44,000 residents, about 300 cars). So **people and cars
+  on screen stay in the hundreds**; what
+  grows is buildings (about 100,000 at a million) and land.
+- **Budget on a mid-range card (GTX 1080)**: today 90 fps at 20,000 residents drawing about 7,000 buildings as
+  instances in a few hundred shared meshes. A million keeps the near and middle bands as today (they hold the same
+  number of buildings at the same density) and adds at most 576 merged piece meshes: one draw call each, built once
+  per piece version and rebuilt within `follow::REBUILD_MS` after an edit there.
+- **Streaming**: the gfx caches keep only pieces within the far band in memory and build them nearest first, with the
+  rebuild budget, as the camera moves (the same dirty-chunk mechanism, marked by distance instead of by edits).
+
+## 7. Memory
+
+![Routing, memory and step cost measured](scale/measurements.png)
+
+Measured (`million memory`, the yardstick's snapshots):
+
+| | today |
+|---|---|
+| per resident, everything that comes with one (slope from 25,000 to 356,000) | 435 B in memory, 151 B in the save |
+| `Citizen` / `Household` / `Building` / `RoadSegment` / `RoadNode` / `Vehicle` / `Walker` records | 224 / 304 / 88 / 112 / 32 / 120 / 144 B, plus what they point to |
+| the 356,000 city | 166 MB in memory, 55 MB save |
+
+A million detailed: about 450 MB and a 150 MB save. With levels: detail area of about 60,000 residents at 435 B
+(26 MB), a ring of 150,000 at level 1 (65 MB), 790,000 at level 2 at 26 B (21 MB), about 100,000 buildings (9 MB plus
+models shared), 50,000 road pieces (6 MB): **about 130 MB in memory and a save under 40 MB** (level 2 saves its 12
+bytes a citizen; the departure index is rebuilt on load).
+
+## 8. The order to build it in
+
+Each stage leaves the game playable, has a measurable goal on the yardstick, and is written as an issue to file. The
+first two can start now and in parallel; the rest follow in order.
+
+1. **Every road edit local on any map size.** The passes that are still whole-network on a road edit become per piece
+   or incremental: the walking network (update the pavements and crossings of changed pieces; keep the numbering of
+   the rest), `Derived::ensure_zoning` and the road index's per-map arrays, `blocks::resolve`'s context (persistent
+   indices beside blocks and buildings), the greens' face walk, the road layout and chunk hashes in gfx, junction
+   furniture, `LandShapes`. Goal: one road edit under 1 ms of simulation time and every gfx frame within
+   `follow::REBUILD_MS` at 356,000 residents on the yardstick, and the same on a map four times larger.
+2. **The map size as a world parameter.** `MAP_CELLS` becomes the world's (saved in an extension block, 256 for old
+   saves); the highway stub, tile counts, buckets and whole-map arrays follow it; positions become piece-local or the
+   tolerances scale with the map (section 2). Goal: an 8 km map (1,024 cells) that loads, grows a yardstick city of
+   1 million at today's densities and steps with per-tick costs per resident no higher than at 356,000; all saves of
+   today load unchanged.
+3. **The level-of-detail seam for citizens.** A level per household (all at level 0), the focus as state
+   (`SetFocus`), level 1 (records without trips on the street). Goal: the pinned checksum does not move with every
+   household at level 0; with a focus of 3 x 3 km on the 1-million yardstick city, a tick under 3 ms on average and the
+   midnight step under 1.5 times the average.
+4. **Level 2: citizens as flows.** The prototype's representation in the simulation, promotion and demotion at hour
+   boundaries, totals owned by households. Goal: a million residents in under 150 MB, a tick under 2 ms on average,
+   money, jobs and trip counts continuous across a focus change (a test moves the focus every hour for a week and
+   compares the totals with a run that never moves it, within 1 %).
+5. **Traffic by district.** Two-level routing over 1 km districts, flows on main links as background load, junction
+   delays from flows outside the detail area. Goal: route planning under 50 µs a trip on a 12 km map; commute times of
+   the hierarchy scenario within 5 % of today's at today's size.
+6. **Saves in pieces.** Per-piece extension blocks, level-2 households in their compact form, the body kept loadable
+   by older builds (they see the detail area's households and an empty rest). Goal: the 1-million city saves in under
+   40 MB and loads in under 2 s; every save of today loads.
+7. **Drawing far pieces.** Merged piece meshes for 1.5-5 km, silhouettes beyond, caches streamed by distance with the
+   rebuild budget, ambient traffic on far main roads from flows. Goal: 60 fps on a GTX 1080 viewing the whole
+   12.5 km map of a million at High; no frame over 33 ms while the camera crosses the map.
+8. **European densities.** Capacities per form (perimeter blocks, terraces, semis, slabs) tuned to the net densities
+   of section 2 (with the `europe-*` work). Goal: the hierarchy scenario's residents per hectare of residential land
+   within the European ranges.
+
+## 9. What must change in the save format
+
+- A world map size (extension block; 256 when absent).
+- Per-household level and, for level 2, the compact record (12 bytes a citizen: home and work district or building,
+  schedule minutes, commute length, place); level-2 households have no citizens in the body.
+- The focus (`SetFocus`) and the time its level changes take effect.
+- Per-piece blocks for what is large (cells, buildings, households by piece), so a load can decode in parallel.
+- The rule of `save/mod.rs` holds: new fields go into new extension blocks; an older build loads a newer save with
+  what it knows (the detail area's households in the body).
+
+## 10. Risks
+
+- **Totals at the seams.** Jobs, money and traffic must not jump when the focus moves. The test of stage 4 is the
+  judge; the design keeps every total on the household so no level computes it differently.
+- **Rules that need neighbours.** Shopping, errands and deliveries pick places by distance today (`day::choose`); at
+  level 2 they become flows by district. Places of level-0 people may be in level-2 districts: they must still find
+  shops open and stocked (shop stock is a building total, kept at every level).
+- **Floating-point positions on a big map** (section 2): changing to piece-local positions touches every geometry
+  function; doing it before the map grows avoids chasing tolerance failures later.
+- **Save compatibility.** Older builds must keep loading newer saves; with most citizens outside the body they load a
+  much smaller city. That is allowed by the rule but should be said in the release notes.
+- **Picture changes.** Merged far meshes and streaming change pixels at a distance; they need picture comparisons and
+  a look at the far band from typical camera heights.
+- **The machine.** These figures are from a cloud machine whose speed varies; the GPU budget of section 6 needs the
+  owner's card (`scripts/perf-check.sh`).
+
+## 11. Issue #40, split
+
+The stages of section 8, as issues to file (title, then the paragraph to paste):
+
+1. **Every road edit local on any map size** — section 8.1.
+2. **The map size as a world parameter** — section 8.2.
+3. **A level-of-detail seam for citizens (detail area as state)** — section 8.3.
+4. **Citizens as flows outside the detail area** — section 8.4.
+5. **Traffic by district: two-level routing and background flows** — section 8.5.
+6. **Saves in pieces with compact households** — section 8.6.
+7. **Drawing far pieces as merged meshes; caches streamed by distance** — section 8.7.
+8. **European densities by building form** — section 8.8.

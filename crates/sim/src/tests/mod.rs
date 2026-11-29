@@ -2,4 +2,5 @@
 
 mod parking;
 mod people;
+mod spatial;
 mod trips;

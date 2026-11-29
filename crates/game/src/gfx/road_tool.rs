@@ -216,6 +216,9 @@ fn plan_meshes(view: &CurveToolView, k: f32) -> (MeshBuilder, MeshBuilder) {
     for (curve, change) in &view.pieces {
         let seg = SegLayout::bare(curve, kind);
         road_geom::mesh_segment_with(&mut road, &seg, false);
+        // The ghost blends by the vertex alpha, which holds surface
+        // coordinates for the city shader.
+        road.opaque();
         let edge = if *change == PieceChange::New { WHITE } else { AMBER };
         // A soft fill of the road's width (what the x-ray copy shows of it
         // through trees and buildings).
@@ -596,6 +599,7 @@ pub fn view_of(world: &citysim_sim::World, curve: Curve, kind: RoadKind, handles
 
 /// `CITYSIM_GFX_TOOLDEMO=4|5|6`: sample tool states on the shapes town.
 fn sample(sim: Res<SimWorld>, mut view: ResMut<CurveToolView>, mut done: Local<Option<(u64, u64)>>) {
+    let _t = crate::gfx::dev::systimes::time("road_tool::sample");
     let key = sim.key(sim.world.versions.roads);
     if *done == Some(key) {
         return;

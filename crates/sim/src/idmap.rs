@@ -194,6 +194,147 @@ impl<K: Key, V> IdMap<K, V> {
     }
 }
 
+/// What a change did to the slots of an [`IdMap`] (see [`IdMap::changes`]):
+/// each changed slot before and after, and the free lists and slot counts,
+/// so it can be put back exactly (the same keys, the same keys to come).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Changes<V> {
+    len: [usize; 2],
+    free: [Vec<u32>; 2],
+    /// `(index, before, after)`.
+    slots: Vec<(usize, Slot<V>, Slot<V>)>,
+}
+
+impl<V: fmt::Debug> fmt::Debug for Changes<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Changes")
+            .field("len", &self.len)
+            .field("slots", &self.slots.len())
+            .finish()
+    }
+}
+
+impl<V> Changes<V> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.slots.is_empty() && self.len[0] == self.len[1] && self.free[0] == self.free[1]
+    }
+
+    /// Each changed entry: its key, the value before and after (`None`: no
+    /// entry).
+    pub(crate) fn entries<K: Key>(&self) -> impl Iterator<Item = (K, Option<&V>, Option<&V>, K)> + '_ {
+        self.slots.iter().map(|(i, b, a)| {
+            (
+                make_key(*i, if b.value.is_some() { b.version } else { a.version }),
+                b.value.as_ref(),
+                a.value.as_ref(),
+                make_key(*i, a.version),
+            )
+        })
+    }
+}
+
+impl<K: Key, V: Clone> IdMap<K, V> {
+    /// The slots `after` holds differently from `before` (`same` compares
+    /// values; slots with the same version and `same` values are unchanged).
+    pub(crate) fn changes(before: &Self, after: &Self, same: impl Fn(&V, &V) -> bool) -> Changes<V> {
+        let n = before.slots.len().max(after.slots.len());
+        let vacant = Slot {
+            version: 0,
+            value: None,
+        };
+        let mut slots = Vec::new();
+        for i in 0..n {
+            let b = before.slots.get(i).unwrap_or(&vacant);
+            let a = after.slots.get(i).unwrap_or(&vacant);
+            let equal = b.version == a.version
+                && match (&b.value, &a.value) {
+                    (Some(x), Some(y)) => same(x, y),
+                    (None, None) => true,
+                    _ => false,
+                };
+            if !equal {
+                slots.push((i, b.clone(), a.clone()));
+            }
+        }
+        Changes {
+            len: [before.slots.len(), after.slots.len()],
+            free: [before.free.clone(), after.free.clone()],
+            slots,
+        }
+    }
+
+    /// Do the changed slots hold now what they held after the change (and
+    /// the free list too, when `free`)?
+    pub(crate) fn holds(&self, c: &Changes<V>, same: impl Fn(&V, &V) -> bool, free: bool) -> bool {
+        let vacant = Slot {
+            version: 0,
+            value: None,
+        };
+        c.slots.iter().all(|(i, _, a)| {
+            let now = self.slots.get(*i).unwrap_or(&vacant);
+            now.version == a.version
+                && match (&now.value, &a.value) {
+                    (Some(x), Some(y)) => same(x, y),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }) && (!free || (self.free == c.free[1] && self.slots.len() == c.len[1]))
+    }
+
+    /// Put the changed slots back as they were before. The free list and
+    /// the slot count come back exactly when they are as the change left
+    /// them; otherwise the free list is mended (slots now vacant join it,
+    /// slots now taken leave it).
+    pub(crate) fn put_back(&mut self, c: &Changes<V>) {
+        let exact = self.free == c.free[1] && self.slots.len() == c.len[1];
+        for (i, b, _) in &c.slots {
+            if *i >= self.slots.len() {
+                self.slots.resize_with(i + 1, || Slot {
+                    version: 0,
+                    value: None,
+                });
+            }
+            self.slots[*i] = b.clone();
+        }
+        if exact {
+            self.slots.truncate(c.len[0]);
+            self.free = c.free[0].clone();
+        } else {
+            let slots = &self.slots;
+            self.free
+                .retain(|&i| slots.get(i as usize).is_some_and(|s| s.value.is_none()));
+            for (i, b, _) in &c.slots {
+                if b.value.is_none() && *i < self.slots.len() && !self.free.contains(&(*i as u32)) {
+                    self.free.push(*i as u32);
+                }
+            }
+        }
+        self.len = self.slots.iter().filter(|s| s.value.is_some()).count();
+    }
+
+    /// Put a value back under the key `k` it had before it was removed:
+    /// only while its slot is vacant and has not been taken since (`false`
+    /// otherwise, and `value` is not called).
+    pub(crate) fn insert_at(&mut self, k: K, value: impl FnOnce() -> V) -> bool {
+        let (idx, version) = split_key(k);
+        let free_since_k = |s: &Slot<V>| s.value.is_none() && s.version == version.wrapping_add(1);
+        match self.slots.get(idx) {
+            Some(s) if version % 2 == 1 && free_since_k(s) => {}
+            _ => return false,
+        }
+        let Some(pos) = self.free.iter().rposition(|&i| i as usize == idx) else {
+            return false;
+        };
+        self.free.remove(pos);
+        self.slots[idx] = Slot {
+            version,
+            value: Some(value()),
+        };
+        self.len += 1;
+        true
+    }
+}
+
 impl<K: Key, V> Index<K> for IdMap<K, V> {
     type Output = V;
     fn index(&self, k: K) -> &V {

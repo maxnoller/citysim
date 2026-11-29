@@ -1,8 +1,9 @@
-//! Zoned-but-empty land, always visible (issue 9) but far lighter than the
-//! zone overlay: low surveyor's pegs with a coloured string around each
-//! empty zoned area, a faint painted border on the grass, and a small
-//! zone-coloured "lot" sign every few cells along the road. Shown while
-//! `DisplaySettings::lot_markers` is on and the full zone overlay is not.
+//! Zoned-but-empty land, far lighter than the zone overlay: low surveyor's
+//! pegs with a coloured string around each empty zoned area, a faint
+//! painted border on the grass, and a small zone-coloured "lot" sign every
+//! few cells along the road. Drawn only when the player picks lot markers
+//! "Always" (`DisplaySettings::lot_markers`) and the full zone overlay is
+//! not showing.
 //!
 //! Drawn per zoning cell of any lattice, fitted clear of the drawn roads.
 //! Chunked like the zone overlay; a chunk is re-meshed only when its empty
@@ -172,6 +173,7 @@ fn rebuild_lots(
     mut vis: Query<&mut Visibility>,
     (edges, mut fits): (Res<RoadEdges>, ResMut<land::FitCache>),
 ) {
+    let _t = crate::gfx::dev::systimes::time("lots::rebuild_lots");
     let show = settings.lot_markers && !full_overlay(*mode, *tool);
     if show != state.shown {
         state.shown = show;

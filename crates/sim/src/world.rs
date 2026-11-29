@@ -131,10 +131,21 @@ impl World {
     /// (buildings now under a road go), cars are re-anchored on the changed
     /// graph (trips that cannot go on end), then the HUD figures.
     fn after_edit(&mut self) {
-        self.sync_blocks();
+        let _p = crate::prof::span("edit.after");
+        {
+            let _p = crate::prof::span("edit.blocks");
+            self.sync_blocks();
+        }
         let mut ended = Vec::new();
-        traffic::sync_network(self, &mut ended);
-        crate::day::end_trips(self, ended);
+        {
+            let _p = crate::prof::span("edit.sync_network");
+            traffic::sync_network(self, &mut ended);
+        }
+        {
+            let _p = crate::prof::span("edit.end_trips");
+            crate::day::end_trips(self, ended);
+        }
+        let _p = crate::prof::span("edit.stats");
         stats::update(self);
     }
 
@@ -159,6 +170,10 @@ impl World {
         w.buildings = self.buildings.clone();
         w.growth = self.growth.clone();
         w.economy = self.economy.clone();
+        // Junction settings and rings: ring land, ring fits and the undo
+        // record of an action read them.
+        w.traffic.junction_states = self.traffic.junction_states.clone();
+        w.traffic.control_version = self.traffic.control_version;
         w.time = self.time.clone();
         w.versions = self.versions.clone();
         // Distinct from the fresh world's versions so its lazily built indices
@@ -177,13 +192,26 @@ impl World {
     /// Validate `cmd` and report its cost and affected cells, without
     /// changing anything. Ok exactly when `apply` would succeed.
     pub fn preview(&self, cmd: &Command) -> Result<Preview, CommandError> {
-        command::plan(self, cmd).map(|p| p.preview(self))
+        let _p = crate::prof::span("preview");
+        let plan = {
+            let _p = crate::prof::span("preview.plan");
+            command::plan(self, cmd)
+        };
+        let _p = crate::prof::span("preview.report");
+        plan.map(|p| p.preview(self))
     }
 
     /// Validate and execute `cmd`. On error nothing changes.
     pub fn apply(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
-        let plan = command::plan(self, &cmd)?;
-        let outcome = command::execute(self, plan);
+        let _p = crate::prof::span("edit");
+        let plan = {
+            let _p = crate::prof::span("edit.plan");
+            command::plan(self, &cmd)?
+        };
+        let outcome = {
+            let _p = crate::prof::span("edit.execute");
+            command::execute(self, plan)
+        };
         self.after_edit();
         if self.time.tick == 0 {
             // The clock never ran (a new game, paused from the start):
@@ -195,27 +223,59 @@ impl World {
 
     /// Advance exactly one fixed tick (1 / TICKS_PER_SECOND of sim time).
     pub fn step(&mut self) {
+        use crate::prof::span;
+        let _p = span("step");
         // Roads edited directly (tools, tests): their blocks follow.
         if self.zoning.roads_version != self.versions.roads {
+            let _p = span("step.blocks");
             self.sync_blocks();
         }
         let new_day = self.time.advance();
-        demand::tick(self);
-        growth::tick(self);
+        {
+            let _p = span("step.demand");
+            demand::tick(self);
+        }
+        {
+            let _p = span("step.growth");
+            growth::tick(self);
+        }
         if new_day {
             // Payday and the day's budget, before the night's life events.
+            let _p = span("step.end_of_day");
             economy::end_of_day(self);
         }
         economy::hourly(self);
-        // Parking spaces and occupancy for these roads and buildings (every
-        // trip below reads them).
-        crate::parking::ensure(self);
-        households::tick(self);
-        crate::errands::tick(self);
-        crate::walk::prepare(self);
-        traffic::tick(self);
-        crate::walk::tick(self);
-        crate::day::parking_tick(self);
+        {
+            // Parking spaces and occupancy for these roads and buildings
+            // (every trip below reads them).
+            let _p = span("step.parking");
+            crate::parking::ensure(self);
+        }
+        {
+            let _p = span("step.households");
+            households::tick(self);
+        }
+        {
+            let _p = span("step.errands");
+            crate::errands::tick(self);
+        }
+        {
+            let _p = span("step.walk_prepare");
+            crate::walk::prepare(self);
+        }
+        {
+            let _p = span("step.traffic");
+            traffic::tick(self);
+        }
+        {
+            let _p = span("step.walk");
+            crate::walk::tick(self);
+        }
+        {
+            let _p = span("step.parking_tick");
+            crate::day::parking_tick(self);
+        }
+        let _p = span("step.stats");
         stats::update(self);
     }
 

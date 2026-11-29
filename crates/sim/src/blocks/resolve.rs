@@ -27,6 +27,7 @@ pub(crate) fn refresh_boxes(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -
         .collect();
     let d = resolve(world, &boxes);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     d
 }
 
@@ -57,7 +58,11 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
 /// Recompute the cells with centres in the boxes.
 pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
     let mask = Mask::new(boxes);
-    let ctx = Ctx::new(world, &mask);
+    let ctx = {
+        let _p = crate::prof::span("resolve.ctx");
+        Ctx::new(world, &mask)
+    };
+    let cand_span = crate::prof::span("resolve.cand");
     let z = &world.zoning;
     // Candidate cells: block cells and existing cells with their centre in
     // a marked tile.
@@ -125,6 +130,8 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     }
     cand.sort_unstable();
     cand.dedup();
+    drop(cand_span);
+    let _cells = crate::prof::span("resolve.cells");
     let mut results: Vec<(CellRef, New)> = Vec::with_capacity(cand.len());
     let mut s2: Vec<u32> = Vec::new();
     for &c in &cand {
@@ -218,6 +225,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     let mut created: Vec<CellRef> = Vec::new();
     let mut emptied: Vec<CellRef> = Vec::new();
     let zm = &mut world.zoning;
+    let mut fresh_cell = false;
     for (c, n) in results {
         let l = zm.lattice_mut(c.lattice).expect("lattice");
         let entry = l.cells.get(&(c.i, c.j)).copied();
@@ -237,11 +245,17 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             if entry.is_none_or(|e| !e.usable()) && cell.usable() {
                 created.push(c);
             }
+            if entry.is_none() {
+                fresh_cell = true;
+            }
             l.cells.insert((c.i, c.j), cell);
         } else if entry.is_some() {
             l.cells.remove(&(c.i, c.j));
             emptied.push(c);
         }
+    }
+    if fresh_cell {
+        zm.index.0.clear();
     }
     // Land that became usable takes the zone of a cell of another lattice
     // at the same place that is not usable any more: an uncovered one (its

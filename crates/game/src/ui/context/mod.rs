@@ -17,7 +17,7 @@ use super::UiState;
 use super::format;
 use super::fsnap;
 use super::plate::{PlateAnim, PlateStyle};
-use super::readout::{self, Readout, Symbol};
+use super::readout::{self, Readout, Role, Symbol, Tone};
 use super::theme::{self as t, UiFonts, icon};
 use super::tools::{ToolOptions, ToolState};
 use super::widgets::{approach, figure, label, layout, plate_node, zone_icon};
@@ -64,25 +64,54 @@ const TAG_LINES: usize = 4;
 pub const MAX_ROWS: usize = 8;
 
 /// One line of a card: a muted label on the left and a value on the right
-/// (an empty label lets the value read as a plain line).
+/// (an empty label lets the value read as a plain line). The tone gives its
+/// colour (`theme::tone_color`); the role and the detail let a layout place
+/// parts of it apart (`readout::Role`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub label: String,
     pub value: String,
-    pub color: Color,
+    pub detail: Option<String>,
+    pub tone: Tone,
+    pub role: Role,
 }
 
 impl Row {
-    pub fn new(label: impl Into<String>, value: impl Into<String>, color: Color) -> Row {
+    pub fn new(label: impl Into<String>, value: impl Into<String>, tone: Tone) -> Row {
         Row {
             label: label.into(),
             value: value.into(),
-            color,
+            detail: None,
+            tone,
+            role: Role::Plain,
         }
     }
 
-    pub fn line(value: impl Into<String>, color: Color) -> Row {
-        Row::new("", value, color)
+    pub fn line(value: impl Into<String>, tone: Tone) -> Row {
+        Row::new("", value, tone)
+    }
+
+    /// A readout line as a row.
+    pub fn of(l: &readout::Line) -> Row {
+        Row {
+            label: l.label.clone(),
+            value: l.value.clone(),
+            detail: l.detail.clone(),
+            tone: l.tone,
+            role: l.role,
+        }
+    }
+
+    /// Value and detail as one text.
+    pub fn text(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{} · {d}", self.value),
+            None => self.value.clone(),
+        }
+    }
+
+    pub fn color(&self) -> Color {
+        t::tone_color(self.tone)
     }
 }
 
@@ -91,8 +120,11 @@ impl Row {
 pub struct Card {
     pub glyph: char,
     pub color: Color,
+    /// What it is ("Avenue", "Traffic lights"); `headline` says more on the same line ("2 lanes each way · 152 m").
     pub title: String,
-    pub title_color: Color,
+    pub headline: String,
+    /// The action would be refused (the tag turns red).
+    pub refused: bool,
     /// Up to [`MAX_ROWS`]; the meter (if any) sits below the first row.
     pub rows: Vec<Row>,
     pub hint: String,
@@ -106,10 +138,20 @@ impl Card {
             glyph,
             color,
             title: String::new(),
-            title_color: t::TEXT,
+            headline: String::new(),
+            refused: false,
             rows: Vec::new(),
             hint: String::new(),
             bar: None,
+        }
+    }
+
+    /// Title and headline as one line.
+    pub fn full_title(&self) -> String {
+        if self.headline.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} · {}", self.title, self.headline)
         }
     }
 }
@@ -155,10 +197,51 @@ mod tests {
         .unwrap();
         let t = super::super::tools::target_at(&w, Cell::new(20, 128).center(), 4.0).expect("road");
         let card = inspect_card(&w, &t).expect("road card");
-        assert_eq!(card.title, "Street · 1 lane each way · 152 m");
+        assert_eq!(card.full_title(), "Street · 1 lane each way · 152 m");
+        assert_eq!(card.title, "Street");
         assert_eq!(card.rows[0].value, "Free flow");
         assert!(card.rows.iter().any(|r| r.label.starts_with("Eastbound")));
         assert!(card.rows.iter().any(|r| r.label == "Westbound"));
+    }
+
+    #[test]
+    fn the_tag_places_rows_by_their_role_not_their_label() {
+        let mut card = Card::new(icon::ROAD, t::ACCENT);
+        card.title = "Street · straight".into();
+        card.hint = "Click to add points".into();
+        card.rows = vec![
+            Row {
+                role: Role::Length,
+                ..Row::new("Length", "72 m", Tone::Normal)
+            },
+            Row {
+                role: Role::Price,
+                detail: Some("upkeep $20/day".into()),
+                ..Row::new("Price", "$329", Tone::Normal)
+            },
+            // A row that only happens to be called "Length" or "Price" stays a line.
+            Row::new("Length", "of the queue", Tone::Muted),
+            Row::new("Price", "about $90 if it could be built", Tone::Muted),
+            Row::line("Bend too tight", Tone::Bad),
+        ];
+        let tag = tag_of(&card);
+        assert_eq!(tag.title, "Street · straight · 72 m");
+        assert_eq!(tag.price, "$329");
+        assert_eq!(tag.hint, "", "measured: the hint gives way");
+        let texts: Vec<&str> = tag.lines.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Bend too tight",
+                "upkeep $20/day",
+                "Length · of the queue",
+                "Price · about $90 if it could be built"
+            ]
+        );
+        assert_eq!(tag.lines[0].1, Tone::Bad);
+        assert!(!tag.refused);
+        card.refused = true;
+        assert!(tag_of(&card).refused);
     }
 
     #[test]

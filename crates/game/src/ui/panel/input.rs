@@ -117,13 +117,24 @@ pub(super) fn person_car(w: &citysim_sim::World, c: citysim_sim::CitizenId) -> O
 /// Keep the camera on whoever is followed, and highlight where they are.
 pub(super) fn follow(
     sim: Res<SimWorld>,
-    ui: Res<UiState>,
+    mut ui: ResMut<UiState>,
     mut view: ResMut<PeopleView>,
     mut cam: ResMut<CameraFollow>,
     mut highlight: ResMut<WorldHighlight>,
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut owner_of: Local<Option<(citysim_sim::VehicleId, citysim_sim::CitizenId)>>,
 ) {
+    routes.on_world(sim.generation);
+    // A new world (a load, a new game): what was shown belonged to the one before, whose ids mean other things here.
+    if view.generation != sim.generation {
+        view.generation = sim.generation;
+        view.stack.clear();
+        *owner_of = None;
+        highlight.selected = None;
+        if ui.following {
+            ui.following = false;
+        }
+    }
     let w = &sim.world;
     // Who the car shown belongs to (its trip goes when it arrives).
     if let Some(Target::Vehicle(v)) = view.current()
@@ -234,14 +245,12 @@ pub(super) fn panel_sheet(
         },
         ..Default::default()
     };
-    // "Avenue · 2 lanes each way · 152 m" -> title and headline.
-    let mut parts = card.title.splitn(2, " · ");
-    s.title = parts.next().unwrap_or_default().to_string();
-    s.headline = parts.next().unwrap_or_default().to_string();
+    s.title = card.title.clone();
+    s.headline = card.headline.clone();
     s.subtitle = card.hint.clone();
     let mut sec = people::Section::new("");
     for r in &card.rows {
-        sec.line(r.label.clone(), r.value.clone(), tone_of(r.color));
+        sec.line(r.label.clone(), r.text(), r.tone);
     }
     if let Some((f, _)) = card.bar {
         sec.bar("Load", format!("{}%", (f * 100.0).round() as i64), f);

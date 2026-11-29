@@ -45,7 +45,7 @@ pub struct MenuFocus(pub Option<usize>);
 pub struct MenuIndex(pub usize);
 
 #[derive(Component)]
-struct HintRoot;
+pub struct HintRoot;
 
 #[derive(Component, Clone, Copy)]
 struct HintStep(usize);

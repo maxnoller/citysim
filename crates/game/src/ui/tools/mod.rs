@@ -13,7 +13,8 @@
 //!   piece in progress, then the whole road); Alt holds snapping off.
 //! * Road, upgrade: click a road for the stretch between junctions, or
 //!   drag along it for a part; it becomes the chosen kind.
-//! * Road, junctions: click a junction to switch its control.
+//! * Road, junctions: click a junction to switch its control, or with a
+//!   size picked in the drawer's Ring row, to build a roundabout of it.
 //! * Zone: paint (drag over cells of any lattice), frontage (click a road
 //!   side for the stretch between junctions; drag along the roads to follow
 //!   them through bends, pieces and junctions, keeping to that side; depth
@@ -177,7 +178,9 @@ impl ToolPlan {
     }
 }
 
-type WorldKey = (u64, u64, u64, u64, i64);
+/// The world a cached tool result belongs to: `SimWorld::generation` (a new game or a load), the version counters
+/// and the money.
+pub type WorldKey = (u64, u64, u64, u64, i64);
 
 fn world_key(sim: &SimWorld) -> WorldKey {
     let w = &sim.world;
@@ -210,9 +213,9 @@ pub struct ToolState {
     stroke_last: Option<[f32; 2]>,
     last_click: Option<(f32, [f32; 2])>,
     pub undo: Vec<UndoRecord>,
-    /// The world the undo records belong to (`SimWorld::generation`): a
-    /// new game or a load drops them.
-    undo_generation: u64,
+    /// The world the undo records and every cache here belong to (`SimWorld::generation`): a new game or a load
+    /// drops them all (`on_world`).
+    generation: u64,
     /// The plan shown and the inputs it came from.
     pub plan: ToolPlan,
     plan_key: Option<(Pending, WorldKey)>,
@@ -241,9 +244,10 @@ pub struct ToolState {
     /// A plan was sent this frame (its parts' results are summarised by
     /// the tool, not toasted one by one).
     pub batch_frame: bool,
-    /// The junction tool's roundabout preview under the cursor: junction,
-    /// size, world versions and money it was made for, and the result.
+    /// The junction tool's roundabout preview under the cursor (`None` when the tool shows none this frame).
     pub ring_preview: Option<(RingKey, Result<citysim_sim::Preview, CommandError>)>,
+    /// The last roundabout preview made, kept while the pointer stays on its junction and nothing changes.
+    ring_cache: Option<(RingKey, Result<citysim_sim::Preview, CommandError>)>,
     /// A junction tool click made while a plan was still going out in
     /// parts: done once the last part has gone, on the world it leaves (it
     /// must not land between the parts, which were checked without it).
@@ -255,12 +259,12 @@ pub struct ToolState {
 #[derive(Default)]
 struct FillCache(std::sync::Mutex<Option<(FillKey, CellRef, Vec<CellRef>)>>);
 
-/// The world a fill was worked out on: seed, versions (zoning bumps the
-/// grid's), day, buildings.
+/// The world a fill was worked out on: generation, versions (zoning bumps the grid's), day, buildings.
 type FillKey = (u64, u64, u64, u64, u64, usize);
 
 impl FillCache {
-    fn cells(&self, world: &World, at: [f32; 2]) -> Vec<CellRef> {
+    /// The cells a fill from `at` takes on `world`, whose `SimWorld::generation` is `generation`.
+    fn cells(&self, world: &World, generation: u64, at: [f32; 2]) -> Vec<CellRef> {
         let z = &world.zoning;
         // Started on usable land: the fill depends only on that cell.
         let Some(start) = z.cell_at(at).filter(|&c| z.cell(c).is_some_and(|x| x.usable())) else {
@@ -268,7 +272,7 @@ impl FillCache {
         };
         let v = &world.versions;
         let key = (
-            world.seed,
+            generation,
             v.roads,
             v.grid,
             v.buildings,
@@ -299,14 +303,8 @@ enum Job {
         idx: usize,
         then: Then,
     },
-    /// Take `rec` back with `ops` (buildings that cannot come back are
-    /// left out once: `kept_out`).
-    Undo {
-        rec: UndoRecord,
-        ops: Vec<Op>,
-        kept_out: Vec<String>,
-        filtered: bool,
-    },
+    /// Take `rec` back with `ops` (one `Command::Undo`).
+    Undo { rec: UndoRecord, ops: Vec<Op> },
 }
 
 /// What happens to the tool once a plan has been sent (or refused).
@@ -327,6 +325,28 @@ const SEND_BUDGET_MS: f32 = 3.0;
 const STALE_DIM_S: f32 = 0.15;
 
 impl ToolState {
+    /// The world was replaced (a load or a new game, a new `SimWorld::generation`): drop the undo records, every
+    /// cached result and whatever was still to be sent, all of which belong to the world before.
+    pub fn on_world(&mut self, generation: u64) {
+        if self.generation == generation {
+            return;
+        }
+        self.generation = generation;
+        self.undo.clear();
+        self.fill = FillCache::default();
+        self.ring_preview = None;
+        self.ring_cache = None;
+        self.plan = ToolPlan::default();
+        self.plan_key = None;
+        self.waited = None;
+        self.stale_since = None;
+        self.scratch = None;
+        self.job = None;
+        self.outbox.clear();
+        self.junction_wait = None;
+        self.reset();
+    }
+
     /// Something can be taken back with Ctrl+Z.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -496,10 +516,7 @@ fn use_tool(
 ) {
     state.batch_frame = false;
     let state = state.as_mut();
-    if state.undo_generation != sim.generation {
-        state.undo.clear();
-        state.undo_generation = sim.generation;
-    }
+    state.on_world(sim.generation);
     let now = time.elapsed_secs();
     // An action waiting for its plan, then whatever is queued to send.
     drive_job(state, &sim, &mut toasts);
@@ -510,9 +527,7 @@ fn use_tool(
     if all_applied && let Some(node) = state.junction_wait.take() {
         // Checked on the world the plan before it left, sent in one frame.
         let (toast, rec) = junction_click(&sim.world, node, &opts, &mut out);
-        if let Some(rec) = rec {
-            push_undo(state, rec);
-        }
+        push_undo(state, rec);
         toasts.write(toast);
     }
     let undo_asked = actions.read().any(|a| *a == UiAction::Undo);
@@ -527,7 +542,7 @@ fn use_tool(
     }
     if undo_asked || ctrl(&keys) && keys.just_pressed(KeyCode::KeyZ) {
         state.reset();
-        if let Some(t) = undo(state, &sim) {
+        if let Some(t) = undo(state) {
             toasts.write(t);
         }
         // Checked and sent from the next frame.
@@ -616,9 +631,7 @@ fn use_tool(
                     return;
                 }
                 let (toast, rec) = junction_click(&sim.world, node, &opts, &mut out);
-                if let Some(rec) = rec {
-                    push_undo(state, rec);
-                }
+                push_undo(state, rec);
                 toasts.write(toast);
             }
         }
@@ -673,6 +686,122 @@ mod tests {
             radius: 8.0,
             ..default()
         }
+    }
+
+    /// A closed square of streets, `side` metres, its north-west corner where `town`'s street starts.
+    fn square(side: f32) -> World {
+        let mut w = World::new(1);
+        w.economy.money = 10_000_000;
+        let (x0, y0) = (92.0, 1028.0);
+        let (x1, y1) = (x0 + side, y0 + side);
+        for (a, b) in [
+            ([x0, y0], [x1, y0]),
+            ([x1, y0], [x1, y1]),
+            ([x1, y1], [x0, y1]),
+            ([x0, y1], [x0, y0]),
+        ] {
+            w.apply(Command::BuildCurve {
+                curve: Curve::straight(a, b),
+                kind: RoadKind::Street,
+            })
+            .unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn a_fill_is_not_carried_from_one_world_to_the_next() {
+        // Two worlds of the same seed and the same version counters, as after a load: only the generation tells
+        // them apart.
+        let (a, b) = (square(160.0), square(200.0));
+        let (va, vb) = (&a.versions, &b.versions);
+        assert_eq!((va.roads, va.grid, va.buildings), (vb.roads, vb.grid, vb.buildings));
+        let at = [150.0, 1040.0];
+        let mut s = state_at(at);
+        let on_a = s.fill.cells(&a, 0, at);
+        assert!(!on_a.is_empty());
+        let on_b = s.fill.cells(&b, 1, at);
+        assert_eq!(on_b, zoning::fill_area(&b, at, FILL_LIMIT));
+        assert!(
+            on_b.len() > on_a.len(),
+            "{} cells on the larger square, {}",
+            on_b.len(),
+            on_a.len()
+        );
+        // Replacing the world drops every cache and whatever was still to go out.
+        s.outbox.push_back((Command::SetTaxRate(0.1), 1.0));
+        s.ring_cache = Some((
+            RingKey {
+                node: a.roads.nodes.iter().next().expect("a corner").0,
+                size: citysim_sim::RoundaboutSize::Mini,
+                world: world_key(&SimWorld {
+                    world: a.clone(),
+                    generation: 0,
+                }),
+            },
+            Err(CommandError::ZeroLength),
+        ));
+        s.on_world(1);
+        assert!(s.outbox.is_empty() && s.ring_cache.is_none() && s.undo.is_empty());
+        assert!(s.fill.0.lock().unwrap().is_none());
+    }
+
+    /// The cursor card's lines for a straight piece drawn from `a` to `b` on `w`.
+    fn straight_card(w: &World, a: [f32; 2], b: [f32; 2]) -> Vec<crate::ui::readout::Line> {
+        let mut s = state_at(b);
+        s.draft = Draft::new(Shape::Straight, 40.0);
+        s.draft.place(a);
+        s.live = Some(Snapped::free(b));
+        let p = pending(
+            ActiveTool::Road,
+            ToolModes::default(),
+            RoadChoice::Street,
+            &ToolOptions::default(),
+            &s,
+            w,
+        );
+        let (e, _) = plan::evaluate(&plan::scratch(w), p.ops());
+        assert!(e.ok(), "{:?}", e.first_error());
+        let plan = ToolPlan::new(p, e);
+        let start_dir = fsnap::on_net(w, a, 0.5, 0.3).and_then(|on| fsnap::direction_at(w, on, None));
+        crate::ui::readout::road(w, RoadMode::Straight, &plan, None, start_dir, false)
+            .expect("a road card")
+            .lines
+    }
+
+    #[test]
+    fn the_angle_is_that_of_what_gets_built() {
+        let w = town();
+        let angle =
+            |lines: &[crate::ui::readout::Line]| lines.iter().find(|l| l.label == "Angle").map(|l| l.value.clone());
+        // A T off the street's middle.
+        assert_eq!(
+            angle(&straight_card(&w, [200.0, 1028.0], [200.0, 1100.0])).as_deref(),
+            Some("90° to the road it leaves")
+        );
+        // Straight on from the dead end: no angle.
+        assert_eq!(angle(&straight_card(&w, [300.0, 1028.0], [380.0, 1028.0])), None);
+    }
+
+    #[test]
+    fn a_curve_end_is_not_rounded_and_a_road_end_always_snaps() {
+        let mut s = state_at([0.0, 0.0]);
+        s.draft = Draft::new(Shape::Curve, 40.0);
+        s.draft.place([100.0, 1100.0]);
+        assert!(
+            input::snap_options(&s, &ToolOptions::default()).lengths,
+            "the corner: whole cells"
+        );
+        s.draft.place([160.0, 1100.0]);
+        assert!(
+            !input::snap_options(&s, &ToolOptions::default()).lengths,
+            "the end: where it is clicked"
+        );
+        // A road end 4.5 m from the click, the camera close (3 m of snap radius): it is the end.
+        let w = town();
+        let snapped = fsnap::snap(&w, None, [304.0, 1030.0], 3.0, &fsnap::SnapOptions::default());
+        assert_eq!(snapped.target, crate::shared::SnapTarget::Node);
+        assert!(fsnap::dist(snapped.point, [300.0, 1028.0]) < 0.01);
     }
 
     #[test]
@@ -977,12 +1106,9 @@ mod tests {
         );
         let state = app.resource::<ToolState>();
         assert!(state.junction_wait.is_none());
-        match state.undo.last() {
-            Some(UndoRecord::Junction { setting, ring, .. }) => {
-                assert_eq!((*setting, *ring), (JunctionSetting::Signal, None));
-            }
-            other => panic!("undo record {other:?}"),
-        }
+        let rec = state.undo.last().expect("an undo record");
+        assert_eq!(rec.label(), "roundabout");
+        assert!(rec.edit.changes_roads());
         assert!(citysim_sim::roundabout::roundabout(&app.resource::<SimWorld>().world, node).is_some());
         // Nothing more goes out.
         assert!(frame(&mut app).is_empty());

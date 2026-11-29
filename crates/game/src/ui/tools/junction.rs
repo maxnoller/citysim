@@ -2,8 +2,14 @@
 
 use super::*;
 
-/// What a roundabout preview was made for.
-pub type RingKey = (NodeId, citysim_sim::RoundaboutSize, u64, u64, u64, i64);
+/// What a roundabout preview was made for: the junction, the size, and the world (its generation, versions and
+/// money, `world_key`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RingKey {
+    pub node: NodeId,
+    pub size: citysim_sim::RoundaboutSize,
+    pub world: WorldKey,
+}
 
 /// A click of the junction tool on `node`: a roundabout of the brush's
 /// size, or a control setting (taking a roundabout away). The commands go
@@ -49,25 +55,14 @@ pub(super) fn junction_click(
             }
         }
     };
-    // Check the plan and record what undo needs. Each command is checked on
-    // the world as it is: a setting after taking a ring away is checked the
-    // same either way (the node stays a junction), so no copy is needed.
+    // Check the plan on a copy of the world, in order, and record what undo
+    // needs from the world before and after it.
+    let before = world.command_scratch();
+    let mut after = before.clone();
     let mut buildings = Vec::new();
-    let mut zones: Vec<([f32; 2], Zone)> = Vec::new();
-    let mut paid: Vec<(u64, i64)> = Vec::new();
     for cmd in &cmds {
-        match world.preview(cmd) {
-            Ok(p) => {
-                buildings.extend(p.buildings.iter().filter_map(|&b| world.building_record(b)));
-                zones.extend(
-                    p.zone_cells
-                        .iter()
-                        .filter_map(|&c| Some((world.zoning.cell_center(c)?, world.zoning.cell(c)?.zone?))),
-                );
-                if p.road_cost > 0 {
-                    paid.push((world.time.tick, p.road_cost));
-                }
-            }
+        match after.apply(cmd.clone()) {
+            Ok(p) => buildings.extend(p.buildings.iter().filter_map(|&b| world.building_record(b))),
             Err(e) => return (Toast::new(ToastKind::Error, crate::ui::context::error_text(&e)), None),
         }
     }
@@ -81,16 +76,5 @@ pub(super) fn junction_click(
     };
     // The roads' toast for what was taken down (a warning for a large loss).
     let toast = road_toast(&buildings, &text).unwrap_or_else(|| Toast::new(ToastKind::Info, text));
-    (
-        toast,
-        Some(UndoRecord::Junction {
-            label,
-            node,
-            ring: ring_before,
-            setting: setting_before,
-            buildings,
-            zones,
-            paid,
-        }),
-    )
+    (toast, UndoRecord::new(label, &before, &after, world))
 }

@@ -23,11 +23,13 @@ pub(super) fn dashes(
     let count = ((span + gap) / (dash + gap)).floor().max(1.0);
     let used = count * dash + (count - 1.0) * gap;
     let mut t = t0 + (span - used) * 0.5;
-    for _ in 0..count as usize {
-        let (s, e) = (t.max(t0), (t + dash).min(t1));
-        strip(m, f, s, e, off - width * 0.5, off + width * 0.5, MARK_Y, c);
-        t += dash + gap;
-    }
+    surface::paint(m, |m| {
+        for _ in 0..count as usize {
+            let (s, e) = (t.max(t0), (t + dash).min(t1));
+            strip(m, f, s, e, off - width * 0.5, off + width * 0.5, MARK_Y, c);
+            t += dash + gap;
+        }
+    });
 }
 
 /// The road surface of a segment between its two cuts.
@@ -47,50 +49,56 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
     // Mid-block zebras: white bars across the carriageway, over the lane
     // markings.
     let half = citysim_sim::balance::ZEBRA_WIDTH_M * 0.5;
-    for &z in &s.zebras {
-        let (p, d) = f.pose(z);
-        let n = perp(d);
-        let white = lin(palette::MARKING);
-        let mut o = -h + 0.45;
-        while o + 0.5 <= h - 0.45 + 1e-3 {
-            let q = [
-                p + d * half + n * o,
-                p - d * half + n * o,
-                p - d * half + n * (o + 0.5),
-                p + d * half + n * (o + 0.5),
-            ];
-            m.quad_up(q.map(|v| lift(v, MARK_Y + 0.004)), white);
-            o += 1.0;
+    surface::paint(m, |m| {
+        for &z in &s.zebras {
+            let (p, d) = f.pose(z);
+            let n = perp(d);
+            let white = lin(palette::MARKING);
+            let mut o = -h + 0.45;
+            while o + 0.5 <= h - 0.45 + 1e-3 {
+                let q = [
+                    p + d * half + n * o,
+                    p - d * half + n * o,
+                    p - d * half + n * (o + 0.5),
+                    p + d * half + n * (o + 0.5),
+                ];
+                m.quad_up(q.map(|v| lift(v, MARK_Y + 0.004)), white);
+                o += 1.0;
+            }
         }
-    }
-    let asphalt = lin(if st.highway {
-        palette::ASPHALT_HIGHWAY
-    } else {
-        palette::ASPHALT
     });
-    strip(m, f, t0, t1, -h, h, ROAD_Y, asphalt);
+    surface::asphalt(m, f, t0, t1, &st);
+    surface::verges(m, f, t0, t1, &st);
     if st.walk > 0.0 {
         for side in [1.0f32, -1.0] {
             let bays = &s.bays[usize::from(side > 0.0)];
             if bays.is_empty() {
-                walk_strip(m, &f.line_at(t0, t1, side * h), &f.line_at(t0, t1, side * st.outer()));
+                surface::pavement_along(m, f, t0, t1, side * h, side * (h + st.walk), &s.drops);
+                if st.cycle > 0.0 {
+                    surface::cycle_track(m, f, t0, t1, side, h + st.walk, st.cycle);
+                }
                 continue;
             }
             // The kerb steps out round the bays (build-outs at their ends).
             let ts = bay_steps(f, t0, t1, bays);
             let out = |t: f32| citysim_sim::parking::bay_out(bays, t);
             let kerb: Vec<Vec2> = ts.iter().map(|&t| f.at(t, side * (h + out(t)))).collect();
-            let outer: Vec<Vec2> = ts.iter().map(|&t| f.at(t, side * (st.outer() + out(t)))).collect();
-            walk_strip(m, &kerb, &outer);
-            bay_surface(m, f, &ts, side, h, bays, asphalt);
+            let outer: Vec<Vec2> = ts.iter().map(|&t| f.at(t, side * (h + st.walk + out(t)))).collect();
+            surface::pavement_poly(m, &kerb, &outer, ts[0], &s.drops);
+            bay_surface(m, f, &ts, side, h, bays, lin(palette::ASPHALT));
         }
     } else {
-        // Highway: gravel shoulders, exposed slab edges and guard rails.
+        // Highway: hard shoulders (in the asphalt), a gravel verge, exposed
+        // slab edges and guard rails.
         let gravel = lin(palette::GRAVEL);
+        let edge = h + surface::SHOULDER;
         for side in [1.0f32, -1.0] {
-            strip(m, f, t0, t1, side * h, side * (h + 1.4), 0.025, gravel);
-            side_face(m, f, t0, t1, side * h, 0.0, ROAD_Y, side, palette::KERB);
-            guardrail(m, f, side, h + 0.9, t0, t1);
+            let (a, b) = (side * edge, side * (edge + 1.0));
+            m.glow(Glow::Soil, 1.0, |m| {
+                strip(m, f, t0, t1, a.min(b), a.max(b), 0.025, gravel)
+            });
+            side_face(m, f, t0, t1, side * edge, 0.0, ROAD_Y, side, palette::KERB);
+            guardrail(m, f, side, edge + 0.45, t0, t1);
         }
     }
     if furniture && st.walk > 0.0 {
@@ -116,14 +124,21 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
         return;
     }
     if st.highway {
-        let yellow = lin(palette::MARKING_YELLOW);
+        // Motorway: a concrete barrier on the centre line with a solid line
+        // each side, solid edge lines to the hard shoulders, broken lane
+        // lines (6 m line, 12 m gap). All white.
+        surface::paint(m, |m| {
+            for side in [1.0f32, -1.0] {
+                let (a, b) = (side * 0.32, side * 0.47);
+                strip(m, f, m0, m1, a.min(b), a.max(b), MARK_Y, white);
+                let (a, b) = (side * (h - 0.05), side * (h + 0.2));
+                strip(m, f, m0, m1, a.min(b), a.max(b), MARK_Y, white);
+            }
+        });
         for side in [1.0f32, -1.0] {
-            let (a, b) = (side * 0.1, side * 0.22);
-            strip(m, f, m0, m1, a.min(b), a.max(b), MARK_Y, yellow);
-            let (a, b) = (side * (h - 0.45), side * (h - 0.3));
-            strip(m, f, m0, m1, a.min(b), a.max(b), MARK_Y, white);
-            dashes(m, f, side * h * 0.5, m0, m1, 4.0, 6.0, 0.15, white);
+            dashes(m, f, side * h * 0.5, m0, m1, 6.0, 12.0, 0.15, white);
         }
+        centre_barrier(m, f, m0, m1);
     } else if st.median > 0.0 {
         // Avenue: raised planted median (cut into turn pockets), lane
         // lines, turn arrows.
@@ -138,7 +153,7 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
         }
         for (k, pocket) in s.pockets.iter().enumerate() {
             if let Some(&(lo, hi)) = pocket.as_ref() {
-                turn_pocket_marks(m, s, k == 0, lo.max(m0), hi.min(m1), white);
+                surface::paint(m, |m| turn_pocket_marks(m, s, k == 0, lo.max(m0), hi.min(m1), white));
             }
         }
         for (at_a, deg) in [(true, s.deg_a), (false, s.deg_b)] {
@@ -153,11 +168,15 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
             // With a turn pocket the inner lane goes straight on only.
             let pocket = s.pockets[usize::from(at_a)].is_some();
             for (lane, turn) in [(0u8, 1.0f32), (1, if pocket { 0.0 } else { -1.0 })] {
-                turn_arrow(m, p + right * lane_offset(s.kind, lane), travel, turn, white);
+                surface::paint(m, |m| {
+                    turn_arrow(m, p + right * lane_offset(s.kind, lane), travel, turn, white)
+                });
             }
         }
     } else {
-        dashes(m, f, 0.0, m0, m1, 2.6, 2.4, 0.16, white);
+        // A broken centre line (3 m line, 5 m gap), as on European town
+        // streets.
+        dashes(m, f, 0.0, m0, m1, 3.0, 5.0, 0.12, white);
     }
 }
 
@@ -200,26 +219,53 @@ fn bay_surface(m: &mut MeshBuilder, f: &Frame, ts: &[f32], side: f32, h: f32, ba
         m.quad_up(q.map(|p| lift(p, ROAD_Y + 0.002)), bay);
     }
     let white = lin(palette::MARKING);
-    for &(a, b) in bays {
-        let usable = b - a - 2.0 * KERB_RAMP_M;
-        let n = (usable / KERB_SPOT_M).floor() as usize;
-        if n == 0 {
-            continue;
+    // (Painted: the worn-paint look of every marking.)
+    surface::paint(m, |m| {
+        for &(a, b) in bays {
+            let usable = b - a - 2.0 * KERB_RAMP_M;
+            let n = (usable / KERB_SPOT_M).floor() as usize;
+            if n == 0 {
+                continue;
+            }
+            let pad = (usable - n as f32 * KERB_SPOT_M) * 0.5 + KERB_RAMP_M;
+            let (s0, s1) = (a + pad, a + pad + n as f32 * KERB_SPOT_M);
+            // Along the carriageway's edge, broken.
+            dashes(m, f, side * (h + 0.08), s0, s1, 1.0, 0.6, 0.1, white);
+            // Between the spaces: a short mark from the edge.
+            for k in 0..=n {
+                let t = s0 + k as f32 * KERB_SPOT_M;
+                let (p, d) = f.pose(t);
+                let nrm = perp(d) * side;
+                let (i, o) = (p + nrm * (h + 0.05), p + nrm * (h + 0.75));
+                let w = d * 0.06;
+                m.quad_up([i - w, i + w, o + w, o - w].map(|v| lift(v, MARK_Y)), white);
+            }
         }
-        let pad = (usable - n as f32 * KERB_SPOT_M) * 0.5 + KERB_RAMP_M;
-        let (s0, s1) = (a + pad, a + pad + n as f32 * KERB_SPOT_M);
-        // Along the carriageway's edge, broken.
-        dashes(m, f, side * (h + 0.08), s0, s1, 1.0, 0.6, 0.1, white);
-        // Between the spaces: a short mark from the edge.
-        for k in 0..=n {
-            let t = s0 + k as f32 * KERB_SPOT_M;
-            let (p, d) = f.pose(t);
-            let nrm = perp(d) * side;
-            let (i, o) = (p + nrm * (h + 0.05), p + nrm * (h + 0.75));
-            let w = d * 0.06;
-            m.quad_up([i - w, i + w, o + w, o - w].map(|v| lift(v, MARK_Y)), white);
+    });
+}
+
+/// A concrete step barrier along the centre line of a motorway.
+fn centre_barrier(m: &mut MeshBuilder, f: &Frame, t0: f32, t1: f32) {
+    let c = palette::BARRIER;
+    let top = lin(shade(c, 1.06));
+    for side in [1.0f32, -1.0] {
+        // Foot, sloped face, upright face.
+        side_face(m, f, t0, t1, side * 0.28, ROAD_Y, ROAD_Y + 0.08, side, c);
+        let steps = f.steps(t0, t1);
+        for w in steps.windows(2) {
+            let q = [
+                lift(f.at(w[0], side * 0.28), ROAD_Y + 0.08),
+                lift(f.at(w[1], side * 0.28), ROAD_Y + 0.08),
+                lift(f.at(w[1], side * 0.12), ROAD_Y + 0.33),
+                lift(f.at(w[0], side * 0.12), ROAD_Y + 0.33),
+            ];
+            let (_, d) = f.pose((w[0] + w[1]) * 0.5);
+            let out = perp(d) * side;
+            m.quad_facing(q, Vec3::new(out.x, 0.6, out.y), shade(c, 0.96));
         }
+        side_face(m, f, t0, t1, side * 0.12, ROAD_Y + 0.33, ROAD_Y + 0.82, side, c);
     }
+    strip(m, f, t0, t1, -0.12, 0.12, ROAD_Y + 0.82, top);
 }
 
 /// Stable hash of a segment's geometry (for its detail placement).

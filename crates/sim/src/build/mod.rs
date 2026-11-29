@@ -57,6 +57,9 @@ pub(crate) struct RoadPlan {
     /// order; their demolition is `clear_cost` of `cost`.
     pub clears: Vec<BuildingId>,
     pub clear_cost: i64,
+    /// Buildings that stay, their lots shortened to clear the way (only
+    /// their yard was in it), with the lot they keep, in id order.
+    pub shortens: Vec<(BuildingId, crate::Footprint)>,
 }
 
 impl RoadPlan {
@@ -151,6 +154,35 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         } else if let Some((s, d, _)) = roads.nearest_segment(p, balance::SNAP_ROAD_M) {
             ends[k] = StopNode::Split(s, d);
             snapped[k] = roads.segments[s].pose(d, 0.0).pos;
+        }
+    }
+    // An end put on a road a few metres short of that road's end, the new
+    // road leaving along it towards that end (a click a little short of the
+    // end of the road it continues): it continues from the end, instead of
+    // splitting off a sliver and running back along the road.
+    for k in 0..2 {
+        let StopNode::Split(s, d) = ends[k] else { continue };
+        let seg = &roads.segments[s];
+        let into = if k == 0 {
+            curve.start_dir()
+        } else {
+            let e = curve.end_dir();
+            [-e[0], -e[1]]
+        };
+        let t = seg.pose(d, 0.0).dir;
+        for (node, along, gap) in [(seg.b, t, seg.length - d), (seg.a, [-t[0], -t[1]], d)] {
+            let other = match ends[1 - k] {
+                StopNode::Existing(n) => Some(n),
+                _ => None,
+            };
+            if gap <= balance::CONTINUE_SNAP_M
+                && angle_deg(into, along) < balance::MIN_ARM_ANGLE_DEG
+                && other != Some(node)
+            {
+                ends[k] = StopNode::Existing(node);
+                snapped[k] = roads.nodes[node].pos;
+                break;
+            }
         }
     }
     curve = curve.with_ends(snapped[0], snapped[1]);
@@ -479,12 +511,14 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
     let others: Vec<SegmentId> = cands.iter().copied().filter(|&s| !overlap_seg(s)).collect();
     if !others.is_empty() {
         let n = (len / 1.0).ceil().max(1.0) as usize;
+        // `pose_at` would build the table at every metre.
+        let table = curve.arc_table();
         for k in 0..=n {
             let d = len * k as f32 / n as f32;
             if in_overlap(d) {
                 continue;
             }
-            let p = curve.pose_at(d, 0.0).pos;
+            let p = curve.pose_at_with(&table, d, 0.0).pos;
             if allow.iter().any(|&(q, r)| geom::dist(p, q) < r) {
                 continue;
             }
@@ -521,6 +555,24 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
     }
     clears.sort();
     clears.dedup();
+    // A building whose yard alone is in the way stays on a shorter lot.
+    let mut shortens = Vec::new();
+    if clear {
+        let curves: Vec<Curve> = pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::New(c) => Some(*c),
+                Piece::Existing { .. } => None,
+            })
+            .collect();
+        clears.retain(|&id| match shortened(world, id, &curves, kind) {
+            Some(fp) => {
+                shortens.push((id, fp));
+                false
+            }
+            None => true,
+        });
+    }
     let mut new_m = 0.0;
     let mut up = 0.0;
     let mut down = 0.0;
@@ -554,6 +606,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         downgraded_m: down,
         clears,
         clear_cost,
+        shortens,
     })
 }
 

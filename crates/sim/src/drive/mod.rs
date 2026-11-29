@@ -498,7 +498,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
                     }
                 };
             }
-            // People on the zebras it would cross (walk.rs).
+            // People on the zebras it would cross (`walk`).
             if ok
                 && let Some(ci) = crate::walk::blocks_entry(
                     walking,
@@ -661,7 +661,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
                     target = target.min(stop_speed(h));
                 }
                 // People on the zebra of its exit: stop between the ring and
-                // the zebra, a car length out (walk.rs).
+                // the zebra, a car length out (`walk`).
                 if crate::walk::ring_exit_held(walking, roads, jm.node, jm.to) {
                     let half = if truck {
                         balance::TRUCK_BODY_M[0]
@@ -735,7 +735,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
                     }
                 }
             }
-            // People on the zebra it turns onto: wait short of it (walk.rs).
+            // People on the zebra it turns onto: wait short of it (`walk`).
             if let Some(b) = j.arm_of(jm.to)
                 && crate::walk::held_at(walking, roads, jm.node, b as u8, false)
             {
@@ -912,7 +912,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
                 }
             }
             // A mid-block zebra ahead: stop short of it for people on it, or
-            // while there is no room beyond it (keep it clear) (walk.rs).
+            // while there is no room beyond it (keep it clear) (`walk`).
             if let Some((near, far, held)) = crate::walk::zebra_ahead(walking, s, v.forward, len, v.progress) {
                 let half = stop_back_m(is_truck(trip)) - balance::STOP_LINE_M;
                 if v.progress + half <= near + 0.05 {
@@ -1152,7 +1152,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
             .map_or(0.0, |t| (now - t.requested_tick.min(now)) as f32 * DT);
         done.push((id, TripEnd::GaveUp(secs)));
     }
-    // Where the cars are, for the people at zebras (walk.rs; a car that
+    // Where the cars are, for the people at zebras (`walk`; a car that
     // changed lanes or entered a box this tick is still found by its
     // junction).
     cache.walk_lanes.clear();

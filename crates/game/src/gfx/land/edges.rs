@@ -49,7 +49,7 @@ impl RoadEdges {
                 .segments
                 .iter()
                 .filter_map(|&s| world.roads.segments.get(s))
-                .map(|s| road_geom::style(s.kind).walk)
+                .map(|s| road_geom::style(s.kind).side())
                 .fold(0.0, f32::max);
             if let Some(shape) = citysim_sim::junction::junction_shape(world, n, walk) {
                 let mut pts: Vec<Vec2> = shape.outline.iter().map(|p| Vec2::from(*p)).collect();
@@ -179,6 +179,7 @@ impl RoadEdges {
 
 /// Keep `RoadEdges` in step with the roads.
 pub(super) fn update_edges(sim: Res<SimWorld>, mut edges: ResMut<RoadEdges>) {
+    let _t = crate::gfx::dev::systimes::time("edges::update_edges");
     let key = sim.key(sim.world.versions.roads);
     if edges.key != Some(key) {
         let mut new = RoadEdges::new(&sim.world);

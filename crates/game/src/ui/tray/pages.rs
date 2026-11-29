@@ -36,7 +36,8 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                     |pc| road_pic(pc, lanes),
                 );
             }
-            item(
+            // Not for building yet: left out of the compact drawer, which has no room for it.
+            let highway = item(
                 items,
                 fonts,
                 UiAction::None,
@@ -49,6 +50,7 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                 Text::new(""),
                 |pc| road_pic(pc, 6),
             );
+            items.commands().entity(highway).insert(TrayWide);
         });
         tray_rule(pg);
         options(pg, |o| {

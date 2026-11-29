@@ -75,8 +75,8 @@ pub const SERVICES_DENSITY_PER_RESIDENT: [f32; 3] = [0.0, 0.4, 1.0];
 /// Traffic costs business: every commute's time beyond
 /// `TRAFFIC_FREE_FACTOR` times its free-flow estimate (rush-hour traffic in
 /// a city that works costs nothing) is output lost at
-/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second ($10 an in-game hour
-/// of one worker), and the business tax on it (tax rate times that)
+/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second (about $36 an in-game
+/// hour, 40 vehicle seconds, of one worker), and the business tax on it (tax rate times that)
 /// is not paid, up to `TRAFFIC_LOSS_MAX_SHARE` of the day's business tax
 /// (`economy::TrafficLoss`, taken off the commercial and industrial tax
 /// lines).

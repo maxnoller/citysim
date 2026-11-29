@@ -126,6 +126,13 @@ pub enum Command {
     /// `economy::RECEIPTS_KEPT` payments are kept (never saved); refused
     /// (`NoSuchReceipt`) for any other.
     Refund { tick: u64, amount: i64 },
+    /// Take an action back exactly (the interface's undo; see
+    /// [`crate::EditRecord`]): roads, junction settings and rings, land,
+    /// buildings with their people, and money as before the action.
+    /// Refused (`CannotUndo`) when the roads are no longer as the action
+    /// left them. `Preview::buildings`: buildings grown since on the
+    /// action's land, which go; `cost`: minus what the action cost.
+    Undo(Box<crate::undo::EditRecord>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -205,6 +212,8 @@ pub enum CommandError {
     /// `Refund`: no such payment (refunded already, too old, or from
     /// before the game was loaded).
     NoSuchReceipt,
+    /// `Undo`: the action cannot be taken back, and why.
+    CannotUndo(crate::undo::UndoProblem),
 }
 
 impl CommandError {
@@ -260,6 +269,7 @@ impl fmt::Display for CommandError {
             CommandError::Roundabout(p) => write!(f, "{p}"),
             CommandError::NotARoadCommand => write!(f, "only roads clear their way"),
             CommandError::NoSuchReceipt => write!(f, "nothing to refund"),
+            CommandError::CannotUndo(p) => write!(f, "cannot undo: {p}"),
         }
     }
 }
@@ -308,6 +318,9 @@ pub struct Preview {
     pub road_cost: i64,
     /// Zoning: the cells that get (un)zoned.
     pub zone_cells: Vec<CellRef>,
+    /// Roads clearing their way: buildings that stay because only their
+    /// yard is in the way, with the shorter lot they keep, in id order.
+    pub shortened: Vec<(BuildingId, crate::Footprint)>,
 }
 
 /// One road piece of a [`Preview`].

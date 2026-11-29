@@ -124,6 +124,7 @@ seed per core, ≈85 s for ten 10,000-resident cities).
 | Interface: modules, the tool pipeline, panels, the look, keys | `docs/interface.md` |
 | Development tools and flags: demos, stills, UI captures, benchmark, recorder, play scripts, sim examples | `docs/dev-tools.md` |
 | Performance rules and targets | `docs/performance.md` |
+| The design for a city of a million (map, citizens by level of detail, traffic, drawing, memory, stages) | `docs/scale.md` |
 | Bundled font licences | `THIRD_PARTY_NOTICES.md` (licence files stay next to the fonts) |
 
 The README's pictures in `docs/` (`screenshot.png`, `night.png`, `road-tool.png`, `people.png`,

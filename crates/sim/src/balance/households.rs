@@ -4,7 +4,8 @@
 pub const JOB_MATCH_INTERVAL_TICKS: u64 = 10;
 /// ... at most this many per round ...
 pub const JOB_MATCH_PER_ROUND: usize = 60;
-/// ... each comparing this many random vacancies and taking the nearest.
+/// ... each comparing this many random vacancies and taking the best by
+/// wage and distance (`JOB_DIST_SCALE_M`).
 pub const JOB_MATCH_SAMPLES: usize = 10;
 /// Move-ins per in-game hour per household of free housing (fills new
 /// houses within a few real minutes; 0.6 per hour of the earlier 4-minute
@@ -20,8 +21,7 @@ pub const MOVE_IN_NIGHT_SHARE: f32 = 0.2;
 /// ignoring empty housing) is above this.
 pub const MOVE_IN_MIN_DEMAND: f32 = -0.25;
 /// A car commute longer than this (vehicle seconds, door to door: waiting
-/// to pull out included) is hopeless (every car trip is on the road, so the
-/// rush-hour peaks are honest and long) ...
+/// to pull out included) is hopeless ...
 pub const HOPELESS_COMMUTE_S: f32 = 300.0;
 /// ... and after this many hopeless commutes in a row the household leaves.
 pub const HOPELESS_COMMUTES_TO_LEAVE: u8 = 3;

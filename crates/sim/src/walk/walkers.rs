@@ -395,7 +395,16 @@ pub fn bench_walk(world: &mut World, from: [f32; 2], to: [f32; 2], n: u32) -> bo
 
 /// After a road edit: everyone on foot finds their way again from where
 /// they are (or finishes off screen if no way is left).
-pub(super) fn reroute_all(world: &mut World) {
+/// How near a changed road a walker's way or door must come to be found
+/// again: pavements, kerb corners and zebras lie within this of the
+/// centre lines of their roads, and a door snaps to a pavement this near.
+const REDO_REACH_M: f32 = 50.0;
+
+/// Walkers find their way again on a new network: those whose way ahead
+/// or door comes near where the roads changed (`Walking::redo`), or all
+/// when that is not known.
+pub(super) fn reroute(world: &mut World) {
+    let redo = world.walking.redo.replace(Vec::new());
     let ids: Vec<CitizenId> = world.walking.walkers.keys().copied().collect();
     for id in ids {
         let w = &world.walking.walkers[&id];
@@ -409,6 +418,34 @@ pub(super) fn reroute_all(world: &mut World) {
         let Some(target) = target else {
             continue;
         };
+        if let Some(boxes) = &redo {
+            let near = |p: [f32; 2]| {
+                boxes.iter().any(|(lo, hi)| {
+                    p[0] >= lo[0] - REDO_REACH_M
+                        && p[0] <= hi[0] + REDO_REACH_M
+                        && p[1] >= lo[1] - REDO_REACH_M
+                        && p[1] <= hi[1] + REDO_REACH_M
+                })
+            };
+            let ahead = &w.route.pts[(w.leg as usize).min(w.route.pts.len())..];
+            // A leg is near a box if its own box is: test both ends and
+            // every point between (legs are short: pavement pieces).
+            let leg_near = ahead.windows(2).any(|l| {
+                let (lo, hi) = (
+                    [l[0][0].min(l[1][0]), l[0][1].min(l[1][1])],
+                    [l[0][0].max(l[1][0]), l[0][1].max(l[1][1])],
+                );
+                boxes.iter().any(|(blo, bhi)| {
+                    lo[0] <= bhi[0] + REDO_REACH_M
+                        && hi[0] >= blo[0] - REDO_REACH_M
+                        && lo[1] <= bhi[1] + REDO_REACH_M
+                        && hi[1] >= blo[1] - REDO_REACH_M
+                })
+            });
+            if !leg_near && !near(pos) && !near(target[0]) && !near(target[1]) {
+                continue;
+            }
+        }
         let left = w.left_m();
         let route = world
             .walking

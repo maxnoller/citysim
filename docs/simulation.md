@@ -131,7 +131,9 @@ half): always re-check ids held across frames.
 ### Road commands (`Command`, `Clone`, not `Copy`)
 
 - `BuildCurve { curve, kind }`: a road anywhere, at any angle or curve. An end within `SNAP_NODE_M` (1.5 m) of a node
-  joins it; an end within `SNAP_ROAD_M` (0.75 m) of a road splits it into a T; every crossing splits both roads into a
+  joins it; an end within `SNAP_ROAD_M` (0.75 m) of a road splits it into a T, unless it lies within
+  `CONTINUE_SNAP_M` (8 m) of that road's end and the new road leaves along the road towards it (under
+  `MIN_ARM_ANGLE_DEG`): then it continues from that end (a click a little short of the end of the road it continues); every crossing splits both roads into a
   junction (diagonals may cross between cell centres). A straight curve laid exactly along a straight road changes
   that stretch's kind (redrawing a built piece as the other kind upgrades or downgrades it).
 - `BuildRoad { from, to, kind }`: shorthand for a straight road between two cell centres (horizontal, vertical or
@@ -142,7 +144,8 @@ half): always re-check ids held across frames.
   one road change, so zoning, junctions and indices follow once (undo of a large road goes in batches). Removal is
   never refused for money; the highway cannot be removed.
 - `Bulldoze { min, max }` (world-cell rectangle) and `BulldozeArea { quad }` (convex quad, sim metres, either
-  winding): road parts whose centre line runs inside and buildings overlapping it. Never refused for money;
+  winding; `OffMap` for a corner that is not finite or lies more than a map's width off it, as for `ZoneArea`):
+  road parts whose centre line runs inside and buildings overlapping it. Never refused for money;
   `BULLDOZE_COST_PER_CELL` ($1) per road or lot cell cleared (removing a road you just built also pays it).
 - `Clearing(Box<Command>)` around `BuildRoad`, `BuildCurve` or `SetRoadKind`: see "Roads through buildings".
 - `Refund { tick, amount }`: gives back, once, a payment a road command (or a roundabout) made for its road at `tick`.
@@ -177,6 +180,11 @@ half): always re-check ids held across frames.
   does not give way still refuses it (`BuildingInTheWay`); any other inner command: `NotARoadCommand`. The plain
   commands are unchanged: a building in the way refuses them. A change of kind clears only where the new kind needs a
   wider reserve, which no kind does today.
+- A building whose yard alone is in the way stays: its lot keeps its front rows, as many as stay clear of the new
+  road's reserve and at least the `BUILT_DEPTH` rows the building stands on (the cells behind are free again, their
+  zone kept; those under the road lose it). `Preview::shortened: Vec<(BuildingId, Footprint)>` lists those lots with
+  the lot each keeps; only buildings whose built part is in the way are in `Preview::buildings` and paid for.
+  Shortening is free and does not change the building's capacity.
 - Lots stay clear of every road's reserve (growth and restore move a rectangle over curved cells off the road,
   `growth::placed`), so a road that stood can always be built again while nothing else changed.
 
@@ -383,7 +391,15 @@ half): always re-check ids held across frames.
 - Searches are budgeted (`PATH_EXPANSIONS_PER_TICK` 2,500; re-plans first, departures at least half) and at most
   `DEPARTURES_PER_TICK` (24) waiting departures are tried per tick.
 - Road edits re-anchor cars by position; broken routes are re-planned; cars whose road vanished are removed and their
-  trip ends off screen.
+  trip ends off screen. Only the cars an edit concerns are looked at and queued for a new route (`blocks::sync` notes
+  the change, `derived::RoadChange`: segments made, changed or removed, their nodes, rings set or taken away, and the
+  boxes of their old and new centre lines; a junction whose arms or turns come out different when it is built again,
+  as after a change of kind, joins it with its node and arms; `Command::Undo`, which puts the land back itself, notes
+  what it put back the same way): a car on, in a junction of, or routed over a changed piece, routed through
+  a node a changed road meets, or bound for a place within the access search (`ACCESS_SEARCH_CELLS` + 1 cells) of a
+  changed piece. Broken routes go to the front of the queue. Cars elsewhere keep their routes (a new road far from
+  them is not considered until their next trip). A road change not made by a command and not noted (none today)
+  queues every car.
 
 ### Driving rules
 
@@ -412,9 +428,10 @@ half): always re-check ids held across frames.
   checked where it really starts (outside the box). A trip whose car could not start within `MAX_DEPARTURE_WAIT_S`
   (40 s) happens off screen and counts as a hopeless commute.
 - Giving up: a car waiting `REPLAN_AFTER_WAIT_S` (10 s) looks for a new route; after `STUCK_REMOVE_AFTER_S` (60 s) of
-  waiting it is removed and its trip ends as arrived, late (`traffic.stuck_removed`). At a red light the timer runs at
-  half speed (twice as long, longer than any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken
-  off the road (`deadlocks_resolved`; only road edits cause it).
+  waiting it is removed (`traffic.stuck_removed`): its people make the rest of the way off screen from where the car
+  stood, and the commute counts as hopeless. At a red light the timer runs at half speed (twice as long, longer than
+  any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken off the road the same way
+  (`deadlocks_resolved`; only road edits cause it).
 - A car pulling into a kerb bay stands in its lane `KERB_PARK_DWELL_S` (3 s) first (the cars behind wait); any other
   arriving car is gone at once (`PARK_DWELL_S` 0). See "Parking".
 
@@ -493,8 +510,10 @@ half): always re-check ids held across frames.
 - At most `walk::walker_budget(world)` people walk on the map at once (`WALKERS_PER_1000` 300 per 1,000 residents,
   200-8,000); beyond it walks are timed off screen. A walked commute plans by the walking time, counts as a fine
   commute for happiness and loses no business tax to traffic.
-- A road edit makes every walker find their way again from where they stand (`Walking::routes_for`); without a way
-  they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
+- After a road edit the walkers whose way ahead, position or door comes within `REDO_REACH_M` (50 m) of a changed
+  piece find their way again from where they stand, the first time the walking network is made for the new roads
+  (`Walking::routes_for`; the changed boxes gather in `Walking::redo` until then, saved in block 8; `None`, every
+  walker, when not known); without a way they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
   `share()`).
 - Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm on its
   half of the road; at junctions without signals a turning car pulls into the box and waits there, short of the zebra
@@ -556,8 +575,9 @@ car; a car is in one place (`parking::check`).
   `CAR_WALK_LARGE_POP` (20,000), the same people each time (the rest reach the car at once): a level of detail like
   the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive.
   Back home, the car stays where it stands, free for the household. Parking's part of the mode choice
-  (`day::mode`): someone whose car stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks
-  there instead, if it is a walk they would make (`parking::car_walk`). A household's cars are made, parked near home,
+  (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
+  stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
+  draw, if the way is within how far they ever walk (`parking::car_walk`). A household's cars are made, parked near home,
   as it gets them, and go with it (every `CAR_SWEEP_TICKS`).
 - **Read**: `parking::stage(world, citizen) -> Option<CarStage::{WalkingToCar, Driving, LookingForParking,
   WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 120 m to the door), `parked(world)` (every
@@ -607,8 +627,8 @@ car; a car is in one place (`parking::check`).
   each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
   cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
   Faces already on whole cells at right angles keep the shared straight lattices; triangles, faces with curved sides
-  and faces wider than 720 m keep per-road lattices. Nothing is stored: grids are derived from the roads and found
-  again on load.
+  and faces wider than 720 m keep per-road lattices. The grids' strips travel in extension block 4 with the other
+  lattices; which lattices are face grids is found again on load (`blocks::derive_faces`).
 - The grid is stored as strips, one per band of rows between two kerbs along the face's first direction (one band for
   four sides, two for an L): `Zoning::is_block_grid(lattice)`, `Zoning::cell_across(cell, facing)` (the neighbour,
   across two bands the next band's cell; `BandLink { prev, next, rows }`), `Strip::spanning`. A road edit that
@@ -776,6 +796,17 @@ car; a car is in one place (`parking::check`).
   `CommuteMoves { moved_nearer, left }`).
 - Job search every `JOB_MATCH_INTERVAL_TICKS`: seekers compare a few random reachable vacancies by wage and distance.
 
+### What changed where (`changes`)
+
+- Every change of the roads, the zoning cells or the buildings notes the boxes it touched, by kind
+  (`changes::Kind::{Roads, Grid, Buildings}`), and for its kind the version counter it accounts for: road edits in
+  `blocks::sync` (old and new centre lines, rings set or taken away), cells in `blocks::sync` / `refresh_boxes` /
+  zoning commands / lots claimed, buildings where they are made, grown, restored or removed.
+- `World::changes_since(&mut ChangeCursor) -> [Dirty; 3]`: per kind `Clean`, `Areas(boxes)` or `All` (a counter moved
+  without a note, for example state written directly; a reader more than 16,384 notes behind; a fresh cursor). Not
+  saved, never read by the rules (`derived`). `tests/changes.rs` checks that every building, road piece and cell
+  that changes in a growing town with edits lies in a reported area.
+
 ### Read API (`inspect`)
 
 - Cheap enough for one target a frame: `inspect::citizen(world, id) -> CitizenView { id, citizen, household,
@@ -865,19 +896,47 @@ car; a car is in one place (`parking::check`).
   `overbuilt` mesh) loses money every day; zero tax is no growth button. A new town's first building appears within
   30 real seconds of its first street and zoning, residents within 45 s.
 
-## Undo of demolitions (`restore`)
+## Undo (`undo`, `restore`)
 
-- Before sending a command that demolishes buildings, the interface takes `World::building_record(id) ->
-  Option<BuildingRecord { building, cells, households, workers }>` of each (the building, its lot cells with their
-  centres, its households with members, its staff). Session only: nothing of it is saved.
-- `Command::RestoreBuilding(Box<BuildingRecord>)` puts back the same building (kind, level, footprint, facing, seed,
-  age) under a new id, with its households (they had left the city) and its former staff who are still jobless;
-  members get their old jobs back where there is room; the demolition cost is refunded. Refused with
+- `EditRecord::new(before, after, people)`: what one action (the commands of one click) changed, from the world (or
+  its `command_scratch`) before and after its commands, with nothing else in between; `people` is the world the
+  commands go to, before them (households, residents and staff of what is taken down). It holds the road graph's
+  changed slots (ids, curves, serials, the ids to come), the junctions' settings and rings, every changed zone cell,
+  block and lattice, the buildings taken down (`BuildingRecord`s), lots changed, and what the action cost.
+  Session only: nothing of it is saved. `buildings()`, `cost()`, `is_empty()`, `changes_roads()`.
+- `Command::Undo(Box<EditRecord>)` takes it back. Refused with `CommandError::CannotUndo(UndoProblem::{RoadsChanged,
+  Nothing})` when the roads are no longer as the action left them (take later actions back first) or the record is
+  empty. `Preview::cost` is minus what the action cost; `Preview::buildings` the buildings that go with the undo.
+- **The rule: undo is exact.** If nothing but the action happened since, taking it back gives the world as it was:
+  the same roads (ids, curves, serials, a split road one piece again, and the same ids handed out next, whatever the
+  length of a piece), junction settings and rings, zoning cell for cell, buildings with their ids and lots, the same
+  households and residents with their ids, homes, jobs (workplace, shift, wage, since), money, journals and places,
+  and the same money to the dollar (the action's whole cost back; the undo costs nothing). Several actions taken back
+  last first give the world before the first. `tests/undo.rs` searches this with random actions on grown towns.
+- **What is deliberately not as it was:**
+  - Cars and people on foot whose way a removed road cut finished their trip off screen; undo does not put them
+    back on the road. A resident who was on the road when their home went comes back where their day puts them.
+  - When time has passed since the action: the roads, junction settings and rings and the money still come back
+    exactly (an Auto junction's control follows the traffic after a midnight). Buildings grown since on the land the
+    action made or changed are taken down (residents leave, as the bulldozer's); a zoning action's cells built on
+    since keep building and zone. Buildings come back under their ids unless another building took the id since
+    (then a new id), households and residents likewise. Residents are placed where their day puts them at this hour
+    (at work during a shift, asleep at night, otherwise at home) without any trip starting; former staff still
+    without a job get it back and, if idle at home, go to work if on shift. A resident's old job that a worker hired
+    since the action has taken comes back to the resident (the place was only free because of the action now taken
+    back): that worker moves to the best other vacancy in the city (by wage and distance, as job matching weighs
+    them) or, with none free, looks for work again. Nobody hired before the action loses a job to an undo. Former residents' own records (journal, job
+    history, commute) come back as they were.
+  - The job-search queue and the day's statistics of trips; the day's counts of households that left and jobs lost
+    are taken back on the same day.
+- `World::building_record(id) -> Option<BuildingRecord { building, cells, households, workers, guests, place }>`:
+  a building, its lot cells with centres, households with members, staff (`WorkerRecord { citizen, seed, shift, was
+  }`), visitors inside, and its stock. `Command::RestoreBuilding(Box<BuildingRecord>)` still puts one back on its own
+  (a new building id; households and residents keep their ids where free; the demolition cost refunded), refused with
   `CommandError::CannotRestore(RestoreProblem::{LandChanged, BuiltOn, Rezoned, NoRoad})`; a lattice made anew is
   matched by cell centres (within 0.3 m). `preview` agrees with `apply`.
-- The interface's undo of a road or a roundabout: take the road back (or `SetRoundabout(before)` and
-  `SetNodeControl(before)`), put the zoning its land took back by cell centre, `RestoreBuilding` for each building,
-  then `Refund` the road cost. Undo records are dropped when the world is replaced (new game, load).
+- The interface's undo sends one `Undo` per action. Undo records are dropped when the world is replaced (new game,
+  load).
 - Every road of a grown town can be removed and built again (`tests/restore.rs`, `--example rebuildprobe`).
 
 ## Saves (`save`)
@@ -886,7 +945,7 @@ car; a car is in one place (`parking::check`).
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 10 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 11 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -895,16 +954,18 @@ car; a car is in one place (`parking::check`).
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
      made for them. In the body a roundabout's control is written as `Priority`;
-  9. the town centre: its cells and buildings (written as residential in the body), its pending growth
-     (`GrowthState::acc_mixed`), and the day's trips by mode;
-  10. parking: every household car (`(household, number)`, where it stands, who holds it, its looks seed), the car
-     trips drawn on the map under way (`CarTrip`), the counts (`ParkingStats`). A save without it gets its cars on
-     the first step: parked near home (or on the road where a member is driving one);
   8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
      each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
      zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
-     build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
-- What loads: format 7 with any block 1-10 (a block older than 6 leaves walks timed off screen); block grids are found
+     build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use;
+  9. the town centre: its cells and buildings (written as residential in the body), its pending growth
+     (`GrowthState::acc_mixed`), and the day's trips by mode;
+  10. `Walking::redo`, where the roads changed since the walkers found their way (a block 1-9 save gets `Some([])`
+     when its walkers were routed for its roads, else `None`).
+  11. parking: every household car (`(household, number)`, where it stands, who holds it, its looks seed), the car
+     trips drawn on the map under way (`CarTrip`), the counts (`ParkingStats`). A save without it gets its cars on
+     the first step: parked near home (or on the road where a member is driving one).
+- What loads: format 7 with any block 1-11 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
@@ -912,9 +973,23 @@ car; a car is in one place (`parking::check`).
   in `save::frozen`) and get plausible citizens, money, goods and cars on load (`households::adopt`); their clocks
   keep the time of day on the longer day; format-3 second-row buildings merge into the lot in front where possible,
   the rest stay until rebuilt. Format 5 is refused (`LoadError::UnsupportedVersion(5)`), as is anything below 3.
-- `World::load` rejects structurally damaged saves (`LoadError::Corrupt`). Fixtures in `crates/sim/tests/data/`:
+- `World::load` refuses a damaged save instead of loading it to crash later: `LoadError::Corrupt(Corruption { part:
+  SavePart::{Body, Extension(v)}, kind: Damage::{Unreadable, Roads, Zoning, Buildings, People, Traffic, Walkers,
+  Roundabouts, Economy}, detail })` (`detail` is for logs). Checked before anything is built from them
+  (`save/check.rs`): every reference between objects, the sizes and ranges loops and tables are made from (blocks,
+  lots, lattice cells, junction tables, signal phases, routes), numbers that must be finite and positions near the
+  map; the strips, rings, walkers and walkers' re-route areas (block 10) of the extension block before they are put
+  in (a strip needs two frames). Once
+  made, the world must hold together as the simulation keeps it: lots and cells point at each other and
+  `check_sim_invariants` holds, so a world put together by writing fields (tests, tools) must keep them to load. A
+  walk the file holds no walker for (a block older than 6) is timed off screen. `tests/damaged_saves.rs` damages
+  valid saves of every format and block (flipped bits, truncation, absurd lengths and counts, spliced chunks), loads
+  them and plays those that load: never a panic, an endless loop or a huge allocation. Fixtures in `crates/sim/tests/data/`:
   `v3_town.citysave`, `curves_v6.citysave`, `hand_blocks_v7.citysave`.
-- Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices).
+- Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices), and the
+  state otherwise built on first use is built then too: the junctions' remembered inputs (so the first edit after a
+  load rebuilds only the junctions it touches), the driving tables, each junction movement's arc table and clearing
+  table. Load time is linear in the city (`--example scale`).
 
 ## Scenarios, tests and tools
 
@@ -951,7 +1026,7 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
 - Roads through buildings: ui sends every road as `Command::Clearing`, marks what goes in
   `WorldHighlight::doomed_buildings`, the cursor card lists it (`ui/readout.rs` `loss_lines`; over 10 buildings or 100
   people a red warning line) and a toast names it; gfx tints doomed buildings with a blended red copy and outlines their
-  lots in red (`gfx/guides.rs`). Undo restores zoning with `plan::Op::ZoneAt`. `clearprobe SAVE`
+  lots in red (`gfx/guides.rs`). Undo is one `Command::Undo` per action (`plan::UndoRecord`). `clearprobe SAVE`
   (`CLEARPROBE_LINE=x1,y1,x2,y2` lists what one line takes); `scripts/cplay.py` draws, builds and undoes such roads with
   real input (`view`, `draw`, `curve`, `upgrade`, `build`, `undo`, `shot`; `CPLAY_FRAME=0.9` on a software renderer).
 - Zoning: gfx draws cut land in `gfx/zones.rs` and `gfx/lots.rs`, greens in `gfx/greens.rs`, yards in `gfx/yards.rs`
@@ -963,7 +1038,7 @@ Game-side pointers that used to sit with the sim facts in `CLAUDE.md`.
   [load]`, `roads`, `zone`, `grow`, `shots`, `owner`, `paint`, `guide`, `video`).
 - Roundabouts: gfx draws rings in `gfx/ring_geom.rs` (island planting by seed, lamps) and the tool's ghost in
   `gfx/cursor.rs` (`ToolPreview::roundabout`); ui's junction drawer has a "Ring" row (`ToolOptions::ring_brush`,
-  `UiAction::RingBrush`), undo `plan::UndoRecord::Junction`, and a click made while a plan is still going out in parts
+  `UiAction::RingBrush`), undo through the same `plan::UndoRecord`, and a click made while a plan is still going out in parts
   waits for its last part (`ToolState::junction_wait`, the simulation held). Demo `CITYSIM_DEMO=rings`; UI shots
   `ring-fits|ring-refused|ring-buildings|ring-existing`; `CITYSIM_FRAME_STEP=fps` (every frame advances 1/fps of game
   time) and `scripts/rplay.py` record real play smoothly on a slow renderer; control command `find-ring-car X Y`.

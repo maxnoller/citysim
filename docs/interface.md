@@ -43,7 +43,7 @@ Systems and layout:
   panel (F6).
 - `perf`: the performance panel's form on screen. `perf_choice`: the player's choice, kept in the settings. The full
   panel shows as its small strip while the city window is open and fewer than 880 px remain beside it
-  (`city::perf_room`).
+  (`city::place::perf_room`).
 
 ## Tools
 
@@ -91,7 +91,7 @@ What the tools do:
 
 - `fsnap::snap` gathers candidates near the cursor. The strongest within reach wins (ties: the nearest). Strongest
   first:
-  1. ends and junctions of roads (`Node`);
+  1. ends and junctions of roads (`Node`; within at least `fsnap::NODE_MIN_REACH_M`, 5 m, however close the camera);
   2. a guide line meeting a road, or two guide lines meeting;
   3. onto a road to form a T (`Road`);
   4. parallel to a nearby road at the set distance (`Parallel`);
@@ -99,7 +99,10 @@ What the tools do:
   6. from the previous point: straight on and square to the start road (`Perpendicular`), along a nearby zoning
      lattice's axes (`Grid`), and every 15° (`Angle`);
   7. a cell centre of a nearby lattice, so lots line up across the street (`Grid`).
-- Lengths along a line are rounded to whole 8 m cells (`Length`). Each rule can be switched off in `SnapOptions`.
+- Lengths along a line are rounded to whole 8 m cells (`Length`), except a curve's end, which stays where it is
+  clicked (`tools::input::snap_options`). Each rule can be switched off in `SnapOptions`.
+- The cursor card's angle to the road a piece leaves is that of the piece the checked plan builds
+  (`readout::leaving_angle`), and none when it runs straight on.
 - `shapes`:
   - `Shape`: straight, curve, continuous or grid;
   - `Draft`: the chain of straight, curve and continuous pieces drawn so far;
@@ -116,8 +119,6 @@ What the tools do:
   - `Remove(curve)` and `Kind(curve, kind)` name a part of a road by its centre line. They are resolved to the segment
     there when their turn comes, because an earlier operation may have split or merged segments. Resolving on the
     copy and on the real world gives the same commands.
-  - `RemoveSerials(lo, hi)` is undo of new road, removed 32 segments a command (`Command::RemoveRoads`).
-  - `ZoneAt(centres, zone)`.
 - New roads are `Command::Clearing(BuildCurve)` (`plan::road_op`): they take down the grown buildings in their way.
 - **A plan is sent only when every operation passes**, so a road is never built in part. `plan::evaluate` is the
   reference. `plan::Prefixes` gives the same result, carrying on from the worlds after the operations a plan shares
@@ -138,24 +139,18 @@ What the tools do:
 
 ### Undo
 
-- `ToolState::undo` keeps 16 `plan::UndoRecord`s.
+- `ToolState::undo` keeps 16 `plan::UndoRecord { label, edit: EditRecord }`s.
   - They are session-only: none are saved, and they are dropped when the world is replaced (a new
     `SimWorld::generation`).
-- Kinds of record:
-  - `Roads` holds the serials of the segments built, the parts whose kind changed, the road removed, the buildings
-    taken down (`World::building_record` → `BuildingRecord`, taken before the plan is sent), the zoning the road's
-    land took, and what was paid for road and when.
-  - `Zones` holds each cell's zone before.
-  - `Junction` holds the ring and setting before, with the ring's buildings, zones and cost.
-- `plan::undo_ops` turns a record back into a plan, in this order:
-  1. remove the new road;
-  2. restore the kinds;
-  3. rebuild what was removed;
-  4. put the zoning back (`Op::ZoneAt`; the buildings need their lots zoned);
-  5. `Command::RestoreBuilding` for each building;
-  6. `Command::Refund { tick, amount }` last.
-- What a restore may refuse is in the simulation contract.
-- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`. The cursor card says what
+- `UndoRecord::new(label, before, after, real)` when a plan is sent: `before` and `after` are the planner's scratch
+  worlds around the plan, `real` the world the commands go to (the people of what it takes down). The junction tool
+  makes its record the same way on a scratch copy. An action that changed nothing leaves no record.
+- Ctrl+Z checks and sends one `Command::Undo` (`plan::undo_ops`): the simulation takes the action back exactly
+  (roads with their ids, junction settings and rings, land, buildings and their people, the money to the dollar; see
+  `docs/simulation.md`, "Undo"). The toast says what was refunded and which buildings came back, and warns when
+  buildings grown since on the action's land went with it.
+- **Losses**: a road through buildings marks them in `WorldHighlight::doomed_buildings`, and lots it only shortens in
+  `WorldHighlight::shortened_lots` (the card's "Shortens" line). The cursor card says what
   goes (`readout::loss_lines`). A large loss gets a red warning line: over 10 buildings or 100 people
   (`readout::large_loss`). A toast names what went, with "Ctrl+Z puts it back".
 
@@ -173,7 +168,7 @@ What the tools do:
     - `draw.rs` redraws when the sheet changes;
     - `input.rs` handles links, actions and following.
   - Sections made with `Section::folding` can be folded; the choice is remembered in `panel::Folds`.
-  - One-line texts are cut with "…" by measured width (`panel::Ellipsis`).
+  - One-line texts are cut with "…" by measured width (`widgets::Ellipsis`, also on the performance panel's rows).
 - **Following**: F (or the panel's action) toggles following; a pan key stops it. While following, ui writes
   `CameraFollow` each frame.
 - **Leader line** (`panel/leader.rs`): from the panel to the selected thing, on its drawn pose (`DrawnPoses`; without
@@ -253,6 +248,9 @@ What the tools do:
 - `context/`, the cursor readout: a tag beside the cursor with what the next click does, its cost and the snap (red
   with the sim's reason when refused); with Inspect, the hovered thing with live numbers.
   - `cards.rs` holds the card builders the panel and the junction drawer use too (`inspect_card`, `junction_card`);
+    a card's rows carry a `readout::Tone` (their colour) and a `readout::Role` (length, tightest bend, price): the
+    tag puts the length and the bend into its title and the price beside it by role, never by a row's words or
+    colour.
     `words.rs` the words; `tag.rs` places it.
   - It never overlaps the city window or a drawer: it flips to the other side of the cursor, else hides.
 - `menu.rs`: the pause menu (resume, save, load, settings, keys, quit; `MenuFocus`, arrows and Enter) and the
@@ -293,7 +291,10 @@ ignored while the menu is open or the keyboard is in a plate.
   little slower than the window on bigger screens and shrinks it slower on smaller ones.
 - The player's size (`UI_SCALES`) multiplies the scale, but it is held back so `theme::MIN_LAYOUT` (1380x700 logical)
   always fits.
-- Below a logical width of 1660 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+- Below a logical width of 1800 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+  The drawer compacts with it (`tray::compact_tray`): less padding, narrower items, closer figures, no locked
+  Highway item, and the zones page shows only its cell count. The widest pages at the narrowest layouts are capture
+  states (`tight-roads`, `tight-zones` just above the threshold; `min-roads`, `min-zones` at `MIN_LAYOUT`).
   Where even that is too narrow, the tool slots move into the room between the vitals and the clock.
 
 ## Settings and saves
@@ -302,6 +303,8 @@ ignored while the menu is open or the keyboard is in a plate.
   Linux, `~/Library/Application Support/CitySim` on macOS, `%APPDATA%\CitySim` on Windows.
   - It holds `quality`, `interface_size`, `edge_scroll`, `lot_markers_always` and `performance_panel`.
   - Unknown or bad values keep the default.
+  - Where it is read and written is decided once, at start-up, by dev (`shared::SettingsFile`): windowless and
+    scripted development runs have no settings file unless `CITYSIM_CONFIG_DIR` names one.
   - Display choices gfx honours go to `shared::DisplaySettings`:
     - edge panning, off by default;
     - lot markers, which gfx draws on empty zoned lots only when the player picks "Always". Otherwise empty lots show

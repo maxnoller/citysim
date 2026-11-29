@@ -6,7 +6,7 @@
 //! per real second at 1x):
 //!
 //! * **Vehicle time is real time.** A tick is 1/20 s for anything that moves:
-//!   speeds are real m/s, a street car does 50 km/h = 0.7 m per tick, so cars
+//!   speeds are real m/s, a street car does 40 km/h = about 0.55 m per tick, so cars
 //!   look right on screen. Commute times are reported in these seconds
 //!   ("vehicle seconds"; at 1x they are real seconds).
 //! * **Calendar time is compressed.** A day is [`TICKS_PER_DAY`] ticks =
@@ -20,10 +20,11 @@
 //! says; their next activity starts when they arrive. A typical drive of
 //! 40-90 real seconds is 1-2¼ in-game hours (the price of a compressed
 //! calendar), so workers leave home early enough by the door-to-door time
-//! their last commute took (`Citizen::commute_ticks`). Trips made off screen
-//! (no free car, or the vehicle budget [`MAX_VEHICLES`] is used up) take the
-//! same time as the drive would ([`OFFSCREEN_CALENDAR_FACTOR`] is 1). Every
-//! car trip is drawn on the road while the budget allows; rush hours emerge
+//! their last commute took (`Citizen::commute_ticks`). Only the car share of
+//! the car trips (`traffic::car_share`) is drawn on the road, while the
+//! vehicle budget (at most [`MAX_VEHICLES`]) allows. Trips made off screen (no
+//! free car, outside the share, or the budget used up) take the same time as
+//! the drive would ([`OFFSCREEN_CALENDAR_FACTOR`] is 1). Rush hours emerge
 //! from the workers' shifts.
 //!
 //! # Day length

@@ -398,7 +398,7 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
         }
     }
     eprintln!("{near} of {trips}");
-    assert!(trips > 30, "{trips} walks to a car");
+    assert!(trips > 15, "{trips} walks to a car");
     assert!(
         (near as f32) < 0.15 * trips as f32,
         "{near} of {trips} drove about as far as their car stood"

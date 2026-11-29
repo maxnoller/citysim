@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use citysim_sim::{FiscalReason, FiscalState, World};
 
 use super::format;
+use super::readout::Tone;
 use super::theme as t;
 use super::toasts::{Toast, ToastKind};
 use crate::shared::{GameSet, SimWorld};
@@ -30,20 +31,32 @@ pub struct FiscalNote {
     pub body: String,
     /// What would fix it.
     pub fix: &'static str,
-    pub color: Color,
+    /// How bad it is: `Accent` recovering, `Warn` at a loss, `Bad` in debt (the HUD alarms).
+    pub tone: Tone,
+}
+
+impl FiscalNote {
+    pub fn color(&self) -> Color {
+        t::tone_color(self.tone)
+    }
+
+    /// In debt or worse: the HUD raises the alarm.
+    pub fn alarm(&self) -> bool {
+        self.tone == Tone::Bad
+    }
 }
 
 /// `None` while the city is healthy.
 pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
     let f = &world.economy.fiscal;
     let services = format!("City services at {}", format::percent(f.service_level));
-    let (short, title, body, fix, color) = match (f.state, f.reason) {
+    let (short, title, body, fix, tone) = match (f.state, f.reason) {
         (FiscalState::Healthy, FiscalReason::Recovering) => (
             "Recovering",
             "Recovering",
             format!("{services}; back to full over the next days"),
             "Keep the budget in the black",
-            t::ACCENT_TEXT,
+            Tone::Accent,
         ),
         (FiscalState::Healthy, _) => return None,
         (FiscalState::Deficit, FiscalReason::TaxTooLow) => (
@@ -51,7 +64,7 @@ pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
             "Taxes don't cover the running costs",
             format!("Losing money every day ({} days so far)", f.days_in_deficit.max(1)),
             "Raise the tax rate a little",
-            t::WARNING,
+            Tone::Warn,
         ),
         (FiscalState::Deficit, _) => (
             "At a loss",
@@ -61,14 +74,14 @@ pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
                 f.days_in_deficit.max(1)
             ),
             "Raise taxes, zone more, or remove roads nobody uses",
-            t::WARNING,
+            Tone::Warn,
         ),
         (FiscalState::InDebt, _) => (
             "In debt",
             "In debt: services cut",
             format!("{services}, so all demand is lower"),
             "Raise taxes or remove unused roads until money is above zero",
-            t::NEGATIVE,
+            Tone::Bad,
         ),
         (FiscalState::Crisis, _) => (
             "Residents leaving",
@@ -82,7 +95,7 @@ pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
                 format!("{services}; households move away every night")
             },
             "Raise taxes now and bulldoze roads you don't need",
-            t::NEGATIVE,
+            Tone::Bad,
         ),
     };
     Some(FiscalNote {
@@ -90,7 +103,7 @@ pub fn fiscal_note(world: &World) -> Option<FiscalNote> {
         title,
         body,
         fix,
-        color,
+        tone,
     })
 }
 

@@ -1,4 +1,4 @@
-//! The budget page of the city window (`city.rs`): the balance with a chart of the daily
+//! The budget page of the city window (`city/`): the balance with a chart of the daily
 //! net over the last two weeks (`economy.history`), income and costs by
 //! line for yesterday (`economy.last_day`) next to today so far
 //! (`economy::budget_now`), the tax rate (steps and a slider), and the
@@ -658,7 +658,7 @@ fn update_budget(
     cache.key = Some(key);
     let booked = !e.history.is_empty();
     let note = super::fiscal::fiscal_note(w);
-    let note_color = note.as_ref().map_or(t::POSITIVE, |n| n.color);
+    let note_color = note.as_ref().map_or(t::POSITIVE, |n| n.color());
     if let Ok(mut b) = bar.single_mut() {
         b.set_if_neq(BackgroundColor(note_color));
     }

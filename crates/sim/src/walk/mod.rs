@@ -72,6 +72,11 @@ pub struct Walking {
     /// `versions.roads` the walkers' routes were found on (they find their
     /// way again when the roads change; saved).
     pub routes_for: u64,
+    /// Where the roads changed since the walkers' routes were found (boxes
+    /// of old and new centre lines and rings): only walkers whose way or
+    /// door comes near one find their way again. `None`: not known (all
+    /// do). Saved (extension block 8).
+    pub redo: Option<Vec<([f32; 2], [f32; 2])>>,
     /// Walks made today / yesterday on the map, timed off screen, and car
     /// trips started (for the share of trips on foot), and by hour today.
     pub stats: WalkStats,
@@ -81,7 +86,7 @@ pub struct Walking {
 /// derived.
 impl PartialEq for Walking {
     fn eq(&self, o: &Self) -> bool {
-        self.walkers == o.walkers && self.stats == o.stats
+        self.walkers == o.walkers && self.stats == o.stats && self.redo == o.redo
     }
 }
 
@@ -116,11 +121,13 @@ pub(crate) fn ensure_net(world: &mut World) {
     if world.walking.net.roads_version == world.versions.roads && !world.walking.net.points.is_empty() {
         if world.walking.routes_for != world.versions.roads {
             world.walking.routes_for = world.versions.roads;
-            reroute_all(world);
+            let _p = crate::prof::span("roads.walk_reroute");
+            reroute(world);
         }
         return;
     }
     crate::traffic::sync_junctions(world);
+    let _p = crate::prof::span("roads.walk_net");
     let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
     let old_timers = std::mem::take(&mut world.walking.timers);
     let net = build(world);
@@ -134,9 +141,11 @@ pub(crate) fn ensure_net(world: &mut World) {
     world.walking.timers = timers;
     world.walking.now = vec![CrossNow::default(); world.walking.net.crossings.len()];
     world.walking.touched.clear();
+    drop(_p);
     if world.walking.routes_for != world.versions.roads {
         world.walking.routes_for = world.versions.roads;
-        reroute_all(world);
+        let _p = crate::prof::span("roads.walk_reroute");
+        reroute(world);
     }
 }
 

@@ -4,15 +4,17 @@
 //!
 //! A building stands on cells of one zoning lattice and always fronts a
 //! road: the cells along its front side (`facing`, in lattice axes) are in
-//! the front row of a block of that road. Blocks are two cells deep, so a
-//! zoned block has a front row and a second row. Growth only starts
-//! buildings on front-row cells whose road is connected to the highway; the
-//! free second-row cell of the same zone right behind is absorbed into a
-//! deep 1x2 lot, and at level 2+ a lot may widen to 2x2 into free cells
-//! beside it (commercial and industrial lots may start 2x2). Second-row
-//! cells that no front lot can absorb stay empty. Corner cells of a shared
-//! lattice front two roads; the lot picks one (preferring a deep lot, then
-//! a random rotation).
+//! the front row of a block of that road. Blocks are `BLOCK_DEPTH` (6) cells
+//! deep: a front row and the rows behind it. Growth only starts buildings on
+//! front-row cells whose road is connected to the highway; the lot takes the
+//! front cell and the whole rows of free zoned cells of the same zone behind
+//! it, up to the block depth (land nearer another road is left to that
+//! road's lots). The front `BUILT_DEPTH` (2) rows hold the building, the
+//! rest is its yard. At level 2+ a one-wide lot may widen to two into free
+//! cells beside it (commercial and industrial lots may start two wide).
+//! Back-row cells that no front lot can absorb stay empty. Corner cells of
+//! a shared lattice front two roads; the lot picks one (preferring a deep
+//! lot, then a random rotation).
 //!
 //! Every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand *
 //! GROWTH_PER_HOUR` growth events; each event builds one building on a
@@ -210,9 +212,15 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     );
     let mut b = b;
     b.uses = uses_for(z, 1, footprint.built_area(), b.seed);
+    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
+    crate::changes::note(
+        world,
+        crate::changes::Kind::Buildings,
+        crate::changes::footprint_area(&footprint),
+    );
     lots::take(world, id, lot);
     crate::errands::stock_up(world, id);
     true
@@ -256,7 +264,9 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
         }
     }
     b.uses = Uses::of(&slots);
+    let area = crate::changes::footprint_area(&b.footprint);
     world.versions.buildings += 1;
+    crate::changes::note(world, crate::changes::Kind::Buildings, area);
     // Better jobs pay better.
     crate::people::retier(world, id);
     true
@@ -309,13 +319,17 @@ pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
     }
     let mut held = Vec::new();
     for &id in ids {
+        world.cache.buildings_ix.clear();
         if let Some(b) = world.buildings.remove(id) {
             held.push((id, b.footprint));
         }
         world.growth.meta.remove(id);
     }
     world.versions.buildings += 1;
+    let areas: Vec<crate::changes::Area> = held.iter().map(|(_, fp)| crate::changes::footprint_area(fp)).collect();
+    crate::changes::note_all(world, crate::changes::Kind::Buildings, &areas);
     lots::release(world, &held);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &areas);
     households::buildings_removed(world, ids);
 }

@@ -16,15 +16,18 @@ pub struct Budget {
     /// not taxed.
     pub residential_tax: i64,
     /// Taxes paid per filled commercial job: filled jobs *
-    /// `COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate.
+    /// `COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate * the attendance
+    /// share, less its part of what traffic cost (`TrafficLoss::business_tax`).
     pub commercial_tax: i64,
     /// Taxes paid per filled industrial job: filled jobs *
-    /// `INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate.
+    /// `INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate * the attendance
+    /// share, less its part of what traffic cost (`TrafficLoss::business_tax`).
     pub industrial_tax: i64,
     /// Road upkeep: road cells (highway stub included) *
     /// `ROAD_UPKEEP_PER_CELL_PER_DAY`, avenue cells at
-    /// `AVENUE_UPKEEP_PER_CELL_PER_DAY`, and `SIGNAL_UPKEEP_PER_DAY` per
-    /// junction with traffic lights (by category: [`RunningCosts`]).
+    /// `AVENUE_UPKEEP_PER_CELL_PER_DAY`, `SIGNAL_UPKEEP_PER_DAY` per
+    /// junction with traffic lights, and `ROUNDABOUT_UPKEEP_PER_DAY` per
+    /// roundabout by size (by category: [`RunningCosts`]).
     pub road_upkeep: i64,
     /// City services (police, fire, schools, rubbish... abstracted): a base
     /// cost per resident, more per resident in a bigger city and in denser
@@ -259,6 +262,22 @@ impl Receipts {
         if self.paid.len() > RECEIPTS_KEPT {
             self.paid.pop_front();
         }
+    }
+
+    /// Payments in `self` that `before` does not hold (what was issued
+    /// since `before` was copied).
+    pub(crate) fn issued_since(&self, before: &Receipts) -> Vec<(u64, i64)> {
+        let mut old: Vec<(u64, i64)> = before.paid.iter().copied().collect();
+        let mut out = Vec::new();
+        for &r in &self.paid {
+            match old.iter().position(|&o| o == r) {
+                Some(k) => {
+                    old.remove(k);
+                }
+                None => out.push(r),
+            }
+        }
+        out
     }
 
     pub(crate) fn redeem(&mut self, tick: u64, amount: i64) -> bool {
@@ -497,12 +516,25 @@ fn budget_before_traffic(world: &World) -> Budget {
 
 /// Called once when a new day starts.
 pub(crate) fn end_of_day(world: &mut World) {
-    crate::stats::update(world);
+    use crate::prof::span;
+    {
+        let _p = span("day.stats");
+        crate::stats::update(world);
+    }
     // Wages, pensions, rent; the residential tax comes out of the wages.
-    let tax = crate::life::payday(world);
-    let mut b = budget_now(world);
+    let tax = {
+        let _p = span("day.payday");
+        crate::life::payday(world)
+    };
+    let mut b = {
+        let _p = span("day.budget");
+        budget_now(world)
+    };
     b.residential_tax = tax;
-    let costs = running_costs(world);
+    let costs = {
+        let _p = span("day.running_costs");
+        running_costs(world)
+    };
     let traffic = traffic_loss_now(world);
     let e = &mut world.economy;
     e.last_day_costs = costs;

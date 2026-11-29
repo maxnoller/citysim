@@ -17,7 +17,7 @@ use citysim_sim::{NodeId, World};
 
 use super::mesh_util::{Glow, MeshBuilder};
 use super::palette::{self, lin, shade};
-use super::road_geom::{Arm, MARK_Y, NodeLayout, ROAD_Y, WALK_Y, lift, perp, vface};
+use super::road_geom::{Arm, MARK_Y, NodeLayout, ROAD_Y, WALK_Y, lift, perp, surface, vface};
 
 /// What a roundabout node needs drawn beyond its arms.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,20 +120,7 @@ fn pavement(r: &RingDraw) -> f32 {
 /// Sidewalk between paired kerb and outer points (kerb stone, paving,
 /// faces), as the junctions have.
 fn walk(m: &mut MeshBuilder, kerb: &[Vec2], outer: &[Vec2]) {
-    let walk = lin(palette::SIDEWALK);
-    let kerb_col = lin(palette::KERB);
-    for k in 0..kerb.len().min(outer.len()).saturating_sub(1) {
-        let (k0, k1, o0, o1) = (kerb[k], kerb[k + 1], outer[k], outer[k + 1]);
-        let w0 = (o0 - k0).length().max(1e-4);
-        let w1 = (o1 - k1).length().max(1e-4);
-        let m0 = k0 + (o0 - k0) * (0.22 / w0).min(1.0);
-        let m1 = k1 + (o1 - k1) * (0.22 / w1).min(1.0);
-        m.quad_up([k0, k1, m1, m0].map(|p| lift(p, WALK_Y)), kerb_col);
-        m.quad_up([m0, m1, o1, o0].map(|p| lift(p, WALK_Y)), walk);
-        let to_road = ((k0 + k1) - (o0 + o1)).normalize_or_zero();
-        vface(m, k0, k1, ROAD_Y - 0.02, WALK_Y, to_road, palette::KERB);
-        vface(m, o0, o1, 0.0, WALK_Y, -to_road, shade(palette::KERB, 0.92));
-    }
+    surface::pavement_poly(m, kerb, outer, 0.0, &[]);
 }
 
 /// A ring of quads between radii `r0` and `r1` at height `y`.
@@ -189,7 +176,6 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         return;
     }
     let c = r.center;
-    let d = &r.dims;
     let asphalt = lin(palette::ASPHALT);
     // Carriageway: the arm cuts joined round the outer kerb.
     let mut outline: Vec<Vec2> = Vec::new();
@@ -198,7 +184,7 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         outline.push(a.center - perp(a.dir) * a.style.h);
         let kerb = piece(r, a, b, 0.0, 0.0);
         outline.extend(&kerb);
-        let (wa, wb) = (a.style.walk.max(0.5), b.style.walk.max(0.5));
+        let (wa, wb) = (a.style.side().max(0.5), b.style.side().max(0.5));
         let mid = pavement(r);
         // Pavement round the outside, the arms' sidewalks blending into it.
         let outer_a = piece(r, a, b, wa, mid);
@@ -209,9 +195,15 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         outer.extend(&outer_b[half..]);
         walk(m, &kerb, &outer);
     }
-    let ring3: Vec<Vec3> = outline.iter().map(|&q| lift(q, ROAD_Y)).collect();
-    m.fan_up(lift(c, ROAD_Y), &ring3, asphalt);
+    surface::box_fan(m, c, &outline, asphalt, false);
     let white = lin(palette::MARKING);
+    surface::paint(m, |m| ring_marks(m, node, r, white));
+    island_and_arms(m, node, r);
+}
+
+/// The painted lane line, edge line and arrows of a ring.
+fn ring_marks(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw, white: [f32; 4]) {
+    let (arms, c, d) = (&node.arms, r.center, &r.dims);
     // Lane line of a two-lane ring: dashes round it.
     if d.lanes == 2 {
         let rl = d.outer_r - d.lane_w;
@@ -252,6 +244,12 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
             arrow(m, c + dir(at) * rl, tangent(at), 2.6, white);
         }
     }
+}
+
+/// The island, splitters and zebras of a ring.
+fn island_and_arms(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
+    let (arms, c, d) = (&node.arms, r.center, &r.dims);
+    let white = lin(palette::MARKING);
     // The island: the apron trucks may run over, then the raised island.
     if d.mountable {
         // A low painted dome: white edge, paved middle.
@@ -299,7 +297,7 @@ pub fn mesh_ring(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw) {
         if r.splitters.get(i).copied().unwrap_or(false) && a.style.median <= 0.0 {
             splitter(m, a);
         }
-        zebra(m, a);
+        surface::paint(m, |m| zebra(m, a));
     }
 }
 
@@ -341,10 +339,13 @@ fn splitter(m: &mut MeshBuilder, a: &Arm) {
     }
 }
 
+/// Where a ring's zebras lie on its arms: metres out from the cut.
+pub const ZEBRA_SPAN: (f32, f32) = (5.0, 7.4);
+
 /// Zebra crossing across an arm, one car length out from the ring.
 fn zebra(m: &mut MeshBuilder, a: &Arm) {
     let white = lin(palette::MARKING);
-    let (t0, t1) = (5.0, 7.4);
+    let (t0, t1) = ZEBRA_SPAN;
     let stripe = 0.5;
     let mut o = -a.style.h + 0.4;
     while o + stripe <= a.style.h - 0.4 + 1e-3 {

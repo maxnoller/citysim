@@ -1,7 +1,8 @@
 //! Low-poly vehicles: cars of six body types (saloon, hatchback, van,
-//! pickup, estate, SUV) and delivery trucks of three (box, tipper,
-//! flatbed). Local frame: the vehicle points along +x, centred on the
-//! origin, wheels on `y = 0`.
+//! pickup, estate, SUV), delivery trucks of three (box, tipper, flatbed),
+//! long-distance lorries of five (box, tipper, flatbed, curtain-side,
+//! tanker) and moving vans. Local frame: the vehicle points along +x,
+//! centred on the origin, wheels on `y = 0`.
 //!
 //! A car is lofted from a side profile: the lower body between the sill
 //! (cut by round wheel arches with dark liners, the wheels set inside) and
@@ -25,8 +26,8 @@ pub const SHAPES: u32 = 6;
 /// Number of truck body types.
 pub const TRUCK_KINDS: u32 = 3;
 
-/// Length and width of a car shape, metres. Lengths fit the sim's 5.5 m
-/// queue spacing (with lane compression) and `balance::CAR_BODY_M`.
+/// Length and width of a car shape, metres: within `balance::CAR_BODY_M`
+/// (queues keep `MIN_GAP_M`, 5.5 m, between centres).
 pub fn car_size(shape: u32) -> (f32, f32) {
     match shape {
         1 => (3.75, 1.74),
@@ -58,9 +59,8 @@ pub fn paint(h: u32) -> usize {
 /// Width of the delivery truck, metres.
 pub const TRUCK_WIDTH: f32 = 1.94;
 
-/// Length of the delivery truck, metres. The sim queues vehicles 5.5 m
-/// centre to centre; `vehicles` keeps lanes from compressing that below
-/// what a truck behind a truck needs.
+/// Length of the delivery truck, metres: within `balance::TRUCK_BODY_M`
+/// (queues keep `MIN_GAP_M`, 5.5 m, between centres).
 pub const TRUCK_LEN: f32 = 4.8;
 
 /// Side profile of a body type: (x, y) points of the belt line from the

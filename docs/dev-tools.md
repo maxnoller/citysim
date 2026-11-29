@@ -6,6 +6,12 @@ and the simulation's examples. Times are measured on the owner's 12-core desktop
 Set variables before the game starts. A flag that switches something on is off when unset, empty or `0`. Sizes are
 `WxH` in pixels. A camera pose is `x,z,yaw,pitch,dist`: focus in sim metres, angles in radians, distance in metres.
 
+**Settings in development runs.** A windowless or scripted run (stills, the benchmark, the recorder, autoshot, the
+control channel, UI shots and the UI tour, the follow demos, the camera tour, the tool demos, `CITYSIM_FRAME_STEP`;
+the list is `dev::SCRIPTED_FLAGS`) starts from the default settings and never writes the player's `settings.cfg`.
+With `CITYSIM_CONFIG_DIR` it reads and writes that folder instead (`scripts/perf-check.sh` gives each run its own).
+The `CITYSIM_GFX_QUALITY`, `CITYSIM_UI_SCALE` and `CITYSIM_PERF` flags still set their choice over either.
+
 Where the code lives:
 
 - `crates/game/src/dev/`: tooling owned by neither gfx nor ui. `scenario.rs` (demo towns, their cache), `shapes.rs`
@@ -134,12 +140,15 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
 - `CITYSIM_UI_SHOTS_ONLY=name,name` picks states. The names are in `steps()` in `ui/dev/shots.rs`, for example
   `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
-  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`.
+  fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `1440p`,
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
+  (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
+  `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
+  130 %). The last four resize the window themselves.
 - `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
 - `CITYSIM_UI_TOUR=1`: instead of shots, a scripted walk through the tools for videos (a curved avenue drawn across
   open land, zoning beside it, a building selected).
-- UI shots, the UI tour and autoshot never read or write the settings file.
 
 ## Autoshot: `CITYSIM_AUTOSHOT`
 
@@ -170,7 +179,7 @@ Use it with a demo and `CITYSIM_GFX_QUALITY` (default `high`); use a release bui
 | `CITYSIM_BENCH_UI` | `1`: the interface is drawn into the image (else there is no UI without a window) | off |
 | `CITYSIM_BENCH_GPU` | `0`: GPU pass timing only while the performance panel is full, as in a game | on |
 | `CITYSIM_BENCH_SHOTS` | `frame=path;...`: save the image at those measured frames | none |
-| `CITYSIM_BENCH_SCRIPT` | `quality`, `actions` or `tools` (below) | plain path |
+| `CITYSIM_BENCH_SCRIPT` | `quality`, `actions`, `tools` or `edits` (below) | plain path |
 | `CITYSIM_BENCH_SWITCHES` | switches of the `quality` script (at most 10) | 10 |
 | `CITYSIM_BENCH_SCRIPT_SCALE` | every frame count of `actions` / `tools` times f (0.1 on a software renderer) | 1 |
 | `CITYSIM_BENCH_END` | measure at most n frames of `actions` / `tools` (its first acts alone) | all |
@@ -202,6 +211,13 @@ Scripts (`gfx/dev/bench_script.rs`):
   zooms and while the pointer moves, built and undone; a chain of a dozen curves; zone fill and marquee; the area
   bulldozer over a district; each undone. The sim's own events (buildings, signals) are tagged where they happen.
 - `tools`: the tool acts alone.
+
+- `edits`: road edits of three sizes, each followed for 240 frames: a street built, every street of a 10 x 10 grid
+  of 40 m blocks beside the town committed in one frame, a district of the town bulldozed (`BulldozeArea`). With it,
+  every gfx system that follows the world records its CPU time per frame (`gfx/dev/systimes.rs`; also on with
+  `CITYSIM_SYSTEM_TIMES=1`), written to `<out>.systems.csv` (`frame,act,system,ms`; `sim_commands` is the commands
+  applied that frame). On a software renderer use a small `CITYSIM_BENCH_SIZE` (320x180) and, for the 10,000 city,
+  `CITYSIM_BENCH_SCRIPT_SCALE=0.5`; CPU times are valid there, frame times are not.
 
 Per action the report gives its worst frame and `tools_ms` (`GameSet::Tools`), `sim_cmds_ms` (`GameSet::Sim`),
 `tool_draw_ms` (gfx drawing tool feedback, `bench::ToolDrawTime`) and `tool_total_ms`. The sim side of checking a
@@ -344,17 +360,17 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_PERF=off\|small\|full` | the performance panel's starting size, over the saved one |
 | `CITYSIM_UI_SCALE=0..3` | interface size 85 / 100 / 115 / 130 %, over the saved one |
 | `CITYSIM_SEED=n` | world seed (default 1) |
-| `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`) |
+| `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`); the only one a scripted run uses |
 | `CITYSIM_SAVE_DIR=dir` | save folder (keeps scripts off the player's quick save) |
 | `CITYSIM_LOG_FPS=1` | log frame time and FPS every second (meaningless under Xvfb: use `CITYSIM_BENCH`) |
 | `CITYSIM_FRAME_STEP=fps` | every frame advances exactly 1/fps of game time (smooth video of play on a slow renderer) |
 | `CITYSIM_ROUTE_STATS=1` | log route searches per second (`ui/route.rs`) |
 | `CITYSIM_PLANNER_DELAY_MS=n` | every plan check takes n ms longer (a slow machine: stale previews, waiting clicks) |
 
-The performance panel (F3, `ui/perf.rs`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
+The performance panel (F3, `ui/perf/`) measures frames, the game update, sim steps and the process (`sysinfo`, on a
 worker thread, once a second); its graph is a `UiMaterial` (`assets/ui/shaders/perf_graph.wesl`). `UiState::perf` is
 the form on screen, `perf_choice` the player's: the full panel shows as its strip while the city window is open and
-fewer than 880 px remain beside it (`city::perf_room`).
+fewer than 880 px remain beside it (`city::place::perf_room`).
 
 ## Running with a display: Xvfb and software rendering
 
@@ -378,8 +394,33 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   short_industry_fixed organic overbuilt`. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
   sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
-  (`--seeds 10 hierarchy`). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
+  (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
+  loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
+- `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
+  a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
+  hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
+  the highway first as land runs short, grown with demand held high and growth at four times its pace) and writes
+  snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, ... (`city-<k>.citysave` at
+  06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
+  holds about 356,000 residents this way (22,400 buildings, 2,281 road pieces); growing it takes ≈20 min on 8 cores,
+  so `CITYSIM_SCALE_SECONDS=s` stops at the first midnight after `s` seconds with a checkpoint the next `grow`
+  carries on from (deterministic: the snapshots are the same). `measure` loads each snapshot (best of 3, by phase),
+  previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
+  after one warm-up edit reported as `first_edit`; each on a clone, `World::apply` by phase plus what the next step
+  costs beyond a step without the edit), times the morning rush (06:00-08:00, mean and 99th percentile by phase) and
+  the midnight step (night snapshot, best of 3), and writes `measure.csv`
+  (`city,population,citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`). Phases are
+  `citysim_sim::prof` spans (`step.*`, `traffic.*`, `households.*`, `day.*`, `edit.*`, `roads.*`, `blocks.*`,
+  `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:
+  `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
+  `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
+- `million memory SAVE... | density SAVE... | flows [N] | routes [KM]`: the measurements behind `docs/scale.md`:
+  memory per resident, building and road piece (RSS before and after loading, record sizes); residents per hectare of
+  a grown city; the prototype of citizens as counts in flows (12 bytes each, a day of N stepped by the minute); A* on a
+  street grid KM wide against routing by 1 km districts.
+- `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
+  `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
   the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5).
   `CITYSIM_BENCH_CITY=file` reuses the grown city (written on the first run);

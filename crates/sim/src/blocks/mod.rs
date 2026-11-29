@@ -43,6 +43,35 @@ const SHRINK: f32 = 0.5;
 /// this much per side, comes closer than the reserve to the centre line.
 const ROAD_SHRINK: f32 = 0.75;
 
+/// Note what this road edit changed (`derived::RoadChange`) for traffic,
+/// and add its boxes to the walkers' list of places to find their way
+/// again (`walk::Walking::redo`).
+fn record_change(world: &mut World, changed: &BTreeSet<SegmentId>) {
+    let mut ch = crate::derived::RoadChange {
+        version: world.versions.roads,
+        ..Default::default()
+    };
+    for &s in changed {
+        if let Some((c, _)) = world.zoning.built_for.get(&s) {
+            ch.boxes.push(c.bounds());
+        }
+        if let Some(seg) = world.roads.segments.get(s) {
+            ch.boxes.push(seg.curve.bounds());
+            ch.nodes.extend([seg.a, seg.b]);
+        }
+        ch.segments.insert(s);
+    }
+    for (n, b) in std::mem::take(&mut world.cache.ring_changes) {
+        ch.nodes.insert(n);
+        ch.boxes.push(b);
+    }
+    if let Some(redo) = &mut world.walking.redo {
+        redo.extend(ch.boxes.iter().copied());
+    }
+    crate::changes::note_all(world, crate::changes::Kind::Roads, &ch.boxes);
+    world.cache.road_change = Some(ch);
+}
+
 /// Regenerate blocks for changed segments and recompute the cells around
 /// them. Returns buildings whose cells a road now covers (to demolish).
 pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
@@ -50,6 +79,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         return Vec::new();
     }
     world.zoning.roads_version = world.versions.roads;
+    let _p = crate::prof::span("blocks.sync");
     let roads: &RoadNetwork = &world.roads;
     // Segments whose blocks must change.
     let mut changed: BTreeSet<SegmentId> = BTreeSet::new();
@@ -66,6 +96,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             changed.insert(s);
         }
     }
+    record_change(world, &changed);
+    let roads: &RoadNetwork = &world.roads;
     if changed.is_empty() {
         return Vec::new();
     }
@@ -73,7 +105,11 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     let mut boxes: Vec<([f32; 2], [f32; 2])> = Vec::new();
     // Blocks of land enclosed by straight roads share one grid: their
     // roads are redone together.
-    let fp = close_over_faces(&world.zoning, roads, &mut changed, depth);
+    let fp = {
+        let _p = crate::prof::span("blocks.faces");
+        close_over_faces(&world.zoning, roads, &mut changed, depth)
+    };
+    let _place = crate::prof::span("blocks.place");
     // Old blocks and old road reserves go.
     let z = &mut world.zoning;
     let mut keep = Vec::with_capacity(z.blocks.len());
@@ -179,8 +215,11 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         .into_iter()
         .map(|(lo, hi)| ([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]))
         .collect();
+    drop(_place);
+    let _p = crate::prof::span("blocks.resolve");
     let doomed = resolve(world, &boxes);
     gc_lattices(&mut world.zoning);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     doomed
 }

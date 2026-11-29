@@ -1,6 +1,7 @@
-//! `CITYSIM_DEMO=town|city|hierarchy|jam`: a real town built by the sim's own scripted
-//! players (`citysim_sim::scenarios`, commands only) and fast-forwarded
-//! before the first frame, so a developed city is one command away.
+//! `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|rings|jam`: a real town
+//! built by the sim's own scripted players (`citysim_sim::scenarios`,
+//! commands only) and fast-forwarded before the first frame, so a developed
+//! city is one command away. (`models`, the model sheet, is `sheet`.)
 //!
 //! * `town` — `GridPlayer` until ~1,500 residents.
 //! * `city` — `GridPlayer` until ~5,000 residents (streets only).
@@ -9,6 +10,7 @@
 //! * `organic` — the sim's free-form town (`scenarios::organic`) until
 //!   ~3,800 residents.
 //! * `shapes` — gfx's road-shape test town (`shapes`) until ~3,000.
+//! * `rings` — roundabouts of every size (`scenarios::rings`) until ~3,000.
 //! * `european` — a European town (`scenarios::european`) until ~5,000.
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.

@@ -158,6 +158,17 @@ pub(super) fn anchor_of(world: &World, state: &ToolState) -> Option<Anchor> {
     Some(Anchor { pos: a.pos, dir })
 }
 
+/// The snapping rules for the next point of the road being drawn.
+pub(super) fn snap_options(state: &ToolState, opts: &ToolOptions) -> fsnap::SnapOptions {
+    let mut o = opts.snapping(state.snap_off);
+    // A curve's end is where it is clicked: whole cells along the leg from the corner would move it up to half a
+    // cell past the click, and the road it was meant to meet would not be met (#84).
+    if state.draft.shape == Shape::Curve && state.draft.points.len() == 2 {
+        o.lengths = false;
+    }
+    o
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track_pointer(
     hovered: Res<HoveredCell>,
@@ -194,7 +205,7 @@ pub(super) fn track_pointer(
         return;
     };
     let w = &sim.world;
-    let o = opts.snapping(state.snap_off);
+    let o = snap_options(&state, &opts);
     let grid_depth = modes.road == RoadMode::Grid && state.draft.points.len() == 2;
     let live = if grid_depth {
         // The grid's depth: across its first side, in whole blocks.

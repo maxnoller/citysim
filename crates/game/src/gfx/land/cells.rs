@@ -39,8 +39,8 @@ impl CellView {
 }
 
 /// Fitted cell quads and cell land shapes, valid for one roads version:
-/// one cache shared by the zone overlay and the lot markers, filled a few
-/// milliseconds a frame while nothing needs it ([`warm_fits`]), so showing
+/// one cache shared by the zone overlay and the lot markers, filled
+/// [`WARM_MS`] a frame while nothing needs it ([`warm_fits`]), so showing
 /// zones the first time after a load or a road edit finds it ready (a
 /// 10,000-resident city's cells take about 30 ms to fit and cut).
 #[derive(Resource, Default)]
@@ -51,7 +51,13 @@ pub struct FitCache {
     pub(super) shape_of: HashMap<CellRef, Option<Vec<Vec2>>>,
     /// Cells still to fit for this key (`None`: not listed yet).
     pub(super) pending: Option<Vec<CellRef>>,
+    /// The fitted cells by the road-edge buckets (`RoadEdges`) near them:
+    /// what a change of those buckets drops.
+    pub(super) by_bucket: HashMap<IVec2, Vec<CellRef>>,
 }
+
+/// How far from a cell road edges can change its fit, metres.
+const FIT_PAD_M: f32 = 12.0;
 
 /// Time [`warm_fits`] may spend a frame, milliseconds.
 pub(super) const WARM_MS: f64 = 1.5;
@@ -61,9 +67,25 @@ impl FitCache {
     pub(super) fn follow(&mut self, world: &World, edges: &RoadEdges) {
         if self.key != edges.key {
             self.key = edges.key;
-            self.quads.clear();
+            // A cell's fit changes only with the road edges near it (and
+            // its lattice: a lattice made again for a changed road lies
+            // there too): only the cells of changed buckets go.
+            match &edges.changed {
+                Some(changed) => {
+                    for b in changed {
+                        for c in self.by_bucket.remove(b).unwrap_or_default() {
+                            self.quads.remove(&c);
+                            self.shape_of.remove(&c);
+                        }
+                    }
+                }
+                None => {
+                    self.quads.clear();
+                    self.shape_of.clear();
+                    self.by_bucket.clear();
+                }
+            }
             self.shapes = None;
-            self.shape_of.clear();
             self.pending = None;
         }
         if self.shapes.is_none() && world.zoning.lattices().nth(1).is_some() {
@@ -74,6 +96,17 @@ impl FitCache {
     /// The cell's quad fitted clear of the roads (`None`: a road runs
     /// through it, or only a sliver is left).
     pub(super) fn quad(&mut self, l: &Lattice, cell: CellRef, edges: &RoadEdges) -> Option<[Vec2; 4]> {
+        if !self.quads.contains_key(&cell) {
+            let q = l.cell_corners(cell.i, cell.j).map(Vec2::from);
+            let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - Vec2::splat(FIT_PAD_M);
+            let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + Vec2::splat(FIT_PAD_M);
+            let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
+            for y in b0.y..=b1.y {
+                for x in b0.x..=b1.x {
+                    self.by_bucket.entry(IVec2::new(x, y)).or_default().push(cell);
+                }
+            }
+        }
         *self.quads.entry(cell).or_insert_with(|| {
             let lot = cell_lot(l, cell.i, cell.j);
             let (inset, ok) = fit_checked(lot, edges);
@@ -98,7 +131,13 @@ impl FitCache {
 }
 
 /// Fill the [`FitCache`] for every usable cell, [`WARM_MS`] a frame.
-pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: ResMut<FitCache>) {
+pub(super) fn warm_fits(
+    sim: Res<SimWorld>,
+    edges: Res<RoadEdges>,
+    mut cache: ResMut<FitCache>,
+    rebuild: Res<crate::gfx::follow::RebuildBudget>,
+) {
+    let _t = crate::gfx::dev::systimes::time("cells::warm_fits");
     let world = &sim.world;
     if cache.key == edges.key && cache.pending.as_ref().is_some_and(Vec::is_empty) {
         return;
@@ -106,7 +145,9 @@ pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: Re
     let budget = FrameBudget::start(WARM_MS);
     let c = cache.bypass_change_detection();
     c.follow(world, &edges);
-    let mut pending = c.pending.take().unwrap_or_else(|| {
+    let cached = &c.quads;
+    let listed = c.pending.take();
+    let mut pending = listed.unwrap_or_else(|| {
         let mut v: Vec<CellRef> = world
             .zoning
             .lattices()
@@ -116,11 +157,16 @@ pub(super) fn warm_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: Re
                     .filter(|(_, z)| z.usable())
                     .map(move |(&(i, j), _)| CellRef::new(id, i, j))
             })
+            .filter(|x| !cached.contains_key(x))
             .collect();
         v.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
         v
     });
-    while !budget.spent() {
+    // Its own share, and none of what the frame's edits need.
+    let share = rebuild.share();
+    let mut n = 0;
+    while share.may_start(n) && (n == 0 || !budget.spent()) {
+        n += 1;
         let Some(cell) = pending.pop() else { break };
         let Some(l) = world.zoning.lattice(cell.lattice) else {
             continue;

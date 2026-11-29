@@ -252,11 +252,11 @@ pub(super) fn spawn_panel_sheet(
                 a.commands().entity(id).insert(Name::new("Follow"));
             }
             for (i, l) in s.actions.iter().enumerate() {
-                let glyph = match l.target {
-                    Target::Place(_) if l.label == "Home" => icon::HOUSE,
-                    Target::Place(_) => icon::BRIEFCASE,
-                    Target::Person(_) => icon::USER,
-                    Target::Vehicle(_) => icon::CAR,
+                let glyph = match (l.kind, l.target) {
+                    (LinkKind::Home, _) => icon::HOUSE,
+                    (_, Target::Place(_)) => icon::BRIEFCASE,
+                    (_, Target::Person(_)) => icon::USER,
+                    (_, Target::Vehicle(_)) => icon::CAR,
                 };
                 let first = i == 0 && !follow;
                 spawn_button(
@@ -267,10 +267,11 @@ pub(super) fn spawn_panel_sheet(
                         ..action_node(false)
                     },
                     Some(Tooltip::new(
-                        match l.label.as_str() {
-                            "Home" => "Home",
-                            "Work" => "Work",
-                            _ => "Driver",
+                        match l.kind {
+                            LinkKind::Home => "Home",
+                            LinkKind::Work => "Work",
+                            LinkKind::Driver => "Driver",
+                            LinkKind::Other => "Open",
                         },
                         "",
                     )),

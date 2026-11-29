@@ -1,4 +1,4 @@
-//! Dev aid: `CITYSIM_FOLLOW=car|arrive|walker` selects something to follow
+//! Dev aid: `CITYSIM_FOLLOW=car|arrive|walker|foot` selects something to follow
 //! and follows it, as a player would with a click and F (for the windowless
 //! recorder, `CITYSIM_RECORD`, and its follow measurements).
 //!

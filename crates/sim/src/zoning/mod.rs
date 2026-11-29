@@ -12,15 +12,16 @@
 //! * A [`Block`] belongs to one side of one road segment: a rectangle of
 //!   cells of one lattice whose front row runs along the kerb
 //!   (`balance::BLOCK_DEPTH` cells deep). A straight segment has one block
-//!   per side; a curved one several straight blocks along the kerb (thin
-//!   wedge gaps outside the bend, overlaps trimmed inside).
+//!   per side; a curved one a strip lattice per side bent along the kerb
+//!   ([`Strip`], `blocks/strip.rs`). Land enclosed by straight roads shares
+//!   one grid fitted between its kerbs (`faces`).
 //! * Blocks of different roads whose lattices coincide (parallel or
 //!   perpendicular within `LATTICE_ANGLE_TOL_DEG`, offset a whole number of
 //!   cells within `LATTICE_OFFSET_TOL`) use the same lattice and *share*
 //!   cells: a right-angle grid city is one lattice, its corner cells front
-//!   either road. Where blocks of different lattices overlap, the older
-//!   road's block (lower `RoadSegment::serial`) keeps the cells and the
-//!   other block's overlapping cells are blocked. Cells under roads or
+//!   either road. Where blocks of different lattices overlap, the cell
+//!   fewer rows from its own road keeps the land, then the older road's
+//!   (lower `RoadSegment::serial`); the other overlapping cells are blocked. Cells under roads or
 //!   under another lattice's buildings are blocked.
 //! * A [`ZoneCell`] holds the zone and the building on it. It stays when
 //!   its blocks go away while it holds a zone or a building (it is then
@@ -282,7 +283,8 @@ impl Lattice {
 pub enum Blocked {
     /// A road runs over it.
     Road,
-    /// It overlaps a cell of an older road's block in another lattice.
+    /// It overlaps a cell of another lattice that keeps the land: one
+    /// fewer rows from its own road, or as near and of an older road.
     Contested,
     /// It overlaps a building standing in another lattice.
     Building,
@@ -406,12 +408,16 @@ pub struct Zoning {
     /// `face_lattices`).
     #[serde(skip)]
     pub(crate) band_links: BTreeMap<LatticeId, BandLink>,
+    /// Lattices by where their cells can be (`spatial::lattices`; derived,
+    /// cleared wherever a lattice is made or gains a cell).
+    #[serde(skip)]
+    pub(crate) index: crate::spatial::Quiet,
 }
 
 /// Where one band of a block's grid meets the next: an L-shaped block's
 /// grid is two bands of rows, the second starting where the first ends,
 /// column for column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BandLink {
     /// The band before (its last row meets this band's row 0).
     pub prev: Option<LatticeId>,
@@ -431,6 +437,7 @@ impl Default for Zoning {
             zones_version: 0,
             face_lattices: BTreeSet::new(),
             band_links: BTreeMap::new(),
+            index: Default::default(),
         }
     }
 }
@@ -473,6 +480,18 @@ impl Zoning {
         self.lattices.get_mut(id.0 as usize).and_then(|l| l.as_mut())
     }
 
+    /// The world grid, then the other lattices that may have a cell at
+    /// `pos`, by id: every lattice that has one is among them.
+    pub(crate) fn lattices_at(&self, pos: [f32; 2]) -> impl Iterator<Item = (LatticeId, &Lattice)> + '_ {
+        let mut ids = Vec::new();
+        crate::spatial::lattices(self).query(pos, pos, &mut ids);
+        let world = self.lattice(LatticeId::WORLD).map(|l| (LatticeId::WORLD, l));
+        world.into_iter().chain(ids.into_iter().filter_map(move |k| {
+            let id = LatticeId(k as u16);
+            self.lattice(id).map(|l| (id, l))
+        }))
+    }
+
     /// Live lattices with their ids.
     pub fn lattices(&self) -> impl Iterator<Item = (LatticeId, &Lattice)> + '_ {
         self.lattices
@@ -508,8 +527,18 @@ impl Zoning {
     /// The cell under a world position: a usable one if any lattice has
     /// one there, else any existing cell; lower lattice ids first.
     pub fn cell_at(&self, pos: [f32; 2]) -> Option<CellRef> {
+        let r = self.cell_at_in(pos, self.lattices_at(pos));
+        debug_assert_eq!(r, self.cell_at_in(pos, self.lattices()), "lattice index at {pos:?}");
+        r
+    }
+
+    fn cell_at_in<'a>(
+        &'a self,
+        pos: [f32; 2],
+        lattices: impl Iterator<Item = (LatticeId, &'a Lattice)>,
+    ) -> Option<CellRef> {
         let mut fallback = None;
-        for (id, l) in self.lattices() {
+        for (id, l) in lattices {
             let (i, j) = l.cell_of(pos);
             if let Some(c) = l.cells.get(&(i, j)) {
                 let r = CellRef::new(id, i, j);

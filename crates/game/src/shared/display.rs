@@ -39,10 +39,57 @@ pub enum GraphicsQuality {
 pub struct DisplaySettings {
     /// Move the camera when the cursor touches a window edge.
     pub edge_scroll: bool,
-    /// Mark zoned-but-empty lots always; when false (the default) gfx marks
-    /// them only while a zoning tool is active (the zones overlay shows them
-    /// anyway).
+    /// Mark zoned-but-empty lots always; when false (the default) gfx draws
+    /// no lot markers, and zoned land shows only in the zone overlay (the
+    /// Zones map or a zoning tool).
     pub lot_markers: bool,
+}
+
+/// Where the player's settings (`settings.cfg`) are read and written (written by dev at start-up, read by ui).
+/// `None`: a windowless or scripted development run, which starts from the defaults and never touches the file.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct SettingsFile {
+    pub dir: Option<std::path::PathBuf>,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        SettingsFile {
+            dir: Some(player_config_dir()),
+        }
+    }
+}
+
+/// The settings folder: `CITYSIM_CONFIG_DIR`, else the platform config directory (`$XDG_CONFIG_HOME/citysim`,
+/// default `~/.config/citysim` on Linux, `~/Library/Application Support/CitySim` on macOS, `%APPDATA%\CitySim` on
+/// Windows).
+pub fn player_config_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(dir) = explicit_config_dir() {
+        return dir;
+    }
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "windows") {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("CitySim");
+        }
+    } else if cfg!(target_os = "macos") {
+        if let Some(h) = home() {
+            return h.join("Library/Application Support/CitySim");
+        }
+    } else if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        return PathBuf::from(xdg).join("citysim");
+    } else if let Some(h) = home() {
+        return h.join(".config/citysim");
+    }
+    PathBuf::from(".")
+}
+
+/// `CITYSIM_CONFIG_DIR`, when set and not empty.
+pub fn explicit_config_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CITYSIM_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(Into::into)
 }
 
 /// How much the performance panel shows (written by ui). gfx measures its

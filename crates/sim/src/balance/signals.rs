@@ -106,8 +106,9 @@ pub const PARK_DWELL_S: f32 = 0.0;
 pub const WAIT_SPEED: f32 = 0.5;
 /// A car that has been waiting this long looks for a new route.
 pub const REPLAN_AFTER_WAIT_S: f32 = 10.0;
-/// A car that has been waiting this long gives up: it is removed and its
-/// trip ends as if it arrived (gridlock breaker).
+/// A car that has been waiting this long gives up: it is removed, its
+/// people go on off screen from where it stood, and the commute counts as
+/// hopeless (gridlock breaker).
 pub const STUCK_REMOVE_AFTER_S: f32 = 60.0;
 /// Path searches are budgeted: about this many node expansions per tick
 /// (at least one search always runs). Others wait in the queue. Re-plans

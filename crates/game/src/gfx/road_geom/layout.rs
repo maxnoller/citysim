@@ -85,6 +85,10 @@ pub struct SegLayout {
     /// Kerb bays per side (0: left of `a -> b`), runs of metres from `a`
     /// (`citysim_sim::parking::kerb_bays`): the pavement steps out round them.
     pub bays: [Vec<(f32, f32)>; 2],
+    /// Where the kerbs drop for people crossing (metres from `a`, both
+    /// sides): mid-block zebras, junction zebras reaching up to the cut and
+    /// a roundabout's zebras out on its arms. See `surface::pavement`.
+    pub drops: Vec<(f32, f32)>,
 }
 
 impl SegLayout {
@@ -105,6 +109,7 @@ impl SegLayout {
             pockets: [None; 2],
             zebras: Vec::new(),
             bays: [Vec::new(), Vec::new()],
+            drops: Vec::new(),
         }
     }
 
@@ -231,8 +236,10 @@ pub fn layout(world: &World) -> RoadLayout {
                 .map(|fwd| citysim_sim::junction::turn_pocket(world, sid, fwd).map(|p| p.from_a(seg.length))),
             zebras: citysim_sim::walk::midblock_positions(world, sid),
             bays: citysim_sim::parking::kerb_bays(world, sid),
+            drops: Vec::new(),
         });
     }
+    add_drops(&mut out, |s| roads.segments.get(s).map(|seg| (seg.a, seg.b)));
     // The highway continues off the map into the fog.
     for node in &out.nodes {
         if node.kind == NodeKind::Entry {
@@ -252,10 +259,53 @@ pub fn layout(world: &World) -> RoadLayout {
                 pockets: [None; 2],
                 zebras: Vec::new(),
                 bays: [Vec::new(), Vec::new()],
+                drops: Vec::new(),
             });
         }
     }
     out
+}
+
+/// Each segment's dropped kerbs: at its mid-block zebras, where a junction
+/// zebra just inside the cut meets its pavement (the ramp starts on the
+/// segment), and at a roundabout's zebra out on the arm.
+fn add_drops(out: &mut RoadLayout, ends: impl Fn(SegmentId) -> Option<(NodeId, NodeId)>) {
+    let half = citysim_sim::balance::ZEBRA_WIDTH_M * 0.5 + 0.15;
+    let span = junction_zebra_span();
+    // Per (segment, node): the drop as metres from the cut away from the
+    // node, `(from, to)`.
+    let mut at_end: std::collections::HashMap<(SegmentId, NodeId), (f32, f32)> = std::collections::HashMap::new();
+    for n in &out.nodes {
+        if n.kind != NodeKind::Junction {
+            continue;
+        }
+        if n.ring.is_some() {
+            for a in n.arms.iter().filter(|a| !a.style.highway) {
+                let (z0, z1) = crate::gfx::ring_geom::ZEBRA_SPAN;
+                at_end.insert((a.seg, n.id), (z0 - 0.15, z1 + 0.15));
+            }
+        } else {
+            for (a, z) in n.arms.iter().zip(zebra_arms(n)) {
+                if z {
+                    // The zebra lies inside the box; the segment carries
+                    // the ramp's end up to the cut.
+                    at_end.insert((a.seg, n.id), (-(span.1 + 0.15), -(span.0 - 0.15)));
+                }
+            }
+        }
+    }
+    for s in &mut out.segs {
+        let Some(id) = s.id else { continue };
+        let len = s.len();
+        s.drops = s.zebras.iter().map(|&z| (z - half, z + half)).collect();
+        let Some((a, b)) = ends(id) else { continue };
+        if let Some(&(lo, hi)) = at_end.get(&(id, a)) {
+            s.drops.push((s.s_a + lo, s.s_a + hi));
+        }
+        if let Some(&(lo, hi)) = at_end.get(&(id, b)) {
+            s.drops.push((len - s.s_b - hi, len - s.s_b - lo));
+        }
+    }
 }
 
 pub(super) fn arm_of(a: &ArmCut, kind: RoadKind) -> Arm {
@@ -292,6 +342,7 @@ pub fn hash_node<H: Hasher>(n: &NodeLayout, h: &mut H) {
             a.setback,
             a.style.h,
             a.style.walk,
+            a.style.cycle,
         ] {
             hf(h, v);
         }
@@ -311,6 +362,13 @@ pub fn hash_seg<H: Hasher>(s: &SegLayout, h: &mut H) {
     for p in &s.avoid {
         hf(h, p.x);
         hf(h, p.y);
+    }
+    for &(a, b) in &s.drops {
+        hf(h, a);
+        hf(h, b);
+    }
+    for &z in &s.zebras {
+        hf(h, z);
     }
 }
 

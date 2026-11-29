@@ -10,9 +10,10 @@
 //! compressed calendar (`balance::DAYS_PER_YEAR` days a year), a life stage,
 //! maybe a job of their own (workplace, wage by tier, shift), what they are
 //! doing and where they are (inside a building, or on a trip: in a car drawn
-//! on the road, waiting for it, or off screen), a leisure need, happiness
-//! with its components and a short journal. Households hold the members,
-//! money, rent, goods and one or two cars. The rules: `day` (each citizen's
+//! on the road, waiting for it, on foot on the pavements, or off screen), a
+//! leisure need, happiness with its components and a short journal.
+//! Households hold the members, money, rent, goods and one or two cars.
+//! The rules: `day` (each citizen's
 //! day: work shifts, shopping, leisure, sleep; their trips), `life`
 //! (payday, ageing, births, moving out, couples, deaths, happiness, leaving,
 //! the job search), `households` (arrivals by household type, leaving),
@@ -34,6 +35,7 @@ pub(crate) mod blocks;
 pub(crate) mod build;
 mod buildings;
 pub mod capacity;
+pub mod changes;
 pub mod citizens;
 pub mod command;
 pub mod curve;
@@ -56,6 +58,7 @@ pub mod lots;
 pub mod parking;
 mod path;
 pub mod people;
+pub mod prof;
 mod restore;
 mod rng;
 mod roads;
@@ -63,9 +66,11 @@ pub mod roundabout;
 pub mod save;
 pub mod scenarios;
 mod side;
+mod spatial;
 mod stats;
 mod time;
 pub mod traffic;
+mod undo;
 pub mod walk;
 mod world;
 pub mod zoning;
@@ -107,6 +112,7 @@ pub use side::SideTable;
 pub use stats::Stats;
 pub use time::SimTime;
 pub use traffic::{Departure, JunctionMove, Place, TrafficState, Trip, TripPurpose, Vehicle, VehicleId};
+pub use undo::{EditRecord, UndoProblem};
 pub use world::{Versions, World};
 pub use zoning::{Block, Blocked, CellRef, Lattice, LatticeId, Side, ZoneCell, Zoning};
 

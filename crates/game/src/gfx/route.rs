@@ -81,6 +81,9 @@ impl Plugin for RoutePlugin {
                 (draw_route, move_pin)
                     .chain()
                     .in_set(GameSet::Render)
+                    // The destination's glow goes on this frame's building
+                    // entity (a rebuilt one is replaced in `BuildingsSync`).
+                    .after(super::buildings::BuildingsSync)
                     .before(DrawnSet::Traveller),
             )
             .add_systems(Update, move_traveller.in_set(DrawnSet::Traveller))
@@ -696,6 +699,11 @@ struct Drawn {
     k: f32,
 }
 
+/// The glowing copy of the route's destination building (a child of its
+/// building entity).
+#[derive(Component)]
+pub(super) struct RouteGlow;
+
 /// Rebuild the route's mesh when the route changes.
 #[allow(clippy::too_many_arguments)]
 fn draw_route(
@@ -711,6 +719,7 @@ fn draw_route(
     mut shape: ResMut<RouteShape>,
     mut drawn: Local<Drawn>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("route::draw_route");
     let key = sim.key(sim.world.versions.buildings);
     // Wider from afar (in steps, so zooming rebuilds it only now and then).
     let k = camera
@@ -738,7 +747,13 @@ fn draw_route(
             let mut tf = model_tf;
             tf.scale *= Vec3::new(1.02, 1.012, 1.02);
             let copy = commands
-                .spawn((Mesh3d(detail), MeshMaterial3d(mats.glow.clone()), tf, NotShadowCaster))
+                .spawn((
+                    RouteGlow,
+                    Mesh3d(detail),
+                    MeshMaterial3d(mats.glow.clone()),
+                    tf,
+                    NotShadowCaster,
+                ))
                 .id();
             commands.queue(move |world: &mut World| {
                 if world.get_entity(parent).is_ok() {

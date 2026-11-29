@@ -25,7 +25,7 @@ use super::city_material::{CityMaterial, DayParams, SkyExt, SkyMaterial, city_ma
 use super::mesh_util::MeshBuilder;
 use super::noise;
 use super::palette::{self, lin, mix};
-use crate::shared::{GameSet, GraphicsQuality, WorldCamera};
+use crate::shared::{GameSet, GraphicsQuality, SceneReady, WorldCamera};
 use bevy::render::storage::ShaderBuffer;
 
 /// How far the countryside extends beyond each map edge, metres.
@@ -210,7 +210,7 @@ pub fn grass_color(x: f32, z: f32) -> Color {
 }
 
 /// Grid coordinates along one axis: 32 m inside the map, widening outside.
-fn ground_axis() -> Vec<f32> {
+pub(super) fn ground_axis() -> Vec<f32> {
     let mut v = Vec::new();
     let mut d = 32.0;
     let mut x = 0.0f32;
@@ -237,14 +237,22 @@ fn ground_axis() -> Vec<f32> {
 fn ground_mesh() -> Mesh {
     let axis = ground_axis();
     let mut b = MeshBuilder::new();
-    b.tag = [super::mesh_util::Glow::Ground as u32 as f32, 0.0];
+    b.tag = [
+        super::mesh_util::Glow::Ground as u32 as f32,
+        super::mesh_util::GROUND_OPEN,
+    ];
     let col: Vec<Vec<[f32; 4]>> = axis
         .iter()
         .map(|&z| axis.iter().map(|&x| lin(grass_color(x, z))).collect())
         .collect();
+    // The river's strip west of the map is meshed by `water`.
+    let strip = super::water::strip_west();
     for j in 0..axis.len() - 1 {
         for i in 0..axis.len() - 1 {
             let (x0, x1, z0, z1) = (axis[i], axis[i + 1], axis[j], axis[j + 1]);
+            if x0 >= strip - 0.01 && x1 <= 0.01 {
+                continue;
+            }
             b.quad_c(
                 [
                     Vec3::new(x0, 0.0, z0),
@@ -442,8 +450,10 @@ pub(super) fn drawn_quality(applied: Option<&QualityApplied>, requested: Graphic
     applied.and_then(|a| a.0).unwrap_or(requested)
 }
 
-/// Milliseconds a frame may spend re-meshing for a quality change (trees,
-/// road furniture): the rest waits for the next frames.
+/// Milliseconds a frame may spend re-meshing road and tree chunks after an
+/// edit or a quality change, shared by the roads, the trees and the trees
+/// outside the map (`budget::SharedRemesh`): the rest waits for the next
+/// frames.
 pub(super) const QUALITY_REMESH_MS: f64 = 2.0;
 
 /// Hidden camera that renders the scene with the requested quality into a
@@ -464,15 +474,23 @@ struct QualityState {
     camera: Option<Entity>,
     applied: Option<GraphicsQuality>,
     warm: Option<WarmUp>,
-    /// Warm-up cameras for the levels not in use, started with the first
-    /// frame so their pipelines compile while the loading card shows
-    /// (`SceneReady` waits for every pending pipeline).
+    /// The warm-up camera of a level not in use, compiling its pipelines in
+    /// the background once the scene is shown (one level at a time), so a
+    /// later switch is free of stalls without making loading longer.
     prewarm: Vec<WarmUp>,
+    /// Levels still to prepare that way.
+    prewarm_todo: Vec<GraphicsQuality>,
     /// Levels whose pipelines have been compiled: switching to them needs
     /// no warm-up.
     warmed: Vec<GraphicsQuality>,
     prewarm_started: bool,
+    /// When the scene was first shown (real seconds).
+    ready_at: Option<f32>,
 }
+
+/// Seconds after the scene is shown before the other levels' pipelines
+/// start compiling in the background.
+const PREWARM_AFTER_S: f32 = 1.5;
 
 /// A hidden camera rendering the scene at quality `q` into a small image.
 fn spawn_warm_up(
@@ -564,6 +582,7 @@ fn apply_quality(
     time: Res<Time<Real>>,
     mut state: Local<QualityState>,
     mut applied: ResMut<QualityApplied>,
+    ready: Option<Res<SceneReady>>,
 ) {
     let Ok((cam, cam_tf, proj)) = cams.single() else {
         return;
@@ -591,15 +610,26 @@ fn apply_quality(
         return;
     }
     let waiting = pending.as_ref().map_or(0, |p| p.0.load(Ordering::Relaxed));
-    // Compile the other levels' pipelines ahead, once, from the start.
-    if !state.prewarm_started {
+    // Compile the other levels' pipelines ahead, once the scene is shown
+    // (loading waits only for the level in use), one level at a time.
+    if state.ready_at.is_none() && ready.as_ref().is_none_or(|r| r.0) {
+        state.ready_at = Some(now);
+    }
+    if !state.prewarm_started && state.ready_at.is_some_and(|t| now - t >= PREWARM_AFTER_S) {
         state.prewarm_started = true;
-        for q in [GraphicsQuality::Low, GraphicsQuality::Medium, GraphicsQuality::High] {
-            if !state.warmed.contains(&q) {
-                let w = spawn_warm_up(&mut commands, &mut images, cam_tf, proj, q, now);
-                state.prewarm.push(w);
-            }
-        }
+        state.prewarm_todo = [GraphicsQuality::Low, GraphicsQuality::Medium, GraphicsQuality::High]
+            .into_iter()
+            .filter(|q| !state.warmed.contains(q) && *q != want)
+            .collect();
+    }
+    if state.prewarm.is_empty()
+        && waiting == 0
+        && let Some(q) = state.prewarm_todo.pop()
+        && !state.warmed.contains(&q)
+    {
+        info!("graphics quality {q:?}: compiling its pipelines in the background");
+        let w = spawn_warm_up(&mut commands, &mut images, cam_tf, proj, q, now);
+        state.prewarm.push(w);
     }
     if !state.prewarm.is_empty() {
         for w in &mut state.prewarm {
@@ -612,7 +642,12 @@ fn apply_quality(
         let w = &state.prewarm[0];
         if (w.frames >= 4 && w.calm >= 3) || now - w.started > 30.0 {
             for w in std::mem::take(&mut state.prewarm) {
-                info!("graphics quality {:?} prepared after {} frames", w.quality, w.frames);
+                info!(
+                    "graphics quality {:?} prepared after {} frames, {:.1} s",
+                    w.quality,
+                    w.frames,
+                    now - w.started
+                );
                 commands.entity(w.entity).despawn();
                 if !state.warmed.contains(&w.quality) {
                     state.warmed.push(w.quality);
@@ -684,9 +719,12 @@ fn tune_fog_and_shadows(
     }
     *last = Some((d, quality));
     for mut fog in &mut fogs {
+        // Haze from a few hundred metres on: the far side of a town reads
+        // as further away (aerial perspective), the countryside melts into
+        // the horizon.
         fog.falloff = FogFalloff::Linear {
-            start: d * 1.6 + 1200.0,
-            end: d * 2.2 + 6500.0,
+            start: d * 0.55 + 280.0,
+            end: d * 2.4 + 6500.0,
         };
     }
     let s = quality_settings(quality);

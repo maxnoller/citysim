@@ -8,10 +8,10 @@
 //! or merged segments. Resolving on the scratch copy and on the real world
 //! gives the same commands (the scratch copy has the same road graph).
 
-use std::collections::BTreeMap;
-
 use citysim_sim::command::{NodeChange, PieceChange};
-use citysim_sim::{BuildingId, BuildingRecord, CellRef, Command, CommandError, Curve, Preview, RoadKind, World, Zone};
+use citysim_sim::{
+    BuildingId, BuildingRecord, CellRef, Command, CommandError, Curve, EditRecord, Preview, RoadKind, World,
+};
 
 use super::fsnap::dist;
 
@@ -29,11 +29,6 @@ pub enum Op {
     Remove(Curve),
     /// Change the part of a road along this centre line to a kind.
     Kind(Curve, RoadKind),
-    /// Remove every segment whose serial is in `lo..hi` (undo of new road).
-    RemoveSerials(u64, u64),
-    /// Zone the free, unzoned cells at these centres (undo: the zoning a
-    /// road's land took, back before the buildings it took).
-    ZoneAt(Vec<[f32; 2]>, Zone),
 }
 
 /// The tools' new road: a road along `curve` that takes down the grown
@@ -53,10 +48,6 @@ pub fn road_curve(op: &Op) -> Option<Curve> {
         _ => None,
     }
 }
-
-/// How far (metres) a cell's centre may be from a recorded one and still be
-/// the same land (as `RestoreBuilding` matches lots).
-const SAME_LAND_M: f32 = 0.3;
 
 /// The segment carrying the centre line `c` and the range of it, metres
 /// from its `a` node.
@@ -109,24 +100,6 @@ pub fn resolve(w: &World, op: &Op) -> Result<Command, CommandError> {
                 kind: *kind,
             })))
         }
-        Op::ZoneAt(points, zone) => {
-            let mut cells: Vec<CellRef> = points
-                .iter()
-                .filter_map(|&p| {
-                    let c = w.zoning.cell_at(p)?;
-                    let x = w.zoning.cell(c)?;
-                    let same = w.zoning.cell_center(c).is_some_and(|q| dist(p, q) < SAME_LAND_M);
-                    (same && x.usable() && x.zone.is_none() && x.building.is_none()).then_some(c)
-                })
-                .collect();
-            cells.sort();
-            cells.dedup();
-            Ok(Command::ZoneCells {
-                cells,
-                zone: Some(*zone),
-            })
-        }
-        Op::RemoveSerials(..) => Err(CommandError::NoSuchRoad),
     }
 }
 
@@ -212,13 +185,37 @@ impl Evaluated {
             .collect()
     }
 
-    /// What the road commands pay for road (not for the buildings they
-    /// take down), by command: `Command::Refund` gives it back.
-    pub fn road_payments(&self) -> Vec<i64> {
-        self.previews().map(|p| p.road_cost).filter(|&c| c > 0).collect()
+    /// Buildings that stay on a shorter lot (only their yard is in a new
+    /// road's way), with the lot each keeps.
+    pub fn shortened(&self) -> Vec<(BuildingId, citysim_sim::Footprint)> {
+        let mut out: Vec<(BuildingId, citysim_sim::Footprint)> =
+            self.previews().flat_map(|p| p.shortened.iter().copied()).collect();
+        out.sort_by_key(|x| x.0);
+        out.dedup_by_key(|x| x.0);
+        out
     }
 
     /// Buildings demolished (bulldozed, or in the way of a road).
+    /// The buildings a click would take down: those of `buildings` when every step passes, else none (a plan is
+    /// sent whole or not at all, so a refused piece anywhere means nothing goes). The marks on the map and the
+    /// cursor card's losses show these.
+    pub fn doomed(&self) -> Vec<BuildingId> {
+        if self.first_error().is_some() {
+            return Vec::new();
+        }
+        self.buildings()
+    }
+
+    /// The lots a click would shorten (a road through their yard only): those of `shortened` when every step
+    /// passes, else none, as [`Self::doomed`].
+    pub fn doomed_lots(&self) -> Vec<(BuildingId, citysim_sim::Footprint)> {
+        if self.first_error().is_some() {
+            return Vec::new();
+        }
+        self.shortened()
+    }
+
+    /// The buildings the steps that pass would take down, whether or not the whole plan passes.
     pub fn buildings(&self) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = self.previews().flat_map(|p| p.buildings.iter().copied()).collect();
         out.sort();
@@ -260,9 +257,6 @@ fn removed_kinds(w: &World, cmd: &Command) -> Vec<RoadKind> {
     }
 }
 
-/// Segments an undo takes away per command (`Command::RemoveRoads`).
-const REMOVE_BATCH: usize = 32;
-
 /// Check operation `i` on `w` (applying what is accepted), adding its
 /// steps to `steps`.
 fn eval_op(w: &mut World, i: usize, op: &Op, steps: &mut Vec<Step>) {
@@ -274,38 +268,6 @@ fn eval_op(w: &mut World, i: usize, op: &Op, steps: &mut Vec<Step>) {
             removed_kinds: kinds,
         })
     };
-    if let Op::RemoveSerials(lo, hi) = op {
-        // A batch of segments at a time (`REMOVE_BATCH`): one road change
-        // each, so a large road goes in a few commands. Looked up again for
-        // each batch: a removal may merge the others.
-        for _ in 0..10_000 {
-            let mut parts: Vec<(citysim_sim::SegmentId, f32, f32)> = w
-                .roads
-                .segments
-                .iter()
-                .filter(|(_, s)| (*lo..*hi).contains(&s.serial))
-                .map(|(s, seg)| (s, 0.0, seg.length))
-                .collect();
-            if parts.is_empty() {
-                break;
-            }
-            parts.truncate(REMOVE_BATCH);
-            let cmd = if parts.len() == 1 {
-                let (segment, from_m, to_m) = parts[0];
-                Command::RemoveRoad { segment, from_m, to_m }
-            } else {
-                Command::RemoveRoads { parts }
-            };
-            let kinds = removed_kinds(w, &cmd);
-            let res = w.apply(cmd.clone());
-            let failed = res.is_err();
-            push(cmd, res, kinds);
-            if failed {
-                break;
-            }
-        }
-        return;
-    }
     match resolve(w, op) {
         Ok(cmd) => {
             let kinds = removed_kinds(w, &cmd);
@@ -418,54 +380,29 @@ impl Prefixes {
 
 // ---------------------------------------------------------------- undo
 
-/// How to take an action back.
+/// How to take an action back: its name and what it changed (the
+/// simulation takes it back exactly, `Command::Undo`).
 #[derive(Debug, Clone, PartialEq)]
-pub enum UndoRecord {
-    Roads {
-        label: String,
-        /// Serials of the segments the action built.
-        new_serials: (u64, u64),
-        /// Parts whose kind changed, with the kind before.
-        restore_kinds: Vec<(Curve, RoadKind)>,
-        /// Road the action removed, with its kind.
-        rebuild: Vec<(Curve, RoadKind)>,
-        /// Buildings the action demolished (bulldozed, or in the way of a
-        /// road's new land), as they were: undo puts them back after the
-        /// roads (`Command::RestoreBuilding`).
-        buildings: Vec<BuildingRecord>,
-        /// Zoning the action's road land took (cell centres): put back
-        /// before the buildings, which need their lots zoned.
-        zones: Vec<([f32; 2], Zone)>,
-        /// What the action paid for road, and when: refunded last
-        /// (`Command::Refund`).
-        paid: Vec<(u64, i64)>,
-    },
-    Zones {
-        label: String,
-        restore: Vec<(CellRef, Option<Zone>)>,
-    },
-    /// A junction tool click: the roundabout and setting before it, the
-    /// buildings a ring took down and the zones of the land it took.
-    Junction {
-        label: String,
-        node: citysim_sim::NodeId,
-        ring: Option<citysim_sim::RoundaboutSize>,
-        setting: citysim_sim::JunctionSetting,
-        buildings: Vec<BuildingRecord>,
-        /// Zoning the ring's land took (cell centres), as for roads.
-        zones: Vec<([f32; 2], Zone)>,
-        /// What the ring cost and when (`Command::Refund`).
-        paid: Vec<(u64, i64)>,
-    },
+pub struct UndoRecord {
+    pub label: String,
+    pub edit: Box<EditRecord>,
 }
 
 impl UndoRecord {
+    /// The record of an action checked on `before` (the real world's scratch
+    /// copy) leaving `after`; `real`: the world its commands go to, before
+    /// them (the people of what it takes down). `None` when it changed
+    /// nothing.
+    pub fn new(label: String, before: &World, after: &World, real: &World) -> Option<UndoRecord> {
+        let edit = EditRecord::new(before, after, real);
+        (!edit.is_empty()).then(|| UndoRecord {
+            label,
+            edit: Box::new(edit),
+        })
+    }
+
     pub fn label(&self) -> &str {
-        match self {
-            UndoRecord::Roads { label, .. } | UndoRecord::Zones { label, .. } | UndoRecord::Junction { label, .. } => {
-                label
-            }
-        }
+        &self.label
     }
 }
 
@@ -481,175 +418,15 @@ pub fn demolished(real: &World, before: &World, after: &World) -> Vec<BuildingRe
         .collect()
 }
 
-/// The undo record of a road action (build, change of kind, removal)
-/// checked as `eval` on `before` (at the real world's tick: road payments
-/// are refunded by it), leaving `after`; `buildings`: what it
-/// demolishes ([`demolished`]).
-pub fn undo_for_roads(
-    before: &World,
-    after: &World,
-    eval: &Evaluated,
-    label: String,
-    buildings: Vec<BuildingRecord>,
-) -> UndoRecord {
-    let mut restore_kinds = Vec::new();
-    for seg in after.roads.segments.values() {
-        if seg.serial >= before.roads.next_serial {
-            continue;
-        }
-        if let Some(k) = kind_along(before, &seg.curve)
-            && k != seg.kind
-        {
-            restore_kinds.push((seg.curve, k));
-        }
-    }
-    let tick = before.time.tick;
-    UndoRecord::Roads {
-        label,
-        new_serials: (before.roads.next_serial, after.roads.next_serial),
-        restore_kinds,
-        rebuild: eval.removed(),
-        buildings,
-        zones: lost_zones(before, after),
-        paid: eval.road_payments().into_iter().map(|a| (tick, a)).collect(),
-    }
-}
-
-/// Zones that cells of `before` no longer have in `after` (a road's
-/// reserve took them), by cell centre.
-pub fn lost_zones(before: &World, after: &World) -> Vec<([f32; 2], Zone)> {
-    if before.versions.roads == after.versions.roads {
-        return Vec::new();
-    }
-    before
-        .zoning
-        .cells()
-        .filter_map(|(c, x)| Some((c, x.zone?)))
-        .filter(|&(c, z)| after.zoning.cell(c).is_none_or(|y| y.zone != Some(z)))
-        .filter_map(|(c, z)| Some((before.zoning.cell_center(c)?, z)))
-        .filter(|&(p, z)| {
-            // Unless the same land is zoned so under another name.
-            !after
-                .zoning
-                .cell_at(p)
-                .and_then(|c| Some((after.zoning.cell_center(c)?, after.zoning.cell(c)?.zone)))
-                .is_some_and(|(q, now)| dist(p, q) < SAME_LAND_M && now == Some(z))
-        })
-        .collect()
-}
-
-/// The undo record of a zoning action changing `cells`.
-pub fn undo_for_zones(before: &World, cells: &[CellRef], label: String) -> UndoRecord {
-    UndoRecord::Zones {
-        label,
-        restore: cells
-            .iter()
-            .filter_map(|&c| Some((c, before.zoning.cell(c)?.zone)))
-            .collect(),
-    }
-}
-
-/// The operations that take `rec` back in `world` now.
-pub fn undo_ops(world: &World, rec: &UndoRecord) -> Vec<Op> {
-    match rec {
-        UndoRecord::Roads {
-            new_serials,
-            restore_kinds,
-            rebuild,
-            buildings,
-            zones,
-            paid,
-            ..
-        } => {
-            let mut ops = Vec::new();
-            if new_serials.1 > new_serials.0 {
-                ops.push(Op::RemoveSerials(new_serials.0, new_serials.1));
-            }
-            for (c, k) in restore_kinds {
-                if kind_along(world, c).is_some_and(|now| now != *k) {
-                    ops.push(Op::Kind(*c, *k));
-                }
-            }
-            for (c, k) in rebuild {
-                ops.push(Op::Cmd(Command::BuildCurve { curve: *c, kind: *k }));
-            }
-            let mut by_zone: BTreeMap<u8, (Zone, Vec<[f32; 2]>)> = BTreeMap::new();
-            for &(p, z) in zones {
-                by_zone.entry(z as u8).or_insert((z, Vec::new())).1.push(p);
-            }
-            for (z, points) in by_zone.into_values() {
-                ops.push(Op::ZoneAt(points, z));
-            }
-            for b in buildings {
-                ops.push(Op::Cmd(Command::RestoreBuilding(Box::new(b.clone()))));
-            }
-            for &(tick, amount) in paid {
-                ops.push(Op::Cmd(Command::Refund { tick, amount }));
-            }
-            ops
-        }
-        UndoRecord::Junction {
-            node,
-            ring,
-            setting,
-            buildings,
-            zones,
-            paid,
-            ..
-        } => {
-            let mut ops = Vec::new();
-            let Some(j) = citysim_sim::junction::junction(world, *node) else {
-                return ops;
-            };
-            if j.ring != *ring {
-                ops.push(Op::Cmd(Command::SetRoundabout {
-                    node: *node,
-                    size: *ring,
-                }));
-            }
-            if j.setting != *setting {
-                ops.push(Op::Cmd(Command::SetNodeControl {
-                    node: *node,
-                    control: *setting,
-                }));
-            }
-            // The land a ring took gets its zones back, then its buildings,
-            // then the money.
-            let mut by_zone: BTreeMap<u8, (Zone, Vec<[f32; 2]>)> = BTreeMap::new();
-            for &(p, z) in zones {
-                by_zone.entry(z as u8).or_insert((z, Vec::new())).1.push(p);
-            }
-            for (z, points) in by_zone.into_values() {
-                ops.push(Op::ZoneAt(points, z));
-            }
-            for b in buildings {
-                ops.push(Op::Cmd(Command::RestoreBuilding(Box::new(b.clone()))));
-            }
-            for &(tick, amount) in paid {
-                ops.push(Op::Cmd(Command::Refund { tick, amount }));
-            }
-            ops
-        }
-        UndoRecord::Zones { restore, .. } => {
-            let mut by_zone: BTreeMap<u8, (Option<Zone>, Vec<CellRef>)> = BTreeMap::new();
-            for &(c, z) in restore {
-                let now = world.zoning.cell(c);
-                if now.is_some_and(|zc| zc.zone != z && zc.building.is_none()) {
-                    let key = z.map_or(0, |z| z as u8 + 1);
-                    by_zone.entry(key).or_insert((z, Vec::new())).1.push(c);
-                }
-            }
-            by_zone
-                .into_values()
-                .map(|(zone, cells)| Op::Cmd(Command::ZoneCells { cells, zone }))
-                .collect()
-        }
-    }
+/// The plan that takes `rec` back.
+pub fn undo_ops(rec: &UndoRecord) -> Vec<Op> {
+    vec![Op::Cmd(Command::Undo(rec.edit.clone()))]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use citysim_sim::Zone;
 
     fn rich() -> World {
         let mut w = World::new(1);
@@ -737,8 +514,8 @@ mod tests {
         for c in e.cmds() {
             w.apply(c).unwrap();
         }
-        let rec = undo_for_roads(&before, &after, &e, "road".into(), Vec::new());
-        let (u, _) = evaluate(&scratch(&w), &undo_ops(&w, &rec));
+        let rec = UndoRecord::new("road".into(), &before, &after, &before).unwrap();
+        let (u, _) = evaluate(&scratch(&w), &undo_ops(&rec));
         assert!(u.ok(), "{:?}", u.first_error());
         for c in u.cmds() {
             w.apply(c).unwrap();
@@ -760,8 +537,8 @@ mod tests {
             w.apply(c).unwrap();
         }
         assert_eq!(kind_along(&w, &part), Some(RoadKind::Avenue));
-        let rec = undo_for_roads(&before, &after, &e, "avenue".into(), Vec::new());
-        let (u, _) = evaluate(&scratch(&w), &undo_ops(&w, &rec));
+        let rec = UndoRecord::new("avenue".into(), &before, &after, &before).unwrap();
+        let (u, _) = evaluate(&scratch(&w), &undo_ops(&rec));
         assert!(u.ok(), "{:?}", u.first_error());
         for c in u.cmds() {
             w.apply(c).unwrap();
@@ -786,8 +563,8 @@ mod tests {
         for c in e.cmds() {
             w.apply(c).unwrap();
         }
-        let rec = undo_for_roads(&before, &after, &e, "removal".into(), Vec::new());
-        let (u, _) = evaluate(&scratch(&w), &undo_ops(&w, &rec));
+        let rec = UndoRecord::new("removal".into(), &before, &after, &before).unwrap();
+        let (u, _) = evaluate(&scratch(&w), &undo_ops(&rec));
         assert!(u.ok(), "{:?}", u.first_error());
         for c in u.cmds() {
             w.apply(c).unwrap();
@@ -823,13 +600,13 @@ mod tests {
         let lost = demolished(&w, &before, &after);
         assert!(lost.iter().any(|r| r.residents() > 0));
         let people = w.citizens.len();
-        let rec = undo_for_roads(&before, &after, &e, "demolition".into(), lost.clone());
+        let rec = UndoRecord::new("demolition".into(), &before, &after, &w).unwrap();
         for c in e.cmds() {
             w.apply(c).unwrap();
         }
         assert!(!w.buildings.contains_key(home));
         assert!(w.citizens.len() < people);
-        let (u, _) = evaluate(&scratch(&w), &undo_ops(&w, &rec));
+        let (u, _) = evaluate(&scratch(&w), &undo_ops(&rec));
         assert!(u.ok(), "{:?}", u.first_error());
         for c in u.cmds() {
             w.apply(c).unwrap();
@@ -851,7 +628,7 @@ mod tests {
         .unwrap();
         let quad = [[150.0, 1010.0], [250.0, 1010.0], [250.0, 1024.0], [150.0, 1024.0]];
         let before = scratch(&w);
-        let (e, _) = evaluate(
+        let (e, after) = evaluate(
             &before,
             &[Op::Cmd(Command::ZoneArea {
                 quad,
@@ -863,8 +640,8 @@ mod tests {
         for c in e.cmds() {
             w.apply(c).unwrap();
         }
-        let rec = undo_for_zones(&before, &cells, "zoning".into());
-        let (u, _) = evaluate(&scratch(&w), &undo_ops(&w, &rec));
+        let rec = UndoRecord::new("zoning".into(), &before, &after, &before).unwrap();
+        let (u, _) = evaluate(&scratch(&w), &undo_ops(&rec));
         for c in u.cmds() {
             w.apply(c).unwrap();
         }
@@ -983,8 +760,7 @@ mod tests {
         let before = scratch(w);
         let (e, after) = evaluate(&before, ops);
         assert!(e.ok(), "{:?}", e.first_error());
-        let lost = demolished(w, &before, &after);
-        let rec = undo_for_roads(&before, &after, &e, "road".into(), lost);
+        let rec = UndoRecord::new("road".into(), &before, &after, w).unwrap();
         for c in e.cmds() {
             w.apply(c).unwrap();
         }
@@ -993,7 +769,7 @@ mod tests {
 
     /// What Ctrl+Z does with the record.
     fn take_back(w: &mut World, rec: &UndoRecord) {
-        let (u, _) = evaluate(&scratch(w), &undo_ops(w, rec));
+        let (u, _) = evaluate(&scratch(w), &undo_ops(rec));
         assert!(u.ok(), "{:?}", u.first_error());
         for c in u.cmds() {
             w.apply(c).unwrap();
@@ -1019,20 +795,19 @@ mod tests {
             .sum();
         assert!(demolition > 0 && e.cost > demolition);
         assert!(w.citizens.len() < people, "residents moved out");
-        let UndoRecord::Roads { buildings, paid, .. } = &rec else {
-            unreachable!()
-        };
-        assert_eq!(buildings.len(), marked.len());
-        assert!(!paid.is_empty());
+        assert_eq!(rec.edit.buildings().count(), marked.len());
+        assert_eq!(rec.edit.cost(), e.cost);
         take_back(&mut w, &rec);
         assert_eq!(w.buildings.len(), n, "every building is back");
+        assert!(
+            w0.buildings.keys().all(|b| w.buildings.contains_key(b)),
+            "under their ids"
+        );
         assert_eq!(w.citizens.len(), people, "everyone is back");
-        assert_eq!(w.roads.segments.len(), w0.roads.segments.len(), "the road is gone");
-        // Road and demolitions refunded; taking the road away again costs
-        // the bulldozer's fee (a dollar a cell).
-        let fee = money - w.economy.money;
-        let len: f32 = e.pieces().iter().map(|(c, _)| c.length()).sum();
-        assert!(fee >= 0 && fee <= (len / 4.0) as i64 + 4, "fee {fee} for {len} m");
+        let roads = |w: &World| -> Vec<_> { w.roads.segments.iter().map(|(k, s)| (k, s.curve, s.serial)).collect() };
+        assert_eq!(roads(&w), roads(w0), "the road is gone, split roads whole again");
+        // Road and demolitions refunded, and taking them back is free.
+        assert_eq!(w.economy.money, money);
         w.check_sim_invariants().unwrap();
         marked.len()
     }
@@ -1163,6 +938,9 @@ mod tests {
         let (e, _) = evaluate(&before, &[through.clone(), back]);
         assert!(!e.ok());
         assert!(e.first_error().is_some());
+        // The first piece alone would take buildings, but nothing is built, so nothing is marked as going.
+        assert!(!e.buildings().is_empty());
+        assert!(e.doomed().is_empty(), "a refused plan marks no building");
         // Not enough money for road and demolitions.
         let mut poor = w.clone();
         poor.economy.money = 10;
