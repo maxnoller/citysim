@@ -121,30 +121,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let (forward, route, last) = if from.segment == to.segment {
             (to.from_a >= from.from_a, Vec::new(), None)
         } else {
-            let sources: Vec<(NodeId, f32)> = match dep.from {
-                Place::Entry => {
-                    let fwd = from.from_a == 0.0;
-                    let end = if fwd { from_seg.b } else { from_seg.a };
-                    vec![(end, path::drive_time(&from_seg, fwd, from_seg.length))]
-                }
-                Place::At(_) => vec![
-                    (from_seg.a, path::drive_time(&from_seg, false, from.from_a)),
-                    (
-                        from_seg.b,
-                        path::drive_time(&from_seg, true, from_seg.length - from.from_a),
-                    ),
-                ],
-            };
-            let cache = &mut world.cache;
-            match cache.path.search(
-                &world.roads,
-                &cache.route_delay,
-                &cache.route_turns,
-                &sources,
-                Target::Access(to),
-                cache.route_bound,
-                budget,
-            ) {
+            let mut scratch = std::mem::take(&mut world.cache.path);
+            let found = search_route(&world.roads, &world.cache, &mut scratch, from, dep.from, to, budget);
+            world.cache.path = scratch;
+            match found {
                 Some(found) => (found.first == from_seg.b, found.segments, Some(found.last_node)),
                 None => {
                     ended.push(gone(TripEnd::NoRoute));

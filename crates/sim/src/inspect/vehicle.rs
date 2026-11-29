@@ -98,16 +98,26 @@ pub struct PlannedRoute {
     pub end: crate::Access,
 }
 
-/// [`PlannedRoute`] from one building to another, by expected travel time
-/// at today's loads and junction delays (the search a departing car makes).
+/// [`PlannedRoute`] from one building to another (from their middles, as
+/// trips set off): see [`planned_route_between`].
+pub fn planned_route(world: &World, from: BuildingId, to: BuildingId) -> Option<PlannedRoute> {
+    let at = |b: BuildingId| {
+        Some(crate::Place::At(crate::derived::rect_center(
+            world.buildings.get(b)?.footprint,
+        )))
+    };
+    planned_route_between(world, at(from)?, at(to)?)
+}
+
+/// [`PlannedRoute`] between two places (`Place::Entry`: the highway), by the
+/// very search a departing car makes now (`traffic::search_route`: the same
+/// sources, junction delays, turn costs and heuristic bound), so the route
+/// shown is the route the car takes if nothing changes before it sets off.
 /// `None` when either has no road nearby or no route joins them. Allocates
 /// its own search buffers: call it when the plan changes, not every frame.
-pub fn planned_route(world: &World, from: BuildingId, to: BuildingId) -> Option<PlannedRoute> {
-    let access = |b: BuildingId| {
-        let p = crate::derived::rect_center(world.buildings.get(b)?.footprint);
-        world.cache.access_near(&world.roads, p)
-    };
-    let (start, end) = (access(from)?, access(to)?);
+pub fn planned_route_between(world: &World, from: crate::Place, to: crate::Place) -> Option<PlannedRoute> {
+    let start = crate::traffic::resolve(world, from)?;
+    let end = crate::traffic::resolve(world, to)?;
     let seg = world.roads.segments.get(start.segment)?;
     if start.segment == end.segment {
         return Some(PlannedRoute {
@@ -117,21 +127,10 @@ pub fn planned_route(world: &World, from: BuildingId, to: BuildingId) -> Option<
             end,
         });
     }
-    let sources = [
-        (seg.a, crate::path::drive_time(seg, false, start.from_a)),
-        (seg.b, crate::path::drive_time(seg, true, seg.length - start.from_a)),
-    ];
     let mut scratch = crate::path::PathScratch::default();
     let mut budget = i64::MAX;
-    let found = scratch.search(
-        &world.roads,
-        &world.cache.route_delay,
-        &world.cache.route_turns,
-        &sources,
-        crate::path::Target::Access(end),
-        crate::path::Bound::SAFE,
-        &mut budget,
-    )?;
+    let tables = crate::traffic::route_tables(world);
+    let found = crate::traffic::search_route(&world.roads, &tables, &mut scratch, start, from, end, &mut budget)?;
     Some(PlannedRoute {
         start,
         forward: found.first == seg.b,

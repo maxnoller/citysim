@@ -134,3 +134,9 @@ pub fn debug_place(world: &mut World, s: SegmentId, forward: bool, progress: f32
     set_pose(&world.roads, &mut v);
     world.vehicles.insert(v)
 }
+
+/// Queue a household-less trip between two places (tests, tools).
+pub fn debug_request_places(world: &mut World, from: Place, to: Place) {
+    crate::people::count_trip(world, TripPurpose::ToWork);
+    request(world, None, TripPurpose::ToWork, from, to);
+}

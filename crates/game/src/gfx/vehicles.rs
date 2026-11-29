@@ -131,7 +131,7 @@ pub(super) fn car_for(class: citysim_sim::VehicleClass, seed: u32) -> VModel {
             _ => 3,
         },
         _ => {
-            if h % 3 == 0 {
+            if h.is_multiple_of(3) {
                 5
             } else {
                 0

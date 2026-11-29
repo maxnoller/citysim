@@ -21,6 +21,69 @@ pub fn shortest_path(roads: &RoadNetwork, from: NodeId, to: NodeId) -> Option<Ve
         .map(|f| f.segments)
 }
 
+/// Where a car setting off from `from` (on the road nearest the trip's
+/// start `place`) can first get to, and the time to each: both ends of its
+/// segment, or only the far end when it comes in from the highway.
+pub(crate) fn route_sources(roads: &RoadNetwork, from: Access, place: Place) -> Vec<(NodeId, f32)> {
+    let Some(seg) = roads.segments.get(from.segment) else {
+        return Vec::new();
+    };
+    match place {
+        Place::Entry => {
+            let fwd = from.from_a == 0.0;
+            let end = if fwd { seg.b } else { seg.a };
+            vec![(end, path::drive_time(seg, fwd, seg.length))]
+        }
+        Place::At(_) => vec![
+            (seg.a, path::drive_time(seg, false, from.from_a)),
+            (seg.b, path::drive_time(seg, true, seg.length - from.from_a)),
+        ],
+    }
+}
+
+/// The route a departing car searches from `from` (trip start `place`) to
+/// `to`: expected travel time at today's loads, the cached junction delays,
+/// turn costs and heuristic bound (`drive::ensure_tables`). The departure
+/// and the route shown for a planned trip both use it, so the preview is the
+/// route.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_route(
+    roads: &RoadNetwork,
+    cache: &crate::derived::Derived,
+    scratch: &mut path::PathScratch,
+    from: Access,
+    place: Place,
+    to: Access,
+    budget: &mut i64,
+) -> Option<path::Found> {
+    let sources = route_sources(roads, from, place);
+    scratch.search(
+        roads,
+        &cache.route_delay,
+        &cache.route_turns,
+        &sources,
+        Target::Access(to),
+        cache.route_bound,
+        budget,
+    )
+}
+
+/// The tables `search_route` reads, as `drive::ensure_tables` would make
+/// them now: the world's own when they are up to date, else fresh ones (a
+/// view between a road edit and the next step).
+pub(crate) fn route_tables(world: &World) -> std::borrow::Cow<'_, crate::derived::Derived> {
+    let key = (world.traffic.junctions_version, world.traffic.control_version);
+    if world.cache.route_delay_key == Some(key) {
+        return std::borrow::Cow::Borrowed(&world.cache);
+    }
+    let states = &world.traffic.junction_states;
+    let mut fresh = crate::derived::Derived::default();
+    fresh.route_delay = crate::drive::build_route_delays(&world.roads, states);
+    fresh.route_turns = crate::drive::build_route_turns(&world.roads, states);
+    fresh.route_bound = crate::path::Bound::of(&world.roads);
+    std::borrow::Cow::Owned(fresh)
+}
+
 /// Queue a trip. The car appears once a route is found and the driveway is
 /// clear.
 pub(crate) fn request(world: &mut World, household: Option<HouseholdId>, purpose: TripPurpose, from: Place, to: Place) {
@@ -72,7 +135,7 @@ pub(super) fn place_pos(world: &World, p: Place) -> Option<[f32; 2]> {
     }
 }
 
-pub(super) fn resolve(world: &World, place: Place) -> Option<Access> {
+pub(crate) fn resolve(world: &World, place: Place) -> Option<Access> {
     match place {
         Place::Entry => {
             let e = world.roads.entry?;
