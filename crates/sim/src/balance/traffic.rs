@@ -31,10 +31,12 @@ pub const FOLLOW_HEADWAY_S: f32 = 1.1;
 pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.2;
 /// Acceleration of a car, m/s² (each class: `VEHICLE_ACCELERATION`).
 pub const ACCELERATION: f32 = 3.5;
-/// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s².
-pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 3.0, 2.4, 2.0, 1.6];
+/// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s²
+/// (lorries about three quarters of a car's, a long lorry two thirds: town
+/// distribution lorries, mostly part loaded).
+pub const VEHICLE_ACCELERATION: [f32; 7] = [3.5, 3.5, 3.3, 3.0, 2.7, 2.4, 1.6];
 /// Speed through turns and round rings by class, as a share of a car's.
-pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.95, 0.85, 0.8, 0.75];
+pub const VEHICLE_TURN_SPEED: [f32; 7] = [1.0, 1.0, 1.0, 0.95, 0.9, 0.85, 0.75];
 /// Room between a standing vehicle's front bumper and the rear of the one
 /// ahead, metres (cars queue `MIN_GAP_M` centre to centre).
 pub const BUMPER_GAP_M: f32 = 1.0;
@@ -43,8 +45,11 @@ pub const BUMPER_GAP_M: f32 = 1.0;
 /// estates, fewer saloons and SUVs).
 pub const PRIVATE_CAR_SHARES: [f32; 3] = [0.4, 0.3, 0.3];
 /// Goods within town (industry to shop) go in a van this often, else in a
-/// lorry; imports and exports in a long lorry.
-pub const DELIVERY_VAN_SHARE: f32 = 0.35;
+/// lorry (town deliveries are mostly vans).
+pub const DELIVERY_VAN_SHARE: f32 = 0.5;
+/// Goods to or from the highway: shares in a van and in a rigid lorry (the
+/// rest in a long lorry).
+pub const IMPORT_VAN_LORRY_SHARES: [f32; 2] = [0.3, 0.3];
 /// Comfortable braking used towards stop lines and junctions, m/s².
 pub const BRAKING: f32 = 4.0;
 /// Speed at which cars turn at junctions (degree >= 3), m/s. Straight-on

@@ -181,7 +181,16 @@ pub(super) fn lane_changes(world: &mut World) {
                                     t.0 == Turn::Left && (t.1 & (1 << (n - 1).min(7)) != 0 || vehicles[x.3].speed < 2.0)
                                 })
                         });
-                    if (g_o > g_me + 12.0 && g_me < 60.0) || (ahead_turns_left && g_o >= g_me - 6.0) {
+                    // Nor behind a lorry: it is slow away from the line
+                    // (`VEHICLE_ACCELERATION`, `VEHICLE_TURN_SPEED`). A lorry
+                    // itself keeps its lane (to the kerb, as lorries do).
+                    let ahead_lorry = !v.class.is_lorry()
+                        && g_me < 40.0
+                        && lanes
+                            .get(i + 1)
+                            .is_some_and(|x| x.0 == key && vehicles[x.3].class.is_lorry());
+                    let emptier = g_o > g_me + 12.0 && g_me < 60.0 && !v.class.is_lorry();
+                    if emptier || ((ahead_turns_left || ahead_lorry) && g_o >= g_me - 6.0) {
                         other
                     } else {
                         continue;

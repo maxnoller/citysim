@@ -295,7 +295,7 @@ half): always re-check ids held across frames.
   phases up to 14 (`POCKET_LEFT_MAX_GREEN_S`), called only once `POCKET_CALL_CARS` (3) stand in a pocket (fewer clear
   out permissively at the end of green). Yellow 2.5, all-red 1.0 (it does not wait for the box: cars let in yield to
   those still in it). Two avenues crossing are both main roads, served alike.
-- Actuation: a green is held only for cars within `SIGNAL_PASSAGE_S` (2.5 s) of the line; cars within
+- Actuation: a green is held only for cars within `SIGNAL_PASSAGE_S` (3 s) of the line; cars within
   `SIGNAL_DETECT_M` (40 m) call their phase; phases nobody waits for are skipped. Arrival times count acceleration, so
   a discharging queue keeps its green. Pressure gap-out: once its own standing queues are down to
   `SIGNAL_DISCHARGED_CARS` (1), a through green ends after its minimum when another approach has
@@ -410,7 +410,8 @@ half): always re-check ids held across frames.
   takes the household car they hold (`parking::car_of`; its class by the car's looks seed, `traffic::private_car`:
   `PRIVATE_CAR_SHARES` 40 % compact, 30 % car, 30 % estate, so a car is the same parked and driving; every one fits a
   kerb bay, `KERB_SPOT_M`, and a lot row, `LOT_ROW_M`), households moving go in a
-  van, goods in town in a lorry or (`DELIVERY_VAN_SHARE` 35 %) a van, goods to or from the highway in a long lorry.
+  van, goods in town in a lorry or (`DELIVERY_VAN_SHARE` 50 %, and always to or from a pedestrian street) a van, goods
+  to or from the highway in a van, a lorry or a long lorry (`IMPORT_VAN_LORRY_SHARES` 30 %, 30 %, the rest).
   The class seed is a hash of the trip (no random draw). Each class has its real body, acceleration and speed through
   turns (`dims()`, `acceleration()`, `turn_factor()`; `VEHICLE_BODY_M`, `VEHICLE_ACCELERATION`, `VEHICLE_TURN_SPEED`):
 
@@ -420,8 +421,8 @@ half): always re-check ids held across frames.
   | `Car` | 4.6 × 1.84 m | 3.5 | 1.0 |
   | `Estate` | 4.8 × 1.86 m | 3.3 | 1.0 |
   | `Van` | 5.5 × 2.0 m | 3.0 | 0.95 |
-  | `Lorry` | 6.6 × 2.35 m | 2.4 | 0.85 |
-  | `LongLorry` | 7.6 × 2.45 m | 2.0 | 0.8 |
+  | `Lorry` | 6.6 × 2.35 m | 2.7 | 0.9 |
+  | `LongLorry` | 7.6 × 2.45 m | 2.4 | 0.85 |
   | `Bus` (no trips yet) | 12.0 × 2.55 m | 1.6 | 0.75 |
 
   Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
@@ -467,7 +468,8 @@ half): always re-check ids held across frames.
 - Lane choice is made every other tick: cars move into the lane their next turn needs within `LANE_PREPARE_M`
   (150 m) of the line (twice that for a pocket, and nobody overtakes or keeps right out of the lanes the next turn
   needs within it), otherwise keep right unless a slow queue can be overtaken; straight-on cars avoid a lane whose
-  next car turns left. No lane changes and no pulling out within `NO_LANE_CHANGE_AFTER_BOX_M` (10 m) after a box. Zip
+  next car turns left, and cars a lane whose next vehicle is a lorry (slow away from the line); a lorry keeps its
+  lane rather than moving over to an emptier one. No lane changes and no pulling out within `NO_LANE_CHANGE_AFTER_BOX_M` (10 m) after a box. Zip
   merging: a car slower than `MERGE_ASK_SPEED` in the wrong lane asks the car behind in the lane it needs for a gap
   (`MERGE_ROOM_M`), unless within `MERGE_MIN_LINE_M` of the line. Lane changes see a car that just entered a box as
   still in the lane it left.

@@ -90,7 +90,8 @@ fn unit(seed: u32, salt: u32) -> f32 {
 }
 
 /// The class of the vehicle a trip goes in: goods to or from the highway
-/// in a long lorry, other goods in a lorry or a van, a household moving in
+/// in a long lorry, a lorry or a van (`IMPORT_VAN_LORRY_SHARES`), other
+/// goods in a lorry or a van (`DELIVERY_VAN_SHARE`), a household moving in
 /// a van, everyone else in their household's own car: the one the driver
 /// has (`parking::car_of`, by its looks seed, so a car is the same parked
 /// and driving), else by the household's seed (`seed` when there is none).
@@ -103,9 +104,28 @@ pub fn class_for(
     seed: u32,
 ) -> VehicleClass {
     match purpose {
-        TripPurpose::Goods if from == Place::Entry || to == Place::Entry => VehicleClass::LongLorry,
+        TripPurpose::Goods if from == Place::Entry || to == Place::Entry => {
+            // From and to the highway: long lorries, and as many parcels
+            // and part loads in vans and rigid lorries.
+            let [van, lorry] = balance::IMPORT_VAN_LORRY_SHARES;
+            let x = unit(seed, 0x2f6a_91c3);
+            if x < van {
+                VehicleClass::Van
+            } else if x < van + lorry {
+                VehicleClass::Lorry
+            } else {
+                VehicleClass::LongLorry
+            }
+        }
         TripPurpose::Goods => {
-            if unit(seed, 0x6b1d_5a3f) < balance::DELIVERY_VAN_SHARE {
+            // A pedestrian street lets in delivery vans only (a lorry could
+            // not pass the cars on its one way).
+            let on_foot_street = [from, to].into_iter().any(|p| {
+                super::resolve(world, p)
+                    .and_then(|a| world.roads.segments.get(a.segment))
+                    .is_some_and(|s| s.kind.pedestrian())
+            });
+            if on_foot_street || unit(seed, 0x6b1d_5a3f) < balance::DELIVERY_VAN_SHARE {
                 VehicleClass::Van
             } else {
                 VehicleClass::Lorry

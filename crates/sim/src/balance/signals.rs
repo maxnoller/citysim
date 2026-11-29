@@ -23,8 +23,11 @@ pub const SIGNAL_ALL_RED_S: f32 = 1.0;
 /// anyway.
 pub const SIGNAL_ALL_RED_WAITS_FOR_BOX: bool = false;
 /// A green is held only for vehicles that reach the line within this many
-/// seconds (passage time); vehicles further back call their phase.
-pub const SIGNAL_PASSAGE_S: f32 = 2.5;
+/// seconds (passage time); vehicles further back call their phase. (3 s,
+/// within the 2-4 s actuated signals use: with vehicles of their real
+/// lengths and lorries slower away from the line, 2.5 s ended greens with
+/// a platoon still pulling up.)
+pub const SIGNAL_PASSAGE_S: f32 = 3.0;
 /// Queue-based gap-out: a through green whose approaches have at most
 /// [`SIGNAL_DISCHARGED_CARS`] standing cars left ends (after its minimum)
 /// when another approach has [`SIGNAL_SWITCH_QUEUE_CARS`] standing, even
