@@ -445,6 +445,7 @@ fn update_quays(
     entity: Query<Entity, With<Quays>>,
     mut state: Local<WaterState>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("water::update_quays");
     let key = sim.key(sim.world.versions.roads);
     if state.key == Some(key) || shared.key != Some(key) {
         return;
