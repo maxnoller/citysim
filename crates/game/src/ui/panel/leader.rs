@@ -100,7 +100,7 @@ pub(super) fn leader(
                 .or(route.traveller)
                 .or_else(|| people::person_position(w, c)),
         },
-        Some(Target::Place(b)) => w.buildings.get(b).map(|b| b.center()),
+        Some(Target::Place(b) | Target::Funding(b, _)) => w.buildings.get(b).map(|b| b.center()),
         Some(Target::Vehicle(v)) => car(v),
         None => match &hl.selected {
             Some(WorldTarget::Junction { pos, .. }) => Some(*pos),

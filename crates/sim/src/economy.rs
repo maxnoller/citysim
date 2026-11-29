@@ -37,11 +37,20 @@ pub struct Budget {
     /// days booked by older saves.)
     #[serde(skip)]
     pub services: i64,
+    /// What the services earned: power sold at the highway
+    /// (`ServiceLines::export`). (Saved in extension block 16.)
+    #[serde(skip)]
+    pub services_income: i64,
 }
 
 impl Budget {
-    /// All tax income of the day.
+    /// All income of the day: the taxes and what the services sold.
     pub fn income(&self) -> i64 {
+        self.residential_tax + self.commercial_tax + self.industrial_tax + self.services_income
+    }
+
+    /// The tax income alone.
+    pub fn taxes(&self) -> i64 {
         self.residential_tax + self.commercial_tax + self.industrial_tax
     }
 
@@ -99,6 +108,37 @@ pub struct DaySummary {
     /// save file's extension block.)
     #[serde(skip)]
     pub traffic: Option<TrafficLoss>,
+    /// The services' lines of the day (saved in extension block 16; zero
+    /// for days booked before it).
+    #[serde(skip)]
+    pub lines: ServiceLines,
+}
+
+/// The city services' budget lines of a day (whole dollars, positive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ServiceLines {
+    /// Running the placed buildings, by what they provide `[power, water,
+    /// sewage, parking]` (`Placed::upkeep`).
+    pub upkeep: [i64; 4],
+    /// Fuel the power stations burnt.
+    pub fuel: i64,
+    /// Bought through the highway connection `[power, water, sewage]`.
+    pub import: [i64; 3],
+    /// Power sold through it (income: `Budget::services_income`).
+    pub export: i64,
+}
+
+impl ServiceLines {
+    /// Everything they cost.
+    pub fn costs(&self) -> i64 {
+        self.upkeep.iter().sum::<i64>() + self.fuel + self.import.iter().sum::<i64>()
+    }
+
+    /// The cost of one service: its buildings, its fuel, what was bought in.
+    pub fn of(&self, s: crate::Service) -> i64 {
+        let k = s.index();
+        self.upkeep[k] + if k == 0 { self.fuel } else { 0 } + self.import.get(k).copied().unwrap_or(0)
+    }
 }
 
 /// How the city's finances stand, for the HUD.
@@ -421,6 +461,11 @@ pub struct RunningCosts {
     /// The extra cost of residents in dense homes
     /// (`SERVICES_DENSITY_PER_RESIDENT` by home level).
     pub services_density: i64,
+    /// The services the player runs: placed buildings, fuel, what the
+    /// highway connection brought in, and what it sold (saved in extension
+    /// block 16).
+    #[serde(skip)]
+    pub lines: ServiceLines,
 }
 
 impl RunningCosts {
@@ -428,9 +473,35 @@ impl RunningCosts {
         self.streets + self.avenues + self.highway + self.signals + self.roundabouts
     }
 
+    /// Every service cost: those still run for the city by the resident
+    /// (`services_base`, `services_city_size`, `services_density`) and those
+    /// the player runs (`lines`).
     pub fn services(&self) -> i64 {
+        self.services_base + self.services_city_size + self.services_density + self.lines.costs()
+    }
+
+    /// The services still run for the city, costed by the resident.
+    pub fn services_per_resident(&self) -> i64 {
         self.services_base + self.services_city_size + self.services_density
     }
+}
+
+/// The services' lines if the day ended now: the placed buildings' upkeep
+/// for the day, the fuel, imports and exports so far today.
+pub fn service_lines(world: &World) -> ServiceLines {
+    let mut l = ServiceLines::default();
+    for b in world.buildings.values() {
+        let Some(p) = b.placed else { continue };
+        let k = p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index();
+        l.upkeep[k] += p.upkeep();
+    }
+    let t = &world.services.today;
+    l.fuel = t.fuel.round() as i64;
+    for k in 0..3 {
+        l.import[k] = t.import[k].round() as i64;
+    }
+    l.export = t.export.round() as i64;
+    l
 }
 
 /// Running costs if the day ended now (`O(buildings + junctions)`).
@@ -475,6 +546,7 @@ pub fn running_costs(world: &World) -> RunningCosts {
         services_base: (res as f64 * balance::SERVICES_COST_PER_RESIDENT_PER_DAY as f64 * level).round() as i64,
         services_city_size: (res as f64 * size * level).round() as i64,
         services_density: (dense * level).round() as i64,
+        lines: service_lines(world),
     }
 }
 
@@ -511,6 +583,7 @@ fn budget_before_traffic(world: &World) -> Budget {
         industrial_tax: tax(ind, balance::INDUSTRIAL_TAX_BASE_PER_JOB_PER_DAY),
         road_upkeep: costs.road_upkeep(),
         services: costs.services(),
+        services_income: costs.lines.export,
     }
 }
 
@@ -573,9 +646,11 @@ pub(crate) fn end_of_day(world: &mut World) {
             .max(world.traffic.peak_congestion_today),
         budget: b,
         traffic: Some(traffic),
+        lines: costs.lines,
     };
     e.history.push(summary);
     update_fiscal(world, b);
+    crate::services::day_ended(world);
 }
 
 /// Every in-game hour but midnight: a 24th of yesterday's net income is

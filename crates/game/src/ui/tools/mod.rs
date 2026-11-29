@@ -127,6 +127,15 @@ pub enum Pending {
         building: Option<BuildingId>,
         hint: Option<&'static str>,
     },
+    /// A building of the catalogue where the pointer is (`ghost`: its lot
+    /// laid out there, `blocking`: what stands on it).
+    Place {
+        ops: Vec<Op>,
+        facility: citysim_sim::Facility,
+        ghost: Option<citysim_sim::Footprint>,
+        blocking: Vec<BuildingId>,
+        hint: Option<&'static str>,
+    },
 }
 
 impl Pending {
@@ -136,13 +145,17 @@ impl Pending {
             Pending::Road { ops, .. }
             | Pending::Upgrade { ops, .. }
             | Pending::Zone { ops, .. }
-            | Pending::Bulldoze { ops, .. } => ops,
+            | Pending::Bulldoze { ops, .. }
+            | Pending::Place { ops, .. } => ops,
         }
     }
 
     pub fn hint(&self) -> Option<&'static str> {
         match self {
-            Pending::Upgrade { hint, .. } | Pending::Zone { hint, .. } | Pending::Bulldoze { hint, .. } => *hint,
+            Pending::Upgrade { hint, .. }
+            | Pending::Zone { hint, .. }
+            | Pending::Bulldoze { hint, .. }
+            | Pending::Place { hint, .. } => *hint,
             _ => None,
         }
     }

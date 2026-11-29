@@ -85,6 +85,7 @@ pub enum Symbol {
     Upgrade,
     Zone(Option<Zone>),
     Bulldoze,
+    Place(citysim_sim::Facility),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -400,7 +401,7 @@ pub fn road(
         lines.push(Line::text(s, Tone::Accent));
     }
     if let Some(e) = error {
-        lines.push(Line::text(super::context::error_text(e), Tone::Bad));
+        lines.push(Line::text(super::context::error_text_in(world, e), Tone::Bad));
     }
     let hint = match mode {
         RoadMode::Grid => "Click a corner, the width, then the length · [ ] block size · Esc".to_string(),
@@ -530,7 +531,7 @@ pub fn upgrade(world: &World, plan: &ToolPlan, dragging: bool) -> Option<Readout
         lines.extend(loss_lines(world, &plan.eval.doomed(), Some(demolition_cost(plan))));
         lines.extend(ring_lines(&plan.eval.rings()));
         if let Some(e) = error {
-            lines.push(Line::text(super::context::error_text(e), Tone::Bad));
+            lines.push(Line::text(super::context::error_text_in(world, e), Tone::Bad));
         }
     }
     let title = if *kind == RoadKind::Avenue {
@@ -600,6 +601,95 @@ pub fn zone(plan: &ToolPlan, mode: ZoneMode, dragging: bool) -> Option<Readout> 
 
 /// The bulldozer: what a click removes, what it costs, what it saves, and
 /// who it affects (the cursor card is the tool's only readout).
+/// The placing tool's card: the building, its price, its upkeep, what it
+/// provides and needs, or why it can't stand there.
+pub fn place(plan: &ToolPlan, world: &World) -> Option<Readout> {
+    let Pending::Place { facility, hint, .. } = &plan.pending else {
+        return None;
+    };
+    let spec = facility.spec();
+    let mut lines = Vec::new();
+    if let Some(h) = hint {
+        lines.push(Line::text(*h, Tone::Muted));
+    }
+    lines.push(Line::new("Price", format::money(spec.price), Tone::Accent).role(Role::Price));
+    lines.push(Line::new(
+        "Upkeep",
+        format!("{}/day", format::money(spec.upkeep)),
+        Tone::Muted,
+    ));
+    if let Some((s, amount)) = spec.provides {
+        let what = match *facility {
+            citysim_sim::Facility::CarPark | citysim_sim::Facility::Garage => {
+                let n = facility_spaces(*facility);
+                format!("{n} spaces")
+            }
+            citysim_sim::Facility::WaterTower => format!("stores {:.0} m³", spec.store),
+            citysim_sim::Facility::WindTurbine | citysim_sim::Facility::SolarField => {
+                format!("up to {}", amount_text(s, amount))
+            }
+            _ => amount_text(s, amount),
+        };
+        lines.push(Line::new(s.name(), what, Tone::Good));
+    }
+    for &(s, amount) in spec.needs {
+        lines.push(Line::new(
+            "Needs",
+            format!("{} {}", amount_text(s, amount), s.name().to_lowercase()),
+            Tone::Muted,
+        ));
+    }
+    if spec.fuel_per_unit > 0.0 {
+        lines.push(Line::new(
+            "Fuel",
+            format!("{}/MWh made", format::money(spec.fuel_per_unit.round() as i64)),
+            Tone::Muted,
+        ));
+    }
+    if let Some(e) = plan.error() {
+        lines.push(Line::text(super::context::error_text_in(world, e), Tone::Bad));
+    }
+    Some(Readout {
+        symbol: Symbol::Place(*facility),
+        title: spec.name.into(),
+        refused: plan.error().is_some(),
+        lines,
+        hint: "Click: place · R: turn to the next road side · Esc".into(),
+    })
+}
+
+/// An amount of a service in its unit ("12 MW", "180 m³/h").
+pub fn amount_text(s: citysim_sim::Service, amount: f32) -> String {
+    match s {
+        citysim_sim::Service::Power if amount < 1.0 => format!("{:.0} kW", amount * 1000.0),
+        citysim_sim::Service::Power => format!("{amount:.1} MW").replace(".0 MW", " MW"),
+        citysim_sim::Service::Water | citysim_sim::Service::Sewage => format!("{amount:.0} m³/h"),
+        citysim_sim::Service::Parking => format!("{amount:.0} spaces"),
+    }
+}
+
+/// The spaces a car park or garage holds (its lot's rows on every deck).
+pub fn facility_spaces(f: citysim_sim::Facility) -> u32 {
+    let spec = f.spec();
+    let (w, d) = (
+        spec.size[0] as f32 * citysim_sim::CELL_SIZE,
+        spec.size[1] as f32 * citysim_sim::CELL_SIZE,
+    );
+    let per_row = ((w - 1.0) / citysim_sim::balance::LOT_BAY_W_M).floor() as u32;
+    let mut rows = 0;
+    let mut z = 1.0;
+    let mut k = 0;
+    while z + citysim_sim::balance::LOT_ROW_M <= d - 0.5 {
+        rows += 1;
+        z += citysim_sim::balance::LOT_ROW_M;
+        if k % 2 == 0 {
+            z += citysim_sim::balance::LOT_AISLE_M;
+        }
+        k += 1;
+    }
+    per_row * rows * spec.storeys.max(1) as u32
+}
+
 pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Readout> {
     let Pending::Bulldoze { hint, building, .. } = &plan.pending else {
         return None;
@@ -641,7 +731,7 @@ pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Re
         ));
     }
     if let Some(e) = plan.error() {
-        lines.push(Line::text(super::context::error_text(e), Tone::Bad));
+        lines.push(Line::text(super::context::error_text_in(world, e), Tone::Bad));
     }
     let title = match (building.is_some(), mode) {
         (true, _) => "Demolish building",

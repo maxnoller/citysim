@@ -1,4 +1,4 @@
-//! The four pages of the drawer: roads, zones, junctions, maps.
+//! The pages of the drawer: roads, zones, junctions, services, maps.
 
 use super::*;
 
@@ -640,6 +640,21 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Parking",
                     "Kerbs and car parks coloured by how full they are: green has room, red is full.",
                 ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Power),
+                    "Power",
+                    "Which buildings have power and which go without, and where the power stations are.",
+                ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Water),
+                    "Water",
+                    "Which buildings have water and which go without, and where it comes from.",
+                ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Sewage),
+                    "Sewage",
+                    "Which buildings' sewage is taken away and where it backs up.",
+                ),
             ] {
                 item(
                     items,
@@ -716,6 +731,39 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             ..default()
                         }),
                         BackgroundColor(band.color()),
+                    ));
+                    r.spawn((
+                        label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                        Node {
+                            width: px(62),
+                            ..default()
+                        },
+                    ));
+                    r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+                });
+            }
+            l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
+            for (c, name, what) in [
+                (t::POSITIVE, "Served", "has what it needs"),
+                (t::NEGATIVE, "Without", "goes without: furthest first"),
+                (t::WARNING, "Short", "a network that cannot serve all"),
+            ] {
+                l.spawn((
+                    layout(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: px(9),
+                        ..default()
+                    }),
+                    ShowWhen::ServiceMap,
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        layout(Node {
+                            width: px(26),
+                            height: px(7),
+                            ..default()
+                        }),
+                        BackgroundColor(c),
                     ));
                     r.spawn((
                         label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
@@ -816,4 +864,105 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             }
         });
     });
+}
+
+/// The catalogue of buildings to place: a group switch (power, water and sewage, parking), the buildings of the
+/// group (a locked one hatched until the town is big enough), the rotate key, and the group's network at a glance.
+pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    use citysim_sim::services::{CATALOGUE, Group};
+    page(p, Page::Services, |pg| {
+        title_block(pg, fonts, "Services", "Build and run", true);
+        pg.spawn(layout(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(8),
+            ..default()
+        }))
+        .with_children(|col| {
+            spawn_segments(
+                col,
+                fonts,
+                &Group::ALL.map(|g| {
+                    let (glyph, tip) = match g {
+                        Group::Power => (
+                            icon::ZAP,
+                            "Power stations: every road carries power to the buildings on it.",
+                        ),
+                        Group::Water => (
+                            icon::DROPLET,
+                            "Water from the river or wells, towers for the peaks, sewage taken away and cleaned.",
+                        ),
+                        Group::Parking => (icon::PARKING, "Car parks and garages for districts with full kerbs."),
+                    };
+                    (
+                        UiAction::ServiceGroup(g),
+                        Some(glyph),
+                        g.name(),
+                        Some(Tooltip::new(g.name(), tip)),
+                    )
+                }),
+            );
+            col.spawn(layout(Node {
+                column_gap: px(8),
+                ..default()
+            }))
+            .with_children(|items| {
+                for spec in CATALOGUE.iter() {
+                    let f = spec.facility;
+                    let tip = Tooltip::new(spec.name, spec.blurb).key("V").price(if spec.unlock > 0 {
+                        format!(
+                            "{} · {}/day · from {} residents",
+                            format::money(spec.price),
+                            format::money(spec.upkeep),
+                            format::group(spec.unlock as u64)
+                        )
+                    } else {
+                        format!("{} · {}/day", format::money(spec.price), format::money(spec.upkeep))
+                    });
+                    let id = item(
+                        items,
+                        fonts,
+                        UiAction::Tool(ActiveTool::Place(f)),
+                        short_name(f),
+                        tip,
+                        None,
+                        (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::FacilityPrice(f)),
+                        |pc| facility_pic(pc, fonts, f),
+                    );
+                    items.commands().entity(id).insert(ShowWhen::ServiceGroup(spec.group));
+                }
+            });
+        });
+        tray_rule(pg);
+        options(pg, |o| {
+            opt_row(o, fonts, "Turn", |r| {
+                spawn_stepper(
+                    r,
+                    fonts,
+                    UiAction::Rotate,
+                    icon::ROTATE,
+                    Tooltip::new("Turn", "Face the building to the next road side near the pointer.").key("R"),
+                );
+            });
+        });
+        tray_rule(pg);
+        figures(pg, fonts, Page::Services);
+    });
+}
+
+/// The card's short label (the tooltip names it in full).
+fn short_name(f: citysim_sim::Facility) -> &'static str {
+    use citysim_sim::Facility as F;
+    match f {
+        F::GasPlant => "Gas",
+        F::WindTurbine => "Wind",
+        F::SolarField => "Solar",
+        F::CoalPlant => "Coal",
+        F::WaterPump => "Pump",
+        F::Well => "Well",
+        F::WaterTower => "Tower",
+        F::TreatmentWorks => "Works",
+        F::Outfall => "Outfall",
+        F::CarPark => "Car park",
+        F::Garage => "Garage",
+    }
 }

@@ -191,6 +191,14 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
             toast = road_toast(&lost, "Road changed");
             push_undo(state, UndoRecord::new(label.into(), base, after, &sim.world));
         }
+        Pending::Place { facility, .. } => {
+            let name = facility.spec().name;
+            push_undo(state, UndoRecord::new(name.to_lowercase(), base, after, &sim.world));
+            toast = Some(Toast::new(
+                ToastKind::Info,
+                format!("{name} built · Ctrl+Z takes it back"),
+            ));
+        }
         Pending::Bulldoze { .. } => {
             let removed = eval.removed().len();
             let buildings = lost();

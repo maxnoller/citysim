@@ -95,10 +95,12 @@ pub(super) fn update_figures(
         _ => None,
     };
     let zone = matches!(*tool, ActiveTool::Zone(_)).then(|| readout::zone_figures(plan));
+    let services = matches!(*tool, ActiveTool::Place(_)).then(|| service_figures(&sim.world, opts.service_group));
     for (f, mut text, mut color) in &mut figs {
         let set = match f.0 {
             Page::Road => road.as_ref(),
             Page::Zone => zone.as_ref(),
+            Page::Services => services.as_ref(),
             _ => None,
         };
         let Some(set) = set else { continue };
@@ -125,12 +127,74 @@ pub(super) fn update_figures(
                 (word.to_uppercase(), c)
             }
             TrayLabel::ZoneHint => (String::new(), t::TEXT_MUTED),
+            TrayLabel::FacilityPrice(f) => {
+                let spec = f.spec();
+                if w.stats.population < spec.unlock {
+                    (format!("{} res.", format::group(spec.unlock as u64)), t::TEXT_MUTED)
+                } else {
+                    (format::money(spec.price), t::POSITIVE)
+                }
+            }
             _ => continue,
         };
         if text.0 != v {
             text.0 = v;
         }
         color.set_if_neq(TextColor(c));
+    }
+}
+
+/// The services drawer's figures for a group: its network's supply against demand and who goes without (parking:
+/// how full the car parks and kerbs are).
+pub fn service_figures(w: &citysim_sim::World, g: citysim_sim::services::Group) -> [Figure; 3] {
+    use citysim_sim::Service;
+    use citysim_sim::services::Group;
+    let fig = |caption: &'static str, value: String, tone: Tone| Figure { caption, value, tone };
+    match g {
+        Group::Parking => {
+            let p = citysim_sim::parking::totals(w);
+            let share = |(a, b): (u32, u32)| {
+                if b == 0 {
+                    "\u{2014}".to_string()
+                } else {
+                    pct(a as f32 / b as f32)
+                }
+            };
+            [
+                fig("Car parks taken", share(p.lot), Tone::Normal),
+                fig("Kerbs taken", share(p.kerb), Tone::Normal),
+                fig(
+                    "Cars out of sight",
+                    share((p.away, p.cars)),
+                    if p.cars > 0 && p.away * 3 > p.cars {
+                        Tone::Warn
+                    } else {
+                        Tone::Muted
+                    },
+                ),
+            ]
+        }
+        _ => {
+            let s = if g == Group::Power {
+                Service::Power
+            } else {
+                Service::Water
+            };
+            let n = citysim_sim::services::totals(w, s);
+            [
+                fig(
+                    "Supply",
+                    readout::amount_text(s, n.supply + n.stored.min(1.0) * 0.0),
+                    Tone::Normal,
+                ),
+                fig("Demand", readout::amount_text(s, n.demand), Tone::Normal),
+                fig(
+                    "Going without",
+                    format::group(n.short as u64),
+                    if n.short > 0 { Tone::Bad } else { Tone::Good },
+                ),
+            ]
+        }
     }
 }
 
@@ -169,6 +233,8 @@ pub(super) fn update_conditions(
             ShowWhen::NoMap => *overlay == OverlayMode::None,
             ShowWhen::JunctionHovered => hovered_junction,
             ShowWhen::NoJunctionHovered => !hovered_junction,
+            ShowWhen::ServiceGroup(g) => opts.service_group == *g,
+            ShowWhen::ServiceMap => matches!(*overlay, OverlayMode::Service(_)),
         };
         let d = if show { Display::Flex } else { Display::None };
         if n.display != d {
@@ -247,7 +313,7 @@ pub(super) fn update_junction(
     }
 }
 
-pub(super) type MapsKey = (OverlayMode, u32, u32, [u32; 3], u32, u32, u32);
+pub(super) type MapsKey = (OverlayMode, u32, u32, [u32; 3], u32, u32, u32, u64);
 
 /// Figures beside the maps legend.
 pub(super) const MAP_FIGS: usize = 4;
@@ -275,6 +341,7 @@ pub(super) fn update_maps(
         s.buildings_mixed,
         (smooth.0 * 100.0) as u32,
         (citysim_sim::traffic::delay_factor(&sim.world) * 100.0) as u32,
+        sim.world.services.version,
     );
     if *last == Some(key) {
         return;
@@ -310,6 +377,26 @@ pub(super) fn update_maps(
                 ("Looking for a space", format::group(p.searching as u64)),
             ]
         }
+        OverlayMode::Service(sv) => {
+            let n = citysim_sim::services::totals(&sim.world, sv);
+            [
+                ("Supply", readout::amount_text(sv, n.supply)),
+                ("Demand", readout::amount_text(sv, n.demand)),
+                ("Going without", format::group(n.short as u64)),
+                (
+                    if sv == citysim_sim::Service::Power {
+                        "Bought in"
+                    } else {
+                        "Stored"
+                    },
+                    if sv == citysim_sim::Service::Power {
+                        readout::amount_text(sv, n.import)
+                    } else {
+                        format!("{:.0} m³", n.stored)
+                    },
+                ),
+            ]
+        }
         OverlayMode::Zones => [
             ("Buildings", format::group(s.buildings as u64)),
             ("Residents", format::group(s.population as u64)),
@@ -338,6 +425,21 @@ pub(super) fn update_maps(
         };
         if text.0 != v {
             text.0 = v;
+        }
+    }
+}
+
+/// The locks over the catalogue's pictures: shown while the town is smaller than the building's milestone.
+pub(super) fn update_locks(sim: Res<SimWorld>, mut locks: Query<(&TrayLock, &mut Node)>) {
+    let pop = sim.world.stats.population;
+    for (l, mut n) in &mut locks {
+        let d = if pop < l.0.spec().unlock {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if n.display != d {
+            n.display = d;
         }
     }
 }
