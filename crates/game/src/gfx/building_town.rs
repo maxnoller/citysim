@@ -994,12 +994,15 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     } else {
         vec![(0.0, 0.0), (d * 0.5, rise)]
     };
+    // A cut corner's roof is cut with it; behind a turret the roof's corner
+    // steps back into the drum.
+    let roof_cut = if turret { 1.9 } else { cut };
     let mut cuts = [0.0; 4];
     if right {
-        cuts[1] = cut;
+        cuts[1] = roof_cut;
     }
     if left {
-        cuts[0] = cut;
+        cuts[0] = roof_cut;
     }
     let roof = RoofShape {
         x0: r.x0,
@@ -1118,7 +1121,7 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
             rad,
             turret_sides,
             gh - 0.2,
-            eave + 1.4,
+            eave + 2.3,
             &floors,
             Vec2::new(ox, 1.0),
             crown,

@@ -1924,9 +1924,10 @@ pub(super) fn turret(
             continue;
         }
         let width = p.distance(q);
+        // (Rightwards seen from outside: from `q` round to `p`.)
         let f = Face {
-            origin: Vec3::new(p.x, 0.0, p.y),
-            u: Vec3::new(q.x - p.x, 0.0, q.y - p.y) / width,
+            origin: Vec3::new(q.x, 0.0, q.y),
+            u: Vec3::new(p.x - q.x, 0.0, p.y - q.y) / width,
             n: Vec3::new(dir.x, 0.0, dir.y),
             width,
         };
@@ -1944,7 +1945,7 @@ pub(super) fn turret(
         Crown::Spire => &[(1.0, 0.0), (0.0, 2.6)],
         Crown::Bell => &[(1.0, 0.0), (0.8, 0.7), (0.3, 1.35), (0.0, 2.3)],
     };
-    let h = rad * 1.9;
+    let h = rad * 2.3;
     let pts = |k: usize| -> Vec<Vec3> {
         let (rr, yy) = profile[k];
         (0..n)

@@ -84,24 +84,25 @@ fn spawn_sheet(
             }
         }
     }
-    // The town block: corners and the forms the rows above leave out.
-    for (r, &(kind, form, level, cells)) in sheet::TOWN_ROWS.iter().enumerate() {
-        for seed in 0..sheet::SEEDS {
-            let flags = if seed % 2 == 1 {
-                building_gen::CORNER_LEFT | building_gen::OPEN_FRONT
-            } else {
-                0
-            };
-            let key = ModelKey {
-                kind,
-                form,
-                cells,
-                level,
-                variant: seed | flags,
-            };
+    // The town streets: rows of joined buildings facing each other, corners
+    // at the ends.
+    for k in 0..sheet::TOWN_STREETS.len() {
+        for side in 0..2 {
             for lod in 0..sheet::LODS {
-                if let Some(m) = building_gen::generate_lod(key, lod) {
-                    put(m, at(sheet::town_slot(r, seed, lod)), 0);
+                for l in sheet::street_lots(k, side, lod) {
+                    let flags = if l.left { building_gen::CORNER_LEFT } else { 0 }
+                        | if l.open { building_gen::OPEN_FRONT } else { 0 };
+                    let key = ModelKey {
+                        kind: l.kind,
+                        form: l.form,
+                        cells: l.cells,
+                        level: l.level,
+                        variant: l.variant | flags,
+                    };
+                    if let Some(m) = building_gen::generate_lod(key, lod) {
+                        let turn = if l.turned { std::f32::consts::PI } else { 0.0 };
+                        put(m, at(l.at).with_rotation(Quat::from_rotation_y(turn)), 0);
+                    }
                 }
             }
         }
