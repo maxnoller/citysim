@@ -239,6 +239,36 @@ pub struct ClearTable {
     pub(crate) hold_at: Vec<f32>,
 }
 
+/// The movements between two arms, in movement order
+/// ([`JunctionState::movements_between`]): from the index, or by a scan
+/// of all of them where there is none.
+pub struct MovesBetween<'a> {
+    movements: &'a [Movement],
+    list: Option<std::slice::Iter<'a, u16>>,
+    next: usize,
+    from: usize,
+    to: usize,
+}
+
+impl<'a> Iterator for MovesBetween<'a> {
+    type Item = (usize, &'a Movement);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(list) = &mut self.list {
+            let &i = list.next()?;
+            return Some((i as usize, &self.movements[i as usize]));
+        }
+        while let Some(m) = self.movements.get(self.next) {
+            let i = self.next;
+            self.next += 1;
+            if m.from_arm as usize == self.from && m.to_arm as usize == self.to {
+                return Some((i, m));
+            }
+        }
+        None
+    }
+}
+
 /// Lanes per arm in [`ClearTable::hold_at`] (beyond: looked up).
 const HOLD_LANES: usize = 4;
 
@@ -419,36 +449,46 @@ impl JunctionState {
         self.arms.iter().position(|a| a.segment == s)
     }
 
-    /// Movements from arm `from` (any lane) to arm `to`.
-    pub fn movements_between(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, &Movement)> + '_ {
+    /// The index's list of the movements from arm `from` to arm `to` (in
+    /// movement order), if the index is built for these movements.
+    fn indexed_between(&self, from: usize, to: usize) -> Option<&[u16]> {
         let t = &self.clear_after;
         let arms = self.arms.len();
-        let indexed = t.indexed == self.movements.len()
+        let ok = t.indexed == self.movements.len()
             && t.index_arms == arms
             && t.pair_start.len() == arms * arms + 1
             && from < arms
             && to < arms;
-        let list: &[u16] = if indexed {
+        ok.then(|| {
             let k = from * arms + to;
             &t.pair_moves[t.pair_start[k] as usize..t.pair_start[k + 1] as usize]
-        } else {
-            &[]
-        };
-        // (Without the index: every movement, filtered.)
-        let scan = if indexed { 0 } else { self.movements.len() };
-        list.iter().map(|&i| (i as usize, &self.movements[i as usize])).chain(
-            self.movements
-                .iter()
-                .enumerate()
-                .take(scan)
-                .filter(move |(_, m)| m.from_arm as usize == from && m.to_arm as usize == to),
-        )
+        })
+    }
+
+    /// Movements from arm `from` (any lane) to arm `to`.
+    pub fn movements_between(&self, from: usize, to: usize) -> MovesBetween<'_> {
+        MovesBetween {
+            movements: &self.movements,
+            list: self.indexed_between(from, to).map(|l| l.iter()),
+            next: 0,
+            from,
+            to,
+        }
     }
 
     /// The movement from `from` lane `lane` to arm `to`, or the nearest
     /// lane's movement when that lane has none.
     pub fn movement(&self, from: usize, lane: u8, to: usize) -> Option<usize> {
         let mut best: Option<(u8, usize)> = None;
+        if let Some(list) = self.indexed_between(from, to) {
+            for &i in list {
+                let d = self.movements[i as usize].from_lane.abs_diff(lane);
+                if best.is_none_or(|b| d < b.0) {
+                    best = Some((d, i as usize));
+                }
+            }
+            return best.map(|b| b.1);
+        }
         for (i, m) in self.movements_between(from, to) {
             let d = m.from_lane.abs_diff(lane);
             if best.is_none_or(|b| d < b.0) {
