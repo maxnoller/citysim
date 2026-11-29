@@ -133,7 +133,10 @@ fn rebuild_roads(
     (requested, applied): (Res<GraphicsQuality>, Option<Res<QualityApplied>>),
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
-    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let roads_key = sim.key(sim.world.versions.roads);

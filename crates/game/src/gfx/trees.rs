@@ -95,12 +95,12 @@ impl Plugin for TreesPlugin {
         app.init_resource::<TreeCount>()
             .init_resource::<super::budget::SharedRemesh>()
             .add_systems(
-            Update,
-            (rebuild_trees, rebuild_outside)
-                .in_set(GameSet::Render)
-                .after(super::land::LandUpdate)
-                .after(GreensUpdate),
-        );
+                Update,
+                (rebuild_trees, rebuild_outside)
+                    .in_set(GameSet::Render)
+                    .after(super::land::LandUpdate)
+                    .after(GreensUpdate),
+            );
     }
 }
 
@@ -386,7 +386,10 @@ fn rebuild_trees(
     edges: Res<RoadEdges>,
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
-    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     state.since_ghost += time.delta_secs();
     let quality = drawn_quality(applied.as_deref(), *requested);
@@ -573,7 +576,10 @@ fn rebuild_outside(
     mats: Res<WorldMaterials>,
     mut state: Local<TreeChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
-    (mut remesh, frame): (ResMut<super::budget::SharedRemesh>, Option<Res<bevy::diagnostic::FrameCount>>),
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
