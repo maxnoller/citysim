@@ -82,6 +82,9 @@ pub struct CarTrip {
     pub depart: Option<Departure>,
     /// The leg after the walk to the car (the drive to the space held for them).
     pub then: Leg,
+    /// Seconds the walks to and from the car take at their pace (counted with
+    /// the drive's free flow: walking is not time lost in traffic).
+    pub walk_s: f32,
 }
 
 impl CarTrip {

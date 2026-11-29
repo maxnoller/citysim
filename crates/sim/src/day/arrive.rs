@@ -156,7 +156,9 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
     let hid = c.household;
     let home = world.households[hid].home;
     let to = if world.buildings.contains_key(j.to) { j.to } else { home };
-    // Here at last: any car trip of theirs is over.
+    // Here at last: any car trip of theirs is over (its walks to and from
+    // the car were no time lost in traffic).
+    let walk_s = world.parking.trips.get(&id).map_or(0.0, |t| t.walk_s);
     car::abandon(world, id);
     if j.mode == TravelMode::Driving {
         car::arrived_offmap(world, id, to);
@@ -194,7 +196,8 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
     // Commuters' time lost in traffic costs business (by the driver /
     // traveller: each person's own trip).
     if matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome) && world.citizens[id].job.is_some() {
-        let took = now.saturating_sub(j.departed_tick) as f32 / TICKS_PER_SECOND as f32;
+        // (Less the walks to and from a parked car.)
+        let took = (now.saturating_sub(j.departed_tick) as f32 / TICKS_PER_SECOND as f32 - walk_s).max(0.0);
         // Walkers lose no time to traffic.
         let free = if j.mode == TravelMode::Walking {
             took

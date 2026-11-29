@@ -61,6 +61,7 @@ pub(super) fn start_drawn(
         to,
         depart: None,
         then: Leg::Driving,
+        walk_s: 0.0,
     };
     // The space they will look for near where they are going: chosen (and
     // held) now, so the car is routed there once.
@@ -113,6 +114,7 @@ pub(super) fn start_drawn(
     match route {
         Some(r) => {
             world.parking.stats.walked_m += r.len;
+            trip.walk_s = r.len / crate::walk::pace(world, id);
             trip.leg = Leg::ToCar;
             trip.depart = Some(d);
             trip.then = leg;
@@ -157,7 +159,7 @@ pub(crate) fn walk_done(world: &mut World, id: CitizenId, party: &[CitizenId]) -
             true
         }
         Leg::FromCar => {
-            world.parking.trips.remove(&id);
+            // (`arrive` ends the trip, counting its walks.)
             arrive(world, id);
             for &p in party {
                 if world.citizens.get(p).is_some_and(|c| {
@@ -229,8 +231,10 @@ pub(super) fn arrived(world: &mut World, id: CitizenId, riders: &[CitizenId]) ->
         return false;
     };
     world.parking.stats.walked_m += r.len;
+    let pace = crate::walk::pace(world, id);
     if let Some(t) = world.parking.trips.get_mut(&id) {
         t.leg = Leg::FromCar;
+        t.walk_s += r.len / pace;
     }
     // Out of the car (it is gone from the road).
     for m in std::iter::once(id).chain(riders.iter().copied()) {
