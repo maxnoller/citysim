@@ -329,6 +329,9 @@ pub(crate) fn ensure(world: &mut World) {
         crate::traffic::sync_junctions(world);
         let rebuilt = world.parking.index.built;
         world.parking.index = build_index(world);
+        // Lot spaces follow the kerb bays in front of them.
+        world.parking.lots.clear();
+        world.parking.buildings_checked = 0;
         if rebuilt {
             world.parking.occ_ok = false;
         }
@@ -505,6 +508,33 @@ fn compute_lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
         return Vec::new();
     };
     let mut out = crate::walk::building_spots(bb);
+    // A lot fronting a run of kerb bays: the pavement stands further into
+    // it, and so do the model and its driveway (as drawn).
+    let f = bb.front_dir();
+    let (_, depth) = bb.size();
+    let c = bb.center();
+    let front = [
+        c[0] + f[0] * depth as f32 * crate::CELL_SIZE * 0.5,
+        c[1] + f[1] * depth as f32 * crate::CELL_SIZE * 0.5,
+    ];
+    if let Some(a) = world.cache.access_near(&world.roads, front)
+        && let Some(seg) = world.roads.segments.get(a.segment)
+        && geom::dist(seg.pose(a.from_a, 0.0).pos, front) <= 6.0
+    {
+        let (s, from_a) = (a.segment, a.from_a);
+        let side = usize::from(
+            geom::dot(
+                geom::sub(front, seg.pose(from_a, 0.0).pos),
+                crate::junction::right_of(seg.pose(from_a, 0.0).dir),
+            ) > 0.0,
+        );
+        let back = bay_out(&kerb_bays(world, s)[side], from_a);
+        if back > 0.0 {
+            for (p, _) in out.iter_mut() {
+                *p = [p[0] - f[0] * back, p[1] - f[1] * back];
+            }
+        }
+    }
     let rows = match bb.zone {
         Zone::Commercial => balance::WORK_YARD_ROWS,
         Zone::Industrial => 1.0,

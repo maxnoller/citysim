@@ -170,7 +170,12 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             let seed = household_seed(world, t).unwrap_or(v.seed);
             VModel::Mover((hash(seed) % vehicle_gen::MOVING_LIVERIES.len() as u32) as u8)
         }
-        Some(t) => car_for(household_seed(world, t).unwrap_or(v.seed)),
+        // A household's own car: the one that stands parked when it is not
+        // driving (`parked.rs` draws it there with the same model).
+        Some(t) => match citysim_sim::parking::car_on_road(world, id) {
+            Some((_, seed)) => car_for(seed),
+            None => car_for(household_seed(world, t).unwrap_or(v.seed)),
+        },
         None => car_for(v.seed),
     }
 }

@@ -23,6 +23,7 @@ mod motion;
 mod noise;
 mod overlay;
 mod palette;
+mod parked;
 mod people;
 mod perf;
 mod person_gen;
@@ -63,6 +64,7 @@ impl Plugin for GfxPlugin {
             zones::ZonesPlugin,
             buildings::BuildingsPlugin,
             vehicles::VehiclesPlugin,
+            parked::ParkedPlugin,
             cursor::CursorPlugin,
             overlay::OverlayPlugin,
             trees::TreesPlugin,
