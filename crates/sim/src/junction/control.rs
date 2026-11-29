@@ -189,6 +189,7 @@ pub(crate) fn build_state(
                 lane_holds,
                 long_makes: makes,
                 sweep_holds,
+                ..ClearTable::default()
             },
         )
     };
@@ -210,7 +211,7 @@ pub(crate) fn build_state(
         Some(o) if same_shape && o.plan == plan => o.signal,
         _ => fresh_signal(plan.as_ref()),
     };
-    JunctionState {
+    let mut state = JunctionState {
         setting,
         control,
         queue: vec![0; deg],
@@ -232,7 +233,9 @@ pub(crate) fn build_state(
         phase_count: old.filter(|_| same_shape).map_or(0, |o| o.phase_count),
         ring,
         ring_geom,
-    }
+    };
+    state.ensure_index();
+    state
 }
 
 /// A signal starting on its main through phase.
