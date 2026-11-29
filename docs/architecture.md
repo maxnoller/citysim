@@ -121,15 +121,15 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((10, ExtensionV10)) optional; older readers ignore trailing bytes
+                                   | postcard((12, ExtensionV12)) optional; older readers ignore trailing bytes
 
-ExtensionV11 { v10: ExtensionV10 { v9: ExtensionV9 { v8: ExtensionV8 { v7: ExtensionV7 { v6: .. { v1: ExtensionV1 { .. } .. }, rings .. }, uses, jobs }, mixed .. }, walk_redo }, parking }
+ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: ExtensionV9 { v8: .. { v1: ExtensionV1 { .. } .. }, mixed .. }, walk_redo }, forms, houses .. }, parking }
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
   block 4 strips of curved roads          block 9 the town centre, trips by mode
   block 5 per-day traffic losses, advanced_today   block 10 where roads changed since the walkers found their way
-  block 11 household cars, where they stand, car trips
+  block 11 building forms, the houses zone             block 12 household cars, where they stand, car trips
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.

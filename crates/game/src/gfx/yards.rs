@@ -128,7 +128,7 @@ fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
     let row_m = (q[3].distance(q[0]) + q[2].distance(q[1])) * 0.5 / rows;
     // The town centre's flats have gardens behind, as housing does.
     let cap = match b.zone {
-        Zone::Residential | Zone::Mixed => {
+        Zone::Residential | Zone::Mixed | Zone::Houses => {
             let house = HOUSE_DEPTH_M[(b.level.clamp(1, 3) - 1) as usize];
             (1.5 * house).min(GARDEN_MAX_M) / row_m.max(1.0)
         }
@@ -411,7 +411,7 @@ fn draw_yard(
     let level = y.level.clamp(1, 3);
     // Ground, boundaries: in both levels of detail.
     let (ground, bound) = match y.kind {
-        Zone::Residential | Zone::Mixed => {
+        Zone::Residential | Zone::Mixed | Zone::Houses => {
             let lawn = rng.pick(&[
                 palette::GRASS_LIGHT,
                 mix(palette::GRASS, palette::GRASS_LIGHT, 0.5),
@@ -441,7 +441,7 @@ fn draw_yard(
     };
     // Lawns are mown (stripes in the shader), works yards gravel.
     let surface = match y.kind {
-        Zone::Residential | Zone::Mixed => Some((Glow::Ground, GROUND_MOWN)),
+        Zone::Residential | Zone::Mixed | Zone::Houses => Some((Glow::Ground, GROUND_MOWN)),
         Zone::Industrial => Some((Glow::Soil, SOIL_GRAVEL)),
         Zone::Commercial => None,
     };
@@ -491,7 +491,7 @@ fn draw_yard(
         })
         .collect();
     match y.kind {
-        Zone::Residential | Zone::Mixed => garden(&mut m, &mut f, &mut rng, level, (ix0, iz0, ix1, iz1)),
+        Zone::Residential | Zone::Mixed | Zone::Houses => garden(&mut m, &mut f, &mut rng, level, (ix0, iz0, ix1, iz1)),
         Zone::Commercial => car_park(&mut m, &mut f, &mut rng, (ix0, iz0, ix1, iz1), &stalls),
         Zone::Industrial => {
             // The staff car park along the building, storage behind it.

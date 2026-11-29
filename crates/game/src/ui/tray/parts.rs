@@ -462,7 +462,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     };
     if mode == OverlayMode::Zones {
         {
-            for (i, z) in [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed]
+            for (i, z) in [Zone::Houses, Zone::Residential, Zone::Mixed, Zone::Industrial]
                 .into_iter()
                 .enumerate()
             {

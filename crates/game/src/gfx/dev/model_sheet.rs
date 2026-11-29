@@ -72,15 +72,10 @@ fn spawn_sheet(
         ));
     };
     // Buildings: kinds side by side, levels of detail one below the other.
-    for kind in Zone::ALL {
+    for kind in crate::dev::sheet::KINDS {
         for (r, &(level, cells)) in sheet::rows(kind).iter().enumerate() {
             for seed in 0..sheet::SEEDS {
-                let key = ModelKey {
-                    kind,
-                    cells,
-                    level,
-                    variant: seed,
-                };
+                let key = ModelKey::of(kind, cells, level, seed);
                 for lod in 0..sheet::LODS {
                     if let Some(m) = building_gen::generate_lod(key, lod) {
                         put(m, at(sheet::slot(kind, r, seed, lod)), 0);
@@ -186,12 +181,7 @@ fn spawn_sheet(
     ];
     for (i, &(kind, cells, level)) in sites.iter().enumerate() {
         for stage in 0..2u8 {
-            let key = ModelKey {
-                kind,
-                cells,
-                level,
-                variant: i as u8,
-            };
+            let key = ModelKey::of(kind, cells, level, i as u8);
             let p = sheet::SITES + Vec2::new(i as f32 * 24.0, stage as f32 * 26.0);
             put(building_gen::site(key, stage), at(p), 0);
         }

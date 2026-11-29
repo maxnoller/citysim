@@ -94,7 +94,8 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
     // Drivers who just parked: where their car stands.
     let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey)> = Default::default();
     let mut confirmed = 0;
-    for _ in 0..10 * HOUR {
+    // (06:00 to 19:00: parked at work in the morning, home in the evening.)
+    for _ in 0..13 * HOUR {
         let before: Vec<(CitizenId, parking::CarKey, Leg)> =
             w.parking.trips.iter().map(|(&c, t)| (c, t.car, t.leg)).collect();
         w.step();

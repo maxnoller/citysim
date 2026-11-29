@@ -246,6 +246,7 @@ fn zone_rgb(z: Zone) -> Rgb {
         Zone::Commercial => [92, 140, 220],
         Zone::Industrial => [214, 170, 70],
         Zone::Mixed => [196, 110, 84],
+        Zone::Houses => [150, 206, 110],
     }
 }
 

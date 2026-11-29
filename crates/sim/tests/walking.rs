@@ -357,9 +357,8 @@ fn walks_start_and_end_at_the_models_doors() {
         }
     }
     assert!(checked > 50, "{checked} walks looked at");
-    // Terraces have a door per house: households use their own.
-    let terrace = w.buildings.values().find(|b| walk::doors(b).len() == 4);
-    assert!(terrace.is_some(), "the town has a terrace");
+    // A pair of houses has a door per house: households use their own.
+    assert_eq!(walk::model_doors(Zone::Houses, Form::Semi, (1, 2), 1, 0).len(), 2);
 }
 
 /// People waiting at the same kerb stand side by side and in rows, never

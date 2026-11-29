@@ -292,8 +292,9 @@ fn spawn_vitals(bar: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             },
             info_tip(
                 "Demand",
-                "How much the city wants more homes (R), shops and offices (C), industry (I) and town \
-                 centre (T: flats over shops, wanted as homes and shops are). A red foot: too many already.",
+                "How much the city wants more homes (R: houses and town housing alike), shops and offices \
+                 (C), industry (I) and town centre (T: flats over shops, wanted as homes and shops are). A \
+                 red foot: too many already.",
             ),
         ))
         .with_children(|d| {

@@ -141,9 +141,10 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
         assert!(commutes > 1000);
         // (A streets-only town at its busiest: a few percent of commutes
         // take over four hours of the compressed day, hardly any over
-        // eight. A car commute is door to door: the walks to and from the
-        // parked car (each up to `PARK_WALK_MAX_M`, together about an hour
-        // of the day, people walking in real time) are part of it.)
+        // eight; town housing puts more people on its streets. A car
+        // commute is door to door: the walks to and from the parked car
+        // (each up to `PARK_WALK_MAX_M`, together about an hour of the day,
+        // people walking in real time) are part of it.)
         assert!(over8 < 0.005, "{t:?}");
         assert!(over4 < 0.08, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");

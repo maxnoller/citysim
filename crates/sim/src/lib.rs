@@ -78,7 +78,7 @@ pub mod zoning;
 #[cfg(test)]
 mod tests;
 
-pub use buildings::{Building, BuildingId, Business, Facing, Footprint, MAX_USES, Use, UseSlot, Uses};
+pub use buildings::{Building, BuildingId, Business, Facing, Footprint, Form, MAX_USES, Use, UseSlot, Uses};
 pub use citizens::{
     Activity, Citizen, CitizenId, Education, Happiness, HappinessPart, HouseholdRole, Job, JobTier, JournalEntry,
     Journey, LifeEvent, LifeStage, Location, Shift, TravelMode,

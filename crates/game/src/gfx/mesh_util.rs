@@ -131,7 +131,7 @@ pub struct MeshBuilder {
     /// Parking spaces the model has (driveways, marked bays): the centre
     /// of a car standing there (model space, on the ground) and the way its
     /// nose points (unit, model `(x, z)`). The simulation parks real cars
-    /// there (`parking::model_spots`); models draw no cars of their own.
+    /// there (`walk::model_spots`); models draw no cars of their own.
     pub spots: Vec<(Vec2, Vec2)>,
 }
 

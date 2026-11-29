@@ -11,15 +11,12 @@ mod door_table;
 /// picks the model the game draws; the game checks it uses the same count).
 pub const DOOR_VARIANTS: u32 = 32;
 
-/// The doors of the model drawn for a building of `kind`, `cells` (width,
-/// built rows: at most 2 each), `level` and `variant`, in the model's frame:
-/// metres `[x, z]`, the front is `+z`, the built part centred on the origin.
-pub fn model_doors(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<[f32; 2]> {
-    let k = crate::derived::zone_index(kind);
-    let (w, d) = (cells.0.clamp(1, 2) as usize, cells.1.clamp(1, 2) as usize);
-    let l = level.clamp(1, 3) as usize;
-    let i = (((k * 3 + l - 1) * 2 + w - 1) * 2 + d - 1) * DOOR_VARIANTS as usize
-        + (variant as u32 % DOOR_VARIANTS) as usize;
+/// The doors of the model drawn for a building of `kind`, `form`, `cells`
+/// (width, built rows: at most 2 each), `level` and `variant`, in the model's
+/// frame: metres `[x, z]`, the front is `+z`, the built part centred on the
+/// origin.
+pub fn model_doors(kind: Zone, form: crate::Form, cells: (u8, u8), level: u8, variant: u8) -> Vec<[f32; 2]> {
+    let i = model_index(kind, form, cells, level, variant);
     let (Some(&a), Some(&b)) = (door_table::START.get(i), door_table::START.get(i + 1)) else {
         return Vec::new();
     };
@@ -32,8 +29,8 @@ pub fn model_doors(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<[
 /// The parking spaces of the model drawn for a building (driveways, marked
 /// bays; see [`model_doors`] for the frame): the car's centre and the
 /// angle its nose points (radians from model `+x` towards `+z`).
-pub fn model_spots(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<([f32; 2], f32)> {
-    let i = model_index(kind, cells, level, variant);
+pub fn model_spots(kind: Zone, form: crate::Form, cells: (u8, u8), level: u8, variant: u8) -> Vec<([f32; 2], f32)> {
+    let i = model_index(kind, form, cells, level, variant);
     let (Some(&a), Some(&b)) = (door_table::SPOT_START.get(i), door_table::SPOT_START.get(i + 1)) else {
         return Vec::new();
     };
@@ -44,8 +41,8 @@ pub fn model_spots(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> Vec<(
 }
 
 /// A model's place in the tables.
-fn model_index(kind: Zone, cells: (u8, u8), level: u8, variant: u8) -> usize {
-    let k = crate::derived::zone_index(kind);
+fn model_index(kind: Zone, form: crate::Form, cells: (u8, u8), level: u8, variant: u8) -> usize {
+    let k = crate::derived::zone_index(kind) * crate::Form::ALL.len() + form.index();
     let (w, d) = (cells.0.clamp(1, 2) as usize, cells.1.clamp(1, 2) as usize);
     let l = level.clamp(1, 3) as usize;
     (((k * 3 + l - 1) * 2 + w - 1) * 2 + d - 1) * DOOR_VARIANTS as usize + (variant as u32 % DOOR_VARIANTS) as usize
@@ -59,7 +56,7 @@ pub fn building_spots(b: &crate::Building) -> Vec<([f32; 2], f32)> {
     let v = (b.seed % DOOR_VARIANTS) as u8;
     let f = b.front_dir();
     let right = [f[1], -f[0]];
-    model_spots(b.zone, cells, b.level.max(1), v)
+    model_spots(b.zone, b.form, cells, b.level.max(1), v)
         .into_iter()
         .map(|(m, a)| {
             let n = [libm::cosf(a), libm::sinf(a)];
@@ -97,7 +94,7 @@ pub fn doors(b: &crate::Building) -> Vec<[f32; 2]> {
     let (w, _) = b.size();
     let cells = (w.clamp(1, 2) as u8, built_rows(b) as u8);
     let v = (b.seed % DOOR_VARIANTS) as u8;
-    let out: Vec<[f32; 2]> = model_doors(b.zone, cells, b.level.max(1), v)
+    let out: Vec<[f32; 2]> = model_doors(b.zone, b.form, cells, b.level.max(1), v)
         .into_iter()
         .map(|m| model_to_sim(b, m))
         .collect();

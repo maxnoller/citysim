@@ -275,9 +275,16 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
         .with_children(|items| {
             for (zone, name, desc) in [
                 (
+                    Some(Zone::Houses),
+                    "Houses",
+                    "Houses: detached and semi-detached houses with gardens. They stay houses however \
+                     full the district gets.",
+                ),
+                (
                     Some(Zone::Residential),
-                    "Housing",
-                    "Housing: houses, terraces and small blocks of flats. Residents need jobs nearby.",
+                    "Town",
+                    "Town housing: terraces, then rows of flats round courtyards, built to the pavement. \
+                     Many homes on a short street.",
                 ),
                 (
                     Some(Zone::Mixed),
@@ -699,7 +706,13 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 caps(fonts, "Built on zoned land", t::FONT_CAP, t::TEXT_MUTED),
                 ShowWhen::ZonesMap,
             ));
-            for zone in [Zone::Residential, Zone::Mixed, Zone::Commercial, Zone::Industrial] {
+            for zone in [
+                Zone::Houses,
+                Zone::Residential,
+                Zone::Mixed,
+                Zone::Commercial,
+                Zone::Industrial,
+            ] {
                 l.spawn((
                     layout(Node {
                         align_items: AlignItems::Center,

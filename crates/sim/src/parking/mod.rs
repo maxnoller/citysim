@@ -148,11 +148,11 @@ pub struct KerbIndex {
 /// A building's lot spaces and the building fields they follow.
 #[derive(Debug, Clone, Default)]
 struct LotEntry {
-    sig: [u32; 6],
+    sig: [u32; 7],
     spots: Vec<([f32; 2], f32)>,
 }
 
-fn lot_sig(b: &crate::Building) -> [u32; 6] {
+fn lot_sig(b: &crate::Building) -> [u32; 7] {
     let c = b.center();
     [
         c[0].to_bits(),
@@ -164,6 +164,7 @@ fn lot_sig(b: &crate::Building) -> [u32; 6] {
             | (b.footprint.size[1] as u32) << 24,
         b.seed,
         b.footprint.lattice.0 as u32,
+        b.form.index() as u32,
     ]
 }
 
