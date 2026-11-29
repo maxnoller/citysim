@@ -17,7 +17,9 @@ where it matters). The tools:
 
 The scale yardstick grows one city over the whole of today's 2 km map (the hierarchy layout's blocks, every piece of
 land zoned) and measures it at 20,000 to 356,000 residents. Today's map holds about 356,000 residents that way
-(22,424 buildings, 2,281 road pieces): the map is the limit, not the simulation.
+(22,424 buildings, 2,281 road pieces): the map is the limit, not the simulation. (Since the European building forms
+the same land holds about 183,000 residents; the figures below are from before them. At 183,000, 06:00, a step was
+15.2 M instructions before the driving rework of #109, 18.0 M after it and 14.8 M after the work on #112.)
 
 | at 356,000 residents | `main` before the scale work | after `scale-1-sim` |
 |---|---|---|

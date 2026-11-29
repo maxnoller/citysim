@@ -409,7 +409,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   the highway first as land runs short, grown with demand held high and growth at four times its pace) and writes
   snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, ... (`city-<k>.citysave` at
   06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
-  holds about 356,000 residents this way (22,400 buildings, 2,281 road pieces); growing it takes ≈20 min on 8 cores,
+  holds about 183,000 residents this way since the European building forms (22,400 buildings, 2,281 road pieces;
+  356,000 before them); growing it takes ≈12 min on 8 cores,
   so `CITYSIM_SCALE_SECONDS=s` stops at the first midnight after `s` seconds with a checkpoint the next `grow`
   carries on from (deterministic: the snapshots are the same). `measure` loads each snapshot (best of 3, by phase),
   previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
@@ -418,13 +419,24 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   the midnight step (night snapshot, best of 3), and writes `measure.csv`
   (`city,population,citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`). Phases are
   `citysim_sim::prof` spans (`step.*`, `traffic.*`, `households.*`, `day.*`, `edit.*`, `roads.*`, `blocks.*`,
-  `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:
+  `resolve.*`, `preview.*`, `load.*`, and the driving step's phases `drive.prepare`, `drive.lanes`, `drive.queues`,
+  `drive.fronts`, `drive.signals`, `drive.entry`, `drive.boxes`, `drive.motion`, `drive.waits`; a parent includes
+  its children). Chart:
   `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
   `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
 - `million memory SAVE... | density SAVE... | flows [N] | routes [KM]`: the measurements behind `docs/scale.md`:
   memory per resident, building and road piece (RSS before and after loading, record sizes); residents per hectare of
   a grown city; the prototype of citizens as counts in flows (12 bytes each, a day of N stepped by the minute); A* on a
   street grid KM wide against routing by 1 km districts.
+- `step_cost SAVE [STEPS] [WARM]`: what a step costs on a saved city, for comparing two builds: loads the save, runs
+  `WARM` steps, times `STEPS` (1,600 by default; `CITYSIM_PROF=1` adds the spans per step) and prints a hash of the
+  save after them as its last line (two builds that should behave alike print the same; an optimisation that moves it
+  changed behaviour). Instructions per step, which do not swing like wall time: `perf stat -e instructions:u` of a run
+  with `STEPS` and one with 0, the difference over `STEPS`. By function: `valgrind --tool=callgrind
+  --toggle-collect='*World*step*'` on the release build (the driving phases are kept out of line, so
+  `callgrind_annotate --inclusive=yes` reads them by phase). By source line: the `profiling` profile (release with
+  line tables): `cargo build -p citysim_sim --profile profiling --example step_cost`; valgrind reads its binary only
+  when linked without the setup's linker flags (build it on the side, never with the flags exported).
 - `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
   `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
