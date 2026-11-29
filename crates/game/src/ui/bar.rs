@@ -292,8 +292,9 @@ fn spawn_vitals(bar: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             },
             info_tip(
                 "Demand",
-                "How much the city wants more homes (R), shops and offices (C) and industry (I). \
-                 A red foot: too many already.",
+                "How much the city wants more homes (R: houses and town housing alike), shops and offices \
+                 (C), industry (I) and town centre (T: flats over shops, wanted as homes and shops are). A \
+                 red foot: too many already.",
             ),
         ))
         .with_children(|d| {
@@ -301,6 +302,7 @@ fn spawn_vitals(bar: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 (Zone::Residential, "R"),
                 (Zone::Commercial, "C"),
                 (Zone::Industrial, "I"),
+                (Zone::Mixed, "T"),
             ] {
                 d.spawn(layout(Node {
                     flex_direction: FlexDirection::Column,
@@ -993,7 +995,7 @@ fn update_vitals(
     let net = w.economy.last_day.income() - w.economy.last_day.expenses();
     let note = super::fiscal::fiscal_note(w);
     let delta_color = if let Some(n) = &note {
-        n.color
+        n.color()
     } else if !booked {
         t::TEXT_MUTED
     } else if net >= 0 {
@@ -1001,7 +1003,7 @@ fn update_vitals(
     } else {
         t::NEGATIVE
     };
-    let alarm = broke || note.as_ref().is_some_and(|n| n.color == t::NEGATIVE);
+    let alarm = broke || note.as_ref().is_some_and(|n| n.alarm());
     for (which, mut text, mut color) in &mut texts {
         let (v, c): (String, Color) = match which {
             BarText::Money => (format::money(money_shown), if broke { t::NEGATIVE } else { t::TEXT }),
@@ -1049,14 +1051,7 @@ fn update_demand(
     mut surplus: Query<(&DemandSurplus, &mut Visibility)>,
 ) {
     let d = &sim.world.demand;
-    let value = |z: Zone| {
-        match z {
-            Zone::Residential => d.residential,
-            Zone::Commercial => d.commercial,
-            Zone::Industrial => d.industrial,
-        }
-        .clamp(-1.0, 1.0)
-    };
+    let value = |z: Zone| d.of(z).clamp(-1.0, 1.0);
     let k = approach(time.delta_secs(), 0.35);
     for (mut fill, mut node) in &mut fills {
         let target = value(fill.zone).max(0.0);
@@ -1095,7 +1090,7 @@ fn update_clock(
 ) {
     let w = &sim.world;
     let hour = w.time.hour();
-    // The clock moves in 10-minute steps (a game minute is 1/6 s at 1x).
+    // The clock moves in 10-minute steps (a game minute is 2/3 s at 1x).
     let step = ((hour * 6.0) as u32).min(143);
     let key = (w.time.day, step);
     if *last == Some(key) {
@@ -1292,16 +1287,16 @@ pub fn commute_color(secs: f32) -> Color {
     }
 }
 
-/// A commute (the sim measures driving seconds) in game time, like every
-/// clock in the interface: cars drive in real time while the calendar is
-/// compressed, so 40 s on the road is an hour of the day ("—" before the
-/// first commute finished).
+/// A commute (the sim measures seconds door to door) as travel time: cars
+/// and people move in real time, so 100 s on the road is a drive of under
+/// two minutes, as in life, though the compressed clock moves on by two and
+/// a half hours meanwhile ("—" before the first commute finished).
 pub fn commute_text(secs: f32) -> String {
     if secs <= 0.0 || !secs.is_finite() {
         return "\u{2014}".to_string();
     }
     let ticks = (secs * citysim_sim::TICKS_PER_SECOND as f32).round() as u64;
-    super::people::span(ticks)
+    super::people::travel(ticks)
 }
 
 #[cfg(test)]
@@ -1323,9 +1318,10 @@ mod tests {
     fn commute_formatting() {
         assert_eq!(commute_text(0.0), "\u{2014}");
         // An hour of the day is 40 s of driving.
-        assert_eq!(commute_text(40.0), "1 h");
-        assert_eq!(commute_text(10.0), "15 min");
-        assert_eq!(commute_text(150.0), "3 h 45 min");
+        assert_eq!(commute_text(40.0), "40 s");
+        assert_eq!(commute_text(100.0), "1 min 40 s");
+        assert_eq!(commute_text(150.0), "2 min 30 s");
+        assert_eq!(commute_text(720.0), "12 min");
     }
 
     #[test]

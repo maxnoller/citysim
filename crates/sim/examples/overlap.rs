@@ -13,7 +13,8 @@
 //! `minis` (the avenue city with mini rings where streets meet),
 //! `street_rings` (the streets city with small rings, mini where small
 //! does not fit), `street_minis` (the streets city with mini rings), `demo`
-//! (the rings demo town: every size). Each is grown to its day (`--days N`
+//! (the rings demo town: every size), `european` (narrow and pedestrian
+//! streets, `scenarios::european`). Each is grown to its day (`--days N`
 //! overrides), then two in-game hours from `--hour H` (default 7) are
 //! measured, with seed 11 (`--seeds N`: seeds 1..=N, one run per core at a
 //! time). `OVERLAP_DETAIL=1` prints every pair.
@@ -32,6 +33,7 @@ const ALL: &[&str] = &[
     "street_rings",
     "street_minis",
     "demo",
+    "european",
 ];
 
 struct Report {
@@ -116,7 +118,7 @@ fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
     let mut w = World::new(seed);
     let mut p = None;
     let default_days = match name {
-        "organic" | "demo" => 6,
+        "organic" | "demo" | "european" => 6,
         "streets" | "street_rings" | "street_minis" => 10,
         _ => 9,
     };
@@ -126,6 +128,7 @@ fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
         "demo" => scenarios::prebuilt(&mut w, |w| {
             scenarios::rings(w);
         }),
+        "european" => scenarios::prebuilt(&mut w, scenarios::european),
         _ => scenarios::prebuilt(&mut w, |w| {
             scenarios::organic(w);
         }),

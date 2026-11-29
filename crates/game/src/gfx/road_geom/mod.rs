@@ -31,6 +31,7 @@ mod furniture;
 mod junction_mesh;
 mod layout;
 mod segment_mesh;
+pub mod surface;
 pub use furniture::*;
 pub use junction_mesh::*;
 pub use layout::*;
@@ -61,11 +62,22 @@ pub struct Style {
     pub median: f32,
     /// Lanes per direction.
     pub lanes: u8,
+    /// Paved wall to wall (a pedestrian street): paving, no markings.
+    pub paved: bool,
+    /// A painted centre line (not on a narrow street's one carriageway).
+    pub centre_line: bool,
+    /// Width of a red cycle track beyond each footway (0 = none).
+    pub cycle: f32,
 }
 
 impl Style {
+    /// Kerb to the outer edge of footway and cycle track.
+    pub fn side(&self) -> f32 {
+        self.walk + self.cycle
+    }
+
     pub fn outer(&self) -> f32 {
-        self.h + self.walk
+        self.h + self.side()
     }
 }
 
@@ -78,16 +90,46 @@ pub fn style(kind: RoadKind) -> Style {
             highway: false,
             median: 0.0,
             lanes: 1,
+            paved: false,
+            centre_line: true,
+            cycle: 0.0,
+        },
+        // 8 m: one narrow 4.5 m carriageway shared by both directions (no
+        // centre line), 1.75 m pavements.
+        RoadKind::Narrow => Style {
+            h: RoadKind::Narrow.half_width_m(),
+            walk: citysim_sim::walk::pavement_m(RoadKind::Narrow),
+            highway: false,
+            median: 0.0,
+            lanes: 1,
+            paved: false,
+            centre_line: false,
+            cycle: 0.0,
+        },
+        // 8 m paved wall to wall: the 4 m way delivery vans use in the
+        // middle, 2 m either side people walk on.
+        RoadKind::Pedestrian => Style {
+            h: RoadKind::Pedestrian.half_width_m(),
+            walk: citysim_sim::walk::pavement_m(RoadKind::Pedestrian),
+            highway: false,
+            median: 0.0,
+            lanes: 1,
+            paved: true,
+            centre_line: false,
+            cycle: 0.0,
         },
         // 13 m carriageway (two 2.75 m lanes each way either side of a 2 m
         // planted median, cut into turn pockets before junctions), wider
-        // sidewalks: 16 m overall.
+        // sidewalks and a red cycle track beyond each: 18.2 m overall.
         RoadKind::Avenue => Style {
             h: RoadKind::Avenue.half_width_m(),
             walk: 1.5,
             highway: false,
             median: RoadKind::Avenue.median_half_width_m(),
             lanes: 2,
+            paved: false,
+            centre_line: true,
+            cycle: 1.1,
         },
         RoadKind::Highway => Style {
             h: RoadKind::Highway.half_width_m(),
@@ -95,6 +137,9 @@ pub fn style(kind: RoadKind) -> Style {
             highway: true,
             median: 0.0,
             lanes: 2,
+            paved: false,
+            centre_line: true,
+            cycle: 0.0,
         },
     }
 }
@@ -339,13 +384,17 @@ mod tests {
                         0.025,
                         ROAD_Y + 0.004,
                         ROAD_Y + 0.006,
+                        ROAD_Y + 0.007,
                         ROAD_Y + 0.008,
+                        surface::VERGE_Y,
                         ROAD_Y + 0.009,
                         WALK_Y + 0.005,
                         WALK_Y + 0.02,
                     ]
                     .iter()
-                    .any(|l| (y - l).abs() < 1e-4),
+                    .any(|l| (y - l).abs() < 1e-4)
+                        // Dropped kerbs ramp between the two.
+                        || (surface::DROP_Y - 1e-4..=WALK_Y + 1e-4).contains(&y),
                     "unexpected level {y}"
                 );
             }

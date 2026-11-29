@@ -68,20 +68,38 @@ fn write_save(bytes: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn read_save() -> Result<World, String> {
+/// Why a load did not happen.
+#[derive(Debug, Clone, PartialEq)]
+enum LoadFailure {
+    /// There is no save yet (not an error: the player is told how to make one).
+    NoSave,
+    /// The file could not be read or decoded.
+    Error(String),
+}
+
+impl std::fmt::Display for LoadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadFailure::NoSave => f.write_str("No saved city yet. Press F5 to save."),
+            LoadFailure::Error(e) => f.write_str(e),
+        }
+    }
+}
+
+fn read_save() -> Result<World, LoadFailure> {
     let path = save_path();
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "No saved city yet. Press F5 to save.".to_string(),
-        _ => format!("Couldn't read the save: {e}"),
+        std::io::ErrorKind::NotFound => LoadFailure::NoSave,
+        _ => LoadFailure::Error(format!("Couldn't read the save: {e}")),
     })?;
-    World::load(&bytes).map_err(|e| format!("Couldn't load: {e}"))
+    World::load(&bytes).map_err(|e| LoadFailure::Error(format!("Couldn't load: {e}")))
 }
 
 /// Save and load work under way on background tasks.
 #[derive(Resource, Default)]
 pub(super) struct Pending {
     save: Option<Task<std::io::Result<PathBuf>>>,
-    load: Option<Task<Result<World, String>>>,
+    load: Option<Task<Result<World, LoadFailure>>>,
     /// A load waits for the save before it.
     load_wanted: bool,
 }
@@ -142,12 +160,11 @@ pub(super) fn save_load(
             }
             Err(e) => {
                 warn!("load failed: {e}");
-                let kind = if e.starts_with("No saved") {
-                    ToastKind::Info
-                } else {
-                    ToastKind::Error
+                let kind = match e {
+                    LoadFailure::NoSave => ToastKind::Info,
+                    LoadFailure::Error(_) => ToastKind::Error,
                 };
-                toasts.write(Toast::new(kind, e));
+                toasts.write(Toast::new(kind, e.to_string()));
             }
         }
     }

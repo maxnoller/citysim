@@ -11,6 +11,7 @@ poses) in [`dev-tools.md`](dev-tools.md). Dev tooling that drives gfx internals 
 `GfxPlugin` (`gfx/mod.rs`) adds one plugin per thing drawn. Drawing runs in `GameSet::Render`; camera control runs
 in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `SimStep`.
 
+- `water`: the river west of the map, its banks, the motorway bridge and quays.
 - `scene`: sky dome, countryside ground into the fog, map boundary, sun and fill light, the per-camera look (tone
   mapping, fog, shadows, AO, anti-aliasing) by `GraphicsQuality`, `WorldMaterials`, the quality switch.
 - `daynight`: sun, moon, sky, fog, ambient and stars from the sim's time of day; the city material's night inputs.
@@ -30,13 +31,39 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   visual variation (never used for rules), per-frame budgets.
 
 `gfx::heights` holds the heights of flat overlays (zones 0.045 m, ghost 0.24 m, highlight 0.27 m) so they do not
-z-fight. Tests live in files of their own: `reload_tests.rs` (a replaced world) and `follow_tests.rs` (following a
-car on a scripted clock with uneven frame times, 1x, 12x and a pause: the ring and diamond stay on the drawn body,
-and the followed body holds still on screen).
+z-fight. Tests live in files of their own:
+- `reload_tests.rs`: a replaced world;
+- `follow_tests.rs`: following a car or a person on a scripted clock with uneven frame times, 1x, 12x and a pause:
+  the ring and diamond stay on the drawn body, the body holds still on screen at 1x and stays in its box at 12x
+  while the view changes speed far more gently than it, and a long glide starts without a jolt;
+- `highlight_tests.rs`: a highlighted building that is rebuilt keeps its glow and its route glow on the new entity
+  in the same frame (`draw_highlight` and `draw_route` run after `buildings::BuildingsSync`);
+- `lod_tests.rs`: near and middle building models cross-fade in a shared band.
 
 ## Following the simulation
 
-- Every cache is keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
+- **What changed** comes from the simulation itself: every change of the roads, the zoning cells or the buildings
+  notes the boxes it touched (`citysim_sim::changes`; `World::changes_since(&mut ChangeCursor)` gives, per kind,
+  nothing, the areas, or `Dirty::All` when it cannot say). `gfx/follow.rs` reads it once a frame, after `GameSet::Sim`
+  and before `GameSet::Render`, into `follow::WorldChanges` (with `new_world` when `SimWorld::generation` changed).
+  It is the one place that knows what an edit touched and that a new world arrived.
+- A cache that follows it keeps a `follow::DirtyChunks`: `mark(changes, kinds, chunk size, reach)` marks the chunks
+  a change can show in (the reach is how far from a change its drawing can change), and the cache redoes those and
+  nothing else. Following it: buildings (64 m, which buildings to check, refit, spawn; their doors and driveway
+  mouths), yards (256 m; redrawn when their yards' hash changed or a road change reached the chunk, since they are
+  fitted to the road edges beside them), trees (their land hashes only for the marked chunks; greens by the areas
+  of greens made or gone), roads (chunk hashes from the layout), squares (128 m), and the land fits (`FitCache` drops only the cells of
+  the road-edge buckets that changed).
+- **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
+  caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
+  ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
+  lasts. A new world, or a scene still loading, has no limit. Quality switches keep their own budget
+  (`scene::QUALITY_REMESH_MS`).
+- Correctness: `reload_tests::caches_that_follow_edits_end_where_a_fresh_start_does` applies edits a few frames
+  apart and compares every drawn chunk and building (place and models) with a fresh start on the same world. Its town
+  has every zone (so every form) and a square; its edits include a road through the gardens of houses, rezoning,
+  a square laid out, a pedestrian street and a street made narrow.
+- The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
   version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
   start over.
@@ -56,8 +83,18 @@ and the followed body holds still on screen).
   and face normal). That is the whole look: one shared white material, colour in the vertices, so thousands of
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
+- **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
+  street is paved (`Style::paved`: paving colour, no markings, no asphalt patches; a junction of pedestrian streets
+  only is paved too). Squares are drawn by `squares.rs` (setts in two shades, trees, benches; in 128 m chunks that
+  follow the zoning and road changes).
 - **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
-  big-box stores; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
+  big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
+  render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
+  floor is `building_gen::OFFICE_GROUND` in the key's variant), drawn by `Form` (`ModelKey::form`): `town_terrace`
+  (joined, the full lot width, a small front garden, pastel render, steep red or brown roof), `block_row` (a row of a
+  perimeter block of flats: four or five storeys at the back of the pavement, tall windows, balconies on the
+  courtyard side), `shop_row`, and corner buildings (the full lot depth, fronts and shop windows on both sides, a
+  hipped roof); and the houses zone's detached houses and semi-detached pairs (`terrace`) at every level; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
   variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
   hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
 - **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a
@@ -79,10 +116,12 @@ and the followed body holds still on screen).
   through `MeshBuilder::fine_only(f)` (near only) or `detail_only(f)` (not far): `f` always runs and its geometry is
   rolled back where it does not belong. Never skip a draw for one level. The draw order is the look: changing it
   changes every building.
-- A building is two child entities. The detail part (`BuildingDetail`) shows the mid model, and
-  `buildings::swap_near` puts the near one in within `near_distance(quality)` = 150 / 110 / 0 m on High / Medium /
-  Low (10 m hysteresis), generating it the first time a building of that key comes close (at most 12 a frame). The
-  far model cross-fades with it at `LOD_DISTANCE` (430-470 m).
+- A building is two child entities, three near the camera. The detail part (`BuildingDetail`) shows the mid model;
+  `buildings::swap_near` puts the near model in as a sibling (`BuildingNear`) once the building comes within
+  `NEAR_AHEAD` (40 m) of the fade and takes it out `NEAR_DROP` (80 m) beyond it, generating it the first time a
+  building of that key comes close (at most 12 a frame). The two cross-fade through their `VisibilityRange`s across
+  `near_fade(quality)` = 138-162 / 98-122 m on High / Medium (none on Low), as the far model does with the mid one
+  at `LOD_DISTANCE` (430-470 m). `lod_tests.rs` checks the pairs and their bands.
 - LOD uses `VisibilityRange`, whose cross-fade dither is measured from the entity origin: a mesh's origin must be
   near its geometry.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).
@@ -101,8 +140,11 @@ and the followed body holds still on screen).
 - **Time-of-day inputs** live in one storage buffer, `WorldMaterials::day` (`DayParams`: night, lit-window share,
   cloud strength, wind and cloud size, then the people's colour lists at `PERSON_COLOURS_AT`). `daynight` rewrites
   the buffer's contents, which costs nothing, and never touches the material.
-- `SkyMaterial` (`sky.wesl`): a gradient from the horizon haze (the fog colour) to the zenith, a glow and disc
-  towards the sun, the moon and stars, all uniforms from `daynight`.
+- `SkyMaterial` (`sky.wesl`): a gradient from the horizon haze (the fog colour) to the zenith, a glow, disc and
+  corona towards the sun, the moon and stars, and clouds on a layer 1.2 km up drawn from the same drifting field as
+  the cloud shadows (`SkyParams::clouds`: the wind and size of `DayParams`), lit by the time of day; all uniforms
+  from `daynight`. The fog starts a few hundred metres out (`tune_fog_and_shadows`), so the far side of a town
+  reads further away.
 - `RouteMaterial` (`route.rs`, `route.wesl`): unlit, vertex-coloured, trimmed per entity (see Route).
 - Small `StandardMaterial`s serve marks only a handful of meshes use: guides, rings, zones, the lamp light pools
   (whose brightness `daynight` sets).
@@ -119,6 +161,19 @@ and the followed body holds still on screen).
 | 9 `Body` | a far building's body: a faint warm glow at night by the share of lit windows |
 | 10-13 `PersonSkin`, `PersonHair`, `PersonTop`, `PersonBottom` | colour slots, never glow |
 | 20-24 `Roof`, `Siding`, `Brick`, `Cladding`, `Membrane` | surface patterns, fading with distance |
+| 25 `Asphalt`, 26 `AsphaltOpen` | road surface: `uv.y` metres along, alpha the lane coordinate from the kerb (lane `k` spans `k..k+1`, below 0 a hard shoulder, below `surface::BOX_LANE` a junction box): tone, wheel tracks, an oil line, patches, cracks, a concrete gutter (not on open roads), rumble strips on shoulders, darker stained boxes |
+| 27 `Paving` | pavement: `uv.y` metres along, alpha metres from the kerb edge (negative `-(d + 1)` on a dropped kerb: tactile paving in its first 0.8 m): a band of setts, 0.5 m slabs |
+| 28 `Kerb` | granite kerb stones (`uv.y` metres along), joints every metre |
+| 29 `Water` | river: `uv.y` metres from the shore; moving waves (the normal), glossy, sky in it, shallows and foam |
+| 30 `Paint` | road markings, worn in places near the camera |
+| 31 `Soil` | bare ground by `uv.y` (`SOIL_EARTH`, `SOIL_GRAVEL`, `SOIL_WORN`: a path worn into grass, alpha -1..1 across) |
+| 32 `Cycle` | red cycle track: `uv.y` metres along travel, alpha 0..1 across; an edge line and bicycle symbols |
+
+Surfaces with coordinates (25-32) carry the second coordinate in the vertex colour's alpha
+(`MeshBuilder::tri_surf`, `quad_surf_up`); the shader resets the alpha, so every city surface stays opaque. A mesh
+drawn with a blending material must call `MeshBuilder::opaque` first (the road tool's ghost does). `Ground` (8) takes
+a mode in `uv.y` too: `GROUND_OPEN` (meadow tufts, dry patches, wildflowers near the camera, farmland beyond the
+map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road .. 1: longer grass, a dirt line).
 
 - Surfaces are tagged with `MeshBuilder::surface(kind, f)`; the far model keeps its `Body` tag, so only the detailed
   models carry patterns. Industry walls and roofs are `Cladding`.
@@ -136,7 +191,22 @@ and the followed body holds still on screen).
   - `junction_mesh.rs`: junction boxes with rounded kerb corners (quadratic fillets) and pavements, a zebra square
     to each arm just inside its cut, round caps on dead ends, straight-through nodes; the highway entry continues
     off the map.
-  - `furniture.rs`: medians, turn arrows and pocket marks, lamps and their light pools, sign gantries, guardrails.
+  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light pools,
+  sign gantries (blue boards), guardrails.
+- `surface.rs`: the road surfaces the shader details (see the tag table): `asphalt` (the carriageway in two halves
+  with lane coordinates, a highway's hard shoulders), `box_fan` (junction boxes, caps, wedges, ring carriageways),
+  `pavement_along` / `pavement_poly` / `pavement` (granite kerb, slabs, the outer face; kerbs dropped over
+  `SegLayout::drops` and at junction zebras, with ramps of `RAMP`), `cycle_track`, `verges` (grass beyond the road
+  on open land, under every lot and yard) and `paint` (wraps markings).
+- **A new road kind** gets this look through the same path: give it a `Style` in `road_geom::style` (half width,
+  footway `walk`, `median`, `lanes`, `cycle` track width, `highway` for an open road without kerbs). `mesh_segment`
+  then draws its asphalt with lane coordinates from `lane_w` (so wheel tracks sit in its lanes), its pavements and
+  cycle tracks, verges and the dropped kerbs at its zebras; junctions, caps and rings take their corners from the
+  same style. Markings are chosen by style in `mesh_segment` (a broken centre line for a street, lane lines and
+  arrows with a median, motorway lines and a barrier for `highway`): a kind that needs others adds a branch there
+  and draws them inside `surface::paint`. Kerb bays, parking marks or other surfaces along a road are ribbons over
+  the segment's `Frame` (`surface::ribbon` with a tag and coordinates); a new pattern is a new tag in
+  `mesh_util::Glow` and a branch in `city.wesl`.
 - `road_geom::Frame` samples a centre line from the curve's flattening: two points when straight, more where it
   bends. Everything along a road is a ribbon over the frame at an offset right of travel (`a -> b`).
   Cross-sections: `road_geom::style(kind)`; lane offsets are the sim's (`RoadKind::lane_offset_m`).
@@ -155,7 +225,7 @@ and the followed body holds still on screen).
 
 ## Land beside the roads
 
-- `land/` (in `LandUpdate`, before everything else that draws):
+- `land/` (in `LandUpdate`, before what reads the land: buildings, zones, lots, yards, trees):
   - `edges.rs`: `RoadEdges`, the drawn road edges (centre-line polylines with their drawn half width, junction
     pavement outlines) in 64 m buckets, rebuilt once per roads version, with the buckets that changed
     (`unchanged_in`).
@@ -163,16 +233,23 @@ and the followed body holds still on screen).
     `Inset`).
   - `cells.rs`: zone cells as drawn, fitted and cut where two roads' rows meet (`zoning::cell_shape`,
     `LandShapes`), cached in `FitCache` and grouped by chunk (`cells_by_chunk`) for the zone overlay and lot markers.
-- `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline on every
-  zoned cell, with the tool faint outlines on land that can be zoned. Hiding it hides the chunk entities.
+- `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline round each
+  zoned area (on the edges where the neighbour's zone differs), with the tool faint outlines on land that can be
+  zoned. Hiding it hides the chunk entities.
 - `lots`: pegs and string, a faint painted border and small "lot" signs on zoned but empty land, while
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
-- `yards`: a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
+- `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
   garden one and a half times the house's depth, at most 16 m (flats share one); shops and offices a car park;
   industry a fenced storage yard (both at most three rows). The rest of a deep lot is open common green in one shade,
   so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once.
-- `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park, recomputed per face when its
+- `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park (mown lawns, a gravel path
+  loop, a path worn across the grass between the edge points furthest apart), recomputed per face when its
   signature changes. Wild trees keep out (`trees` reads `Greens`).
+- `water`: the river beyond the west edge of the map (the sim has no water; nothing can be built there): a strip
+  of ground from `strip_west()` (a line of the ground grid, whose cells there are left out) to the map edge with the
+  meandering river (`centre_x`), sloping banks, reeds and willows, meshed once; a bridge where the highway leaves
+  the map and quays (brick wall, granite coping, a paved walk with bollards and lamps) beside roads within
+  `QUAY_REACH` of the west edge, re-meshed when the roads change. Trees keep off it (`near_river`).
 - `trees`: woods from a noise field, kept off zoned, built and road land; cheaper trees in the countryside out to
   the fog, clear of the highway corridor. Density follows the quality.
 
@@ -184,8 +261,9 @@ and the followed body holds still on screen).
 - Lots are fitted clear of the drawn roads (`land::fit`); after a road edit only buildings near the changed buckets
   are refitted.
 - `buildings::BuildingDoors { version, doors }`: each finished building's front doors in sim metres, from the models
-  (every level of detail records the same), for walkers one day (issue 51). Nothing reads them yet: the sim uses the
-  middle of the lot's front edge.
+  (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
+  `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table
+  -- --ignored`, which `door_tests` checks).
 - `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low.
 
 ## What moves
@@ -208,9 +286,9 @@ and the followed body holds still on screen).
   (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`, `TRUCK_LEN`, `LORRY_LEN`, `MOVING_VAN_SIZE`), so what is drawn
   is what the rules space. ui's vehicle sheet names them the same way. Brake lights come on when the sim says the car
   brakes or stands.
-- **People**: one entity per walker (`world.walking.walkers`: a leader and the children with them). The walk cycle
-  follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk beside the adult. At a
-  door they step in and out, hidden close to it, on the lot's ground along the door path.
+- **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
+  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk
+  beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
 - **Order in `GameSet::Render`.** `vehicles::DrawnSet::{Vehicles, People, Traveller}` run chained: cars placed and
   `DrawnPoses::vehicles` published, then people and `DrawnPoses::walkers`, then the route's off-map traveller
   (`DrawnPoses::traveller`). What needs this frame's drawn poses runs after `DrawnSet::Traveller`: the selection
@@ -218,8 +296,13 @@ and the followed body holds still on screen).
 - `DrawnPoses` carries only what is highlighted, followed or routed; for a car the body centre and `half_length` of
   its own model.
 - **Following**: `camera::follow_drawn` puts the focus on the drawn body, marker or figure (`CameraFollow::focus` is
-  the fallback). It glides onto a new target with a critically damped spring starting at the camera's own speed,
-  then locks to it, so the followed thing holds still on screen.
+  the fallback). It glides onto a new target through two critically damped springs in series (an offset pulled
+  towards a goal that springs to zero), starting at the camera's own speed with no acceleration, slower the further
+  the target (`glide_rate`), then locks to it up to 3x, so the followed thing holds still on screen. At 6x and 12x
+  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead: a spring that also takes on the target's
+  velocity (`SMOOTH_W`), so straight runs have no lag and turns and stops are spread over about 0.3 s, never more
+  than `smooth_box` (a quarter of the camera distance) behind. `follow_tests.rs` checks both, and that a glide over
+  300 m starts gently.
 
 ## Camera
 
@@ -236,12 +319,13 @@ gfx only draws what ui publishes.
 - `cursor`: the hovered-cell frame (gliding to the cursor, tinted by the tool) and a faint cell grid around it, for
   the road and zone tools only (Inspect highlights what it points at; the bulldozer marks what it would remove in
   red). The frame and the zone tool's preview cells are the cells' land (`zoning::cell_shape`), turned to the
-  lattice under the cursor. The ghost: a translucent road (red and hatched when invalid), the zone or bulldoze area
-  with its cells, the roundabout the junction tool would build (`ToolPreview::roundabout`).
+  lattice under the cursor. The ghost: the zone or bulldoze area with its cells, or the
+  roundabout the junction tool would build (`ToolPreview::roundabout`); a road's ghost is `road_tool`'s.
 - `guides`: the snap marker (a glyph per `SnapTarget`, softly pulsing) and dashed guide lines. Hovered and selected
   buildings glow (a tinted copy of their own model) with a ground ring; a road stretch gets a bright band; a junction
   a ring coloured by its control. Doomed buildings get a blended red copy (blended, not added, so light roofs read
-  red too) and a red lot outline; doomed roads red bands.
+  red too) and a red lot outline; doomed roads red bands. A lot only shortened by a road being drawn: the part that
+  goes washed and edged in amber, the lot kept outlined, the house untinted.
 - A hovered or selected car or person gets white and accent ground rings that move with the drawn body or figure
   (`guides::walker_drawn` finds a figure); the selected one also a floating diamond that grows with camera distance.
   Both are unlit, so they read at night. gfx's accent is the ui purple, copied as a constant in `guides.rs` and
@@ -272,9 +356,11 @@ gfx only draws what ui publishes.
 
 - `daynight` moves the sun (warm at dawn and dusk), lights the night with a cool moon, drives sky, fog, ambient and
   stars, and feeds the night inputs (lamps, headlights, share of lit windows).
-- A quality switch applies at once: at start-up hidden warm-up cameras render the levels not in use into small
-  images, so their pipelines compile while the loading card shows; a later switch renders on a warm-up camera first,
-  then moves the main camera. What depends on quality besides the camera (tree density, road furniture, shadow
+- A quality switch applies at once: `PREWARM_AFTER_S` (1.5 s) after the scene is shown, a hidden warm-up camera
+  renders each level not in use into a small image, one level at a time, so their pipelines compile in the
+  background while the player looks round (loading waits only for the level in use); a switch before that renders
+  on a warm-up camera first, then moves the main camera. The log names each phase: `scene ready after … s (…
+  pipelines)`, then `graphics quality … prepared after … frames, … s` per level. What depends on quality besides the camera (tree density, road furniture, shadow
   cascades, cloud shadows) follows `scene::QualityApplied`, not the requested `GraphicsQuality`, so it all changes
   together, then re-meshes a few chunks a frame.
 - `loading` sets `SceneReady` once every pipeline queued so far is built; until then only the clear colour shows.
@@ -290,7 +376,8 @@ gfx only draws what ui publishes.
   day in the `DayParams` buffer. Swapping an entity's material handle (signal lenses) or editing a material few meshes
   use (lamp pools) is fine.
 - **No frame rebuilds the whole city.** Large work is spread over frames by `gfx/budget.rs` `FrameBudget`:
-  - re-meshing road and tree chunks after an edit or quality switch: `scene::QUALITY_REMESH_MS` (2 ms), at least one
+  - re-meshing road and tree chunks after an edit or quality switch: `scene::QUALITY_REMESH_MS` (2 ms) a frame shared
+    by roads, trees and the trees outside the map (`budget::SharedRemesh`), at least one
     chunk (trees: a row) a frame;
   - filling `FitCache` in the background: `land::WARM_MS` (1.5 ms, `warm_fits`), so the zone overlay's first
     showing does not fit a whole city in one frame;

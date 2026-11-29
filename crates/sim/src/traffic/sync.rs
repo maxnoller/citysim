@@ -100,15 +100,32 @@ pub(crate) fn remove_vehicle(world: &mut World, id: VehicleId, end: TripEnd, end
 /// `World::apply` and at the start of every traffic tick (no-op when
 /// nothing changed).
 pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    world.cache.ensure_zoning(&world.zoning);
+    {
+        let _p = crate::prof::span("roads.cache");
+        world.cache.ensure_roads(&world.roads, world.versions.roads);
+        let _z = crate::prof::span("roads.cache_zoning");
+        world.cache.ensure_zoning(&world.zoning);
+    }
     sync_junctions(world);
     if world.traffic.roads_version == world.versions.roads {
         return;
     }
     world.traffic.roads_version = world.versions.roads;
+    let _p = crate::prof::span("roads.reanchor_cars");
+    // What the edit changed, if known: only the cars it concerns are
+    // looked at and re-plan (without it, every car).
+    let change = world
+        .cache
+        .road_change
+        .take()
+        .filter(|c| c.version == world.versions.roads);
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     for id in ids {
+        if let Some(ch) = &change
+            && !concerns(world, id, ch)
+        {
+            continue;
+        }
         // Inside a junction box: keep the movement if the junction still
         // has it, else put the car back at the stop line it came from.
         let mut ok = false;
@@ -149,9 +166,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             && let Some(seg) = world.roads.segments.get(s)
             && v.progress <= seg.length + 0.01
         {
-            let mut probe = v.clone();
-            set_pose(&world.roads, &mut probe);
-            ok = geom::dist(probe.pos, v.pos) < 0.5;
+            // Where `set_pose` would put it (without copying the car).
+            let p = seg.pose_dir(v.forward, v.progress.clamp(0.0, seg.length), 0.0);
+            ok = geom::dist(p.pos, v.pos) < 0.5;
         }
         if !ok && !relocate(world, id) {
             remove_vehicle(world, id, TripEnd::Vanished, ended);
@@ -176,6 +193,50 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             world.vehicles[id].route.clear();
         }
     }
+}
+
+/// Does a road edit concern this car: is it on, inside a junction of, or
+/// routed over a changed piece, routed through a junction a changed road
+/// meets (a new road there may be quicker), or bound for a place whose
+/// nearest road may have changed?
+fn concerns(world: &World, id: VehicleId, ch: &crate::derived::RoadChange) -> bool {
+    let v = &world.vehicles[id];
+    let Some(s) = v.segment else { return true };
+    if ch.segments.contains(&s) {
+        return true;
+    }
+    if let Some(jm) = v.junction {
+        let at = world.roads.nodes.get(jm.node).map(|n| n.pos);
+        if ch.segments.contains(&jm.from)
+            || ch.segments.contains(&jm.to)
+            || ch.nodes.contains(&jm.node)
+            || at.is_none_or(|p| ch.near(p, p, 1.0))
+        {
+            return true;
+        }
+    }
+    let ahead = world
+        .roads
+        .segments
+        .get(s)
+        .map(|seg| if v.forward { seg.b } else { seg.a });
+    if ahead.is_none_or(|n| ch.nodes.contains(&n)) {
+        return true;
+    }
+    for &r in &v.route {
+        if ch.segments.contains(&r) {
+            return true;
+        }
+        match world.roads.segments.get(r) {
+            Some(seg) if !ch.nodes.contains(&seg.a) && !ch.nodes.contains(&seg.b) => {}
+            _ => return true,
+        }
+    }
+    let Some(t) = world.traffic.trips.get(id) else {
+        return false;
+    };
+    let reach = (balance::ACCESS_SEARCH_CELLS + 1) as f32 * crate::CELL_SIZE;
+    t.dest.is_none_or(|d| ch.segments.contains(&d.segment)) || matches!(t.to, Place::At(p) if ch.near(p, p, reach))
 }
 
 /// Rebuild junction geometry / control for the current road graph (no-op
@@ -205,10 +266,28 @@ pub(crate) fn upgrade_junction_geometry(world: &mut World) {
     }
 }
 
+/// Remember every junction's inputs (a loaded world has none), so the next
+/// road edit rebuilds only the junctions whose roads it changed, as in a
+/// world that was never saved. Only when the junction states were built for
+/// the roads as they are.
+pub(crate) fn remember_junction_inputs(world: &mut World) {
+    if world.traffic.junctions_version != world.versions.roads {
+        return;
+    }
+    let roads = &world.roads;
+    let inputs = &mut world.cache.junction_inputs;
+    for n in roads.nodes.keys() {
+        if world.traffic.junction_states.get(n).is_some() && inputs.get(n).is_none() {
+            inputs.insert(n, junction::JunctionInputs::of(roads, n));
+        }
+    }
+}
+
 pub(crate) fn sync_junctions(world: &mut World) {
     if world.traffic.junctions_version == world.versions.roads {
         return;
     }
+    let _p = crate::prof::span("roads.junctions");
     world.traffic.junctions_version = world.versions.roads;
     let roads = &world.roads;
     let states = &mut world.traffic.junction_states;
@@ -250,6 +329,7 @@ pub(crate) fn sync_junctions(world: &mut World) {
     }
     states.retain_keys(|n| roads.nodes.contains_key(n));
     inputs.retain_keys(|n| roads.nodes.contains_key(n));
+    let mut rebuilt = Vec::new();
     for n in roads.nodes.keys() {
         // Only junctions whose own roads changed are built again; the rest
         // get what a rebuild would give them (`rebuild_unchanged`). A
@@ -264,6 +344,12 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
         let old = states.remove(n);
         let fresh = junction::build_state(roads, states, n, old.as_ref());
+        if old
+            .as_ref()
+            .is_none_or(|o| o.arms != fresh.arms || o.movements != fresh.movements)
+        {
+            rebuilt.push(n);
+        }
         // A road edit left no room for the ring: an ordinary junction again.
         let was = decided
             .iter()
@@ -279,7 +365,27 @@ pub(crate) fn sync_junctions(world: &mut World) {
         inputs.insert(n, junction::JunctionInputs::of(roads, n));
     }
     gone.extend(shrunk);
-    world.cache.ring_changes.extend(changes);
+    world.cache.ring_resizes.extend(changes);
+    // A junction whose arms or turns came out different (its roads changed:
+    // a curve, a kind, an arm) is part of what the edit changed for the
+    // cars: those in its box, on its arms or routed through it look again
+    // (a change of kind alone leaves the roads' blocks, which note the
+    // edit, as they were). Judged on the junction itself, so a rebuild of
+    // an unchanged one adds nothing.
+    if let Some(ch) = world.cache.road_change.as_mut() {
+        for n in rebuilt {
+            let Some(node) = world.roads.nodes.get(n) else { continue };
+            ch.nodes.insert(n);
+            ch.boxes.push((node.pos, node.pos));
+            for &s in &node.segments {
+                if let Some(seg) = world.roads.segments.get(s) {
+                    ch.segments.insert(s);
+                    ch.boxes.push(seg.curve.bounds());
+                    ch.nodes.extend([seg.a, seg.b]);
+                }
+            }
+        }
+    }
     if !gone.is_empty() {
         world.traffic.control_version += 1;
         let boxes: Vec<([f32; 2], [f32; 2])> = gone

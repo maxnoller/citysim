@@ -4,15 +4,17 @@
 //!
 //! A building stands on cells of one zoning lattice and always fronts a
 //! road: the cells along its front side (`facing`, in lattice axes) are in
-//! the front row of a block of that road. Blocks are two cells deep, so a
-//! zoned block has a front row and a second row. Growth only starts
-//! buildings on front-row cells whose road is connected to the highway; the
-//! free second-row cell of the same zone right behind is absorbed into a
-//! deep 1x2 lot, and at level 2+ a lot may widen to 2x2 into free cells
-//! beside it (commercial and industrial lots may start 2x2). Second-row
-//! cells that no front lot can absorb stay empty. Corner cells of a shared
-//! lattice front two roads; the lot picks one (preferring a deep lot, then
-//! a random rotation).
+//! the front row of a block of that road. Blocks are `BLOCK_DEPTH` (6) cells
+//! deep: a front row and the rows behind it. Growth only starts buildings on
+//! front-row cells whose road is connected to the highway; the lot takes the
+//! front cell and the whole rows of free zoned cells of the same zone behind
+//! it, up to the block depth (land nearer another road is left to that
+//! road's lots). The front `BUILT_DEPTH` (2) rows hold the building, the
+//! rest is its yard. At level 2+ a one-wide lot may widen to two into free
+//! cells beside it (commercial and industrial lots may start two wide).
+//! Back-row cells that no front lot can absorb stay empty. Corner cells of
+//! a shared lattice front two roads; the lot picks one (preferring a deep
+//! lot, then a random rotation).
 //!
 //! Every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand *
 //! GROWTH_PER_HOUR` growth events; each event builds one building on a
@@ -24,11 +26,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::blocks::opposite;
 use crate::derived::zone_index;
+use crate::lots;
+pub use crate::lots::{front_cells, has_frontage, place_cells};
 use crate::side::SideTable;
-use crate::zoning::CellRef;
-use crate::{Building, BuildingId, Facing, Footprint, World, Zone, balance, households};
+use crate::{Building, BuildingId, Form, Use, UseSlot, Uses, World, Zone, balance, households};
 
 /// Per-building bookkeeping not needed by renderers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -52,6 +54,14 @@ pub struct BuildingMeta {
 pub struct GrowthState {
     /// Pending growth events per zone `[R, C, I]`.
     pub acc: [f32; 3],
+    /// Pending growth events of the town centre (`Zone::Mixed`; saved in
+    /// the extension block).
+    #[serde(skip)]
+    pub acc_mixed: f32,
+    /// Pending growth events of houses (`Zone::Houses`; saved in the
+    /// extension block).
+    #[serde(skip)]
+    pub acc_houses: f32,
     /// Pending move-ins (used by `households`).
     pub move_in_acc: f32,
     pub meta: SideTable<BuildingId, BuildingMeta>,
@@ -66,10 +76,16 @@ pub struct GrowthState {
 }
 
 fn demand_of(world: &World, z: Zone) -> f32 {
+    world.demand.of(z)
+}
+
+/// Pending growth events of zone `z` (the town centre's travels in the
+/// save's extension block).
+fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
     match z {
-        Zone::Residential => world.demand.residential,
-        Zone::Commercial => world.demand.commercial,
-        Zone::Industrial => world.demand.industrial,
+        Zone::Mixed | Zone::Square => &mut g.acc_mixed,
+        Zone::Houses => &mut g.acc_houses,
+        _ => &mut g.acc[zone_index(z)],
     }
 }
 
@@ -88,245 +104,177 @@ pub(crate) fn tick(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
-    for z in Zone::ALL {
+    // Houses grow from the housing stream (one housing demand for both
+    // densities): see `housing_pick`.
+    world.growth.acc_houses = 0.0;
+    for z in Zone::GROWING.into_iter().filter(|&z| z != Zone::Houses) {
         let zi = zone_index(z);
+        // A town without land of a newer zone zoned or built does not draw
+        // for it.
+        let built = match z {
+            Zone::Mixed => world.stats.buildings_mixed,
+            Zone::Houses => world.stats.buildings_houses,
+            _ => 1,
+        };
+        if built == 0 && world.cache.candidates(&world.zoning, z).is_empty() {
+            *acc_mut(&mut world.growth, z) = 0.0;
+            continue;
+        }
         let d = demand_of(world, z).max(0.0);
-        let acc = &mut world.growth.acc[zi];
+        let acc = acc_mut(&mut world.growth, z);
         *acc = if d > 0.0 {
             (*acc + d * balance::GROWTH_PER_HOUR[zi] * per_tick).min(3.0)
         } else {
             0.0
         };
-        while world.growth.acc[zi] >= 1.0 {
-            world.growth.acc[zi] -= 1.0;
+        while *acc_mut(&mut world.growth, z) >= 1.0 {
+            *acc_mut(&mut world.growth, z) -= 1.0;
             let upgrade_first = world.rng.next_f32() < balance::UPGRADE_SHARE;
+            // Housing: town housing or houses, by the land each has.
+            let (z, other) = if z == Zone::Residential {
+                housing_pick(world)
+            } else {
+                (z, None)
+            };
             let ok = if upgrade_first {
                 upgrade(world, z) || spawn(world, z)
             } else {
                 let built = spawn(world, z);
                 built || upgrade(world, z)
-            };
+            } || other.is_some_and(|o| spawn(world, o) || upgrade(world, o));
+            let z = if z == Zone::Houses { Zone::Residential } else { z };
             if !ok {
-                world.growth.acc[zi] = world.growth.acc[zi].min(0.0);
+                let a = acc_mut(&mut world.growth, z);
+                *a = a.min(0.0);
                 break;
             }
         }
     }
 }
 
-fn capacity(z: Zone, level: u8, area: u32) -> u32 {
-    balance::CAPACITY_PER_CELL[zone_index(z)][(level.clamp(1, 3) - 1) as usize] * area
-}
-
-fn free_for(world: &World, c: CellRef, z: Zone) -> bool {
-    world.zoning.cell(c).is_some_and(|x| x.free() && x.zone == Some(z))
-}
-
-/// Is `c` in the front row of a block on side `f` whose road is connected
-/// to the highway?
-fn fronts(world: &World, c: CellRef, f: Facing) -> bool {
-    world.cache.front_connected(c, f)
-}
-
-/// Does `c` have a road in front on any side?
-fn touches_road(world: &World, c: CellRef) -> bool {
-    world.zoning.cell(c).is_some_and(|x| x.fronts != 0)
-}
-
-/// A free second-row cell of zone `z`: zoned, empty, no road in front.
-fn second_row(world: &World, c: CellRef, z: Zone) -> bool {
-    free_for(world, c, z) && !touches_road(world, c)
-}
-
-fn behind(c: CellRef, f: Facing) -> CellRef {
-    c.step(opposite(f))
-}
-
-/// The two sideways directions of a facing.
-fn sideways(f: Facing) -> [Facing; 2] {
-    match f {
-        Facing::PlusX | Facing::MinusX => [Facing::PlusY, Facing::MinusY],
-        Facing::PlusY | Facing::MinusY => [Facing::MinusX, Facing::PlusX],
-    }
-}
-
-fn rect_of(cells: &[CellRef]) -> ([i32; 2], [i32; 2]) {
-    let mut lo = [cells[0].i, cells[0].j];
-    let mut hi = lo;
-    for c in &cells[1..] {
-        lo = [lo[0].min(c.i), lo[1].min(c.j)];
-        hi = [hi[0].max(c.i), hi[1].max(c.j)];
-    }
-    (lo, hi)
-}
-
-/// Front-row cells of a footprint facing `f`.
-pub fn front_cells(fp: &Footprint, f: Facing) -> Vec<CellRef> {
-    fp.cells().filter(|&c| !fp.contains(c.step(f))).collect()
-}
-
-/// Does a building have road frontage on its `facing` side (every front
-/// cell is in the front row of a block on that side)?
-pub fn has_frontage(world: &World, fp: &Footprint, f: Facing) -> bool {
-    front_cells(fp, f)
-        .into_iter()
-        .all(|c| world.zoning.cell(c).is_some_and(|x| x.fronts_on(f)))
-}
-
-fn footprint_of(world: &World, cells: &[CellRef], f: Facing) -> Footprint {
-    let (lo, hi) = rect_of(cells);
-    let l = world.zoning.lattice(cells[0].lattice).expect("cell lattice");
-    placed(world, Footprint::new(cells[0].lattice, l, lo, hi, f))
-}
-
-/// A lot's rectangle moved clear of every road's reserve. Lots are chosen
-/// by cell centres; on a curved road side the straight rectangle over
-/// curved cells reaches a little into the reserve on the inside of a bend
-/// (up to about a metre), which would make the very road beside it
-/// impossible to build again (undo). Rectangles on straight lattices are
-/// already clear and stay as they are; a lot that cannot be cleared by a
-/// small move (squeezed between roads) keeps its least intruding place.
-pub(crate) fn placed(world: &World, fp: Footprint) -> Footprint {
-    let (mut into, mut away) = crate::build::reserve_intrusion(world, &fp.corners());
-    let mut best = (into, fp);
-    let mut cur = fp;
-    for _ in 0..6 {
-        if into <= 0.01 {
-            break;
-        }
-        let step = into + 0.02;
-        cur.center = [cur.center[0] + away[0] * step, cur.center[1] + away[1] * step];
-        (into, away) = crate::build::reserve_intrusion(world, &cur.corners());
-        if into < best.0 {
-            best = (into, cur);
-        }
-    }
-    best.1
-}
-
-/// Lot for a new building of zone `z` on front-row cell `c`: facing, then
-/// the cells (deep when the cell behind is free second row; 2x2 when
-/// `wide` and the neighbours allow; then as many whole rows of free yard
-/// behind as the block has).
-fn plan_lot(world: &mut World, c: CellRef, z: Zone, wide: bool) -> Option<(Facing, Vec<CellRef>)> {
-    // Facings with a connected road in front; prefer one with a deep lot
-    // behind, then the first in a per-cell rotation (corner lots vary).
-    let start = world.rng.below(4) as usize;
-    let mut best: Option<(u8, Facing)> = None;
-    for k in 0..4 {
-        let f = Facing::ALL[(start + k) % 4];
-        if !fronts(world, c, f) {
-            continue;
-        }
-        let score = u8::from(second_row(world, behind(c, f), z));
-        if best.is_none_or(|b| score > b.0) {
-            best = Some((score, f));
-        }
-    }
-    let (deep, f) = best?;
-    let deep = deep == 1;
-    let mut front = vec![c];
-    if wide && deep {
-        let side = sideways(f);
-        let pick = world.rng.below(2) as usize;
-        for k in 0..2 {
-            let s = c.step(side[(pick + k) % 2]);
-            if free_for(world, s, z) && fronts(world, s, f) && second_row(world, behind(s, f), z) {
-                front.push(s);
-                break;
+/// What grows on land of zone `z`, from the street up: the uses of a
+/// building of `level` with `area` built cells, each with its capacity
+/// (`balance::CAPACITY_PER_CELL`; the town centre's
+/// `MIXED_*_PER_CELL`: a shop floor, or offices for
+/// `MIXED_OFFICE_GROUND_PERCENT` of buildings by `seed`, offices above it
+/// at level 3, flats above).
+pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
+    let l = (level.clamp(1, 3) - 1) as usize;
+    let per_cell = |z: Zone| balance::CAPACITY_PER_CELL[zone_index(z)][l];
+    let one = |u: Use, z: Zone| UseSlot::new(u, per_cell(z) * area);
+    match z {
+        Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
+        Zone::Houses => Uses::of(&[UseSlot::new(
+            Use::Homes,
+            balance::HOMES_PER_CELL[Form::Detached.index()][l] * area,
+        )]),
+        Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
+        Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
+        Zone::Square => Uses::default(),
+        Zone::Mixed => {
+            let offices_below = seed % 100 < balance::MIXED_OFFICE_GROUND_PERCENT;
+            let shops = UseSlot::new(Use::Shops, balance::MIXED_SHOPS_PER_CELL[l] * area);
+            let offices = UseSlot::new(Use::Offices, balance::MIXED_OFFICES_PER_CELL[l] * area);
+            let homes = UseSlot::new(Use::Homes, balance::MIXED_HOMES_PER_CELL[l] * area);
+            let mut v = Vec::with_capacity(3);
+            if offices_below {
+                v.push(UseSlot::new(Use::Offices, (shops.capacity + offices.capacity).max(1)));
+            } else {
+                v.push(shops);
+                if offices.capacity > 0 {
+                    v.push(offices);
+                }
             }
+            v.push(homes);
+            Uses::of(&v)
         }
     }
-    let mut cells = front.clone();
-    if deep {
-        cells.extend(rows_behind(world, &front, f, z, 1));
-    }
-    Some((f, cells))
 }
 
-/// Whole rows of free second-row cells of zone `z` behind a lot whose
-/// front row is `front` (facing `f`), starting `have` rows back, while the
-/// lot stays within `balance::BLOCK_DEPTH` rows.
-fn rows_behind(world: &World, front: &[CellRef], f: Facing, z: Zone, have: usize) -> Vec<CellRef> {
-    let mut out = Vec::new();
-    let back = |c: CellRef, n: usize| (0..n).fold(c, |c, _| behind(c, f));
-    for depth in have..balance::BLOCK_DEPTH as usize {
-        let row: Vec<CellRef> = front.iter().map(|&c| back(c, depth)).collect();
-        if !row
-            .iter()
-            .all(|&c| second_row(world, c, z) && !nearer_other_road(world, c, f, depth))
-        {
-            break;
-        }
-        out.extend(row);
+/// Which housing zone a housing growth event goes to: town housing or
+/// houses in proportion to their growth candidates (a draw only when both
+/// have land), and the other one to try if it cannot grow.
+fn housing_pick(world: &mut World) -> (Zone, Option<Zone>) {
+    let h = world.cache.candidates(&world.zoning, Zone::Houses).len();
+    if h == 0 && world.stats.buildings_houses == 0 {
+        return (Zone::Residential, None);
     }
-    out
+    let r = world.cache.candidates(&world.zoning, Zone::Residential).len();
+    if r == 0 {
+        return (Zone::Houses, Some(Zone::Residential));
+    }
+    if world.rng.below((r + h) as u32) < h as u32 {
+        (Zone::Houses, Some(Zone::Residential))
+    } else {
+        (Zone::Residential, Some(Zone::Houses))
+    }
 }
 
-/// Is cell `c`, `depth` rows behind a lot's front (facing `f`), nearer to
-/// another road of its lattice (a road behind it or beside it) than to the
-/// lot's own? Such land is left to the lots of that road.
-fn nearer_other_road(world: &World, c: CellRef, f: Facing, depth: usize) -> bool {
-    Facing::ALL.into_iter().filter(|&g| g != f).any(|g| {
-        let mut x = c;
-        (1..depth).any(|_| {
-            x = x.step(g);
-            world.zoning.cell(x).is_some_and(|y| y.fronts_on(g))
-        })
+/// The form of a building of zone `z` at `level` on `fp` (fronting
+/// `facing`), `was` its form before an upgrade. The zone decides the
+/// density; within it the form follows the lot and the neighbours:
+/// * houses: detached, or semi-detached beside a detached or semi-detached
+///   house; they stay so at every level (better houses, not taller ones);
+/// * town housing: terraces at levels 1 and 2, a row of flats at level 3
+///   (a corner block on a corner lot);
+/// * town centre and shops: a row of the perimeter block, a corner
+///   building on a corner lot;
+/// * industry: free-standing works.
+pub fn form_for(
+    world: &World,
+    z: Zone,
+    level: u8,
+    fp: &crate::Footprint,
+    facing: crate::Facing,
+    was: Option<Form>,
+) -> Form {
+    let corner = lots::front_cells(fp, facing)
+        .first()
+        .and_then(|&c| world.zoning.cell(c))
+        .is_some_and(|x| x.fronts.count_ones() >= 2);
+    let row = if corner { Form::Corner } else { Form::Row };
+    match z {
+        Zone::Industrial | Zone::Square => Form::Detached,
+        Zone::Commercial | Zone::Mixed => row,
+        Zone::Residential if level >= 3 => row,
+        Zone::Residential => Form::Terrace,
+        Zone::Houses => match was {
+            Some(f @ (Form::Detached | Form::Semi)) => f,
+            _ if beside_detached(world, fp, facing) => Form::Semi,
+            _ => Form::Detached,
+        },
+    }
+}
+
+/// Is a detached house the next lot along the front of `fp`?
+fn beside_detached(world: &World, fp: &crate::Footprint, facing: crate::Facing) -> bool {
+    let front = lots::front_cells(fp, facing);
+    front.iter().any(|&c| {
+        crate::Facing::ALL
+            .into_iter()
+            .filter(|&f| f != facing && f != crate::blocks::opposite(facing))
+            .filter_map(|f| world.zoning.cell(c.step(f))?.building)
+            .any(|id| {
+                let b = &world.buildings[id];
+                b.zone == Zone::Houses && matches!(b.form, Form::Detached | Form::Semi)
+            })
     })
 }
 
-/// Mark cells as held by a building (or freed, with `None`).
-pub(crate) fn claim(world: &mut World, cells: impl Iterator<Item = CellRef>, b: Option<BuildingId>) {
-    for c in cells {
-        let Some(l) = world.zoning.lattice_mut(c.lattice) else {
-            continue;
-        };
-        let e = l.cells.entry((c.i, c.j)).or_default();
-        e.building = b;
-        if b.is_none() && !e.covered && e.zone.is_none() {
-            l.cells.remove(&(c.i, c.j));
-        }
+/// What grows on land of zone `z` in `form` at `level` on `area` built
+/// cells: housing by form (`balance::HOMES_PER_CELL`), everything else as
+/// [`uses_for`].
+pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Uses {
+    if !z.housing() {
+        return uses_for(z, level, area, seed);
     }
+    let l = (level.clamp(1, 3) - 1) as usize;
+    Uses::one(Use::Homes, balance::HOMES_PER_CELL[form.index()][l] * area)
 }
 
-/// Mark the cells of building `id` (for tests and tools that insert
-/// buildings by hand), and block other lattices' cells under it.
-pub fn place_cells(world: &mut World, id: BuildingId) {
-    let Some(b) = world.buildings.get(id) else { return };
-    let fp = b.footprint;
-    claim(world, fp.cells(), Some(id));
-    refresh_around(world, &[fp]);
-}
-
-/// Recompute the cells around footprints (other lattices' cells under a
-/// building are blocked, and free again when it goes).
-fn refresh_around(world: &mut World, fps: &[Footprint]) {
-    let boxes: Vec<([f32; 2], [f32; 2])> = fps
-        .iter()
-        .map(|f| {
-            let c = f.corners();
-            let lo = c
-                .iter()
-                .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
-            let hi = c
-                .iter()
-                .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
-            (lo, hi)
-        })
-        .collect();
-    if boxes.is_empty() {
-        return;
-    }
-    // Only cells of other lattices can change; a building on lattice 0 next
-    // to lattice-0 cells only needs the version bump.
-    let multi = world.zoning.lattices().nth(1).is_some();
-    if multi {
-        let doomed = crate::blocks::refresh_boxes(world, &boxes);
-        debug_assert!(doomed.is_empty(), "a building over a road");
-    } else {
-        world.versions.grid += 1;
-    }
+/// A free cell of zone `z`.
+fn free_for(world: &World, c: crate::zoning::CellRef, z: Zone) -> bool {
+    world.zoning.cell(c).is_some_and(|x| x.free() && x.zone == Some(z))
 }
 
 fn spawn(world: &mut World, z: Zone) -> bool {
@@ -352,243 +300,39 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     };
     let zi = zone_index(z);
     let wide = world.rng.below(100) < balance::BIG_FOOTPRINT_PERCENT[zi];
-    let Some((facing, cells)) = plan_lot(world, c, z, wide) else {
+    let Some(lot) = lots::plan(world, c, z, wide) else {
         return false;
     };
-    let footprint = footprint_of(world, &cells, facing);
+    let (footprint, facing) = (lot.footprint, lot.facing);
+    let form = form_for(world, z, 1, &footprint, facing, None);
     let b = Building {
-        kind: z,
+        zone: z,
         footprint,
         level: 1,
-        capacity: capacity(z, 1, footprint.built_area()),
-        occupied: 0,
+        uses: Uses::default(),
         facing,
         seed: world.rng.next_u64() as u32,
         created_tick: world.time.tick,
+        form,
     };
     debug_assert!(
         has_frontage(world, &footprint, facing),
         "{footprint:?} {facing:?} has no frontage"
     );
+    let mut b = b;
+    b.uses = uses_for_form(z, form, 1, footprint.built_area(), b.seed);
+    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
-    claim(world, cells.into_iter(), Some(id));
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
-    refresh_around(world, &[footprint]);
+    crate::changes::note(
+        world,
+        crate::changes::Kind::Buildings,
+        crate::changes::footprint_area(&footprint),
+    );
+    lots::take(world, id, lot);
     crate::errands::stock_up(world, id);
     true
-}
-
-/// Grow a building's lot on upgrade: a shallow lot absorbs the free rows
-/// behind it; a one-wide lot at level 2+ widens to two where the free
-/// cells beside it allow (as deep as it is). Returns the new footprint, if
-/// it changed.
-fn grow_lot(world: &mut World, id: BuildingId) -> Option<Footprint> {
-    let b = &world.buildings[id];
-    let (fp, f, z) = (b.footprint, b.facing, b.kind);
-    let (breadth, depth) = (fp.size[0] as usize, fp.size[1] as usize);
-    let front = front_cells(&fp, f);
-    let mut add: Vec<CellRef> = Vec::new();
-    if depth == 1 {
-        add = rows_behind(world, &front, f, z, 1);
-    } else if breadth == 1 && b.level >= 2 {
-        let side = sideways(f);
-        let pick = world.rng.below(2) as usize;
-        for k in 0..2 {
-            let s = front[0].step(side[(pick + k) % 2]);
-            let col: Vec<CellRef> = (0..depth)
-                .scan(s, |c, _| {
-                    let here = *c;
-                    *c = behind(here, f);
-                    Some(here)
-                })
-                .collect();
-            if free_for(world, s, z) && fronts(world, s, f) && col[1..].iter().all(|&c| second_row(world, c, z)) {
-                add = col;
-                break;
-            }
-        }
-    }
-    if add.is_empty() {
-        return None;
-    }
-    let mut cells: Vec<CellRef> = fp.cells().collect();
-    cells.extend(add.iter().copied());
-    let nf = footprint_of(world, &cells, f);
-    claim(world, add.into_iter(), Some(id));
-    world.buildings[id].footprint = nf;
-    refresh_around(world, &[nf]);
-    Some(nf)
-}
-
-/// After zoning blocks were made again (an older save): buildings standing
-/// on cells no block covers any more move onto the free lot of the new
-/// cells under their front, as wide and up to as deep as they were (at
-/// least the built rows), keeping their people. Those that do not fit stay
-/// where they are. Returns how many moved.
-pub(crate) fn reseat(world: &mut World) -> u32 {
-    let ids: Vec<BuildingId> = world.buildings.keys().collect();
-    let mut moved = 0;
-    for id in ids {
-        let b = &world.buildings[id];
-        let (fp, kind) = (b.footprint, b.kind);
-        if fp.cells().all(|c| world.zoning.cell(c).is_some_and(|x| x.covered)) {
-            continue;
-        }
-        let Some(q) = world.zoning.lot_quad(&fp) else { continue };
-        let fd = b.front_dir();
-        let probe = [
-            (q[0][0] + q[1][0]) * 0.5 - fd[0] * 2.0,
-            (q[0][1] + q[1][1]) * 0.5 - fd[1] * 2.0,
-        ];
-        let Some(c) = world.zoning.cell_at(probe).filter(|c| c.lattice != fp.lattice) else {
-            continue;
-        };
-        let Some(cell) = world.zoning.cell(c).copied() else {
-            continue;
-        };
-        if !cell.free() || cell.fronts == 0 {
-            continue;
-        }
-        let Some(l) = world.zoning.lattice(c.lattice) else {
-            continue;
-        };
-        let x = c.i as f32 + 0.5;
-        let Some(f) = Facing::ALL
-            .into_iter()
-            .filter(|&f| cell.fronts_on(f))
-            .max_by(|a, b| geom_dot(l.dir_at(x, *a), fd).total_cmp(&geom_dot(l.dir_at(x, *b), fd)))
-        else {
-            continue;
-        };
-        let usable_free = |w: &World, c: CellRef| w.zoning.cell(c).is_some_and(|x| x.free());
-        let mut front = vec![c];
-        if fp.size[0] >= 2 {
-            let ctr = b.center();
-            let side = sideways(f)
-                .into_iter()
-                .map(|s| c.step(s))
-                .filter(|&s| usable_free(world, s) && world.zoning.cell(s).is_some_and(|x| x.fronts_on(f)))
-                .min_by(|a, b| {
-                    let da = world
-                        .zoning
-                        .cell_center(*a)
-                        .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
-                    let db = world
-                        .zoning
-                        .cell_center(*b)
-                        .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
-                    da.total_cmp(&db)
-                });
-            match side {
-                Some(s) => front.push(s),
-                None => continue,
-            }
-        }
-        let mut cells = front.clone();
-        let want = fp.size[1] as usize;
-        for depth in 1..want {
-            let row: Vec<CellRef> = front.iter().map(|&c| (0..depth).fold(c, |c, _| behind(c, f))).collect();
-            if !row
-                .iter()
-                .all(|&c| usable_free(world, c) && world.zoning.cell(c).is_some_and(|x| x.fronts == 0))
-            {
-                break;
-            }
-            cells.extend(row);
-        }
-        let rows = cells.len() / front.len();
-        if rows < want.min(balance::BUILT_DEPTH as usize) {
-            continue;
-        }
-        // Move: free the old cells, zone and take the new ones.
-        let old: Vec<CellRef> = fp.cells().collect();
-        claim(world, old.into_iter(), None);
-        for &n in &cells {
-            if let Some(x) = world.zoning.cell_mut(n) {
-                x.zone = Some(kind);
-            }
-        }
-        let nf = footprint_of(world, &cells, f);
-        claim(world, cells.into_iter(), Some(id));
-        let b = &mut world.buildings[id];
-        b.footprint = nf;
-        b.facing = f;
-        refresh_around(world, &[fp, nf]);
-        moved += 1;
-    }
-    if moved > 0 {
-        world.versions.buildings += 1;
-        world.zoning.zones_version += 1;
-    }
-    moved
-}
-
-fn geom_dot(a: [f32; 2], b: [f32; 2]) -> f32 {
-    a[0] * b[0] + a[1] * b[1]
-}
-
-/// Format-3 saves may hold buildings in a second row (no road in front).
-/// Merge each into the shallow lot of the same kind right in front of it
-/// (that building's residents / jobs and the absorbed one's move together);
-/// any that cannot be merged are kept as they are. Returns the number
-/// merged.
-pub(crate) fn convert_legacy_lots(world: &mut World) -> u32 {
-    let mut merged = 0;
-    let ids: Vec<BuildingId> = world.buildings.keys().collect();
-    for back_id in ids {
-        let Some(back) = world.buildings.get(back_id) else {
-            continue;
-        };
-        let fp = back.footprint;
-        if fp.cells().any(|c| touches_road(world, c)) || fp.area() != 1 {
-            continue;
-        }
-        let c = fp.cells().next().expect("one cell");
-        let kind = back.kind;
-        let mut front: Option<BuildingId> = None;
-        for f in Facing::ALL {
-            let n = c.step(f);
-            if let Some(fid) = world.zoning.cell(n).and_then(|x| x.building)
-                && let Some(fb) = world.buildings.get(fid)
-                && fb.kind == kind
-                && fb.facing == f
-                && fb.footprint.area() == 1
-                && fb.footprint.contains(n)
-                && has_frontage(world, &fb.footprint, f)
-            {
-                front = Some(fid);
-                break;
-            }
-        }
-        let Some(fid) = front else { continue };
-        let back = world.buildings.remove(back_id).expect("exists");
-        world.growth.meta.remove(back_id);
-        let fcell = world.buildings[fid].footprint.cells().next().expect("one cell");
-        let facing = world.buildings[fid].facing;
-        let nf = footprint_of(world, &[fcell, c], facing);
-        let fb = &mut world.buildings[fid];
-        fb.footprint = nf;
-        fb.capacity += back.capacity;
-        fb.occupied += back.occupied;
-        fb.level = fb.level.max(back.level);
-        claim(world, std::iter::once(c), Some(fid));
-        for h in world.households.values_mut() {
-            if h.home == back_id {
-                h.home = fid;
-            }
-            if h.job == Some(back_id) {
-                h.job = Some(fid);
-            }
-        }
-        merged += 1;
-    }
-    if merged > 0 {
-        world.versions.buildings += 1;
-        world.versions.grid += 1;
-    }
-    world.growth.legacy_lots_merged += merged;
-    merged
 }
 
 fn upgrade(world: &mut World, z: Zone) -> bool {
@@ -598,9 +342,10 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
         .buildings
         .iter()
         .filter(|(_, b)| {
-            b.kind == z
+            b.zone == z
                 && b.level < balance::MAX_LEVEL[zi]
-                && b.occupied as f32 >= b.capacity as f32 * balance::UPGRADE_MIN_FULL
+                && b.uses.occupants() as f32
+                    >= b.uses.iter().map(|u| u.capacity).sum::<u32>() as f32 * balance::UPGRADE_MIN_FULL
                 && now.saturating_sub(b.created_tick) >= balance::UPGRADE_MIN_AGE_TICKS
         })
         .map(|(id, _)| id)
@@ -610,10 +355,36 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     }
     let id = eligible[world.rng.below(eligible.len() as u32) as usize];
     world.buildings[id].level += 1;
-    grow_lot(world, id);
+    let (level, fp, facing, old) = {
+        let b = &world.buildings[id];
+        (b.level, b.footprint, b.facing, b.form)
+    };
+    let form = form_for(world, z, level, &fp, facing, Some(old));
+    world.buildings[id].form = form;
+    // Joined buildings keep their narrow frontage.
+    if !form.joined() {
+        lots::widen(world, id);
+    }
     let b = &mut world.buildings[id];
-    b.capacity = capacity(z, b.level, b.footprint.built_area()).max(b.capacity);
+    // Each use grows (never shrinks); a use the new level adds starts empty.
+    let grown = uses_for_form(z, form, b.level, b.footprint.built_area(), b.seed);
+    let mut slots: Vec<UseSlot> = Vec::new();
+    for g in grown.iter() {
+        let old = b.uses.get(g.kind).copied().unwrap_or(UseSlot::new(g.kind, 0));
+        slots.push(UseSlot {
+            capacity: g.capacity.max(old.capacity),
+            ..old
+        });
+    }
+    for o in b.uses.iter() {
+        if !grown.has(o.kind) {
+            slots.push(*o);
+        }
+    }
+    b.uses = Uses::of(&slots);
+    let area = crate::changes::footprint_area(&b.footprint);
     world.versions.buildings += 1;
+    crate::changes::note(world, crate::changes::Kind::Buildings, area);
     // Better jobs pay better.
     crate::people::retier(world, id);
     true
@@ -632,7 +403,7 @@ fn abandon(world: &mut World) {
     for id in ids {
         let b = &world.buildings[id];
         let old_enough = now.saturating_sub(b.created_tick) >= balance::TICKS_PER_DAY as u64;
-        let empty = b.occupied == 0 && old_enough;
+        let empty = b.uses.empty() && old_enough;
         let reachable = households::connected(world, b.footprint);
         let m = world.growth.meta.entry(id);
         if reachable {
@@ -659,32 +430,24 @@ fn abandon(world: &mut World) {
     world.growth.abandoned_total += doomed.len() as u32;
 }
 
-/// Is there a road connected to the highway next to a footprint (its own
-/// road, or any within reach)?
-pub(crate) fn footprint_connected(world: &World, f: crate::Footprint) -> bool {
-    f.cells().any(|c| world.cache.cell_connected(c))
-}
-
 /// Remove buildings (keeping zoning) and let their households react.
 pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
     if ids.is_empty() {
         return;
     }
-    let mut fps = Vec::new();
+    let mut held = Vec::new();
     for &id in ids {
+        world.cache.buildings_ix.clear();
         if let Some(b) = world.buildings.remove(id) {
-            let held: Vec<CellRef> = b
-                .footprint
-                .cells()
-                .filter(|&c| world.zoning.cell(c).is_some_and(|x| x.building == Some(id)))
-                .collect();
-            claim(world, held.into_iter(), None);
-            fps.push(b.footprint);
+            held.push((id, b.footprint));
         }
         world.growth.meta.remove(id);
     }
     world.versions.buildings += 1;
-    refresh_around(world, &fps);
+    let areas: Vec<crate::changes::Area> = held.iter().map(|(_, fp)| crate::changes::footprint_area(fp)).collect();
+    crate::changes::note_all(world, crate::changes::Kind::Buildings, &areas);
+    lots::release(world, &held);
     world.versions.grid += 1;
+    crate::changes::note_all(world, crate::changes::Kind::Grid, &areas);
     households::buildings_removed(world, ids);
 }

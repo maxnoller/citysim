@@ -303,3 +303,72 @@ fn load_rejects_inconsistent_saves() {
         b.roads.nodes[n].pos = [f32::NAN, 0.0];
     }));
 }
+
+/// Changing a road's kind (the upgrade tool, avenue to street) rebuilds
+/// the junctions at its ends with other turns; the cars inside those boxes
+/// must be put on the new turns. They were skipped (a kind change leaves
+/// the road's blocks, which note the edit for traffic, as they were): a car
+/// kept a turn the junction no longer had and the next step panicked.
+#[test]
+fn a_change_of_kind_re_anchors_the_cars_in_its_junctions() {
+    let mut w = common::world();
+    common::build(&mut w, (11, 128), (60, 128), RoadKind::Avenue).unwrap();
+    common::build(&mut w, (35, 110), (35, 146), RoadKind::Avenue).unwrap();
+    common::zone(&mut w, (12, 129), (34, 140), Zone::Residential);
+    common::zone(&mut w, (36, 116), (59, 127), Zone::Commercial);
+    common::zone(&mut w, (36, 129), (59, 140), Zone::Industrial);
+    let node = w.roads.node_at(common::c(35, 128).center()).unwrap();
+    let mut changed = 0;
+    for _ in 0..3 * common::DAY {
+        w.step();
+        // A car in the crossing of avenues on one of its last turns: a
+        // street arm leaves the junction fewer.
+        let full = w.traffic.junction_states.get(node).map_or(0, |j| j.movements.len());
+        let high = w
+            .vehicles
+            .values()
+            .filter_map(|v| v.junction.filter(|j| j.node == node).map(|j| j.movement as usize))
+            .max();
+        if high.is_none_or(|m| m + 8 < full) {
+            continue;
+        }
+        let arms = w.roads.nodes[node].segments.clone();
+        let Some(&s) = arms.iter().find(|&&s| w.roads.segments[s].kind == RoadKind::Avenue) else {
+            break;
+        };
+        let len = w.roads.segments[s].length;
+        w.apply(Command::SetRoadKind {
+            segment: s,
+            from_m: 0.0,
+            to_m: len,
+            kind: RoadKind::Street,
+        })
+        .unwrap();
+        w.check_sim_invariants().unwrap();
+        for v in w.vehicles.values() {
+            if let Some(j) = v.junction {
+                let n = w.traffic.junction_states.get(j.node).map_or(0, |s| s.movements.len());
+                assert!((j.movement as usize) < n, "a car keeps a turn the junction lost");
+            }
+        }
+        World::load(&w.save()).expect("the world after the change saves and loads");
+        for _ in 0..20 {
+            w.step();
+        }
+        // Back to an avenue for the next try.
+        let len = w.roads.segments.get(s).map_or(0.0, |x| x.length);
+        if len > 0.0 {
+            let _ = w.apply(Command::SetRoadKind {
+                segment: s,
+                from_m: 0.0,
+                to_m: len,
+                kind: RoadKind::Avenue,
+            });
+        }
+        changed += 1;
+        if changed == 6 {
+            break;
+        }
+    }
+    assert!(changed > 0, "no car on a late turn in the junction's box");
+}

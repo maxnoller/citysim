@@ -47,11 +47,11 @@ pub(super) fn goods_per_day(world: &World, hid: HouseholdId) -> f32 {
 pub(crate) fn payday(world: &mut World) -> i64 {
     let rate = world.economy.tax_rate;
     let mut total_tax = 0;
-    let ids: Vec<HouseholdId> = world.households.keys().collect();
-    for hid in ids {
+    let citizens = &world.citizens;
+    for h in world.households.values_mut() {
         let (mut wages, mut pensions, mut tax) = (0i64, 0i64, 0i64);
-        for &m in &world.households[hid].citizens {
-            let Some(c) = world.citizens.get(m) else { continue };
+        for &m in &h.citizens {
+            let Some(c) = citizens.get(m) else { continue };
             if let Some(j) = c.job {
                 wages += j.wage as i64;
             } else if c.retired {
@@ -59,7 +59,6 @@ pub(crate) fn payday(world: &mut World) -> i64 {
             }
         }
         tax += people::tax_on(wages as u32, rate);
-        let h = &mut world.households[hid];
         if h.citizens.is_empty() {
             continue;
         }
@@ -92,9 +91,9 @@ pub(super) fn transfer(world: &mut World, id: CitizenId, to: HouseholdId) {
         world.households[from].shopper = None;
     }
     if let Some(b) = world.buildings.get_mut(old_home) {
-        b.occupied = b.occupied.saturating_sub(1);
+        b.leave_home(1);
     }
-    world.buildings[new_home].occupied += 1;
+    world.buildings[new_home].enter_home(1);
     world.households[to].citizens.push(id);
     let loc = world.citizens[id].location;
     people::update(world, id, |c| {

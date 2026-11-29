@@ -16,14 +16,10 @@ pub fn readout_card(r: &Readout) -> Card {
     let mut card = Card::new(glyph, color);
     card.title = r.title.clone();
     if r.refused {
-        card.title_color = t::NEGATIVE;
+        card.refused = true;
         card.color = t::NEGATIVE;
     }
-    card.rows = r
-        .lines
-        .iter()
-        .map(|l| Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)))
-        .collect();
+    card.rows = r.lines.iter().map(Row::of).collect();
     card.rows.truncate(MAX_ROWS);
     card.hint = r.hint.clone();
     card
@@ -49,7 +45,7 @@ pub fn tool_card(
                 let mut card = Card::new(icon::WAYPOINTS, t::ACCENT);
                 card.title = "Junctions".into();
                 card.rows
-                    .push(Row::line("Point at a junction of three or more roads", t::TEXT_MUTED));
+                    .push(Row::line("Point at a junction of three or more roads", Tone::Muted));
                 card.hint = "Lights or priority signs are chosen automatically".into();
                 return Some(card);
             };
@@ -60,27 +56,33 @@ pub fn tool_card(
                 card.title = format!("{} · {ways} ways", ring_name(size));
                 let now = junction::junction(world, *node).and_then(|j| j.ring);
                 if let Some(now) = now {
-                    card.rows.push(Row::new("Now", ring_name(now), t::TEXT_MUTED));
+                    card.rows.push(Row::new("Now", ring_name(now), Tone::Muted));
                 }
-                match state.ring_preview.as_ref().filter(|p| p.0.0 == *node && p.0.1 == size) {
+                match state
+                    .ring_preview
+                    .as_ref()
+                    .filter(|p| p.0.node == *node && p.0.size == size)
+                {
                     Some((_, Ok(p))) => {
-                        card.rows.push(Row::new("Price", format::money(p.cost), t::TEXT));
+                        card.rows.push(Row {
+                            role: Role::Price,
+                            ..Row::new("Price", format::money(p.cost), Tone::Normal)
+                        });
                         card.rows.push(Row::new(
                             "Upkeep",
                             format!("{} a day", format::money(size.upkeep_per_day())),
-                            t::TEXT_MUTED,
+                            Tone::Muted,
                         ));
                         // The land it takes, as a road clearing its way says it.
                         for l in readout::loss_lines(world, &p.buildings, Some(p.demolition_cost)) {
-                            card.rows
-                                .push(Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)));
+                            card.rows.push(Row::of(&l));
                         }
                         card.hint = "Click: build it · Ctrl+Z: undo".into();
                     }
                     Some((_, Err(e))) => {
-                        card.title_color = t::NEGATIVE;
+                        card.refused = true;
                         card.color = t::NEGATIVE;
-                        card.rows.push(Row::line(error_text(e), t::NEGATIVE));
+                        card.rows.push(Row::line(error_text(e), Tone::Bad));
                         card.hint = "Pick another size, or another junction".into();
                     }
                     None => {}
@@ -118,7 +120,7 @@ pub fn tool_card(
                 if world.economy.money < k.cost_per_cell() {
                     card.rows.push(Row::line(
                         format!("You have {}", format::money(world.economy.money)),
-                        t::NEGATIVE,
+                        Tone::Bad,
                     ));
                 }
                 return Some(card);
@@ -150,6 +152,9 @@ pub(super) fn zone_slot(z: Zone) -> usize {
         Zone::Residential => 0,
         Zone::Commercial => 1,
         Zone::Industrial => 2,
+        Zone::Mixed => 3,
+        Zone::Houses => 4,
+        Zone::Square => 0,
     }
 }
 
@@ -173,21 +178,24 @@ pub(super) fn walker_card(world: &World, id: citysim_sim::CitizenId) -> Option<C
     card.rows.push(Row::new(
         "Walking",
         crate::ui::people::reason_word(t.reason).to_string(),
-        t::TEXT,
+        Tone::Normal,
     ));
     if let Some(from) = w.from {
         card.rows.push(Row::new(
             "From",
             crate::ui::people::building_name(world, from),
-            t::TEXT_MUTED,
+            Tone::Muted,
         ));
     }
-    card.rows
-        .push(Row::new("To", crate::ui::people::building_name(world, w.to), t::TEXT));
+    card.rows.push(Row::new(
+        "To",
+        crate::ui::people::building_name(world, w.to),
+        Tone::Normal,
+    ));
     card.rows.push(Row::new(
         "Still to go",
         crate::ui::readout::metres(w.left_m()),
-        t::TEXT_MUTED,
+        Tone::Muted,
     ));
     if !w.party.is_empty() {
         let n = w.party.len();
@@ -198,7 +206,7 @@ pub(super) fn walker_card(world: &World, id: citysim_sim::CitizenId) -> Option<C
             } else {
                 format!("{n} children")
             },
-            t::TEXT_MUTED,
+            Tone::Muted,
         ));
     }
     card.hint = if w.state == citysim_sim::walk::WalkState::Waiting {
@@ -221,72 +229,72 @@ pub(super) fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<
     let mut card = Card::new(if truck { icon::TRUCK } else { icon::CAR }, t::ACCENT);
     card.title = title;
     for l in lines.iter().take(MAX_ROWS - 1) {
-        card.rows
-            .push(Row::new(l.label.clone(), l.value.clone(), t::tone_color(l.tone)));
+        card.rows.push(Row::of(l));
     }
-    card.rows.push(Row::new("Speed", kmh(v.speed), t::TEXT_MUTED));
+    card.rows.push(Row::new("Speed", kmh(v.speed), Tone::Muted));
     card.hint = "Click to see who is in it".into();
     Some(card)
 }
 
 pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Option<Card> {
-    let zone = Some(b.kind);
+    let zone = Some(b.zone);
     let mut card = Card::new(zone_icon(zone), t::zone_color(zone));
-    let what = match b.kind {
-        Zone::Residential => "Homes",
-        Zone::Commercial => "Shops & offices",
-        Zone::Industrial => "Industry",
-    };
-    let max_level = balance::MAX_LEVEL[zone_slot(b.kind)];
+    let what = crate::ui::people::uses_title(&b.uses);
+    let max_level = balance::MAX_LEVEL[zone_slot(b.zone)];
     card.title = format!("{what} · level {} of {max_level}", b.level);
     let of = |a: u32, b: u32| format!("{} / {}", format::group(a as u64), format::group(b as u64));
-    let fill = if b.capacity > 0 {
-        b.occupied as f32 / b.capacity as f32
+    let capacity: u32 = b.uses.iter().map(|u| u.capacity).sum();
+    let fill = if capacity > 0 {
+        b.uses.occupants() as f32 / capacity as f32
     } else {
         0.0
     };
     card.bar = Some((fill, card.color));
-    match b.kind {
-        Zone::Residential => {
-            card.rows
-                .push(Row::new("Residents", of(b.occupied, b.capacity), t::TEXT));
-            let (mut homes, mut jobless) = (0usize, 0usize);
-            for h in world.households.values().filter(|h| h.home == id) {
-                homes += 1;
-                jobless += h.job.is_none() as usize;
-            }
-            if homes > 0 {
-                // One worker per household (the sim's workforce).
-                card.rows.push(Row::new(
-                    "Households",
-                    match jobless {
-                        0 => format!("{} · all employed", format::group(homes as u64)),
-                        n if n == homes => format!("{} · none employed", format::group(homes as u64)),
-                        n => format!(
-                            "{} · {} employed",
-                            format::group(homes as u64),
-                            format::group((homes - n) as u64)
-                        ),
-                    },
-                    if jobless > 0 { t::WARNING } else { t::TEXT },
-                ));
-            }
-            card.hint = "Residents drive to work and to the shops".into();
+    if b.has_homes() {
+        card.rows.push(Row::new(
+            "Residents",
+            of(b.residents(), b.home_capacity()),
+            Tone::Normal,
+        ));
+        let (mut homes, mut jobless) = (0usize, 0usize);
+        for h in world.households.values().filter(|h| h.home == id) {
+            homes += 1;
+            jobless += h.job.is_none() as usize;
         }
-        _ => {
-            card.rows.push(Row::new("Workers", of(b.occupied, b.capacity), t::TEXT));
-            let open = b.capacity.saturating_sub(b.occupied);
+        if homes > 0 {
+            // One worker per household (the sim's workforce).
             card.rows.push(Row::new(
-                "Open jobs",
-                format::group(open as u64),
-                if open > 0 { t::TEXT } else { t::TEXT_MUTED },
+                "Households",
+                match jobless {
+                    0 => format!("{} · all employed", format::group(homes as u64)),
+                    n if n == homes => format!("{} · none employed", format::group(homes as u64)),
+                    n => format!(
+                        "{} · {} employed",
+                        format::group(homes as u64),
+                        format::group((homes - n) as u64)
+                    ),
+                },
+                if jobless > 0 { Tone::Warn } else { Tone::Normal },
             ));
-            card.hint = if b.kind == Zone::Industrial {
-                "Workers drive in; trucks deliver goods to shops".into()
-            } else {
-                "Workers drive in; residents come to shop".into()
-            };
         }
+        card.hint = "Residents drive to work and to the shops".into();
+    }
+    if b.has_jobs() {
+        card.rows
+            .push(Row::new("Workers", of(b.uses.workers(), b.uses.jobs()), Tone::Normal));
+        let open = b.uses.jobs().saturating_sub(b.uses.workers());
+        card.rows.push(Row::new(
+            "Open jobs",
+            format::group(open as u64),
+            if open > 0 { Tone::Normal } else { Tone::Muted },
+        ));
+        card.hint = if b.makes_goods() {
+            "Workers come in; trucks deliver goods to shops".into()
+        } else if b.has_homes() {
+            "Shops below, flats above: residents shop downstairs".into()
+        } else {
+            "Workers come in; residents come to shop".into()
+        };
     }
     // Deep lots: the sim folds the second row into the lot of the building
     // that fronts the road.
@@ -302,32 +310,28 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
         card.rows.push(Row::new(
             "Lot",
             format!("{w} x {h} cells · {deep}, faces {side}"),
-            t::TEXT_MUTED,
+            Tone::Muted,
         ));
     }
     // At-risk state, from the sim's own bookkeeping (`world.growth`).
     let meta = world.growth.meta.get(id).copied().unwrap_or_default();
     let now = world.time.tick;
     if let Some(since) = meta.unreachable_since {
-        card.rows.push(Row::line("Cut off from the road network", t::NEGATIVE));
+        card.rows.push(Row::line("Cut off from the road network", Tone::Bad));
         card.rows.push(Row::line(
             format!(
                 "Abandoned in ~{} unless reconnected",
                 hours_text(abandon_in_ticks(since, now))
             ),
-            t::NEGATIVE,
+            Tone::Bad,
         ));
     }
-    if b.occupied == 0 {
-        let who = if b.kind == Zone::Residential {
-            "residents"
-        } else {
-            "workers"
-        };
+    if b.uses.empty() {
+        let who = if b.has_homes() { "residents" } else { "workers" };
         let young = now.saturating_sub(b.created_tick) < balance::TICKS_PER_DAY as u64;
         if young {
             card.rows
-                .push(Row::line(format!("New · waiting for {who}"), t::TEXT_MUTED));
+                .push(Row::line(format!("New · waiting for {who}"), Tone::Muted));
         } else {
             // Counted at midnight; abandoned at the midnight that reaches
             // `ABANDON_EMPTY_DAYS`.
@@ -338,11 +342,11 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
                 } else {
                     format!("No {who} · abandoned after {left} more empty midnights")
                 },
-                t::WARNING,
+                Tone::Warn,
             ));
         }
     }
-    if card.rows.iter().any(|r| r.color == t::NEGATIVE) {
+    if card.rows.iter().any(|r| r.tone == Tone::Bad) {
         card.color = t::NEGATIVE;
         card.glyph = icon::ALERT;
     }
@@ -365,15 +369,19 @@ pub(super) fn road_card(world: &World, ids: &[citysim_sim::SegmentId]) -> Option
     let length: f32 = segs.iter().map(|s| s.length).sum();
     card.title = match (highway, avenue) {
         (true, _) => "Highway".into(),
-        (false, true) => format!("Avenue · 2 lanes each way · {}", readout::metres(length)),
-        _ => format!("Street · 1 lane each way · {}", readout::metres(length)),
+        (false, true) => "Avenue".into(),
+        _ => "Street".into(),
     };
+    if !highway {
+        let lanes = if avenue { "2 lanes each way" } else { "1 lane each way" };
+        card.headline = format!("{lanes} · {}", readout::metres(length));
+    }
     let verdict = match band {
         Band::Free => "Free flow",
         Band::Busy => "Busy",
         Band::Jammed => "Jammed",
     };
-    card.rows.push(Row::new("Traffic", verdict, band.color()));
+    card.rows.push(Row::new("Traffic", verdict, band.tone()));
     card.bar = Some((worst, band.color()));
     // Cars per lane right now, per segment and direction (kerb lane first).
     let mut lane_cars: std::collections::HashMap<(citysim_sim::SegmentId, bool), [u32; 4]> = Default::default();
@@ -404,7 +412,7 @@ pub(super) fn road_card(world: &World, ids: &[citysim_sim::SegmentId]) -> Option
             format::group(s.capacity[d].floor().max(1.0) as u64),
             b.word()
         );
-        Row::new(name, value, b.color())
+        Row::new(name, value, b.tone())
     };
     // Both directions of the busiest piece of the stretch.
     if let Some(s) = segs
@@ -434,7 +442,7 @@ pub(super) fn road_card(world: &World, ids: &[citysim_sim::SegmentId]) -> Option
         } else {
             "none".into()
         },
-        t::TEXT,
+        Tone::Normal,
     ));
     let limit = segs.iter().map(|s| s.speed_limit).fold(0.0f32, f32::max);
     card.hint = match band {
@@ -462,15 +470,12 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
     let state = junction::junction(world, n)?;
     let signal = view.control == JunctionControl::Signal;
     let mut card = Card::new(icon::WAYPOINTS, if signal { t::WARNING } else { t::ACCENT });
-    card.title = format!(
-        "{} · {} ways",
-        match state.ring {
-            Some(r) => ring_name(r),
-            None if signal => "Traffic lights".into(),
-            None => "Priority junction".into(),
-        },
-        view.approaches.len()
-    );
+    card.title = match state.ring {
+        Some(r) => ring_name(r),
+        None if signal => "Traffic lights".into(),
+        None => "Priority junction".into(),
+    };
+    card.headline = format!("{} ways", view.approaches.len());
     card.rows.push(Row::new(
         "Control",
         match (state.ring, view.setting) {
@@ -481,7 +486,7 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
             (None, JunctionSetting::Auto) => format!("{} · automatic", control_name(view.control)),
             _ => format!("{} · set by you", control_name(view.control)),
         },
-        t::TEXT,
+        Tone::Normal,
     ));
     if let (Some(plan), Some((cur, stage))) = (&state.plan, view.phase) {
         let names: Vec<String> = plan
@@ -505,9 +510,9 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
         card.rows.push(Row::new(
             format!("Phase {} of {}", cur as usize + 1, names.len()),
             format!("{now} {stage}"),
-            t::TEXT,
+            Tone::Normal,
         ));
-        card.rows.push(Row::new("Cycle", names.join(" › "), t::TEXT_MUTED));
+        card.rows.push(Row::new("Cycle", names.join(" › "), Tone::Muted));
     }
     for (i, a) in view.approaches.iter().enumerate() {
         let from = state.arms.get(i).map(|arm| compass(arm.dir)).unwrap_or("?");
@@ -516,7 +521,7 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
         } else {
             "none waiting".into()
         };
-        let (value, color) = match a.aspect {
+        let (value, tone) = match a.aspect {
             Some(asp) => {
                 let mut v = aspect_word(asp).to_string();
                 if let Some(l) = a.left_aspect
@@ -529,12 +534,12 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
                 if let Some(s) = a.time_to_change_s.filter(|&s| asp != Aspect::Yellow && s >= 0.5) {
                     v += &format!(" {}s", s.ceil() as i64);
                 }
-                (format!("{v} · {queue}"), aspect_color(asp))
+                (format!("{v} · {queue}"), aspect_tone(asp))
             }
-            None if a.major => (format!("Main road · {queue}"), t::TEXT),
-            None => (format!("Gives way · {queue}"), t::TEXT_MUTED),
+            None if a.major => (format!("Main road · {queue}"), Tone::Normal),
+            None => (format!("Gives way · {queue}"), Tone::Muted),
         };
-        card.rows.push(Row::new(format!("From {from}"), value, color));
+        card.rows.push(Row::new(format!("From {from}"), value, tone));
     }
     card.hint = if view.peak_per_minute > 0 {
         format!("Busiest minute yesterday: {} cars", view.peak_per_minute)

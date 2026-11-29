@@ -182,7 +182,9 @@ fn straight_traffic_and_streets_are_unaffected() {
     let (w, _) = capacity::build(&Bench::crossing(K::Street, K::Street, S::Signal));
     assert!(pockets_of(&w).is_empty());
     let st = run(&Bench::crossing(K::Street, K::Street, S::Signal), 7, 120, 300);
-    // (Streets are driven at 40 km/h with 2.6 s between cars: about 36 a
-    // minute through a signalled crossing of two.)
-    assert!((30.0..=46.0).contains(&st.per_minute), "{}", st.per_minute);
+    // (Streets are driven at 40 km/h with 2.2 s between cars, about 1,200
+    // an hour per lane from a queue: some 42 a minute through a signalled
+    // crossing of two, the four approaches taking turns. Streets carry less
+    // than they once did by design; avenues are for through traffic.)
+    assert!((36.0..=48.0).contains(&st.per_minute), "{}", st.per_minute);
 }

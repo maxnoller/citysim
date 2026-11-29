@@ -38,6 +38,7 @@
 //! | `CameraGoTo` (message) | ui (route, shots) | gfx (camera) |
 //! | `OverlayMode`, `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
 //! | `PerfProbe` | ui (`detail`), gfx (`render`) | ui (perf panel) |
+//! | `SettingsFile` | dev (at start-up: `None` for windowless and scripted runs) | ui (settings) |
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -122,6 +123,7 @@ impl Plugin for SharedPlugin {
         .init_resource::<DrawnPoses>()
         .init_resource::<RouteView>()
         .init_resource::<PerfProbe>()
+        .init_resource::<SettingsFile>()
         .add_message::<CameraGoTo>()
         // Without gfx there is nothing to wait for.
         .insert_resource(SceneReady(!cfg!(feature = "gfx")))

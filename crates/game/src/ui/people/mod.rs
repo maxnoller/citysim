@@ -7,7 +7,7 @@
 use citysim_sim::citizens::{Activity, CitizenId, HappinessPart, JobTier, LifeEvent, LifeStage, TravelMode};
 use citysim_sim::households::HouseholdKind;
 use citysim_sim::inspect::{self, AGE_BANDS, TripReason};
-use citysim_sim::{BuildingId, Place, TripPurpose, VehicleId, World, Zone, balance};
+use citysim_sim::{BuildingId, Place, TripPurpose, Use, Uses, VehicleId, World, balance};
 
 use super::format;
 use super::readout::{Line, Tone};
@@ -35,12 +35,23 @@ pub enum Target {
     Vehicle(VehicleId),
 }
 
+/// What a link leads to, where the panel draws it apart (an action button's icon).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkKind {
+    #[default]
+    Other,
+    Home,
+    Work,
+    Driver,
+}
+
 /// A clickable line: a label, a value and where it leads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub label: String,
     pub value: String,
     pub target: Target,
+    pub kind: LinkKind,
 }
 
 impl Link {
@@ -49,7 +60,13 @@ impl Link {
             label: label.into(),
             value: value.into(),
             target,
+            kind: LinkKind::Other,
         }
+    }
+
+    /// The same link of a kind.
+    pub fn kind(self, kind: LinkKind) -> Link {
+        Link { kind, ..self }
     }
 }
 
@@ -155,6 +172,8 @@ pub enum SheetKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TripBar {
     pub title: String,
+    /// Walking (the bar's icon is a walker, else a car).
+    pub on_foot: bool,
     /// Expected time still to go ("0:40", hours:minutes of game time), or
     /// how late they are ("12 min late").
     pub left: String,
@@ -230,6 +249,12 @@ mod tests {
         assert_eq!(clock(7 * hour + hour / 2), "07:30");
         assert_eq!(span(hour * 2 + hour / 6), "2 h 10 min");
         assert_eq!(span(hour / 4), "15 min");
+        // Trips: travel time, as long as they take on screen.
+        let sec = citysim_sim::TICKS_PER_SECOND as u64;
+        assert_eq!(travel(12 * sec), "15 s");
+        assert_eq!(travel(171 * sec), "2 min 50 s");
+        assert_eq!(travel(600 * sec), "10 min");
+        assert_eq!(travel(3725 * sec), "1 h 2 min");
     }
 
     #[test]

@@ -152,6 +152,13 @@ impl Movement {
         }
     }
 
+    /// The arc table of the curve, if it is not there (a loaded state).
+    pub(super) fn restore_arc(&mut self) {
+        if self.ring.is_none() && self.arc.cum.is_empty() && !self.curve.is_straight() {
+            self.arc = self.curve.arc_table();
+        }
+    }
+
     /// Point and unit direction `d` metres along the path (clamped).
     pub fn pose_at(&self, d: f32) -> ([f32; 2], [f32; 2]) {
         if let Some(r) = &self.ring {
@@ -682,6 +689,10 @@ pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)>
     tables
 }
 
+/// An in-lane's waiting spot: arm, lane, point, direction, taken from a
+/// U-turn (`build_wait_limits`).
+type WaitSpot = (u8, u8, [f32; 2], [f32; 2], bool);
+
 /// The in-lanes of a junction (arm, lane) as its movements start from
 /// them, and for each movement and in-lane how far behind its stop line a
 /// waiting vehicle's front must stay while a long vehicle on that movement
@@ -714,7 +725,7 @@ pub(crate) fn build_wait_limits(movements: &[Movement], lanes_in: &[u8]) -> (Vec
     // Where a vehicle waits in each in-lane: at the start of a movement from
     // it, facing along the lane (a U-turn starts turned already: one only
     // where the lane has no other movement).
-    let mut lanes: Vec<(u8, u8, [f32; 2], [f32; 2], bool)> = Vec::new();
+    let mut lanes: Vec<WaitSpot> = Vec::new();
     for m in movements {
         if m.ring_path().is_some() {
             continue;

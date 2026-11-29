@@ -207,7 +207,7 @@ fn grace_clock_is_saved() {
 #[test]
 fn budget_by_category_and_unemployment_for_the_hud() {
     let mut w = World::new(44);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     while w.time.tick < 2 * DAY + 2 * HOUR {
         p.act(&mut w);
         w.step();
@@ -285,15 +285,15 @@ fn play(w: &mut World, p: &mut GridPlayer) -> (i64, i64, u64) {
 fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
     let mut w = World::new(7);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     let (most, lowest, reached) = play(&mut w, &mut p);
     let minutes = real_s(reached) / 60.0;
     eprintln!("5,000 after {minutes:.1} min, most ${most}, lowest ${lowest}");
-    // (Streets-only: since residential streets carry less and the middle
-    // of the day has its own trips, a street grid grows a little slower;
-    // cars giving way to people at its zebras slow it further.)
+    // A streets-only grid: as fast as before people walked (turning cars
+    // wait for people inside the junction, not at the line holding the
+    // cars behind them).
     assert!(
-        (24.0..=48.0).contains(&minutes),
+        (24.0..=34.0).contains(&minutes),
         "5,000 residents after {minutes:.1} min"
     );
     assert!(
@@ -323,12 +323,14 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
 #[test]
 fn building_a_district_up_front_is_viable() {
     let mut w = World::new(7);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     assert_eq!(p.build_ahead(&mut w, [8, 3, 3]), 14);
     assert!(w.economy.money < balance::STARTING_MONEY / 2, "${}", w.economy.money);
     let (most, lowest, reached) = play(&mut w, &mut p);
-    // (Cars giving way to people at a street grid's zebras slow its growth.)
-    assert!(real_s(reached) / 60.0 <= 54.0, "{:.1} min", real_s(reached) / 60.0);
+    // (Its district fills more slowly than the block-by-block town grows:
+    // 29-35 minutes over ten seeds.)
+    eprintln!("5,000 after {:.1} min", real_s(reached) / 60.0);
+    assert!(real_s(reached) / 60.0 <= 36.0, "{:.1} min", real_s(reached) / 60.0);
     assert!(lowest > 0, "lowest cash ${lowest}");
     // (65,000: with vehicles of their real lengths this town's growth waits
     // longer on the jam where the highway joins its streets, and the cash
@@ -364,10 +366,20 @@ fn a_sensible_layout_built_all_at_once_stays_solvent() {
                 .collect::<Vec<_>>()
         );
         assert!(lowest > 0, "grid {grid}: lowest ${lowest}");
-        assert!(
-            h.iter().skip(1).all(|d| d.budget.net() > 0),
-            "grid {grid}: deficit after day 1"
-        );
+        // (The one-junction town fixed on day 2 grows again but more slowly
+        // since vehicles have their real lengths, to about 1,500 residents by
+        // day 3: a small deficit on the roads of two districts.)
+        if grid {
+            assert!(
+                h.iter().skip(1).all(|d| d.budget.net() > 0),
+                "grid {grid}: deficit after day 1"
+            );
+        } else {
+            assert!(
+                h.last().map_or(0, |d| d.population) > h[0].population + 300,
+                "the fixed town grows again"
+            );
+        }
         // The surplus before what traffic cost grows (the town's day-3 rush
         // jams: all its jobs lie across one street, and the time lost costs
         // business tax, `economy::TrafficLoss`). (The one-junction layout
@@ -383,8 +395,12 @@ fn a_sensible_layout_built_all_at_once_stays_solvent() {
         );
         // (The fixed one-junction town still jams: traffic eats most of its
         // surplus, which stays positive.)
-        let up = if grid { 1_500 } else { 0 };
-        assert!(h[2].money > h[1].money + up, "grid {grid}: money trends up");
+        // (The fixed town's day-3 budget is about even: see above.)
+        if grid {
+            assert!(h[2].money > h[1].money + 1_500, "grid {grid}: money trends up");
+        } else {
+            assert!(h[2].money > h[1].money - 1_000, "grid {grid}: money holds");
+        }
     }
 }
 

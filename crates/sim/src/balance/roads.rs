@@ -14,6 +14,10 @@ pub const MIN_ARM_ANGLE_DEG: f32 = 25.0;
 /// existing road (and farther from its nodes) splits it into a T, metres.
 pub const SNAP_NODE_M: f32 = 1.5;
 pub const SNAP_ROAD_M: f32 = 0.75;
+/// A road end put on an existing road this close (metres, along it) to that
+/// road's end, the new road leaving along it towards that end, continues
+/// from the end instead (a click a little short of a road's end).
+pub const CONTINUE_SNAP_M: f32 = 2.0 * MIN_SEGMENT_M;
 /// Two roads may not run closer side by side than this (centre lines,
 /// metres) except where they meet at a node.
 pub const MIN_ROAD_SPACING_M: f32 = 8.0;
@@ -54,3 +58,28 @@ pub const CAR_BODY_M: [f32; 2] = VEHICLE_BODY_M[1];
 /// The longest body a goods vehicle has (pedestrians judge the gap behind a
 /// turning vehicle by it).
 pub const LONGEST_BODY_M: [f32; 2] = VEHICLE_BODY_M[5];
+
+/// The narrow residential street (`RoadKind::Narrow`): one narrow
+/// carriageway shared by both directions, 30 km/h, wide pavements, cheap;
+/// the default for housing. 2 x 2.25 m of carriageway and 1.75 m of
+/// pavement each side fill the same 4 m half reserve as a street.
+pub const NARROW_SPEED_LIMIT: f32 = 8.33;
+pub const NARROW_HALF_WIDTH_M: f32 = 2.25;
+pub const NARROW_LANE_OFFSET_M: f32 = 1.1;
+pub const NARROW_PAVEMENT_M: f32 = 1.75;
+pub const NARROW_MIN_RADIUS_M: f32 = 10.0;
+pub const NARROW_COST_PER_CELL: i64 = 45;
+pub const NARROW_UPKEEP_PER_CELL_PER_DAY: i64 = 3;
+/// The pedestrian street (`RoadKind::Pedestrian`): paved wall to wall, people
+/// on foot everywhere; a car only to reach a building on it (deliveries,
+/// residents), at walking pace; no through traffic: routes pay
+/// `PEDESTRIAN_THROUGH_S` for every pedestrian street they pass along. The
+/// vehicle way is the middle 4 m; 2 m each side are pavement.
+pub const PEDESTRIAN_SPEED_LIMIT: f32 = 3.0;
+pub const PEDESTRIAN_HALF_WIDTH_M: f32 = 2.0;
+pub const PEDESTRIAN_LANE_OFFSET_M: f32 = 1.0;
+pub const PEDESTRIAN_PAVEMENT_M: f32 = 2.0;
+pub const PEDESTRIAN_MIN_RADIUS_M: f32 = 8.0;
+pub const PEDESTRIAN_COST_PER_CELL: i64 = 80;
+pub const PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY: i64 = 4;
+pub const PEDESTRIAN_THROUGH_S: f32 = 240.0;

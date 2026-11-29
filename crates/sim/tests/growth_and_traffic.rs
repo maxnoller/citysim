@@ -80,8 +80,8 @@ fn growth_needs_a_road_connection_to_the_highway() {
     let cells: i32 = w.buildings.values().map(|b| b.size().0 * b.size().1).sum();
     assert!(cells >= 5, "grows once connected: {cells} cells");
     for (_, b) in w.buildings.iter() {
-        assert_eq!(b.kind, Zone::Residential);
-        assert!(b.level >= 1 && b.capacity > 0);
+        assert_eq!(b.zone, Zone::Residential);
+        assert!(b.level >= 1 && b.home_capacity() > 0);
         // Facing points at a road within reach.
         let (dx, dy) = b.facing.offset();
         let front = (1..=2).any(|k| w.grid_view().is_road(b.footprint.rect().min.offset(dx * k, dy * k)));
@@ -165,9 +165,21 @@ fn no_jobs_means_unemployment_and_people_leave() {
             }
         }
     }
+    // Those who retired on the way draw a pension and may stay.
+    let stayed: Vec<_> = people
+        .iter()
+        .filter_map(|c| w.citizens.get(*c))
+        .filter(|c| {
+            !w.households[c.household]
+                .citizens
+                .iter()
+                .any(|&m| w.citizens[m].retired)
+        })
+        .map(|c| (c.household, c.stage, c.job.is_some(), w.households[c.household].money))
+        .collect();
     assert!(
-        people.iter().all(|c| !w.citizens.contains_key(*c)),
-        "jobless households left within four midnights"
+        stayed.is_empty(),
+        "jobless households left within four midnights: {stayed:?}"
     );
     assert!(left.len() * 2 >= workers.len(), "{} of {}", left.len(), workers.len());
     for h in &left {
@@ -269,9 +281,9 @@ fn bad_layout_jams_and_a_second_connection_fixes_it() {
     // about twice the people (it grows into the new capacity until
     // traffic holds it back again), and although it then carries several
     // times the cars, commutes are no longer and no further from free flow.
-    // (About twice: the run is chaotic, and six-row zoning blocks give
-    // the district's rectangle a few more cells than two-row ones did.)
-    assert!(fix_pop * 10 > 19 * bad_pop, "{fix_pop} vs {bad_pop}");
+    // (About half as many again or more: the run is chaotic, and with
+    // terraces the jammed town already houses more people on its land.)
+    assert!(fix_pop * 10 > 14 * bad_pop, "{fix_pop} vs {bad_pop}");
     assert!(fix_commute < bad_commute, "{fix_commute} vs {bad_commute}");
     assert!(fix_delay <= bad_delay, "x{fix_delay} vs x{bad_delay}");
 }
@@ -280,7 +292,7 @@ fn bad_layout_jams_and_a_second_connection_fixes_it() {
 fn same_seed_and_commands_give_identical_worlds() {
     let run = |seed: u64| {
         let mut w = World::new(seed);
-        let mut p = Some(GridPlayer::new(&Zone::ALL));
+        let mut p = Some(GridPlayer::new(&Zone::APART));
         run_to(&mut w, &mut p, DAY + 9 * HOUR);
         w
     };
@@ -296,7 +308,7 @@ fn same_seed_and_commands_give_identical_worlds() {
 #[test]
 fn save_load_mid_rush_hour_stays_in_lockstep() {
     let mut w = World::new(13);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 2 * HOUR + HOUR / 3); // 08:20 on day 3
     assert!(w.vehicles.len() > 20, "{}", w.vehicles.len());
     assert!(w.traffic.trips.get(w.vehicles.keys().next().unwrap()).is_some());
@@ -317,10 +329,10 @@ fn save_load_mid_rush_hour_stays_in_lockstep() {
 #[test]
 fn bulldozing_under_traffic_never_panics() {
     let mut w = World::new(14);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 2 * HOUR);
     assert!(w.vehicles.len() > 20);
-    let occupied = w.buildings.values().filter(|b| b.occupied > 0).count();
+    let occupied = w.buildings.values().filter(|b| !b.uses.empty()).count();
     assert!(occupied > 10);
     w.economy.money = 1_000_000;
     let mut rng = Rng::new(99);
@@ -372,7 +384,7 @@ fn bulldozing_under_traffic_never_panics() {
 #[test]
 fn economy_books_taxes_and_upkeep_daily() {
     let mut w = World::new(15);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     run_to(&mut w, &mut p, 2 * DAY + 1);
     let e = &w.economy;
     assert_eq!(e.history.len(), 2);
@@ -413,7 +425,7 @@ fn overbuilding_goes_broke_but_a_sensible_layout_stays_solvent() {
     // The scripted sensible player pays for everything it builds and always
     // keeps the price of 100 road cells in hand.
     let mut player = World::new(16);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
     for _ in 0..DAY {
         over.step();
@@ -445,7 +457,7 @@ fn overbuilding_goes_broke_but_a_sensible_layout_stays_solvent() {
 #[ignore]
 fn step_time_at_5000_residents() {
     let mut w = World::new(7);
-    let mut p = Some(GridPlayer::new(&Zone::ALL));
+    let mut p = Some(GridPlayer::new(&Zone::APART));
     while w.stats.population < 5000 {
         let t = w.time.tick + 100;
         run_to(&mut w, &mut p, t);

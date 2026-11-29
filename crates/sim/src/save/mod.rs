@@ -37,11 +37,14 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Budget, BuildingId, World, balance};
+use crate::{Budget, BuildingId, World};
 
+mod check;
 pub mod frozen;
 pub mod v3;
 pub mod v4;
+
+pub use check::{Corruption, Damage, SavePart};
 
 pub const MAGIC: &[u8; 4] = b"CSIM";
 /// Bump when the World layout changes incompatibly.
@@ -52,9 +55,14 @@ const UNLOADABLE_VERSIONS: [u32; 1] = [5];
 /// Oldest version that still loads.
 pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// Version of the extension block after the body (see the module docs).
-/// 6: people on foot; 7: version 6 plus the roundabouts; 8: version 7 plus
-/// the vehicles' classes.
-pub const EXTENSION_VERSION: u32 = 8;
+/// 6: people on foot; 7: version 6 plus the roundabouts.
+/// 8: version 7 plus buildings of several uses and the use each job is for;
+/// 9: version 8 plus the town centre and trips by mode; 10: version 9 plus
+/// where the roads changed since the walkers found their way; 11: version 10
+/// plus building forms and the houses zone; 12: version 11 plus narrow and
+/// pedestrian streets and squares; 13: version 12 plus the vehicles'
+/// classes.
+pub const EXTENSION_VERSION: u32 = 13;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -219,6 +227,7 @@ impl ExtensionV4 {
         for (id, st) in self.strips {
             if let Some(Some(l)) = w.zoning.lattices.get_mut(id as usize) {
                 l.strip = Some(st);
+                w.zoning.index.0.clear();
             }
         }
     }
@@ -323,31 +332,271 @@ impl ExtensionV7 {
     }
 }
 
-/// Extension block, version 8: version 7 plus the class of every vehicle on
-/// the road (`traffic::VehicleClass`).
+/// Extension block, version 8: version 7 plus the uses of buildings that
+/// hold more than the body records (several uses, or a use other than
+/// their zone's), and the use each worker works for where the workplace
+/// has more than one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ExtensionV8 {
     v7: ExtensionV7,
-    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+    uses: Vec<(BuildingId, crate::Uses)>,
+    jobs: Vec<(crate::CitizenId, crate::Use)>,
 }
 
 impl ExtensionV8 {
     pub(crate) fn of(w: &World) -> ExtensionV8 {
         ExtensionV8 {
             v7: ExtensionV7::of(w),
+            uses: w
+                .buildings
+                .iter()
+                .filter_map(|(id, b)| Some((id, b.uses_beyond_body()?)))
+                .collect(),
+            jobs: w
+                .citizens
+                .iter()
+                .filter_map(|(id, c)| {
+                    let j = c.job?;
+                    (Some(j.work) != default_work(w, j.workplace)).then_some((id, j.work))
+                })
+                .collect(),
+        }
+    }
+
+    /// As version 7 (returns the walkers' block); uses before jobs.
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        for (id, u) in self.uses {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.uses = u;
+            }
+        }
+        set_default_work(w);
+        for (id, u) in self.jobs {
+            if let Some(j) = w.citizens.get_mut(id).and_then(|c| c.job.as_mut()) {
+                j.work = u;
+            }
+        }
+        self.v7.restore(w)
+    }
+}
+
+/// Extension block, version 9: version 8 plus the town centre (the cells and
+/// buildings of `Zone::Mixed`, which the body writes as residential, and its
+/// pending growth) and today's and yesterday's trips by mode.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV9 {
+    v8: ExtensionV8,
+    mixed_cells: Vec<crate::zoning::CellRef>,
+    mixed_buildings: Vec<BuildingId>,
+    acc_mixed: f32,
+    modes: [[u32; 4]; 2],
+}
+
+impl ExtensionV9 {
+    pub(crate) fn of(w: &World) -> ExtensionV9 {
+        ExtensionV9 {
+            v8: ExtensionV8::of(w),
+            mixed_cells: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Mixed))
+                .map(|(c, _)| c)
+                .collect(),
+            mixed_buildings: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.zone == crate::Zone::Mixed)
+                .map(|(id, _)| id)
+                .collect(),
+            acc_mixed: w.growth.acc_mixed,
+            modes: [w.people.modes_today, w.people.modes_yesterday],
+        }
+    }
+
+    /// The town centre first (block 8's uses refer to its buildings), then
+    /// as version 8.
+    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
+        for c in self.mixed_cells {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Mixed);
+            }
+        }
+        for id in self.mixed_buildings {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.zone = crate::Zone::Mixed;
+            }
+        }
+        w.growth.acc_mixed = self.acc_mixed;
+        [w.people.modes_today, w.people.modes_yesterday] = self.modes;
+        self.v8.restore(w)
+    }
+}
+
+/// Extension block, version 11: version 10 plus the forms of buildings
+/// (detached, semi-detached, terrace, row, corner) that differ from what
+/// their zone and level imply, and the houses zone (low-density housing).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV11 {
+    v10: ExtensionV10,
+    forms: Vec<(BuildingId, crate::Form)>,
+    /// Houses (low-density housing): cells and buildings the body writes as
+    /// town housing, and their pending growth.
+    houses_cells: Vec<crate::zoning::CellRef>,
+    houses_buildings: Vec<BuildingId>,
+    acc_houses: f32,
+}
+
+impl ExtensionV11 {
+    pub(crate) fn of(w: &World) -> ExtensionV11 {
+        ExtensionV11 {
+            v10: ExtensionV10::of(w),
+            forms: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.form != crate::buildings::default_form(b.zone, b.level))
+                .map(|(id, b)| (id, b.form))
+                .collect(),
+            houses_cells: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Houses))
+                .map(|(c, _)| c)
+                .collect(),
+            houses_buildings: w
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.zone == crate::Zone::Houses)
+                .map(|(id, _)| id)
+                .collect(),
+            acc_houses: w.growth.acc_houses,
+        }
+    }
+
+    /// As version 10 (the walkers' block, and where the roads changed since
+    /// they found their way into `redo`).
+    pub(crate) fn restore(self, w: &mut World, redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+        *redo = self.v10.walk_redo;
+        let walking = self.v10.v9.restore(w);
+        for c in self.houses_cells {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Houses);
+            }
+        }
+        for id in self.houses_buildings {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.zone = crate::Zone::Houses;
+            }
+        }
+        w.growth.acc_houses = self.acc_houses;
+        set_default_forms(w);
+        for (id, f) in self.forms {
+            if let Some(b) = w.buildings.get_mut(id) {
+                b.form = f;
+            }
+        }
+        walking
+    }
+}
+
+/// Every building's form as its zone and level imply (saves before forms,
+/// and the buildings block 10 does not list).
+fn set_default_forms(w: &mut World) {
+    for b in w.buildings.values_mut() {
+        b.form = crate::buildings::default_form(b.zone, b.level);
+    }
+}
+
+/// Extension block, version 12: version 11 plus the road kinds the body
+/// writes as streets (narrow and pedestrian streets), by segment, as the
+/// kind's index, and the cells of squares (written as residential).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV12 {
+    v11: ExtensionV11,
+    kinds: Vec<(crate::SegmentId, u8)>,
+    squares: Vec<crate::zoning::CellRef>,
+}
+
+impl ExtensionV12 {
+    pub(crate) fn of(w: &World) -> ExtensionV12 {
+        use crate::RoadKind;
+        ExtensionV12 {
+            v11: ExtensionV11::of(w),
+            kinds: w
+                .roads
+                .segments
+                .iter()
+                .filter_map(|(id, seg)| match seg.kind {
+                    RoadKind::Narrow => Some((id, 3)),
+                    RoadKind::Pedestrian => Some((id, 4)),
+                    _ => None,
+                })
+                .collect(),
+            squares: w
+                .zoning
+                .cells()
+                .filter(|(_, x)| x.zone == Some(crate::Zone::Square))
+                .map(|(c, _)| c)
+                .collect(),
+        }
+    }
+
+    pub(crate) fn restore(self, w: &mut World, redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+        use crate::RoadKind;
+        for (id, k) in self.kinds {
+            let kind = match k {
+                3 => RoadKind::Narrow,
+                4 => RoadKind::Pedestrian,
+                _ => continue,
+            };
+            if let Some(seg) = w.roads.segments.get_mut(id)
+                && seg.kind == RoadKind::Street
+            {
+                // Speed and capacity were saved as this kind's.
+                seg.kind = kind;
+            }
+        }
+        for c in self.squares {
+            if let Some(x) = w.zoning.cell_mut(c) {
+                x.zone = Some(crate::Zone::Square);
+            }
+        }
+        // The junctions' arms name their road's kind.
+        let roads = &w.roads;
+        for j in w.traffic.junction_states.values_mut() {
+            for a in &mut j.arms {
+                if let Some(seg) = roads.segments.get(a.segment) {
+                    a.kind = seg.kind;
+                }
+            }
+        }
+        self.v11.restore(w, redo)
+    }
+}
+
+/// Extension block, version 13: version 12 plus the class of every vehicle
+/// on the road (`traffic::VehicleClass`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV13 {
+    v12: ExtensionV12,
+    classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+}
+
+impl ExtensionV13 {
+    pub(crate) fn of(w: &World) -> ExtensionV13 {
+        ExtensionV13 {
+            v12: ExtensionV12::of(w),
             classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
         }
     }
 
-    /// Everything but the walkers: returns their block.
-    pub(crate) fn restore(self, w: &mut World) -> ExtensionV6 {
-        let walkers = self.v7.restore(w);
+    pub(crate) fn restore(self, w: &mut World, redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+        let walking = self.v12.restore(w, redo);
         for (id, class) in self.classes {
             if let Some(v) = w.vehicles.get_mut(id) {
                 v.class = class;
             }
         }
-        walkers
+        walking
     }
 }
 
@@ -363,6 +612,44 @@ fn restore_classes(w: &mut World) {
             None => crate::VehicleClass::Car,
         };
         w.vehicles[id].class = class;
+    }
+}
+
+/// The use a worker of `workplace` works for when the save does not say:
+/// its first workplace use.
+fn default_work(w: &World, workplace: BuildingId) -> Option<crate::Use> {
+    w.buildings.get(workplace)?.uses.work().next().map(|s| s.kind)
+}
+
+/// Every job's use as a save without block 8 implies.
+fn set_default_work(w: &mut World) {
+    let ids: Vec<crate::CitizenId> = w.citizens.keys().collect();
+    for id in ids {
+        let Some(j) = w.citizens[id].job else { continue };
+        if let Some(u) = default_work(w, j.workplace)
+            && let Some(job) = w.citizens[id].job.as_mut()
+        {
+            job.work = u;
+        }
+    }
+}
+
+/// Extension block, version 10: version 9 plus `walk::Walking::redo`
+/// (where the roads changed since the walkers' routes were found), so a
+/// world saved between a road edit and the next step finds the same
+/// walkers' ways again as the one that was not saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV10 {
+    v9: ExtensionV9,
+    walk_redo: Option<Vec<([f32; 2], [f32; 2])>>,
+}
+
+impl ExtensionV10 {
+    pub(crate) fn of(w: &World) -> ExtensionV10 {
+        ExtensionV10 {
+            v9: ExtensionV9::of(w),
+            walk_redo: w.walking.redo.clone(),
+        }
     }
 }
 
@@ -382,7 +669,11 @@ fn restore_last_day_traffic(w: &mut World) {
 /// `stats::update` computes them.
 fn restore_derived(w: &mut World) {
     let (_, _, workforce) = crate::stats::labour(w);
+    let mixed = w.buildings.values().filter(|b| b.zone == crate::Zone::Mixed).count() as u32;
+    let houses = w.buildings.values().filter(|b| b.zone == crate::Zone::Houses).count() as u32;
     let s = &mut w.stats;
+    s.buildings_mixed = mixed;
+    s.buildings_houses = houses;
     s.workforce = workforce;
     s.vacant_jobs = s.jobs.saturating_sub(s.employed);
 }
@@ -392,7 +683,8 @@ pub enum LoadError {
     /// Not a CitySim save.
     BadMagic,
     UnsupportedVersion(u32),
-    Corrupt(String),
+    /// A damaged file: which part, what is wrong ([`Corruption`]).
+    Corrupt(Corruption),
 }
 
 impl fmt::Display for LoadError {
@@ -400,8 +692,14 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::BadMagic => write!(f, "not a CitySim save file"),
             LoadError::UnsupportedVersion(v) => write!(f, "unsupported save version {v}"),
-            LoadError::Corrupt(e) => write!(f, "corrupt save: {e}"),
+            LoadError::Corrupt(e) => write!(f, "damaged save: {e}"),
         }
+    }
+}
+
+impl From<Corruption> for LoadError {
+    fn from(c: Corruption) -> LoadError {
+        LoadError::Corrupt(c)
     }
 }
 
@@ -413,9 +711,47 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV8::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
+}
+
+/// A save of `w` as format `format` (6 or 7, which share the body) with
+/// extension block version `ext` (1 to [`EXTENSION_VERSION`], 0 for none):
+/// the files earlier builds wrote, for tests that load them.
+#[doc(hidden)]
+pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 * 1024);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&format.to_le_bytes());
+    out.extend_from_slice(&postcard::to_stdvec(w).expect("World is always serialisable"));
+    let block = match ext {
+        0 => None,
+        1 => postcard::to_stdvec(&(1u32, ExtensionV1::of(w))).ok(),
+        2 => postcard::to_stdvec(&(2u32, ExtensionV2::of(w))).ok(),
+        3 => postcard::to_stdvec(&(3u32, ExtensionV3::of(w))).ok(),
+        4 => postcard::to_stdvec(&(4u32, ExtensionV4::of(w))).ok(),
+        5 => postcard::to_stdvec(&(5u32, ExtensionV5::of(w))).ok(),
+        6 => postcard::to_stdvec(&(6u32, ExtensionV6::of(w))).ok(),
+        7 => postcard::to_stdvec(&(7u32, ExtensionV7::of(w))).ok(),
+        8 => postcard::to_stdvec(&(8u32, ExtensionV8::of(w))).ok(),
+        9 => postcard::to_stdvec(&(9u32, ExtensionV9::of(w))).ok(),
+        10 => postcard::to_stdvec(&(10u32, ExtensionV10::of(w))).ok(),
+        11 => postcard::to_stdvec(&(11u32, ExtensionV11::of(w))).ok(),
+        12 => postcard::to_stdvec(&(12u32, ExtensionV12::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV13::of(w))).ok(),
+    };
+    out.extend_from_slice(&block.unwrap_or_default());
+    out
+}
+
+/// Where the extension block starts in a save of format 6 or 7 (the length
+/// of magic, version and body), for tests that damage the block.
+#[doc(hidden)]
+pub fn body_end(bytes: &[u8]) -> Option<usize> {
+    let rest = bytes.get(8..)?;
+    let (_, tail): (World, &[u8]) = postcard::take_from_bytes(rest).ok()?;
+    Some(bytes.len() - tail.len())
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
@@ -426,7 +762,9 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !(OLDEST_LOADABLE_VERSION..=FORMAT_VERSION).contains(&version) || UNLOADABLE_VERSIONS.contains(&version) {
         return Err(LoadError::UnsupportedVersion(version));
     }
-    let corrupt = |e: postcard::Error| LoadError::Corrupt(e.to_string());
+    let _p = crate::prof::span("load");
+    let corrupt = |e: postcard::Error| Corruption::new(SavePart::Body, Damage::Unreadable, e.to_string());
+    let decode = crate::prof::span("load.decode");
     let (mut world, rest): (World, &[u8]) = match version {
         3 => {
             let (old, rest): (v3::WorldV3, &[u8]) = postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?;
@@ -438,17 +776,26 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         }
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
-    check_loaded(&world).map_err(LoadError::Corrupt)?;
-    if version >= 5 {
-        check_people(&world).map_err(LoadError::Corrupt)?;
+    drop(decode);
+    {
+        let _p = crate::prof::span("load.check");
+        check::structure(&world, version)?;
     }
+    // Jobs are for their workplace's first use unless block 8 says more.
+    set_default_work(&mut world);
+    let ext = crate::prof::span("load.extension");
     let mut walking: Option<ExtensionV6> = None;
+    let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     let mut classes = false;
     if !rest.is_empty() {
-        let (ext_version, rest): (u32, &[u8]) =
-            postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(format!("extension: {e}")))?;
+        let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
+            .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
         // A newer block than this build knows: keep the defaults.
-        let bad = |e: postcard::Error| LoadError::Corrupt(format!("extension: {e}"));
+        let part = SavePart::Extension(ext_version);
+        let bad = |e: postcard::Error| Corruption::new(part, Damage::Unreadable, e.to_string());
+        if (1..=EXTENSION_VERSION).contains(&ext_version) {
+            check_extension(&world, ext_version, rest, part)?;
+        }
         match ext_version {
             1 => postcard::from_bytes::<ExtensionV1>(rest)
                 .map_err(bad)?
@@ -483,7 +830,30 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             8 => {
                 let e = postcard::from_bytes::<ExtensionV8>(rest).map_err(bad)?;
                 walking = Some(e.restore(&mut world));
+            }
+            9 => {
+                let e = postcard::from_bytes::<ExtensionV9>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world));
+                set_default_forms(&mut world);
+            }
+            11 => {
+                let e = postcard::from_bytes::<ExtensionV11>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world, &mut walk_redo));
+            }
+            12 => {
+                let e = postcard::from_bytes::<ExtensionV12>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world, &mut walk_redo));
+            }
+            13 => {
+                let e = postcard::from_bytes::<ExtensionV13>(rest).map_err(bad)?;
+                walking = Some(e.restore(&mut world, &mut walk_redo));
                 classes = true;
+            }
+            10 => {
+                let e = postcard::from_bytes::<ExtensionV10>(rest).map_err(bad)?;
+                walk_redo = e.walk_redo;
+                walking = Some(e.v9.restore(&mut world));
+                set_default_forms(&mut world);
             }
             _ => {}
         }
@@ -491,17 +861,29 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !classes {
         restore_classes(&mut world);
     }
-    restore_derived(&mut world);
-    world.roads.refresh_tables();
-    // Junctions saved before turn pockets: today's geometry.
-    crate::traffic::upgrade_junction_geometry(&mut world);
-    world.cache.ensure_roads(&world.roads, world.versions.roads);
-    world.cache.ensure_zoning(&world.zoning);
+    drop(ext);
+    {
+        let _p = crate::prof::span("load.derived");
+        restore_derived(&mut world);
+        world.roads.refresh_tables();
+    }
+    {
+        // Junctions saved before turn pockets: today's geometry.
+        let _p = crate::prof::span("load.junctions");
+        crate::traffic::upgrade_junction_geometry(&mut world);
+    }
+    {
+        let _p = crate::prof::span("load.cache");
+        world.cache.ensure_roads(&world.roads, world.versions.roads);
+        world.cache.ensure_zoning(&world.zoning);
+    }
     // Block grids are not stored: found again, and made where a save from
     // before them has per-road lattices.
+    let faces = crate::prof::span("load.faces");
     if version >= 7 && crate::blocks::derive_faces(&mut world) > 0 {
         world.cache.ensure_zoning(&world.zoning);
     }
+    drop(faces);
     if version == 6 {
         // Zoning blocks of the version-6 kind (two rows, straight blocks
         // along curves): made again the current way; zones move onto the
@@ -510,7 +892,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         world.cache.ensure_zoning(&world.zoning);
     }
     if version == 3 {
-        crate::growth::convert_legacy_lots(&mut world);
+        crate::lots::convert_legacy_lots(&mut world);
         crate::traffic::sync_junctions(&mut world);
     }
     if version < 5 {
@@ -519,9 +901,124 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     // People on foot: the network for these roads, then the walkers under
     // way (older saves: their walks stay timed off screen).
     if let Some(e) = walking {
+        let _p = crate::prof::span("load.walking");
         crate::walk::restore(&mut world, e.walkers, e.timers, e.stats, e.routes_for);
     }
+    // Walks on the map whose walker the file does not hold (a block older
+    // than 6) are timed off screen.
+    let lost: Vec<crate::CitizenId> = world
+        .citizens
+        .iter()
+        .filter(|(id, c)| {
+            matches!(c.location, crate::citizens::Location::Travelling(j)
+                if j.mode == crate::citizens::TravelMode::Walking && j.arrive_tick.is_none())
+                && crate::walk::walker_of(&world, *id).is_none()
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in lost {
+        crate::day::continue_off_screen(&mut world, id);
+    }
+    // The walkers' pending ways: as saved, or nothing pending when they
+    // were found on these roads (an older save between an edit and the
+    // next step: all are found again).
+    world.walking.redo = match walk_redo {
+        Some(r) => Some(r),
+        None if world.walking.routes_for == world.versions.roads => Some(Vec::new()),
+        None => None,
+    };
+    {
+        // Derived state built now rather than on the first step or edit
+        // (the same content whenever it is built).
+        let _p = crate::prof::span("load.warm");
+        crate::traffic::remember_junction_inputs(&mut world);
+        crate::drive::ensure_tables(&mut world);
+        for j in world.traffic.junction_states.values_mut() {
+            j.restore_caches();
+        }
+    }
+    {
+        let _p = crate::prof::span("load.check_settled");
+        check::settled(&world)?;
+    }
     Ok(world)
+}
+
+/// Pending growth events of a zone kept in a block: a small count (a
+/// non-finite one would stall the zone's growth for good).
+fn growth_ok(acc: f32, part: SavePart) -> Result<(), Corruption> {
+    if acc.is_finite() && (-1.0..=4.0).contains(&acc) {
+        Ok(())
+    } else {
+        Err(Corruption::new(
+            part,
+            Damage::Unreadable,
+            format!("pending growth {acc}"),
+        ))
+    }
+}
+
+/// The parts of an extension block that are put into the world as they
+/// are (strips, rings, walkers), checked before they are.
+fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Result<(), Corruption> {
+    let read = |e: postcard::Error| Corruption::new(part, Damage::Unreadable, e.to_string());
+    let (strips, rings, walkers) = match version {
+        4 => (
+            postcard::from_bytes::<ExtensionV4>(bytes).map_err(read)?.strips,
+            Vec::new(),
+            Vec::new(),
+        ),
+        5 => (
+            postcard::from_bytes::<ExtensionV5>(bytes).map_err(read)?.v4.strips,
+            Vec::new(),
+            Vec::new(),
+        ),
+        6 => {
+            let e = postcard::from_bytes::<ExtensionV6>(bytes).map_err(read)?;
+            (e.v5.v4.strips, Vec::new(), e.walkers)
+        }
+        7 => {
+            let e = postcard::from_bytes::<ExtensionV7>(bytes).map_err(read)?;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        8 => {
+            let e = postcard::from_bytes::<ExtensionV8>(bytes).map_err(read)?.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        9 => {
+            let e = postcard::from_bytes::<ExtensionV9>(bytes).map_err(read)?;
+            growth_ok(e.acc_mixed, part)?;
+            let e = e.v8.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        10 => {
+            let e = postcard::from_bytes::<ExtensionV10>(bytes).map_err(read)?;
+            growth_ok(e.v9.acc_mixed, part)?;
+            check::redo(&e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
+            let e = e.v9.v8.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        11..=13 => {
+            let e = if version == 13 {
+                postcard::from_bytes::<ExtensionV13>(bytes).map_err(read)?.v12.v11
+            } else if version == 12 {
+                postcard::from_bytes::<ExtensionV12>(bytes).map_err(read)?.v11
+            } else {
+                postcard::from_bytes::<ExtensionV11>(bytes).map_err(read)?
+            };
+            growth_ok(e.acc_houses, part)?;
+            let e = e.v10;
+            growth_ok(e.v9.acc_mixed, part)?;
+            check::redo(&e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
+            let e = e.v9.v8.v7;
+            (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
+        }
+        _ => return Ok(()),
+    };
+    check::strips(w, &strips, part)?;
+    check::rings(w, &rings, part)?;
+    check::walkers(w, &walkers, part)?;
+    Ok(())
 }
 
 /// Older saves: give their households citizens, stock the shops, recompute
@@ -549,31 +1046,31 @@ fn upgrade_people(w: &mut World) {
     }
     // Occupancy as the old households say (a damaged save may disagree).
     for b in w.buildings.values_mut() {
-        b.occupied = 0;
+        for u in b.uses.iter_mut() {
+            u.occupied = 0;
+        }
     }
     let mut over = Vec::new();
     for (hid, h) in w.households.iter() {
         let b = &mut w.buildings[h.home];
-        if b.occupied + h.members as u32 > b.capacity || h.members == 0 {
+        if !b.room_for(h.members as u32) || h.members == 0 {
             over.push(hid);
             continue;
         }
-        b.occupied += h.members as u32;
+        b.enter_home(h.members as u32);
         if let Some(j) = h.job
             && let Some(jb) = w.buildings.get_mut(j)
-            && jb.kind != crate::Zone::Residential
-            && jb.occupied < jb.capacity
+            && let Some(work) = jb.uses.vacancy().map(|s| s.kind)
+            && let Some(s) = jb.slot_mut(work)
         {
-            jb.occupied += 1;
+            s.occupied += 1;
         }
     }
     for hid in over {
         w.households.remove(hid);
     }
     for h in w.households.values_mut() {
-        if h.job
-            .is_some_and(|j| w.buildings.get(j).is_none_or(|b| b.kind == crate::Zone::Residential))
-        {
+        if h.job.is_some_and(|j| w.buildings.get(j).is_none_or(|b| !b.has_jobs())) {
             h.job = None;
         }
     }
@@ -588,90 +1085,10 @@ fn upgrade_people(w: &mut World) {
     crate::stats::update(w);
 }
 
-/// References between citizens, households and buildings in a version-5
-/// save (a damaged one could index out of range later).
-fn check_people(w: &World) -> Result<(), String> {
-    for (id, c) in w.citizens.iter() {
-        let Some(h) = w.households.get(c.household) else {
-            return Err(format!("{id:?} has no household"));
-        };
-        if !h.citizens.contains(&id) {
-            return Err(format!("{id:?} not in its household"));
-        }
-        if c.job.is_some_and(|j| !w.buildings.contains_key(j.workplace)) {
-            return Err(format!("{id:?} works nowhere"));
-        }
-        if !c.leisure_need.is_finite() || !c.happiness.total.is_finite() {
-            return Err(format!("{id:?} has bad numbers"));
-        }
-    }
-    for (hid, h) in w.households.iter() {
-        if !w.buildings.contains_key(h.home) {
-            return Err(format!("{hid:?} has no home"));
-        }
-        for &c in &h.citizens {
-            if w.citizens.get(c).is_none_or(|c| c.household != hid) {
-                return Err(format!("{hid:?} lists a stranger"));
-            }
-        }
-        if !h.goods.is_finite() {
-            return Err(format!("{hid:?} has bad goods"));
-        }
-    }
-    for p in w.people.places.values() {
-        if !p.stock.is_finite() {
-            return Err("bad stock".into());
-        }
-    }
-    Ok(())
-}
-
-/// Checks on a decoded world for damage the simulation cannot survive
-/// (index panics, a road graph pointing at missing nodes, negative or
-/// non-finite road numbers that break path search), so a damaged file is
-/// reported as corrupt instead of crashing or hanging the game later.
-/// Deliberately not the full invariants: worlds put together by writing
-/// public fields (tests, dev tooling) must still load.
-fn check_loaded(w: &World) -> Result<(), String> {
-    if w.zoning.lattice(crate::LatticeId::WORLD).is_none() {
-        return Err("zoning has no world lattice".into());
-    }
-    for b in &w.zoning.blocks {
-        if w.zoning.lattice(b.lattice).is_none() || !w.roads.segments.contains_key(b.segment) {
-            return Err("a zone block points nowhere".into());
-        }
-    }
-    for (c, x) in w.zoning.cells() {
-        if x.building.is_some_and(|b| !w.buildings.contains_key(b)) {
-            return Err(format!("{c:?} holds a missing building"));
-        }
-    }
-    for (n, node) in w.roads.nodes.iter() {
-        if !node.pos.iter().all(|x| x.is_finite()) {
-            return Err(format!("{n:?} has a non-finite position"));
-        }
-    }
-    for (s, seg) in w.roads.segments.iter() {
-        let positive = |x: f32| x.is_finite() && x > 0.0;
-        if !positive(seg.length) || !positive(seg.speed_limit) || !seg.capacity.into_iter().all(positive) {
-            return Err(format!("{s:?} has a bad length, speed limit or capacity"));
-        }
-        if !seg.load.iter().all(|x| x.is_finite() && *x >= 0.0) {
-            return Err(format!("{s:?} has a bad load"));
-        }
-    }
-    w.roads.validate()?;
-    let tax = w.economy.tax_rate;
-    if !(tax.is_finite() && (0.0..=balance::MAX_TAX_RATE).contains(&tax)) {
-        return Err(format!("tax rate {tax}"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cell, Command};
+    use crate::{Cell, Command, balance};
 
     /// A save written before the extension block existed: just the body.
     fn body_only(w: &World) -> Vec<u8> {
@@ -732,6 +1149,45 @@ mod tests {
         let old: World = postcard::from_bytes(&bytes[8..]).unwrap();
         assert_eq!(old.buildings, w.buildings);
         assert_eq!(load(&bytes).unwrap(), w);
+    }
+
+    #[test]
+    fn buildings_of_several_uses_round_trip_and_older_builds_read_the_use_of_their_zone() {
+        use crate::{Use, UseSlot, Uses};
+        let mut w = town();
+        let id = w.buildings.keys().next().expect("a house");
+        let homes = *w.buildings[id].uses.get(Use::Homes).expect("homes");
+        // A shop floor under the flats (written by hand: the uses are what
+        // this is about), with a worker of the town on it.
+        w.buildings[id].uses = Uses::of(&[UseSlot::new(Use::Shops, 4), homes]);
+        let worker = w
+            .citizens
+            .keys()
+            .find(|&c| w.citizens[c].job.is_none() && w.citizens[c].drives());
+        if let Some(c) = worker {
+            let shift = crate::life::shift_for(&mut w, id, Use::Shops, false);
+            crate::people::hire(&mut w, c, id, Use::Shops, shift);
+        }
+        let loaded = load(&save(&w)).unwrap();
+        assert_eq!(loaded.buildings[id].uses, w.buildings[id].uses);
+        assert_eq!(loaded, w);
+        // An older build reads the body only: the homes of a building on
+        // residential land, residents and all.
+        let old: World = postcard::from_bytes(&body_only(&w)[8..]).unwrap();
+        assert_eq!(old.buildings[id].uses, Uses::of(&[homes]));
+        // A job at a workplace of one use needs no record.
+        assert!(ExtensionV8::of(&loaded).jobs.is_empty());
+        // The town centre: written as housing in the body, itself again
+        // from block 9.
+        let cell = w.buildings[id].cells().next().unwrap();
+        w.buildings[id].zone = crate::Zone::Mixed;
+        w.zoning.cell_mut(cell).unwrap().zone = Some(crate::Zone::Mixed);
+        let loaded = load(&save(&w)).unwrap();
+        assert_eq!(loaded.buildings[id].zone, crate::Zone::Mixed);
+        assert_eq!(loaded.zoning.cell(cell).unwrap().zone, Some(crate::Zone::Mixed));
+        let old: World = postcard::from_bytes(&body_only(&w)[8..]).unwrap();
+        assert_eq!(old.buildings[id].zone, crate::Zone::Residential);
+        assert_eq!(old.zoning.cell(cell).unwrap().zone, Some(crate::Zone::Residential));
     }
 
     #[test]

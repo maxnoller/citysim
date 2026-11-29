@@ -284,14 +284,18 @@ fn road_blocked_by_building() {
     let mut w = blank();
     road(&mut w, (0, 0), (10, 0)).unwrap();
     let id = w.buildings.insert(Building {
-        kind: Zone::Residential,
+        zone: Zone::Residential,
         footprint: citysim_sim::Footprint::world(CellRect::single(c(5, 1)), Facing::MinusY),
         level: 1,
-        capacity: 4,
-        occupied: 0,
+        uses: citysim_sim::Uses::of(&[citysim_sim::UseSlot {
+            kind: citysim_sim::Use::Homes,
+            capacity: 4,
+            occupied: 0,
+        }]),
         facing: Facing::MinusY,
         seed: 7,
         created_tick: 0,
+        form: citysim_sim::Form::Detached,
     });
     citysim_sim::growth::place_cells(&mut w, id);
     assert_eq!(
@@ -602,14 +606,18 @@ fn bulldoze_removes_buildings_and_keeps_zone() {
     .unwrap();
     let fp = CellRect::from_corners(c(2, 1), c(3, 2));
     let id = w.buildings.insert(Building {
-        kind: Zone::Residential,
+        zone: Zone::Residential,
         footprint: citysim_sim::Footprint::world(fp, Facing::MinusY),
         level: 1,
-        capacity: 8,
-        occupied: 0,
+        uses: citysim_sim::Uses::of(&[citysim_sim::UseSlot {
+            kind: citysim_sim::Use::Homes,
+            capacity: 8,
+            occupied: 0,
+        }]),
         facing: Facing::MinusY,
         seed: 7,
         created_tick: 0,
+        form: citysim_sim::Form::Detached,
     });
     citysim_sim::growth::place_cells(&mut w, id);
     let vb = w.versions.buildings;
@@ -867,15 +875,22 @@ fn facing_helpers() {
 fn building_visual_fields_round_trip() {
     let mut w = blank();
     let id = w.buildings.insert(Building {
-        kind: Zone::Commercial,
+        zone: Zone::Commercial,
         footprint: citysim_sim::Footprint::world(CellRect::from_corners(c(1, 1), c(2, 3)), Facing::MinusX),
         level: 3,
-        capacity: 20,
-        occupied: 5,
+        uses: citysim_sim::Uses::of(&[citysim_sim::UseSlot {
+            kind: citysim_sim::Use::Shops,
+            capacity: 20,
+            occupied: 0,
+        }]),
         facing: Facing::MinusX,
         seed: 0xDEAD_BEEF,
         created_tick: 1234,
+        form: citysim_sim::Form::Detached,
     });
+    // (A hand-placed building takes its cells: a save whose lots and cells
+    // disagree is refused as damaged.)
+    citysim_sim::growth::place_cells(&mut w, id);
     let loaded = World::load(&w.save()).unwrap();
     let b = &loaded.buildings[id];
     assert_eq!(

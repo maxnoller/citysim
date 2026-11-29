@@ -4,9 +4,10 @@
 //! give-way markings and signs on the yielding arms of priority junctions.
 //!
 //! Static furniture (poles, housings, signs, shark teeth) is one mesh per
-//! junction, rebuilt only when that junction's control or geometry changes.
-//! Each signal head has one small entity for its lit lens, which swaps mesh
-//! and material when the aspect changes (checked ten times a second).
+//! junction, rebuilt only when that junction's control or geometry changes
+//! (control re-checked four times a second). Each signal head has one small
+//! entity for its lit lens, which swaps mesh and material when the aspect
+//! changes (checked every frame).
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -205,7 +206,9 @@ fn furniture(
                 arm.center + arm.dir * (t1 - arm.setback) + right * o1,
                 arm.center + arm.dir * (t0 - arm.setback) + right * o1,
             ];
-            m.quad_up(q.map(|p| Vec3::new(p.x, MARK_Y + 0.004, p.y)), white);
+            m.glow(Glow::Paint, 0.0, |m| {
+                m.quad_up(q.map(|p| Vec3::new(p.x, MARK_Y + 0.004, p.y)), white)
+            });
         };
         match control {
             JunctionControl::Signal => {
@@ -259,7 +262,7 @@ fn furniture(
                     let b = a + right * 0.45;
                     let tip = (a + b) * 0.5 + arm.dir * 0.65;
                     // Point towards the arriving driver.
-                    tri2(&mut m, a, b, tip, MARK_Y + 0.004, white);
+                    m.glow(Glow::Paint, 0.0, |m| tri2(m, a, b, tip, MARK_Y + 0.004, white));
                     o += 0.7;
                 }
                 // Give-way sign: red-bordered white triangle, point down.
@@ -303,6 +306,7 @@ fn sync_junctions(
     time: Res<Time<Real>>,
     shared: Res<super::roads::SharedLayout>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("signals::sync_junctions");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
     let roads_changed = state.roads_key != Some(key);

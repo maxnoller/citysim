@@ -2,9 +2,9 @@
 //!
 //! * Inside the map: woods and copses from a noise field, cleared from
 //!   zoned or built land (zoning cells of any lattice) and from the drawn
-//!   roads and their verges. Merged into one mesh per 256 m chunk; a chunk
-//!   is re-meshed only when the zoning or the roads in it change. Density
-//!   follows `GraphicsQuality`.
+//!   roads and their verges. Merged into a near and a far mesh per 256 m
+//!   chunk; a chunk is re-meshed only when the zoning or the roads in it
+//!   change. Density follows `GraphicsQuality`.
 //! * Around the map: cheaper trees in the countryside out to the fog, kept
 //!   clear of the highway corridor.
 //! * While a road is being drawn (`CurveToolView`), the trees its ghost
@@ -20,6 +20,7 @@ use bevy::prelude::*;
 use citysim_sim::{CELL_SIZE, Cell, MAP_CELLS, MAP_SIZE_M, World};
 
 use super::budget::FrameBudget;
+use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use super::greens::{Greens, GreensUpdate};
 use super::land::RoadEdges;
 use super::mesh_util::MeshBuilder;
@@ -73,6 +74,12 @@ struct TreeChunks {
     partial: Option<PartialChunk>,
     /// `SimWorld::generation` the chunks were made for.
     generation: Option<u64>,
+    /// Chunks the world's changes reached since the hashes were made.
+    dirty: DirtyChunks,
+    /// The greens seen (`Greens::version`), their keys and areas.
+    greens_seen: u64,
+    greens_were: Vec<(u64, [u32; 6])>,
+    greens_area: Vec<((u64, [u32; 6]), citysim_sim::changes::Area)>,
     /// Chunk -> (cells hash, [near, far] entities, trees placed, density
     /// quality it was meshed for).
     chunks: HashMap<IVec2, (u64, [Entity; 2], usize, GraphicsQuality)>,
@@ -93,13 +100,16 @@ pub struct TreesPlugin;
 
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TreeCount>().add_systems(
-            Update,
-            (rebuild_trees, rebuild_outside)
-                .in_set(GameSet::Render)
-                .after(super::land::LandUpdate)
-                .after(GreensUpdate),
-        );
+        crate::gfx::follow::needed(app);
+        app.init_resource::<TreeCount>()
+            .init_resource::<super::budget::SharedRemesh>()
+            .add_systems(
+                Update,
+                (rebuild_trees.in_set(super::follow::Rebuild::Trees), rebuild_outside)
+                    .in_set(GameSet::Render)
+                    .after(super::land::LandUpdate)
+                    .after(GreensUpdate),
+            );
     }
 }
 
@@ -324,14 +334,34 @@ pub fn sheet_models() -> Vec<(MeshBuilder, MeshBuilder)> {
 /// What a tree chunk depends on: zoning cells with a zone or building whose
 /// centre is in it (or near), the roads near it (by their geometry) and the
 /// greens over it.
-fn chunk_hashes(world: &World, ghost: &Ghost, greens: &Greens) -> HashMap<IVec2, u64> {
+/// What tells one green from another (its face, signature and box).
+fn green_key(g: &citysim_sim::faces::Leftover) -> (u64, [u32; 6]) {
+    let mut h = DefaultHasher::new();
+    (g.face, g.signature).hash(&mut h);
+    let (lo, hi) = green_area(g);
+    (h.finish(), [lo[0], lo[1], hi[0], hi[1], g.step, 0.0].map(f32::to_bits))
+}
+
+/// The box a green covers.
+fn green_area(g: &citysim_sim::faces::Leftover) -> citysim_sim::changes::Area {
+    let lo = g.origin;
+    let hi = [lo[0] + g.size[0] as f32 * g.step, lo[1] + g.size[1] as f32 * g.step];
+    (lo, hi)
+}
+
+/// Each chunk's hash of the land its trees depend on (only the chunks
+/// `only` holds, if given).
+fn chunk_hashes(world: &World, ghost: &Ghost, greens: &Greens, only: Option<&DirtyChunks>) -> HashMap<IVec2, u64> {
     let size = CHUNK as f32 * CELL_SIZE;
     let mut hashers: HashMap<IVec2, DefaultHasher> = HashMap::new();
     let mut add = |lo: Vec2, hi: Vec2, f: &dyn Fn(&mut DefaultHasher)| {
         let (c0, c1) = (chunk_of(lo, size), chunk_of(hi, size));
         for y in c0.y..=c1.y {
             for x in c0.x..=c1.x {
-                f(hashers.entry(IVec2::new(x, y)).or_default());
+                let c = IVec2::new(x, y);
+                if only.is_none_or(|d| d.contains(c)) {
+                    f(hashers.entry(c).or_default());
+                }
             }
         }
     };
@@ -385,7 +415,44 @@ fn rebuild_trees(
     edges: Res<RoadEdges>,
     (view, time, greens): (Option<Res<CurveToolView>>, Res<Time<Real>>, Res<Greens>),
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
+    (changes, rebuild): (Res<WorldChanges>, Res<RebuildBudget>),
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
+    let _t = crate::gfx::dev::systimes::time("trees::rebuild_trees");
+    {
+        use citysim_sim::changes::Kind;
+        // Trees keep clear of roads (16 m round a road's box) and taken cells.
+        let size = CHUNK as f32 * CELL_SIZE;
+        state.dirty.mark(&changes, &[Kind::Roads, Kind::Grid], size, 24.0);
+        // Greens keep trees out: the chunks of greens made or gone.
+        if state.greens_seen != greens.version {
+            state.greens_seen = greens.version;
+            let now: Vec<(u64, [u32; 6])> = greens.areas.iter().map(green_key).collect();
+            let made: Vec<citysim_sim::changes::Area> = greens
+                .areas
+                .iter()
+                .filter(|g| !state.greens_were.contains(&green_key(g)))
+                .map(green_area)
+                .collect();
+            for a in made {
+                state.dirty.mark_area(a, size, 0.0);
+            }
+            let gone: Vec<citysim_sim::changes::Area> = state
+                .greens_area
+                .iter()
+                .filter(|(k, _)| !now.contains(k))
+                .map(|(_, a)| *a)
+                .collect();
+            for a in gone {
+                state.dirty.mark_area(a, size, 0.0);
+            }
+            state.greens_area = greens.areas.iter().map(|g| (green_key(g), green_area(g))).collect();
+            state.greens_were = now;
+        }
+    }
     state.since_ghost += time.delta_secs();
     let quality = drawn_quality(applied.as_deref(), *requested);
     let ghost = view.map(|v| Ghost::of(&v)).unwrap_or_default();
@@ -416,7 +483,21 @@ fn rebuild_trees(
     state.greens = greens.version;
     let land_key = (keys, key.2, greens.version);
     if state.land.as_ref().is_none_or(|(k, _, _)| *k != land_key) {
-        state.land = Some((land_key, chunk_hashes(world, &ghost, &greens), None));
+        // Only the world changed (the same ghost and greens): the hashes of
+        // the chunks its changes reached; else every chunk's.
+        let old = state.land.take();
+        let hashes = match old {
+            Some(((_, g, _), mut h, _)) if g == key.2 && !state.dirty.all => {
+                for c in state.dirty.chunks() {
+                    h.remove(&c);
+                }
+                h.extend(chunk_hashes(world, &ghost, &greens, Some(&state.dirty)));
+                h
+            }
+            _ => chunk_hashes(world, &ghost, &greens, None),
+        };
+        state.dirty.clear_all();
+        state.land = Some((land_key, hashes, None));
     }
     let (_, hashes, mut full) = state.land.take().expect("land");
     let dens = quality_settings(quality).tree_density;
@@ -457,7 +538,8 @@ fn rebuild_trees(
     } else {
         &*full.get_or_insert_with(|| Taken::new(world))
     };
-    let mut budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let share = rebuild.share();
+    let mut budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     // Chunks whose land changed first (nearest the change of the road
     // being drawn or built), then those of another quality; at least one a
@@ -471,11 +553,21 @@ fn rebuild_trees(
     if whole {
         budget = budget.unlimited();
     }
+    let quality_work = !other_quality.is_empty();
     let mut todo = changed;
     todo.extend(other_quality);
     state.stale = false;
+    // A road edit's chunks share the frame's rebuild budget; a quality
+    // change has its own.
+    let spent = |budget: &FrameBudget| {
+        if quality_work {
+            budget.spent()
+        } else {
+            !whole && share.spent()
+        }
+    };
     for (i, (c, hash)) in todo.into_iter().enumerate() {
-        if i >= 1 && budget.spent() {
+        if (i >= 1 && spent(&budget)) || (!quality_work && !whole && !share.may_start(i)) {
             state.stale = true;
             break;
         }
@@ -509,7 +601,7 @@ fn rebuild_trees(
                     }
                 }
                 p.row += 1;
-                if budget.spent() {
+                if spent(&budget) {
                     break;
                 }
             }
@@ -555,6 +647,7 @@ fn rebuild_trees(
             state.chunks.insert(c, (hash, ents, placed, quality));
         }
     }
+    remesh.end(&budget);
     count.0 = state.chunks.values().map(|(_, _, n, _)| n).sum();
     // Kept only while chunks wait for the new quality.
     if state.stale {
@@ -570,6 +663,10 @@ fn rebuild_outside(
     mats: Res<WorldMaterials>,
     mut state: Local<TreeChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
+    (mut remesh, frame): (
+        ResMut<super::budget::SharedRemesh>,
+        Option<Res<bevy::diagnostic::FrameCount>>,
+    ),
 ) {
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
@@ -593,7 +690,7 @@ fn rebuild_outside(
         state.outside_entry = entry_key;
     }
     let dens = quality_settings(quality).tree_density * 0.55;
-    let budget = FrameBudget::start(QUALITY_REMESH_MS);
+    let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let mut trees = Vec::new();
     let mut done = true;
     for j in 0..n {
@@ -621,7 +718,7 @@ fn rebuild_outside(
                         .max(-centre.y)
                         .max(centre.x - MAP_SIZE_M)
                         .max(centre.y - MAP_SIZE_M);
-                    if out > OUTSIDE_REACH {
+                    if out > OUTSIDE_REACH || super::water::near_river(centre, 3.0) {
                         continue;
                     }
                     if let Some((p, d)) = entry {
@@ -672,6 +769,7 @@ fn rebuild_outside(
             }
         }
     }
+    remesh.end(&budget);
     if done {
         state.outside_key = Some(key);
     }

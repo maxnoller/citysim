@@ -27,10 +27,13 @@
 //! * `window W H` — resize the window; `window` alone: its size `W H`.
 //! * `find-home` — the cell under a home near the camera's focus whose
 //!   first resident is at home, leaves for work within 1.5 in-game hours
-//!   and last drove there in 20-90 s: `ok X Y`.
+//!   and last drove there in 20-240 s: `ok X Y`.
 //! * `find-car [MIN]` — window position (logical px) of a slow car (easy to
 //!   click) near the middle of the screen with at least MIN metres (300)
 //!   still to go.
+//! * `find-ring-car X Y` — window position (logical px) of a car on screen
+//!   driving towards the junction at cell (X, Y) with its route going on
+//!   through it, 25-90 m before it: `X Y`.
 //! * `find-walker [MIN]` — the cell of a home whose first resident is on
 //!   a trip off the map (on foot preferred) with at least MIN real seconds
 //!   (10) to go: `ok X Y WALKING SECONDS_LEFT`.
@@ -254,6 +257,9 @@ fn tool_name(t: ActiveTool) -> &'static str {
         ActiveTool::Zone(Some(Zone::Residential)) => "zone-r",
         ActiveTool::Zone(Some(Zone::Commercial)) => "zone-c",
         ActiveTool::Zone(Some(Zone::Industrial)) => "zone-i",
+        ActiveTool::Zone(Some(Zone::Mixed)) => "zone-m",
+        ActiveTool::Zone(Some(Zone::Houses)) => "zone-h",
+        ActiveTool::Zone(Some(Zone::Square)) => "zone-s",
         ActiveTool::Zone(None) => "dezone",
     }
 }
@@ -579,7 +585,7 @@ fn run(
                 })
                 .map_or([1024.0, 1024.0], |p| [p.x, p.z]);
             // The first resident (the first one its people panel lists) is
-            // at home and leaves for work within two in-game hours.
+            // at home and leaves for work within 1.5 in-game hours.
             let now = w.time.tick;
             let hours = 3 * citysim_sim::balance::TICKS_PER_HOUR as u64 / 2;
             // ... and whose last commute was short (an interesting drive to
@@ -599,7 +605,7 @@ fn run(
             let best = w
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0 && worker_at_home(*id))
+                .filter(|(id, b)| b.residents() > 0 && worker_at_home(*id))
                 .map(|(_, b)| b.center())
                 .min_by(|a, b| {
                     let d = |p: [f32; 2]| (p[0] - focus[0]).powi(2) + (p[1] - focus[1]).powi(2);
@@ -686,7 +692,7 @@ fn run(
             let best = w
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0)
+                .filter(|(_, b)| b.residents() > 0)
                 .filter_map(|(id, b)| {
                     let c = citysim_sim::inspect::residents(w, id).next()?;
                     let (walk, s) = left(c)?;
@@ -707,13 +713,13 @@ fn run(
             let hit = w
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.kind == citysim_sim::Zone::Residential && b.occupied > 0)
+                .filter(|(_, b)| b.residents() > 0)
                 .filter_map(|(_, b)| {
                     let p = cam
                         .world_to_viewport(tf, crate::shared::sim_to_world(b.center(), 2.0))
                         .ok()?;
                     let inside = p.x > 120.0 && p.x < size.x - 460.0 && p.y > 110.0 && p.y < size.y - 170.0;
-                    inside.then_some((p, b.occupied))
+                    inside.then_some((p, b.residents()))
                 })
                 .max_by_key(|(_, n)| *n)
                 .ok_or("no lived-in home on screen")?;

@@ -37,7 +37,11 @@ pub(super) fn bounds_of(c: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
 }
 
 pub(super) fn tile_range(lo: [f32; 2], hi: [f32; 2]) -> (usize, usize, usize, usize) {
-    let t = |x: f32| (libm::floorf(x / TILE).max(-(BORDER as f32)) as i64 + BORDER).clamp(0, TILES as i64 - 1) as usize;
+    // (Clamped before the cast: a far or non-finite point lands in an edge tile.)
+    let t = |x: f32| {
+        (libm::floorf(x / TILE).clamp(-(BORDER as f32), TILES as f32) as i64 + BORDER).clamp(0, TILES as i64 - 1)
+            as usize
+    };
     (t(lo[0]), t(lo[1]), t(hi[0]), t(hi[1]))
 }
 

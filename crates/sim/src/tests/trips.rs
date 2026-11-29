@@ -55,7 +55,7 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
     let shop_pos: Vec<[f32; 2]> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Commercial)
+        .filter(|(_, b)| b.has_customers())
         .map(|(b, _)| centre(w, b))
         .collect();
     // The household with a car living nearest to a shop.
@@ -77,7 +77,8 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
                     && if walks {
                         walk_draw(w, c) < 0.5
                     } else {
-                        walk_draw(w, c) >= balance::WALK_SHARE_NEAR
+                        // Someone whose car trips are drawn on the road.
+                        walk_draw(w, c) >= balance::WALK_SHARE_NEAR && traffic::drawn_driver(w, c)
                     }
             })?;
             let hp = centre(w, h.home);
@@ -97,7 +98,7 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
     let mut shops: Vec<(f32, BuildingId)> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.kind == Zone::Commercial)
+        .filter(|(_, b)| b.has_customers())
         .map(|(b, _)| (geom::dist(hp, centre(w, b)), b))
         .collect();
     shops.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -115,8 +116,8 @@ fn short_trips_are_walked_longer_ones_driven() {
     let mut w = town(31);
     // Whether a trip of this length is walked is each person's daily
     // draw: someone who walks short ways today, someone who drives.
-    let (walker, near, _) = driver_at_home_where(&mut w, true);
-    let (driver, _, far) = driver_at_home_where(&mut w, false);
+    let (walker, near, far) = driver_at_home_where(&mut w, true);
+    let (driver, _, _) = driver_at_home_where(&mut w, false);
     let id = walker;
     let home = w.households[w.citizens[id].household].home;
     let d_near = geom::dist(centre(&w, home), centre(&w, near));
@@ -179,13 +180,25 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
     assert!(journey(&w, id).arrive_tick.is_none());
 }
 
-/// Start a car trip of `id` to `to` and step until the car is on the road.
+/// Start a car trip of `id` to `to` and step until the car is on the road
+/// (a start the busy street did not let through within
+/// `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
-    day::go(w, id, to, TripPurpose::Shopping, &[]);
-    for _ in 0..2000 {
-        w.step();
-        if let Some(v) = w.citizens[id].location.journey().and_then(|j| j.vehicle) {
-            return v;
+    let home = w.households[w.citizens[id].household].home;
+    for _ in 0..5 {
+        let now = w.time.tick;
+        w.citizens[id].has_car = false;
+        people::set_place(w, id, Activity::Home, Location::In(home), now + DAY);
+        day::go(w, id, to, TripPurpose::Shopping, &[]);
+        for _ in 0..2000 {
+            w.step();
+            let j = w.citizens[id].location.journey();
+            if let Some(v) = j.and_then(|j| j.vehicle) {
+                return v;
+            }
+            if j.is_none_or(|j| j.arrive_tick.is_some()) {
+                break;
+            }
         }
     }
     panic!("the car never started");
@@ -288,18 +301,13 @@ fn a_driver_heading_for_a_shop_that_has_closed_turns_back() {
 fn services_cost_more_per_resident_in_a_bigger_denser_city() {
     let w = town(36);
     let small = economy::running_costs(&w);
-    let pop: u32 = w
-        .buildings
-        .values()
-        .filter(|b| b.kind == Zone::Residential)
-        .map(|b| b.occupied)
-        .sum();
+    let pop: u32 = w.buildings.values().map(|b| b.residents()).sum();
     assert!(pop > 0);
     // The same homes five times as full, one level denser.
     let mut big = w.clone();
     for b in big.buildings.values_mut() {
-        if b.kind == Zone::Residential {
-            b.occupied *= 5;
+        if let Some(h) = b.slot_mut(crate::Use::Homes) {
+            h.occupied *= 5;
             b.level = (b.level + 1).min(3);
         }
     }
@@ -334,7 +342,7 @@ fn nobody_goes_out_for_longer_on_the_way_than_at_the_venue() {
                 continue;
             }
             for (b, bb) in w.buildings.iter() {
-                if bb.kind == Zone::Commercial {
+                if bb.has_customers() {
                     let off = (day::estimate_s(centre(&w, h.home), centre(&w, b)) - 50.0).abs();
                     if best.is_none_or(|x| off < x.0) {
                         best = Some((off, hid, b));
@@ -358,8 +366,9 @@ fn nobody_goes_out_for_longer_on_the_way_than_at_the_venue() {
         }
         // The far shop is the only venue (the others become workshops).
         for (b, bb) in w.buildings.iter_mut() {
-            if b != far && bb.kind == Zone::Commercial {
-                bb.kind = Zone::Industrial;
+            if b != far && bb.has_customers() {
+                bb.zone = Zone::Industrial;
+                bb.uses = crate::Uses::one(crate::Use::Industry, bb.uses.jobs());
             }
         }
         w.versions.buildings += 1;
@@ -471,4 +480,88 @@ fn lunch_breaks_go_back_to_work_and_the_day_free_go_out_for_lunch() {
         };
         assert!(ok, "{id:?} on a break is {:?} at {:?}", c.activity, c.location);
     }
+}
+
+#[test]
+fn every_destination_search_keeps_to_one_rule() {
+    let mut w = town(41);
+    let homes: Vec<BuildingId> = w.buildings.keys().filter(|&b| w.buildings[b].has_homes()).collect();
+    let (keep, exclude) = (homes[0], homes[1]);
+    // Refused by the cost or excluded:
+    // never chosen.
+    for _ in 0..200 {
+        let got = day::destination(&mut w, day::Pool::Homes, 4, Some(exclude), f32::MIN, |_, b, _| {
+            (b != keep).then_some(1.0)
+        });
+        assert!(got.is_some_and(|g| g != keep && g != exclude && w.buildings[g].has_homes()));
+    }
+    // The pool is the use asked for: shops are drawn from the shop floors.
+    for _ in 0..50 {
+        let got = day::destination(&mut w, day::Pool::Shops, 2, None, f32::MIN, |_, _, _| Some(0.0));
+        assert!(got.is_some_and(|g| w.buildings[g].has_customers()));
+    }
+    // A search compares acceptable places: one free home among full ones is
+    // found most of the time (draws over full homes do not use up the
+    // search, as they did for every search but the newcomers').
+    let free = homes[2];
+    for &h in &homes {
+        let s = w.buildings[h].slot_mut(crate::Use::Homes).unwrap();
+        s.capacity = s.occupied + u32::from(h == free);
+    }
+    let found = (0..100)
+        .filter(|_| day::pick_home(&mut w, 1, None, f32::MIN, |_, _, _| Some(0.0)) == Some(free))
+        .count();
+    let n = homes.len() as f64;
+    let draws = (balance::HOME_SEARCH_SAMPLES * balance::DESTINATION_DRAWS_PER_SAMPLE) as f64;
+    let blind = 100.0 * (1.0 - (1.0 - 1.0 / n).powf(balance::HOME_SEARCH_SAMPLES as f64));
+    let expected = 100.0 * (1.0 - (1.0 - 1.0 / n).powf(draws));
+    assert!(
+        found as f64 > blind && found as f64 >= 0.7 * expected,
+        "found the one free home of {n} {found} times in 100 (expected {expected:.0}, blind draws {blind:.0})"
+    );
+    // A good-enough place ends the search: the first acceptable draw.
+    let first = day::pick_home(&mut w, 0, None, 0.0, |_, _, _| Some(0.0));
+    assert!(first.is_some());
+}
+
+#[test]
+fn a_trip_off_the_map_arrives_by_one_rule() {
+    let mut w = town(42);
+    let (id, _, far) = driver_at_home(&mut w);
+    let (a, b) = (centre(&w, w.households[w.citizens[id].household].home), centre(&w, far));
+    w.traffic.delay_factor = 2.0;
+    let now = w.time.tick;
+    let whole = day::offmap_arrival(&w, id, TravelMode::Driving, Some(a), a, b, now) - now;
+    // In today's traffic, whatever the trip is for.
+    let free = day::free_s(TravelMode::Driving, a, b, 1.0);
+    assert!((whole as f32 - free * 2.0 * crate::TICKS_PER_SECOND as f32).abs() <= 2.0);
+    // From half way: the rest of the way.
+    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let rest = day::offmap_arrival(&w, id, TravelMode::Driving, Some(mid), a, b, now) - now;
+    assert!(rest < whole && rest * 2 >= whole - 4 * crate::TICKS_PER_SECOND as u64);
+    // Where it is unknown: the whole way less the time already under way,
+    // never before the next tick.
+    let gone = whole / 3;
+    let unknown = day::offmap_arrival(&w, id, TravelMode::Driving, None, a, b, now - gone) - now;
+    assert_eq!(unknown, whole - gone);
+    assert_eq!(day::offmap_arrival(&w, id, TravelMode::Driving, None, a, b, 0), now + 1);
+    // Without a car it takes longer; on foot traffic does not matter.
+    let nocar = day::offmap_arrival(&w, id, TravelMode::NoCar, Some(a), a, b, now) - now;
+    assert!(nocar > whole);
+    let pace = crate::walk::pace(&w, id);
+    let walk = day::offmap_s(&w, TravelMode::Walking, day::free_s(TravelMode::Walking, a, b, pace));
+    w.traffic.delay_factor = 6.0;
+    let walk_jam = day::offmap_s(&w, TravelMode::Walking, day::free_s(TravelMode::Walking, a, b, pace));
+    assert_eq!(walk, walk_jam);
+}
+
+#[test]
+fn no_road_is_looked_for_far_off_the_map() {
+    // A damaged save can hold such a position; the search must not overflow.
+    let mut w = town(43);
+    w.cache.ensure_roads(&w.roads, w.versions.roads);
+    for p in [[1.0e30, 5.0], [5.0, -3.0e9], [f32::NAN, 0.0], [f32::INFINITY, 1.0]] {
+        assert!(w.cache.access_near(&w.roads, p).is_none());
+    }
+    assert!(w.cache.access_near(&w.roads, [100.0, 1028.0]).is_some());
 }

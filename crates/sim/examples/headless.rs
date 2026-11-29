@@ -15,6 +15,8 @@
 //! and `<scenario>_seed<k>_hours.csv` (per in-game hour: mean and peak cars
 //! on the road, the share of cars with an identified driver, trucks, cars
 //! given up, departures waiting). `--days N` overrides the length.
+//! `CITYSIM_HEADLESS_SAVES=dir` also writes each run's final save and the
+//! same world loaded and saved again (`<scenario>_seed<k>[_reload].citysave`).
 //! "min" is real minutes assuming the player runs at 2.5x on average.
 //! Money columns: `income` (taxes), `upkeep` (roads), `svc` (services),
 //! `net` (income - upkeep - services, before construction), `d/100c`
@@ -131,6 +133,21 @@ const SCENARIOS: &[Scenario] = &[
         days: 7,
     },
     Scenario {
+        name: "european",
+        about: "a European town: a town centre of shops below flats, housing round it, workshops (pre-built)",
+        days: 8,
+    },
+    Scenario {
+        name: "mixed_town",
+        about: "a compact grid town, its blocks town centre (shops below, flats above; pre-built)",
+        days: 8,
+    },
+    Scenario {
+        name: "apart_town",
+        about: "the same town zoned apart: two rows of housing to one of shops (pre-built)",
+        days: 8,
+    },
+    Scenario {
         name: "overbuilt",
         about: "a road mesh far bigger than its town (pre-built), a little zoning",
         days: 3,
@@ -206,6 +223,8 @@ struct DayExtra {
     commute_happiness: f32,
     walked: u32,
     other: u32,
+    /// Citizens' trips today by mode: driving, passenger, without a car, on foot.
+    modes: [u32; 4],
 }
 
 /// Per-hour vehicle measurements.
@@ -281,12 +300,12 @@ fn sample(w: &World, a: &mut HourAcc) {
 
 fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
     match sc.name {
-        "grid" | "streets" | "rescue" | "bypass" => Some(GridPlayer::new(&Zone::ALL)),
+        "grid" | "streets" | "rescue" | "bypass" => Some(GridPlayer::new(&Zone::APART)),
         "hierarchy" | "rings" | "minis" => Some(GridPlayer::hierarchy()),
-        "street_rings" | "street_minis" => Some(GridPlayer::new(&Zone::ALL)),
+        "street_rings" | "street_minis" => Some(GridPlayer::new(&Zone::APART)),
         "single_artery" => Some(GridPlayer::single_artery()),
         "upfront" => {
-            let mut p = GridPlayer::new(&Zone::ALL);
+            let mut p = GridPlayer::new(&Zone::APART);
             p.build_ahead(w, UPFRONT_BLOCKS);
             Some(p)
         }
@@ -305,6 +324,14 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
         }
         "overbuilt" => {
             scenarios::prebuilt(w, scenarios::overbuilt);
+            None
+        }
+        "european" => {
+            scenarios::prebuilt(w, scenarios::european);
+            None
+        }
+        "mixed_town" | "apart_town" => {
+            scenarios::prebuilt(w, |w| scenarios::town_centre(w, sc.name == "mixed_town"));
             None
         }
         "organic" => {
@@ -388,6 +415,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
                     (sum / n.max(1) as f64) as f32
                 },
                 walked: w.walking.stats.walked_today,
+                modes: w.people.modes_today,
                 other: w.walking.stats.other_today,
             });
             given_up_before = w.traffic.stuck_removed;
@@ -408,7 +436,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
          streets,avenues,highway,signals,signal_count,services_base,services_city_size,services_density,\
          given_up,trips,happiness,avg_commute_s,step_mean_us,delay_factor,worked_share,\
          journeys,journey_mean_h,journey_over3h,journey_over4h,journey_over8h,journey_max_h,journey_max_purpose,journey_max_offscreen,commute_over4h,\
-         unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells\n",
+         unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells,by_car,as_passenger,no_car,on_foot\n",
     );
     for (i, h) in w.economy.history.iter().enumerate() {
         let b = h.budget;
@@ -469,18 +497,31 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         let l = losses.get(i).copied().unwrap_or_default();
         let _ = writeln!(
             daily,
-            ",{},{:.1},{},{},{},{},{}",
+            ",{},{:.1},{},{},{},{},{},{},{},{},{}",
             l.business_tax,
             l.per_commute_s(),
             e.walked,
             e.other,
             e.rings,
             e.ring_spend,
-            e.usable_cells
+            e.usable_cells,
+            e.modes[0],
+            e.modes[1],
+            e.modes[2],
+            e.modes[3]
         );
     }
     std::fs::write(format!("{out_dir}/{}_seed{seed}_days.csv", sc.name), daily).expect("write csv");
     std::fs::write(format!("{out_dir}/{}_seed{seed}_hours.csv", sc.name), hours).expect("write csv");
+    if let Ok(dir) = std::env::var("CITYSIM_HEADLESS_SAVES") {
+        // The final world and the same world loaded and saved again, for
+        // byte comparisons between builds.
+        let bytes = w.save();
+        let again = World::load(&bytes).expect("load own save").save();
+        std::fs::create_dir_all(&dir).expect("saves dir");
+        std::fs::write(format!("{dir}/{}_seed{seed}.citysave", sc.name), &bytes).expect("write save");
+        std::fs::write(format!("{dir}/{}_seed{seed}_reload.citysave", sc.name), &again).expect("write save");
+    }
     let day_of = |t: Option<u64>| {
         t.map_or("-".to_string(), |t| {
             format!("{}", t / balance::TICKS_PER_DAY as u64 + 1)

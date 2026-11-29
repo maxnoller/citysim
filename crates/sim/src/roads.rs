@@ -21,10 +21,13 @@ new_key_type! {
     pub struct SegmentId;
 }
 
-/// Road class. Variants are only ever appended (saves store the index).
+/// Road class. Variants are only ever appended (saves store the index). The
+/// save's body writes the kinds after `Avenue` as `Street` (an older build
+/// reads them as streets); the extension block keeps them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "RoadKindBody", into = "RoadKindBody")]
 pub enum RoadKind {
-    /// One lane each way, 50 km/h. About 8 m wide with sidewalks.
+    /// One lane each way, 40 km/h. About 8 m wide with sidewalks.
     Street,
     /// The pre-built stub connecting the map to the outside. Not bulldozable,
     /// two lanes each way.
@@ -32,11 +35,73 @@ pub enum RoadKind {
     /// Two lanes each way, 60 km/h, much more capacity; costs more to build
     /// and keep. Drawn about 13 m wide but still occupies one line of cells.
     Avenue,
+    /// A narrow residential street: one narrow carriageway, 30 km/h, wide
+    /// pavements, cheap. Housing and the town centre grow beside it.
+    Narrow,
+    /// A pedestrian street: paved, people on foot; cars only to reach its
+    /// buildings, at walking pace, never through. Shops, cafés and the town
+    /// centre front it.
+    Pedestrian,
+}
+
+/// A road kind as the save's body stores it (the kinds of every format).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum RoadKindBody {
+    Street,
+    Highway,
+    Avenue,
+}
+
+impl From<RoadKindBody> for RoadKind {
+    fn from(k: RoadKindBody) -> RoadKind {
+        match k {
+            RoadKindBody::Street => RoadKind::Street,
+            RoadKindBody::Highway => RoadKind::Highway,
+            RoadKindBody::Avenue => RoadKind::Avenue,
+        }
+    }
+}
+
+impl From<RoadKind> for RoadKindBody {
+    fn from(k: RoadKind) -> RoadKindBody {
+        match k {
+            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => RoadKindBody::Street,
+            RoadKind::Highway => RoadKindBody::Highway,
+            RoadKind::Avenue => RoadKindBody::Avenue,
+        }
+    }
 }
 
 impl RoadKind {
     /// Kinds a player can build with `Command::BuildRoad`.
-    pub const BUILDABLE: [RoadKind; 2] = [RoadKind::Street, RoadKind::Avenue];
+    pub const BUILDABLE: [RoadKind; 4] = [
+        RoadKind::Street,
+        RoadKind::Avenue,
+        RoadKind::Narrow,
+        RoadKind::Pedestrian,
+    ];
+
+    /// Does land of zone `z` grow buildings fronting a road of this kind?
+    /// Narrow streets are for housing and the town centre (no lorries to
+    /// workshops); pedestrian streets for shops, cafés and the town centre;
+    /// the highway for nothing.
+    pub fn grows(self, z: crate::Zone) -> bool {
+        use crate::Zone;
+        match self {
+            RoadKind::Street | RoadKind::Avenue => true,
+            RoadKind::Highway => true,
+            RoadKind::Narrow => matches!(
+                z,
+                Zone::Residential | Zone::Houses | Zone::Mixed | Zone::Commercial | Zone::Square
+            ),
+            RoadKind::Pedestrian => matches!(z, Zone::Mixed | Zone::Commercial | Zone::Square),
+        }
+    }
+
+    /// Only people on foot pass along it (cars reach its buildings only).
+    pub fn pedestrian(self) -> bool {
+        self == RoadKind::Pedestrian
+    }
 
     /// Metres per second.
     pub fn speed_limit(self) -> f32 {
@@ -44,6 +109,8 @@ impl RoadKind {
             RoadKind::Street => balance::STREET_SPEED_LIMIT,
             RoadKind::Highway => balance::HIGHWAY_SPEED_LIMIT,
             RoadKind::Avenue => balance::AVENUE_SPEED_LIMIT,
+            RoadKind::Narrow => balance::NARROW_SPEED_LIMIT,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_SPEED_LIMIT,
         }
     }
 
@@ -56,7 +123,7 @@ impl RoadKind {
     /// higher indices are further left (towards the centre line).
     pub fn lane_count(self) -> u8 {
         match self {
-            RoadKind::Street => balance::STREET_LANES,
+            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => balance::STREET_LANES,
             RoadKind::Highway => balance::HIGHWAY_LANES,
             RoadKind::Avenue => balance::AVENUE_LANES,
         }
@@ -75,6 +142,8 @@ impl RoadKind {
         let l = lane.min(self.lane_count().saturating_sub(1));
         match self {
             RoadKind::Street => 1.4,
+            RoadKind::Narrow => balance::NARROW_LANE_OFFSET_M,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_LANE_OFFSET_M,
             // 13 m: a 2 m median (±1 m, cut into turn pockets before
             // junctions), 2.75 m lanes.
             RoadKind::Avenue => {
@@ -120,6 +189,8 @@ impl RoadKind {
             RoadKind::Street => 2.75,
             RoadKind::Avenue => 6.5,
             RoadKind::Highway => 6.0,
+            RoadKind::Narrow => balance::NARROW_HALF_WIDTH_M,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_HALF_WIDTH_M,
         }
     }
 
@@ -129,6 +200,8 @@ impl RoadKind {
             RoadKind::Street => balance::ROAD_COST_PER_CELL,
             RoadKind::Avenue => balance::AVENUE_COST_PER_CELL,
             RoadKind::Highway => balance::AVENUE_COST_PER_CELL,
+            RoadKind::Narrow => balance::NARROW_COST_PER_CELL,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_COST_PER_CELL,
         }
     }
 
@@ -138,6 +211,8 @@ impl RoadKind {
             RoadKind::Street => balance::ROAD_UPKEEP_PER_CELL_PER_DAY,
             RoadKind::Avenue => balance::AVENUE_UPKEEP_PER_CELL_PER_DAY,
             RoadKind::Highway => balance::ROAD_UPKEEP_PER_CELL_PER_DAY,
+            RoadKind::Narrow => balance::NARROW_UPKEEP_PER_CELL_PER_DAY,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY,
         }
     }
 
@@ -158,6 +233,8 @@ impl RoadKind {
             RoadKind::Street => balance::STREET_MIN_RADIUS_M,
             RoadKind::Avenue => balance::AVENUE_MIN_RADIUS_M,
             RoadKind::Highway => balance::AVENUE_MIN_RADIUS_M,
+            RoadKind::Narrow => balance::NARROW_MIN_RADIUS_M,
+            RoadKind::Pedestrian => balance::PEDESTRIAN_MIN_RADIUS_M,
         }
     }
 
@@ -168,11 +245,11 @@ impl RoadKind {
         crate::CELL_SIZE * 0.5
     }
 
-    /// Road class for priority rules: higher wins (Street 0, Avenue 1,
-    /// Highway 2).
+    /// Road class for priority rules: higher wins (Street, Narrow and
+    /// Pedestrian 0, Avenue 1, Highway 2).
     pub fn rank(self) -> u8 {
         match self {
-            RoadKind::Street => 0,
+            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => 0,
             RoadKind::Avenue => 1,
             RoadKind::Highway => 2,
         }
@@ -621,6 +698,16 @@ impl RoadNetwork {
     /// Check graph invariants. Used by tests; cheap enough for debug asserts
     /// on small maps (O(nodes * segments)).
     pub fn validate(&self) -> Result<(), String> {
+        // Nodes by tile: only nodes in a segment's box can lie on it, only
+        // nodes next to one can share its position (visited by slot, as a
+        // scan of every node would find them).
+        let ix = crate::spatial::TileIndex::new(
+            self.nodes
+                .iter()
+                .map(|(n, node)| (crate::idmap::key_index(n) as u32, node.pos, node.pos)),
+        );
+        let mut near = Vec::new();
+        let node_at_slot = |k: u32| self.nodes.key_at(k as usize).map(|n| (n, &self.nodes[n]));
         for (s, seg) in &self.segments {
             if seg.a == seg.b {
                 return Err(format!("{s:?} is a loop"));
@@ -642,7 +729,13 @@ impl RoadNetwork {
             if (d - seg.length).abs() > 0.01 {
                 return Err(format!("{s:?} length {} != {d}", seg.length));
             }
-            for (n, node) in &self.nodes {
+            let (lo, hi) = seg.curve.bounds();
+            let (lo, hi) = (
+                [lo[0].min(pa[0]).min(pb[0]) - 0.05, lo[1].min(pa[1]).min(pb[1]) - 0.05],
+                [hi[0].max(pa[0]).max(pb[0]) + 0.05, hi[1].max(pa[1]).max(pb[1]) + 0.05],
+            );
+            ix.query(lo, hi, &mut near);
+            for (n, node) in near.iter().filter_map(|&k| node_at_slot(k)) {
                 if self.on_interior(s, node.pos) {
                     return Err(format!("{n:?} lies inside {s:?} (unsplit intersection/overlap)"));
                 }
@@ -664,7 +757,9 @@ impl RoadNetwork {
             if node.segments.is_empty() && Some(n) != self.entry {
                 return Err(format!("{n:?} is dangling"));
             }
-            for (m, other) in &self.nodes {
+            let p = node.pos;
+            ix.query([p[0] - 0.01, p[1] - 0.01], [p[0] + 0.01, p[1] + 0.01], &mut near);
+            for (m, other) in near.iter().filter_map(|&k| node_at_slot(k)) {
                 if m != n && geom::same_pos(node.pos, other.pos) {
                     return Err(format!("{n:?} and {m:?} are duplicates"));
                 }

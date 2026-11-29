@@ -60,6 +60,8 @@ pub fn road_kind(kind: RoadChoice) -> RoadKind {
     match kind {
         RoadChoice::Street => RoadKind::Street,
         RoadChoice::Avenue => RoadKind::Avenue,
+        RoadChoice::Narrow => RoadKind::Narrow,
+        RoadChoice::Pedestrian => RoadKind::Pedestrian,
     }
 }
 
@@ -80,8 +82,10 @@ pub(super) fn tool_keys(
         } else if keys.just_pressed(KeyCode::KeyR) {
             if drawing {
                 kind.set_if_neq(match *kind {
+                    RoadChoice::Narrow => RoadChoice::Street,
                     RoadChoice::Street => RoadChoice::Avenue,
-                    RoadChoice::Avenue => RoadChoice::Street,
+                    RoadChoice::Avenue => RoadChoice::Pedestrian,
+                    RoadChoice::Pedestrian => RoadChoice::Narrow,
                 });
             } else if *tool == ActiveTool::Road {
                 modes.road = RoadMode::Straight;
@@ -97,10 +101,13 @@ pub(super) fn tool_keys(
             Some(t)
         } else if keys.just_pressed(KeyCode::KeyZ) {
             Some(ActiveTool::Zone(match *tool {
-                ActiveTool::Zone(Some(Zone::Residential)) => Some(Zone::Commercial),
+                ActiveTool::Zone(Some(Zone::Houses)) => Some(Zone::Residential),
+                ActiveTool::Zone(Some(Zone::Residential)) => Some(Zone::Mixed),
+                ActiveTool::Zone(Some(Zone::Mixed)) => Some(Zone::Commercial),
                 ActiveTool::Zone(Some(Zone::Commercial)) => Some(Zone::Industrial),
-                ActiveTool::Zone(Some(Zone::Industrial)) => None,
-                ActiveTool::Zone(None) => Some(Zone::Residential),
+                ActiveTool::Zone(Some(Zone::Industrial)) => Some(Zone::Square),
+                ActiveTool::Zone(Some(Zone::Square)) => None,
+                ActiveTool::Zone(None) => Some(Zone::Houses),
                 _ => ui.last_zone,
             }))
         } else {
@@ -157,6 +164,17 @@ pub(super) fn anchor_of(world: &World, state: &ToolState) -> Option<Anchor> {
     Some(Anchor { pos: a.pos, dir })
 }
 
+/// The snapping rules for the next point of the road being drawn.
+pub(super) fn snap_options(state: &ToolState, opts: &ToolOptions) -> fsnap::SnapOptions {
+    let mut o = opts.snapping(state.snap_off);
+    // A curve's end is where it is clicked: whole cells along the leg from the corner would move it up to half a
+    // cell past the click, and the road it was meant to meet would not be met (#84).
+    if state.draft.shape == Shape::Curve && state.draft.points.len() == 2 {
+        o.lengths = false;
+    }
+    o
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn track_pointer(
     hovered: Res<HoveredCell>,
@@ -193,7 +211,7 @@ pub(super) fn track_pointer(
         return;
     };
     let w = &sim.world;
-    let o = opts.snapping(state.snap_off);
+    let o = snap_options(&state, &opts);
     let grid_depth = modes.road == RoadMode::Grid && state.draft.points.len() == 2;
     let live = if grid_depth {
         // The grid's depth: across its first side, in whole blocks.

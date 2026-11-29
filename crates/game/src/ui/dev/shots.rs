@@ -200,7 +200,11 @@ fn reset(world: &mut World) {
     }
     // Directly (a ClosePeople message would also drop a selection the
     // step makes this frame).
-    world.resource_mut::<crate::ui::panel::PeopleView>().stack.clear();
+    let generation = world.resource::<SimWorld>().generation;
+    let mut view = world.resource_mut::<crate::ui::panel::PeopleView>();
+    view.stack.clear();
+    // The panel's world is the one put back (steps select on it straight away).
+    view.generation = generation;
     world.resource_mut::<SimClock>().paused = false;
     world.resource_mut::<crate::ui::top::PinnedAlert>().0 = None;
     world.resource_mut::<crate::ui::loading::HoldLoading>().0 = false;
@@ -265,6 +269,65 @@ fn street_spot(w: &World, curved: bool) -> Option<([f32; 2], [f32; 2])> {
             let p = g.curve.pose_at(g.length * 0.5, 0.0);
             (p.pos, p.dir)
         })
+}
+
+/// A home near the town's middle with a straight piece of `kind` that could be built from the road in front of it
+/// out through its lot: the point on the road and the direction to the home.
+fn home_front(w: &World, kind: RoadKind) -> Option<([f32; 2], [f32; 2])> {
+    let s = sim(w);
+    let f = town_focus(w);
+    let base = crate::ui::plan::scratch(s);
+    let mut homes: Vec<&Building> = s
+        .buildings
+        .values()
+        .filter(|b| b.has_homes() && b.residents() > 0)
+        .collect();
+    homes.sort_by(|a, b| dist(a.center(), f).total_cmp(&dist(b.center(), f)));
+    homes.into_iter().take(40).find_map(|b| {
+        let c = b.center();
+        let (seg, _, _) = s.roads.nearest_segment(c, 40.0)?;
+        let p = s.roads.segments[seg].nearest(c).2;
+        let d = citysim_sim::curve::unit([c[0] - p[0], c[1] - p[1]]);
+        let op = crate::ui::plan::road_op(Curve::straight(p, add(p, d, 40.0)), kind);
+        crate::ui::plan::evaluate(&base, &[op])
+            .0
+            .first_error()
+            .is_none()
+            .then_some((p, d))
+    })
+}
+
+/// Reset, then a window of `w` x `h` at interface size `scale` (an index into `settings::UI_SCALES`).
+fn window_at(world: &mut World, w: u32, h: u32, scale: usize) {
+    reset(world);
+    world.resource_mut::<UiState>().ui_scale = scale;
+    if let Ok(mut win) = world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+    {
+        win.resolution.set(w as f32, h as f32);
+    }
+}
+
+/// An avenue curve being drawn across open land (as `road-curve`: its price has four digits).
+fn avenue_curve(w: &mut World) {
+    let Some(o) = open_land(w, 150.0) else { return };
+    let a = add(o, [-1.0, 0.0], 130.0);
+    let corner = add(o, [0.0, -1.0], 40.0);
+    let d = rotate(citysim_sim::curve::unit([corner[0] - a[0], corner[1] - a[1]]), 90.0);
+    drawing(w, RoadMode::Curve, Shape::Curve, &[a, corner], &[]);
+    *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+    point(w, Some(add(add(corner, d, 110.0), [d[1], -d[0]], 3.0)));
+    look(w, add(o, [-1.0, 0.0], 30.0), 380.0);
+}
+
+/// The zone fill tool beside a street (as `zone-fill`).
+fn zone_fill(w: &mut World) {
+    let Some((p, d)) = street_spot(w, false) else { return };
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
+    w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
+    point(w, Some(add(p, right_of(d), 12.0)));
+    look(w, p, 260.0);
 }
 
 /// Centre and half-size of a set of points.
@@ -419,6 +482,15 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "maps-zones",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Zones;
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            },
+        },
+        Step {
             // T with the maps drawer open turns the traffic map off; the
             // drawer shows "Off".
             name: "maps-traffic-off-by-key",
@@ -462,7 +534,7 @@ fn steps() -> Vec<Step> {
                 reset(w);
                 w.resource_mut::<UiState>().perf = PerfDetail::Full;
                 w.resource_mut::<UiState>().window = Some(CityPage::Budget);
-                if let Some(id) = building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3) {
+                if let Some(id) = building_where(w, |b| b.residents() >= 3) {
                     w.write_message(UiAction::Place(id));
                 }
             },
@@ -513,7 +585,7 @@ fn steps() -> Vec<Step> {
             wait: 1.0,
             setup: |w| {
                 reset(w);
-                let b = building_where(w, |b| b.kind == Zone::Residential && b.level > 1 && b.occupied > 0);
+                let b = building_where(w, |b| b.has_homes() && b.level > 1 && b.residents() > 0);
                 let p = building_pos(w, b);
                 point(w, p);
             },
@@ -523,7 +595,7 @@ fn steps() -> Vec<Step> {
             wait: 1.0,
             setup: |w| {
                 reset(w);
-                let p = building_pos(w, building_where(w, |b| b.kind == Zone::Commercial));
+                let p = building_pos(w, building_where(w, |b| b.has_customers()));
                 point(w, p);
             },
         },
@@ -537,7 +609,7 @@ fn steps() -> Vec<Step> {
                 // network 7 in-game hours ago (paused, so the hourly check
                 // does not clear it again).
                 w.resource_mut::<SimClock>().paused = true;
-                let b = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 0);
+                let b = building_where(w, |b| b.residents() > 0);
                 let p = building_pos(w, b);
                 let world = &mut w.resource_mut::<SimWorld>().into_inner().world;
                 if let Some(id) = b {
@@ -690,6 +762,25 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            // A chain whose first piece runs through homes and whose live piece is refused: nothing would be
+            // built, so no home is marked as going.
+            name: "road-chain-refused",
+            wait: 1.4,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = home_front(w, RoadKind::Avenue) else {
+                    return;
+                };
+                *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+                let b = add(p, d, 40.0);
+                // A curve on from the first piece, bending too tightly for an avenue.
+                let corner = add(b, d, 10.0);
+                drawing(w, RoadMode::Curve, Shape::Curve, &[b, corner], &[Curve::straight(p, b)]);
+                point(w, Some(add(add(corner, d, -16.0), right_of(d), 26.0)));
+                look(w, add(p, d, 25.0), 170.0);
+            },
+        },
+        Step {
             name: "road-upgrade",
             wait: 1.2,
             setup: |w| {
@@ -775,6 +866,24 @@ fn steps() -> Vec<Step> {
             },
         },
         Step {
+            name: "zone-mixed",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = street_spot(w, false) else { return };
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Mixed));
+                w.resource_mut::<ToolModes>().zone = ZoneMode::Paint;
+                let r = right_of(d);
+                let cells: Vec<_> = (0..12)
+                    .filter_map(|k| sim(w).zoning.cell_at(add(add(p, d, -30.0 + k as f32 * 5.0), r, 10.0)))
+                    .collect();
+                press(w, add(p, r, 10.0));
+                w.resource_mut::<ToolState>().stroke = cells;
+                point(w, Some(add(add(p, d, 30.0), r, 10.0)));
+                look(w, p, 160.0);
+            },
+        },
+        Step {
             name: "zone-frontage-curve",
             wait: 1.2,
             setup: |w| {
@@ -796,6 +905,45 @@ fn steps() -> Vec<Step> {
                 *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
                 w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
                 point(w, Some(add(p, right_of(d), 12.0)));
+                look(w, p, 260.0);
+            },
+        },
+        Step {
+            // Right after `zone-fill`, with the pointer on the same spot: another world comes in whose version
+            // counters, day and building count are those of the one before (as a load can), a dead-end street
+            // into the filled land. The fill must be this world's (tool caches are keyed on the generation).
+            name: "zone-fill-new-world",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                let Some((p, d)) = street_spot(w, false) else { return };
+                let at = add(p, right_of(d), 12.0);
+                let old = sim(w).clone();
+                let base = crate::ui::plan::scratch(&old);
+                let before = citysim_sim::zoning::fill_area(&old, at, 6000);
+                // A dead end into the land beside the street that takes no building and changes the fill.
+                let cut = (-6..=6).find_map(|k| {
+                    let from = add(p, d, k as f32 * 16.0);
+                    let op =
+                        crate::ui::plan::road_op(Curve::straight(from, add(from, right_of(d), 48.0)), RoadKind::Street);
+                    let (e, after) = crate::ui::plan::evaluate(&base, std::slice::from_ref(&op));
+                    let fits = e.first_error().is_none() && e.buildings().is_empty();
+                    (fits && citysim_sim::zoning::fill_area(&after, at, 6000) != before)
+                        .then(|| e.steps.iter().filter_map(|s| s.cmd.clone()).collect::<Vec<_>>())
+                });
+                let Some(cmds) = cut else { return };
+                stash_world(w);
+                let mut new = old.clone();
+                new.economy.money += 1_000_000;
+                for c in cmds {
+                    let _ = new.apply(c);
+                }
+                new.economy.money = old.economy.money;
+                new.versions = old.versions.clone();
+                w.resource_mut::<SimWorld>().replace(new);
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Industrial));
+                w.resource_mut::<ToolModes>().zone = ZoneMode::Fill;
+                point(w, Some(at));
                 look(w, p, 260.0);
             },
         },
@@ -915,8 +1063,7 @@ fn steps() -> Vec<Step> {
                 reset(w);
                 *w.resource_mut::<ActiveTool>() = ActiveTool::Bulldoze;
                 w.resource_mut::<ToolModes>().bulldoze = BulldozeMode::Road;
-                let Some(b) = building_pos(w, building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3))
-                else {
+                let Some(b) = building_pos(w, building_where(w, |b| b.residents() >= 3)) else {
                     return;
                 };
                 point(w, Some(b));
@@ -966,7 +1113,7 @@ fn steps() -> Vec<Step> {
             setup: |w| {
                 reset(w);
                 w.resource_mut::<UiState>().perf = PerfDetail::Full;
-                if let Some(b) = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 0) {
+                if let Some(b) = building_where(w, |b| b.residents() > 0) {
                     w.write_message(UiAction::Place(b));
                 }
                 w.write_message(UiAction::Stats);
@@ -1037,7 +1184,7 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                let Some(id) = building_where(w, |b| b.kind == Zone::Residential && b.occupied >= 3) else {
+                let Some(id) = building_where(w, |b| b.residents() >= 3) else {
                     return;
                 };
                 w.write_message(UiAction::Place(id));
@@ -1050,12 +1197,36 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                let Some(id) = building_where(w, |b| b.kind != Zone::Residential && b.occupied >= 4) else {
+                let Some(id) = building_where(w, |b| b.uses.workers() >= 4) else {
                     return;
                 };
                 w.write_message(UiAction::Place(id));
                 let p = building_pos(w, Some(id)).unwrap_or_default();
                 look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "people-mixed",
+            wait: 1.5,
+            setup: |w| {
+                reset(w);
+                let Some(id) = building_where(w, |b| b.uses.len() >= 2 && b.residents() >= 3 && b.uses.workers() >= 1)
+                else {
+                    return;
+                };
+                w.write_message(UiAction::Place(id));
+                let p = building_pos(w, Some(id)).unwrap_or_default();
+                look(w, p, 160.0);
+            },
+        },
+        Step {
+            name: "inspect-mixed",
+            wait: 1.0,
+            setup: |w| {
+                reset(w);
+                let b = building_where(w, |b| b.uses.len() >= 2 && b.residents() > 0);
+                let p = building_pos(w, b);
+                point(w, p);
             },
         },
         Step {
@@ -1174,7 +1345,7 @@ fn steps() -> Vec<Step> {
             wait: 1.5,
             setup: |w| {
                 reset(w);
-                if let Some(b) = building_where(w, |b| b.kind == Zone::Residential && b.occupied > 4) {
+                if let Some(b) = building_where(w, |b| b.residents() > 4) {
                     w.write_message(UiAction::Place(b));
                 }
                 w.resource_mut::<SimClock>().paused = true;
@@ -1431,6 +1602,40 @@ fn steps() -> Vec<Step> {
                 }
             },
         },
+        // The drawer at the narrowest wide layout (just above `theme::COMPACT_W`) and at the narrowest compact one
+        // (`theme::MIN_LAYOUT`: 1280x720 at 130 %), each with its widest page: roads with a four-digit price, zones.
+        Step {
+            name: "tight-roads",
+            wait: 2.0,
+            setup: |w| {
+                window_at(w, 1650, 928, 1);
+                avenue_curve(w);
+            },
+        },
+        Step {
+            name: "tight-zones",
+            wait: 1.5,
+            setup: |w| {
+                window_at(w, 1650, 928, 1);
+                zone_fill(w);
+            },
+        },
+        Step {
+            name: "min-roads",
+            wait: 2.0,
+            setup: |w| {
+                window_at(w, 1280, 720, 3);
+                avenue_curve(w);
+            },
+        },
+        Step {
+            name: "min-zones",
+            wait: 1.5,
+            setup: |w| {
+                window_at(w, 1280, 720, 3);
+                zone_fill(w);
+            },
+        },
     ]
 }
 
@@ -1621,7 +1826,7 @@ fn tour_setup(w: &mut World) {
     let c = Curve::through_corner(a, corner, end);
     let mid = c.pose_at(c.length() * 0.5, 0.0);
     let beside = add(mid.pos, right_of(mid.dir), 12.0);
-    let house = building_pos(w, building_where(w, |b| b.kind == Zone::Residential)).unwrap_or(o);
+    let house = building_pos(w, building_where(w, |b| b.zone == Zone::Residential)).unwrap_or(o);
     let mut data = w.resource_mut::<TourData>();
     data.points = vec![a, corner, end, beside, house];
     data.focus = Some(o);

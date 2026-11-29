@@ -77,10 +77,11 @@ fn a_jammed_town_is_unhappy_about_its_commutes_and_says_so() {
     assert!(mean(&bad, |x| x.3) > mean(&good, |x| x.3));
     assert!(bc < gc - 0.2, "commute happiness {bc} vs {gc}");
     assert!(bh < gh - 0.03, "happiness {bh} vs {gh}");
-    // (The grid town is a streets-only grid too: since streets carry less
-    // and the middle of the day has its own trips, its own commuters name
-    // the traffic more often than they did.)
-    assert!(bs > 0.25 && bs > 1.6 * gs, "stuck in traffic {bs} vs {gs}");
+    // (The grid town is a streets-only grid too: a good share of its own
+    // commuters name the traffic, but well under half as many as in the
+    // jammed town.)
+    // (About twice: 0.85-0.88 against 0.41-0.43.)
+    assert!(bs > 0.25 && bs > 1.8 * gs, "stuck in traffic {bs} vs {gs}");
     // Some give up on it (move nearer work or leave).
     assert!(bad.iter().map(|x| x.4).sum::<u32>() > good.iter().map(|x| x.4).sum::<u32>());
 }
@@ -117,7 +118,7 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
     // hours, few over four, hardly any journey that long at all.
     let towns = par_map([7, 8, 9], |seed| {
         let mut w = World::new(seed);
-        let mut p = scenarios::GridPlayer::new(&Zone::ALL);
+        let mut p = scenarios::GridPlayer::new(&Zone::APART);
         while w.time.tick < 4 * DAY {
             p.act(&mut w);
             w.step();
@@ -139,10 +140,11 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
             t.over_4h
         );
         assert!(commutes > 1000);
-        // (A streets-only town: a few percent of commutes take over four
-        // hours at its busiest, a handful over eight.)
-        assert!(over8 < 0.005, "{t:?}");
-        assert!(over4 < 0.06, "{t:?}");
+        // (A streets-only town at its busiest: two to five percent of
+        // commutes take over four hours of the compressed day, hardly any
+        // over eight; town housing puts more people on its streets.)
+        assert!(over8 < 0.002, "{t:?}");
+        assert!(over4 < 0.05, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");
     }
 }
@@ -179,8 +181,7 @@ fn a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned() {
         assert!(v.rate() > 0.02, "{v:?}");
         assert_eq!(v.short_of, Some(Zone::Industrial));
         assert_eq!(v.reason, JoblessReason::NoLandZoned);
-        // (0.58-0.74 by seed at those jobless rates.)
-        assert!(w.demand.industrial > 0.5, "{:?}", w.demand);
+        assert!(w.demand.industrial > 0.6, "{:?}", w.demand);
         assert!(w.demand.industrial > w.demand.commercial + 0.4);
         // A jobless citizen's reason names it.
         let jobless = w

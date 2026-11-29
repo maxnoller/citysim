@@ -23,7 +23,7 @@ use citysim_sim::*;
 fn player(which: &str, w: &mut World) -> Option<GridPlayer> {
     match which {
         "hierarchy" => Some(GridPlayer::hierarchy()),
-        "streets" | "grid" => Some(GridPlayer::new(&Zone::ALL)),
+        "streets" | "grid" => Some(GridPlayer::new(&Zone::APART)),
         "single_artery" => Some(GridPlayer::single_artery()),
         "two_grid" | "artery" => {
             let grid = which == "two_grid";

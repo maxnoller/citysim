@@ -543,7 +543,7 @@ fn a_ring_takes_its_land_and_undo_brings_the_buildings_back() {
         let cells: Vec<CellRef> = rec.cells.iter().filter_map(|&(_, p)| w.zoning.cell_at(p)).collect();
         w.apply(Command::ZoneCells {
             cells,
-            zone: Some(rec.building.kind),
+            zone: Some(rec.building.zone),
         })
         .unwrap();
     }
@@ -649,7 +649,16 @@ fn a_road_edit_that_leaves_less_room_shrinks_the_ring_to_what_fits() {
     let preview = w.preview(&cmd).unwrap();
     let after = roundabout::roundabout(&w, n);
     assert_eq!(after, Some(R::Large));
+    let before = w.clone();
     let out = w.apply(cmd).unwrap();
+    // Undo builds the large ring again.
+    let mut undone = w.clone();
+    undone
+        .apply(Command::Undo(Box::new(citysim_sim::EditRecord::new(
+            &before, &w, &before,
+        ))))
+        .unwrap();
+    assert_eq!(roundabout::roundabout(&undone, n), Some(R::Large));
     assert_eq!(out, preview, "apply does what the preview said");
     let now = roundabout::roundabout(&w, n);
     assert!(now.is_some() && now < Some(R::Large), "{now:?}");

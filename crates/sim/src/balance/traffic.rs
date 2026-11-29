@@ -1,6 +1,6 @@
 //! Vehicles and traffic: speeds, headways, lanes, car demand, routing and the vehicle budget.
 
-/// Speed limit of ordinary streets, metres per second (50 km/h).
+/// Speed limit of ordinary streets, metres per second (40 km/h).
 pub const STREET_SPEED_LIMIT: f32 = 11.1;
 /// Speed limit of the highway stub, metres per second (100 km/h).
 pub const HIGHWAY_SPEED_LIMIT: f32 = 27.8;
@@ -57,16 +57,16 @@ pub const STOP_LINE_M: f32 = 0.5;
 /// Per-driver speed variation: each car drives at `1 ± this` of the
 /// allowed speed (from its seed).
 pub const DRIVER_SPEED_VARIATION: f32 = 0.08;
-/// Volume-delay curve for driving speed: speed = limit / (1 + A * x^B) with
-/// x = load / capacity of that direction. At x = 1 cars drive at half speed
-/// even before queueing kicks in.
+/// Volume-delay curve of the routing estimate (`path::drive_time`): speed =
+/// limit / (1 + A * x^B) with x = load / capacity of that direction. At
+/// x = 1 a route counts a segment at half speed. Cars on the road are not
+/// slowed by it (only by car following and the stop lines).
 pub const VDF_ALPHA: f32 = 1.0;
 pub const VDF_BETA: f32 = 2.0;
 
-/// Junctions (nodes with three or more segments) work like simple traffic
-/// lights: approaches on one straight line (e.g. north and south) form a
-/// phase and flow together, limited only by car following, for up to this
-/// many cars; then the next waiting approach (round-robin) gets a phase.
+/// Platoons at priority junctions: cars from the arm last served (or the arm
+/// opposite it) keep precedence among equals for up to this many cars
+/// before the junction switches to the next driver.
 pub const PHASE_MAX_CARS: u16 = 6;
 /// Speed of a U-turn through a junction box, m/s.
 pub const UTURN_SPEED: f32 = 3.0;
@@ -140,7 +140,7 @@ pub const NEIGHBOUR_CLEARANCE_M: f32 = 2.2;
 /// long as `POCKET_MAX_M`, never shorter than `POCKET_MIN_M` (no pocket on
 /// a block too short for it). When both ends of a segment have one, they
 /// share the drivable length and leave `POCKET_GAP_M` of median between
-/// them; a pocket alone leaves `NO_LANE_CHANGE_AFTER_BOX_M` plus this gap
+/// them; a pocket alone leaves `NO_LANE_CHANGE_AFTER_BOX_M` plus 2 m
 /// behind the box it follows. Left turners move into it from the inner
 /// lane; one that finds it full waits at its entry, `POCKET_ENTRY_M` in,
 /// so the queue spills back into the inner lane.

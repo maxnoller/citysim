@@ -188,7 +188,7 @@ fn ring_entries(
             &queues.rear_speed,
             &queues.on_lane,
             &queues.inbox,
-        );
+        ) && passes_oncoming(roads, &queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
         rooms[fi] = room;
         // A car not in its path's own lane (a turn pocket the ring has no
         // use for) waits while that lane has a car at the line.
@@ -226,6 +226,7 @@ fn ring_entries(
             } else {
                 let_in.push((fi, mine));
             }
+            claim_way(&mut queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
             if f.reaches {
                 queues.inbox[f.exit_key] += f.len_m;
             }
@@ -453,7 +454,15 @@ fn junction_entries(
             // people on the zebras it is crossing: they finish crossing,
             // and nobody steps out in front of it).
             let mlen = j.movements[f.movement].length;
-            let ok = crate::walk::blocks_entry(walking, roads, node, f.arm, j.arm_of(f.to).map(|b| b as u8)).is_none()
+            let ok = crate::walk::blocks_entry(
+                walking,
+                roads,
+                node,
+                f.arm,
+                j.arm_of(f.to).map(|b| b as u8),
+                j.control == JunctionControl::Signal,
+            )
+            .is_none()
                 && !occupied
                     .iter()
                     .any(|&o| o.5 != fi && o.4 && clash(j, f.movement, my_lane, f.tier, o))
@@ -467,13 +476,15 @@ fn junction_entries(
                     &queues.rear_speed,
                     &queues.on_lane,
                     &queues.inbox,
-                );
+                )
+                && passes_oncoming(roads, &queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
             fronts[fi].permit = ok;
             if let Some(o) = occupied.iter_mut().find(|o| o.5 == fi) {
                 o.4 = ok;
             }
             if ok {
                 note_permit(cache, cars[f.idx].2);
+                claim_way(&mut queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
                 if f.reaches {
                     queues.inbox[f.exit_key] += f.len_m;
                 }
@@ -505,7 +516,7 @@ fn junction_entries(
                 &queues.rear_speed,
                 &queues.on_lane,
                 &queues.inbox,
-            );
+            ) && passes_oncoming(roads, &queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
         }
         if ok {
             ok = match j.control {
@@ -533,7 +544,15 @@ fn junction_entries(
             };
         }
         // People on the zebras it would cross (walk.rs).
-        if ok && let Some(ci) = crate::walk::blocks_entry(walking, roads, node, f.arm, j.arm_of(f.to).map(|b| b as u8))
+        if ok
+            && let Some(ci) = crate::walk::blocks_entry(
+                walking,
+                roads,
+                node,
+                f.arm,
+                j.arm_of(f.to).map(|b| b as u8),
+                j.control == JunctionControl::Signal,
+            )
         {
             ok = false;
             if f.speed < balance::WAIT_SPEED && f.d_line < f.back + 2.0 {
@@ -618,6 +637,9 @@ fn junction_entries(
                 }
             };
             note_denial(cache, node, id, reason);
+        }
+        if ok {
+            claim_way(&mut queues.wide, f.to, f.to_forward, f.class.dims()[1] * 0.5);
         }
         if ok && f.reaches {
             occupied.push((f.movement, my_lane, 0.0, f.tier, true, usize::MAX));

@@ -18,7 +18,11 @@ fn a_signalised_lane_passes_about_half_a_car_a_second_on_green() {
     let s = street.green_flow_per_lane.unwrap();
     let a = avenue.green_flow_per_lane.unwrap();
     eprintln!("per lane on green: street {s:.2}/s, avenue {a:.2}/s");
-    assert!((0.28..=0.5).contains(&s), "street {s}");
+    // (Residential streets are driven with 2.2 s between cars, about 1,200
+    // cars an hour per lane from a queue: 0.45 a second at best, less the
+    // time a standing queue takes to pull away. That is the street's design,
+    // not a loss: avenues carry the through traffic.)
+    assert!((0.3..=0.42).contains(&s), "street {s}");
     assert!((0.45..=0.75).contains(&a), "avenue {a}");
     // Streets (narrow lanes, driveways) are driven with more distance.
     assert!(a > s);
@@ -89,11 +93,15 @@ fn a_priority_junction_lets_the_major_road_flow_and_the_side_road_in_on_gaps() {
             .turning(0.15, 0.15),
     );
     eprintln!("{r:?}");
-    assert!(r.main_per_minute > 25.0, "{}", r.main_per_minute);
+    // (Two directions of one lane at about 1,200 cars an hour each is 40 a
+    // minute at most; a left turner waiting for a gap in the oncoming lane
+    // holds its own lane back, as it does on a real street without a turn
+    // lane: about 31.)
+    assert!(r.main_per_minute > 28.0, "{}", r.main_per_minute);
     // (Queues on the major road keep real bumper gaps behind vehicles of
     // their real lengths: fewer gaps for the side road than with 4.4 m cars
-    // spaced 5.5 m.)
-    assert!(r.cross_per_minute > 3.0, "side road starved: {}", r.cross_per_minute);
+    // spaced 5.5 m, about 5 a minute.)
+    assert!(r.cross_per_minute > 4.0, "side road starved: {}", r.cross_per_minute);
     assert!(r.main_per_minute > 2.0 * r.cross_per_minute);
 }
 

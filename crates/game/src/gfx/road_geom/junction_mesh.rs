@@ -21,22 +21,56 @@ pub fn vface(m: &mut MeshBuilder, a: Vec2, b: Vec2, y0: f32, y1: f32, toward: Ve
     }
 }
 
-/// A sidewalk following paired kerb / outer points.
-pub(super) fn walk_strip(m: &mut MeshBuilder, kerb: &[Vec2], outer: &[Vec2]) {
-    let walk = lin(palette::SIDEWALK);
-    let kerb_col = lin(palette::KERB);
-    for k in 0..kerb.len().min(outer.len()).saturating_sub(1) {
-        let (k0, k1, o0, o1) = (kerb[k], kerb[k + 1], outer[k], outer[k + 1]);
-        let w0 = (o0 - k0).length().max(1e-4);
-        let w1 = (o1 - k1).length().max(1e-4);
-        let m0 = k0 + (o0 - k0) * (KERB_W / w0).min(1.0);
-        let m1 = k1 + (o1 - k1) * (KERB_W / w1).min(1.0);
-        m.quad_up([k0, k1, m1, m0].map(|p| lift(p, WALK_Y)), kerb_col);
-        m.quad_up([m0, m1, o1, o0].map(|p| lift(p, WALK_Y)), walk);
-        let to_road = ((k0 + k1) - (o0 + o1)).normalize_or_zero();
-        vface(m, k0, k1, ROAD_Y - 0.02, WALK_Y, to_road, palette::KERB);
-        vface(m, o0, o1, 0.0, WALK_Y, -to_road, shade(palette::KERB, 0.92));
+/// Width of the zebra just inside a junction arm's cut.
+pub fn junction_zebra_width() -> f32 {
+    (citysim_sim::balance::JUNCTION_MARGIN_M - 0.75).min(2.4)
+}
+
+/// Where a junction arm's zebra lies: metres from the cut towards the node,
+/// `(near, far)`.
+pub fn junction_zebra_span() -> (f32, f32) {
+    (0.4, 0.4 + junction_zebra_width())
+}
+
+/// Which arms of a junction get a zebra just inside their cut. Arms meeting
+/// at a narrow angle can leave no room: a crossing that would overlap
+/// another arm's is left out. None at a node of degree two.
+pub fn zebra_arms(node: &NodeLayout) -> Vec<bool> {
+    let arms = &node.arms;
+    if node.degree < 3 || node.ring.is_some() {
+        return vec![false; arms.len()];
     }
+    let width = junction_zebra_width();
+    let zone = |a: &Arm| {
+        [
+            a.at(-0.4, -a.style.h),
+            a.at(-0.4 - width, -a.style.h),
+            a.at(-0.4 - width, a.style.h),
+            a.at(-0.4, a.style.h),
+        ]
+    };
+    let fits = |a: &Arm| !a.style.highway && width >= 1.2 && a.setback >= width + 1.0;
+    arms.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            fits(a)
+                && !arms
+                    .iter()
+                    .enumerate()
+                    .any(|(j, b)| j != i && fits(b) && quads_overlap(&zone(a), &zone(b)))
+        })
+        .collect()
+}
+
+/// The stretch of kerb dropped for a zebra `span` metres from a corner's
+/// end, with a margin.
+fn zebra_drop(span: (f32, f32)) -> (f32, f32) {
+    (span.0 - 0.15, span.1 + 0.15)
+}
+
+/// A sidewalk following paired kerb / outer points, without crossings.
+pub(super) fn walk_strip(m: &mut MeshBuilder, kerb: &[Vec2], outer: &[Vec2]) {
+    surface::pavement_poly(m, kerb, outer, 0.0, &[]);
 }
 
 /// Vertical end face closing a sidewalk that stops.
@@ -106,11 +140,18 @@ pub fn mesh_node(m: &mut MeshBuilder, node: &NodeLayout) {
 }
 
 pub(super) fn asphalt_of(arms: &[Arm]) -> [f32; 4] {
-    lin(if arms.iter().any(|a| a.style.highway) {
+    lin(if open_road(arms) {
         palette::ASPHALT_HIGHWAY
+    } else if arms.iter().all(|a| a.style.paved) {
+        palette::PAVING
     } else {
         palette::ASPHALT
     })
+}
+
+/// Any arm a highway: its box is open asphalt (no gutter).
+pub(super) fn open_road(arms: &[Arm]) -> bool {
+    arms.iter().any(|a| a.style.highway)
 }
 
 pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
@@ -120,16 +161,27 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
         return;
     }
     let mut ring: Vec<Vec2> = Vec::new();
+    let zebras = zebra_arms(node);
+    let span = junction_zebra_span();
     for i in 0..k {
         let (a, b) = (&arms[i], &arms[(i + 1) % k]);
         ring.push(a.center - perp(a.dir) * a.style.h);
         let kerb = corner(node.pos, a, b, 0.0, 0.0);
         ring.extend(&kerb);
-        // The sidewalk round the corner.
+        // The sidewalk round the corner, dropped where a zebra meets it.
         if a.style.walk > 0.0 && b.style.walk > 0.0 {
-            let outer = corner(node.pos, a, b, a.style.walk, b.style.walk);
+            let outer = corner(node.pos, a, b, a.style.side(), b.style.side());
+            let len = surface::poly_len(&kerb);
+            let mut drops = Vec::new();
+            if zebras[i] {
+                drops.push(zebra_drop(span));
+            }
+            if zebras[(i + 1) % k] {
+                let (lo, hi) = zebra_drop(span);
+                drops.push((len - hi, len - lo));
+            }
             if outer.len() == kerb.len() {
-                walk_strip(m, &kerb, &outer);
+                surface::pavement_poly(m, &kerb, &outer, 0.0, &drops);
             } else {
                 // One side curved, the other straight: pair them by share.
                 let n = kerb.len().max(outer.len());
@@ -141,16 +193,16 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
                 };
                 let k2: Vec<Vec2> = (0..n).map(|j| pick(&kerb, j)).collect();
                 let o2: Vec<Vec2> = (0..n).map(|j| pick(&outer, j)).collect();
-                walk_strip(m, &k2, &o2);
+                surface::pavement_poly(m, &k2, &o2, 0.0, &drops);
             }
         } else {
             if a.style.walk > 0.0 {
                 let p = a.center + perp(a.dir) * a.style.h;
-                walk_end(m, p, p + perp(a.dir) * a.style.walk, -a.dir);
+                walk_end(m, p, p + perp(a.dir) * a.style.side(), -a.dir);
             }
             if b.style.walk > 0.0 {
                 let p = b.center - perp(b.dir) * b.style.h;
-                walk_end(m, p, p - perp(b.dir) * b.style.walk, -b.dir);
+                walk_end(m, p, p - perp(b.dir) * b.style.side(), -b.dir);
             }
             if !arms.iter().any(|x| x.style.walk > 0.0) {
                 // Highway pieces: exposed slab edge.
@@ -168,31 +220,14 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
             }
         }
     }
-    let ring3: Vec<Vec3> = ring.iter().map(|&q| lift(q, ROAD_Y)).collect();
-    m.fan_up(lift(node.pos, ROAD_Y), &ring3, asphalt_of(arms));
+    surface::box_fan(m, node.pos, &ring, asphalt_of(arms), open_road(arms));
     // Zebra crossings just inside each arm's cut (the sim keeps its margin
     // between the stop line and the crossing carriageways free for them).
-    // Arms meeting at a narrow angle can leave no room: a crossing that
-    // would overlap another arm's is left out.
-    if node.degree >= 3 {
-        let white = lin(palette::MARKING);
-        let width = (citysim_sim::balance::JUNCTION_MARGIN_M - 0.75).min(2.4);
-        let zone = |a: &Arm| {
-            [
-                a.at(-0.4, -a.style.h),
-                a.at(-0.4 - width, -a.style.h),
-                a.at(-0.4 - width, a.style.h),
-                a.at(-0.4, a.style.h),
-            ]
-        };
-        let fits = |a: &Arm| !a.style.highway && width >= 1.2 && a.setback >= width + 1.0;
+    let white = lin(palette::MARKING);
+    let width = junction_zebra_width();
+    surface::paint(m, |m| {
         for (i, a) in arms.iter().enumerate() {
-            if !fits(a)
-                || arms
-                    .iter()
-                    .enumerate()
-                    .any(|(j, b)| j != i && fits(b) && quads_overlap(&zone(a), &zone(b)))
-            {
+            if !zebras[i] {
                 continue;
             }
             let zebra_w = 0.5;
@@ -208,7 +243,7 @@ pub(super) fn mesh_junction(m: &mut MeshBuilder, node: &NodeLayout) {
                 o += zebra_w * 2.0;
             }
         }
-    }
+    });
 }
 
 /// Two convex quads overlap (separating axis test).
@@ -240,8 +275,7 @@ pub(super) fn mesh_end(m: &mut MeshBuilder, node: &NodeLayout) {
     // Half circle from the right kerb round the back to the left kerb.
     let a0 = angle(n);
     let pts = arc(node.pos, st.h, a0, PI);
-    let ring3: Vec<Vec3> = pts.iter().map(|&q| lift(q, ROAD_Y)).collect();
-    m.fan_up(lift(node.pos, ROAD_Y), &ring3, asphalt_of(&node.arms));
+    surface::box_fan(m, node.pos, &pts, asphalt_of(&node.arms), open_road(&node.arms));
     if st.walk > 0.0 {
         let outer = arc(node.pos, st.outer(), a0, PI);
         walk_strip(m, &pts, &outer);
@@ -286,8 +320,7 @@ pub(super) fn mesh_through(m: &mut MeshBuilder, node: &NodeLayout) {
         sweep += TAU;
     }
     let road = arc(node.pos, st.h, sweep_a, sweep);
-    let ring3: Vec<Vec3> = road.iter().map(|&q| lift(q, ROAD_Y)).collect();
-    m.fan_up(lift(node.pos, ROAD_Y), &ring3, asphalt_of(&node.arms));
+    surface::box_fan(m, node.pos, &road, asphalt_of(&node.arms), open_road(&node.arms));
     if st.walk > 0.0 {
         let outer = arc(node.pos, st.outer(), sweep_a, sweep);
         walk_strip(m, &road, &outer);

@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
     page(p, Page::Road, |pg| {
-        title_block(pg, fonts, "Roads", "3 types", true);
+        title_block(pg, fonts, "Roads", "5 types", true);
         pg.spawn(layout(Node {
             column_gap: px(8),
             ..default()
@@ -12,23 +12,42 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
         .with_children(|items| {
             for (kind, lanes, desc) in [
                 (
+                    RoadChoice::Narrow,
+                    1,
+                    "One narrow carriageway, 30 km/h, wide pavements. The cheapest; for housing and the town \
+                     centre (no workshops beside it).",
+                ),
+                (
                     RoadChoice::Street,
                     2,
-                    "One lane each way. Cheap; fine for quiet neighbourhoods.",
+                    "One lane each way, 40 km/h. Fine for every zone.",
                 ),
                 (
                     RoadChoice::Avenue,
                     4,
                     "Two lanes each way with a median, faster. Needs gentler bends (radius 24 m).",
                 ),
+                (
+                    RoadChoice::Pedestrian,
+                    0,
+                    "Paved wall to wall for people on foot; cars only to reach its buildings, never through. \
+                     Shops, cafés and the town centre front it, and draw more customers.",
+                ),
             ] {
                 let name = crate::ui::context::road_kind_name(kind);
+                // The card's label beside its price is short (the compact drawer's cards are narrow); the tooltip
+                // names it in full.
+                let label = match kind {
+                    RoadChoice::Narrow => "Narrow",
+                    RoadChoice::Pedestrian => "Car-free",
+                    _ => name,
+                };
                 item(
                     items,
                     fonts,
                     UiAction::RoadKind(kind),
-                    name,
-                    Tooltip::new(if kind == RoadChoice::Street { "Street" } else { "Avenue" }, desc)
+                    label,
+                    Tooltip::new(name, desc)
                         .key("R")
                         .price(format!("{} per 8 m", format::money(road_price(kind)))),
                     None,
@@ -36,7 +55,8 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                     |pc| road_pic(pc, lanes),
                 );
             }
-            item(
+            // Not for building yet: left out of the compact drawer, which has no room for it.
+            let highway = item(
                 items,
                 fonts,
                 UiAction::None,
@@ -49,6 +69,7 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                 Text::new(""),
                 |pc| road_pic(pc, 6),
             );
+            items.commands().entity(highway).insert(TrayWide);
         });
         tray_rule(pg);
         options(pg, |o| {
@@ -273,19 +294,38 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
         .with_children(|items| {
             for (zone, name, desc) in [
                 (
+                    Some(Zone::Houses),
+                    "Houses",
+                    "Houses: detached and semi-detached houses with gardens. They stay houses however \
+                     full the district gets.",
+                ),
+                (
                     Some(Zone::Residential),
-                    "Homes",
-                    "Residential: homes. Residents need jobs and a road to drive on.",
+                    "Town",
+                    "Town housing: terraces, then rows of flats round courtyards, built to the pavement. \
+                     Many homes on a short street.",
+                ),
+                (
+                    Some(Zone::Mixed),
+                    "Centre",
+                    "Town centre: shops, cafés and offices on the ground floor, flats above. \
+                     People live above the shop and walk to it.",
                 ),
                 (
                     Some(Zone::Commercial),
                     "Shops",
-                    "Commercial: shops and offices. Jobs; they need customers.",
+                    "Shops and offices: jobs, and customers from all around.",
                 ),
                 (
                     Some(Zone::Industrial),
                     "Industry",
                     "Industrial: factories and depots. Many jobs; keep them away from homes.",
+                ),
+                (
+                    Some(Zone::Square),
+                    "Square",
+                    "A square: a paved public place. Nothing is built on it; people walk there, and the \
+                     shops and cafés facing it draw more customers.",
                 ),
                 (None, "De-zone", "Remove zoning from empty lots."),
             ] {
@@ -650,10 +690,13 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 caps(fonts, "Built on zoned land", t::FONT_CAP, t::TEXT_MUTED),
                 ShowWhen::ZonesMap,
             ));
-            for (i, zone) in [Zone::Residential, Zone::Commercial, Zone::Industrial]
-                .into_iter()
-                .enumerate()
-            {
+            for zone in [
+                Zone::Houses,
+                Zone::Residential,
+                Zone::Mixed,
+                Zone::Commercial,
+                Zone::Industrial,
+            ] {
                 l.spawn((
                     layout(Node {
                         align_items: AlignItems::Center,
@@ -686,7 +729,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     ));
                     r.spawn((
                         label(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
-                        TrayLabel::ZoneCount(i),
+                        TrayLabel::ZoneCount(zone),
                     ));
                 });
             }

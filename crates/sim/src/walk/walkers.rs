@@ -143,6 +143,17 @@ impl Walker {
         )
     }
 
+    /// Move `offset` towards `to` by at most `by` metres.
+    pub(super) fn ease_offset(&mut self, to: f32, by: f32) {
+        if self.offset != to {
+            self.offset = if self.offset < to {
+                (self.offset + by).min(to)
+            } else {
+                (self.offset - by).max(to)
+            };
+        }
+    }
+
     /// Update `pos` / `heading` from the route position.
     pub(super) fn update_pose(&mut self) {
         let (p, d) = self.line_pose();
@@ -249,6 +260,14 @@ impl FromIterator<(CitizenId, Walker)> for Walkers {
     }
 }
 
+/// Where on the pavement a person walks: metres to the right of its middle
+/// line, personal, spread over most of the pavement's width (people keep
+/// right of those coming the other way and do not walk in single file).
+pub fn base_offset(seed: u32) -> f32 {
+    let h = crate::people::hash(seed as u64 ^ 0x0FF5E7) as u32;
+    balance::WALK_OFFSET_M[0] + (balance::WALK_OFFSET_M[1] - balance::WALK_OFFSET_M[0]) * (h % 1000) as f32 / 1000.0
+}
+
 /// Pace of a citizen, m/s.
 pub fn pace(world: &World, id: CitizenId) -> f32 {
     let Some(c) = world.citizens.get(id) else {
@@ -291,8 +310,7 @@ pub(crate) fn start(
         speed = speed.min(pace(world, p));
     }
     let seed = world.citizens.get(leader).map_or(0, |c| c.seed);
-    let h = crate::people::hash(seed as u64 ^ 0x0FF5E7) as u32;
-    let offset = -0.25 + 0.6 * (h % 1000) as f32 / 1000.0;
+    let offset = base_offset(seed);
     let mut w = Walker {
         party: party.to_vec(),
         from,
@@ -347,7 +365,7 @@ pub fn bench_walk(world: &mut World, from: [f32; 2], to: [f32; 2], n: u32) -> bo
         leg: 0,
         along: 0.0,
         speed: balance::WALK_SPEED * (0.9 + 0.2 * (h % 1000) as f32 / 1000.0),
-        offset: -0.25 + 0.6 * ((h >> 10) % 1000) as f32 / 1000.0,
+        offset: base_offset(h),
         seed: h,
         pos: [0.0, 0.0],
         heading: 0.0,
@@ -372,19 +390,58 @@ pub fn bench_walk(world: &mut World, from: [f32; 2], to: [f32; 2], n: u32) -> bo
 
 /// After a road edit: everyone on foot finds their way again from where
 /// they are (or finishes off screen if no way is left).
-pub(super) fn reroute_all(world: &mut World) {
+/// How near a changed road a walker's way or door must come to be found
+/// again: pavements, kerb corners and zebras lie within this of the
+/// centre lines of their roads, and a door snaps to a pavement this near.
+const REDO_REACH_M: f32 = 50.0;
+
+/// Walkers find their way again on a new network: those whose way ahead
+/// or door comes near where the roads changed (`Walking::redo`), or all
+/// when that is not known.
+pub(super) fn reroute(world: &mut World) {
+    let redo = world.walking.redo.replace(Vec::new());
     let ids: Vec<CitizenId> = world.walking.walkers.keys().copied().collect();
     for id in ids {
         let w = &world.walking.walkers[&id];
         let (pos, to) = (w.pos, w.to);
-        let Some(target) = world.buildings.get(to).map(door) else {
+        let who = walker_who(world, id);
+        let Some(target) = world.buildings.get(to).map(|b| door_path(b, who)) else {
             continue;
         };
+        if let Some(boxes) = &redo {
+            let near = |p: [f32; 2]| {
+                boxes.iter().any(|(lo, hi)| {
+                    p[0] >= lo[0] - REDO_REACH_M
+                        && p[0] <= hi[0] + REDO_REACH_M
+                        && p[1] >= lo[1] - REDO_REACH_M
+                        && p[1] <= hi[1] + REDO_REACH_M
+                })
+            };
+            let ahead = &w.route.pts[(w.leg as usize).min(w.route.pts.len())..];
+            // A leg is near a box if its own box is: test both ends and
+            // every point between (legs are short: pavement pieces).
+            let leg_near = ahead.windows(2).any(|l| {
+                let (lo, hi) = (
+                    [l[0][0].min(l[1][0]), l[0][1].min(l[1][1])],
+                    [l[0][0].max(l[1][0]), l[0][1].max(l[1][1])],
+                );
+                boxes.iter().any(|(blo, bhi)| {
+                    lo[0] <= bhi[0] + REDO_REACH_M
+                        && hi[0] >= blo[0] - REDO_REACH_M
+                        && lo[1] <= bhi[1] + REDO_REACH_M
+                        && hi[1] >= blo[1] - REDO_REACH_M
+                })
+            });
+            if !leg_near && !near(pos) && !near(target[0]) && !near(target[1]) {
+                continue;
+            }
+        }
         let left = w.left_m();
         let route = world
             .walking
             .net
-            .route(pos, target, (left * 2.0 + 200.0).max(balance::WALK_MAX_M));
+            .route(pos, target[1], (left * 2.0 + 200.0).max(balance::WALK_MAX_M))
+            .map(|r| r.between_doors(None, Some(target[0])));
         match route {
             Some(r) => {
                 let w = world.walking.walkers.get_mut(&id).expect("walker");
@@ -404,6 +461,11 @@ pub(super) fn reroute_all(world: &mut World) {
             }
         }
     }
+}
+
+/// Whose door a walker uses: their household's (`door_for`).
+pub(crate) fn walker_who(world: &World, id: CitizenId) -> u64 {
+    world.citizens.get(id).map_or(0, |c| key_index(c.household) as u64)
 }
 
 /// Count a trip started (for the share on foot).

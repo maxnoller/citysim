@@ -36,10 +36,12 @@ use crate::roads::{NodeId, RoadKind, SegmentId};
 use crate::{BuildingId, TICKS_PER_SECOND, World, balance, geom};
 
 mod crossings;
+mod doors;
 mod net;
 mod poly;
 mod walkers;
 pub use crossings::*;
+pub use doors::*;
 pub use net::*;
 pub use poly::*;
 pub use walkers::*;
@@ -70,6 +72,11 @@ pub struct Walking {
     /// `versions.roads` the walkers' routes were found on (they find their
     /// way again when the roads change; saved).
     pub routes_for: u64,
+    /// Where the roads changed since the walkers' routes were found (boxes
+    /// of old and new centre lines and rings): only walkers whose way or
+    /// door comes near one find their way again. `None`: not known (all
+    /// do). Saved (extension block 8).
+    pub redo: Option<Vec<([f32; 2], [f32; 2])>>,
     /// Walks made today / yesterday on the map, timed off screen, and car
     /// trips started (for the share of trips on foot), and by hour today.
     pub stats: WalkStats,
@@ -79,7 +86,7 @@ pub struct Walking {
 /// derived.
 impl PartialEq for Walking {
     fn eq(&self, o: &Self) -> bool {
-        self.walkers == o.walkers && self.stats == o.stats
+        self.walkers == o.walkers && self.stats == o.stats && self.redo == o.redo
     }
 }
 
@@ -114,11 +121,13 @@ pub(crate) fn ensure_net(world: &mut World) {
     if world.walking.net.roads_version == world.versions.roads && !world.walking.net.points.is_empty() {
         if world.walking.routes_for != world.versions.roads {
             world.walking.routes_for = world.versions.roads;
-            reroute_all(world);
+            let _p = crate::prof::span("roads.walk_reroute");
+            reroute(world);
         }
         return;
     }
     crate::traffic::sync_junctions(world);
+    let _p = crate::prof::span("roads.walk_net");
     let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
     let old_timers = std::mem::take(&mut world.walking.timers);
     let net = build(world);
@@ -132,9 +141,11 @@ pub(crate) fn ensure_net(world: &mut World) {
     world.walking.timers = timers;
     world.walking.now = vec![CrossNow::default(); world.walking.net.crossings.len()];
     world.walking.touched.clear();
+    drop(_p);
     if world.walking.routes_for != world.versions.roads {
         world.walking.routes_for = world.versions.roads;
-        reroute_all(world);
+        let _p = crate::prof::span("roads.walk_reroute");
+        reroute(world);
     }
 }
 
@@ -242,10 +253,12 @@ pub(crate) fn tick(world: &mut World) {
             continue;
         }
         let mut step = w.speed * DT;
-        // Plain walking along a leg: nothing else to read.
+        // Plain walking along a leg: nothing else to read (back to their
+        // own place on the pavement after a kerb, gently).
         if w.state == WalkState::Walking && w.along + step < w.leg_len {
             w.along += step;
             w.walked_m += step;
+            w.ease_offset(base_offset(w.seed), step * 0.5);
             w.update_pose();
             continue;
         }
@@ -317,6 +330,7 @@ pub(crate) fn tick(world: &mut World) {
         }
         w.update_pose();
     }
+    kerb_slots(&mut walkers, &world.walking.net);
     for id in &lost {
         walkers.remove(id);
     }
@@ -330,6 +344,55 @@ pub(crate) fn tick(world: &mut World) {
     // The next tick's zebra states, while the walkers are warm in memory.
     gather(world);
     world.walking.prepared_for = tick + 1;
+}
+
+/// People waiting at the same kerb of a crossing stand side by side across
+/// its width and in rows behind (those waiting longest at the front), each
+/// moving to their place at walking pace; they step onto the zebra from
+/// there (`along` below zero: behind the kerb, `offset`: across it).
+fn kerb_slots(walkers: &mut Walkers, net: &WalkNet) {
+    let mut waiting: Vec<(u32, bool, std::cmp::Reverse<u32>, u32, usize)> = Vec::new();
+    for (i, (_, w)) in walkers.list.iter_mut().enumerate() {
+        if w.state != WalkState::Waiting {
+            continue;
+        }
+        let Some(ci) = w.crossing_index(net) else { continue };
+        let c = &net.crossings[ci as usize];
+        let side = geom::dot(w.leg_d, crate::junction::right_of(c.dir)) >= 0.0;
+        waiting.push((ci, side, std::cmp::Reverse(w.kerb_ticks), w.seed, i));
+    }
+    if waiting.is_empty() {
+        return;
+    }
+    waiting.sort_unstable();
+    let across = balance::KERB_SLOT_ACROSS;
+    let mut k = 0usize;
+    for n in 0..waiting.len() {
+        if n > 0 && (waiting[n].0, waiting[n].1) != (waiting[n - 1].0, waiting[n - 1].1) {
+            k = 0;
+        }
+        let w = &mut walkers.list[waiting[n].4].1;
+        // Middle first, then right and left of it; up to `KERB_ROWS` rows
+        // deep (the pavement), then further along the kerb either side.
+        let side = |c: usize| match c {
+            0 => 0.0,
+            c if c % 2 == 1 => c.div_ceil(2) as f32,
+            c => -((c / 2) as f32),
+        };
+        let band = k / (across * balance::KERB_ROWS);
+        let lat = balance::KERB_SLOT_GAP_M * (side(k % across) + side(band) * across as f32);
+        let back = balance::KERB_ROW_M * ((k / across) % balance::KERB_ROWS) as f32;
+        let step = w.speed * DT;
+        w.ease_offset(lat, step);
+        w.along = if w.along > -back {
+            (w.along - step).max(-back)
+        } else {
+            (w.along + step).min(-back)
+        };
+        w.update_pose();
+        // A parent's children stand beside them: they take a place too.
+        k += 1 + usize::from(!w.party.is_empty());
+    }
 }
 
 #[cfg(test)]

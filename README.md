@@ -6,7 +6,7 @@
 
 A small, original 3D city-builder written in Rust with [Bevy](https://bevy.org) 0.20. Start on an empty map with a
 highway stub, draw straight and curved roads, zone homes, shops and industry along them, and watch a town grow. Every
-resident is a person with a home, a household, a job or school, a daily routine and a mood; every car on the road is
+resident is a person with a home, a household, a job, a daily routine and a mood; every car on the road is
 somebody going somewhere. A bad road layout shows up as real traffic jams that make people late, cost businesses
 working hours and empty out the city's purse.
 
@@ -31,14 +31,16 @@ working hours and empty out the city's purse.
   park. Buildings grow by demand on lots one or two wide, always facing their road, with gardens, car parks or storage
   yards behind on deep lots, and level up from houses, small shops and sheds to apartment blocks, offices and works.
 - **Traffic** in real time: cars drive on the right in lanes, choose lanes before turns and wait at junctions with
-  real rules — actuated traffic lights with protected left turns, priority junctions where side streets give way, and
-  all-way stops. Junctions pick their control by road type and traffic; the junction tool shows each approach's
-  light and queue and lets you choose. The traffic map shows how full each direction is, how fast cars move, how many
-  are standing and how much longer trips take than on empty roads.
+  real rules — actuated traffic lights with protected left turns, priority junctions where side streets give way,
+  all-way stops, and roundabouts in four sizes where entering cars give way to the ring. Junctions pick their control
+  by road type and traffic; the junction tool shows each approach's light and queue and lets you choose or build a
+  roundabout. The traffic map shows how full each direction is, how fast cars move, how many are standing and how
+  much longer trips take than on empty roads.
 - **People**: click a home, a workplace or a car to see who lives, works or rides there; click a person for what
   they are doing now and next, their trip (and how late they are), household, work, money, happiness and its reasons,
   and a journal. A selected car or person has their route drawn on the map: the lanes still ahead to where they are
   going, the destination marked, and for someone at home the trip they will make next. Follow anyone with the camera.
+  Short trips are walked: people walk the pavements and cross at zebras and with the lights.
   The city window's People page shows the whole city: the age pyramid, households, work, what everyone is doing right
   now, trips by hour, happiness and its reasons, day by day.
 - **Money**: taxes per zone (businesses pay on the hours their staff actually work, so jams cost money), road upkeep
@@ -58,8 +60,7 @@ working hours and empty out the city's purse.
   markers, the performance panel) are remembered. Designed at 1920x1080, compact down to 1280x720, sharp at 2560x1440.
 - Pause and four speeds (1x, 3x, 6x, 12x: a day in 16 minutes down to 80 seconds), one save slot.
 
-Out of scope for this version: terrain height, water, transit, pedestrians on screen, utilities, land value,
-pollution and audio.
+Out of scope for this version: terrain height, water, transit, utilities, land value, pollution and audio.
 
 ## Build and run
 
@@ -91,14 +92,14 @@ kept in `~/.config/citysim/settings.cfg` (the same folders on macOS and Windows;
 | Input | Action |
 |---|---|
 | Left click / drag | Use the current tool. Roads: click points (or drag a straight piece); Enter or a double-click builds the whole road. Zones: click, drag or paint, by the mode chosen in the drawer or with Tab. Bulldozer: click a road (the stretch between junctions) or a building, drag along a road for a part, or drag an area (its mode switch above it in the bar, or Tab) |
-| Right click, Esc | Step back (the piece in progress, then the whole road); again: back to Inspect, then the pause menu. Esc also closes the city window |
+| Right click, Esc | Step back (the piece in progress, then the whole road); again: back to Inspect. Esc first also closes the menu, the city window, the drawer or the side panel, and with nothing left to close opens the pause menu |
 | I | Inspect: point at buildings, roads and cars; click one to show it in the side panel |
-| R | Roads (again: street / avenue) · J junctions: lights or priority |
+| R | Roads (again: street / avenue) · J junctions: lights, priority or a roundabout |
 | Z | Zones (again: homes / shops / industry / de-zone) |
 | B | Bulldozer on / off (off: back to the tool you had) |
-| Tab | Next mode of the tool (roads: straight, curve, chain, grid, upgrade; zones: paint, along a road, fill, rectangle; bulldozer: road or building, area); in the city window: next page (Shift+Tab: back) |
+| Tab | Next mode of the tool (roads: straight, curve, chain, grid, upgrade, junctions; zones: paint, along a road, fill, rectangle; bulldozer: road or building, area); in the city window: next page (Shift+Tab: back) |
 | Alt · Backspace · [ ] | Hold to place without snapping · remove the last point · grid block size |
-| Ctrl+Z | Undo the last road, zoning or demolition: demolished buildings come back with their households and staff (unless their lot has changed since); rebuilt road is paid again |
+| Ctrl+Z | Undo the last road, zoning, junction change or demolition, exactly: roads as they were, demolished buildings with their households and staff, and everything it cost refunded |
 | P · U · O · T | City window: people · budget (the chart button top right: statistics) · maps (cycles zones and traffic) · traffic map on / off (in every state, drawer open or not) |
 | F | Follow the person or car in the side panel (a pan key or Esc lets go) |
 | F6 | Move the keyboard into the city window, the open drawer or the side panel, and on to the next (Shift+F6 back): arrow keys choose (long pages scroll along), Enter presses, Esc leaves |
@@ -124,7 +125,7 @@ contract, graphics, interface, dev tools and flags, performance), and `THIRD_PAR
 
 ```sh
 CITYSIM_DEMO=organic cargo run -p citysim --release # a ~3,900-resident town of curves, a ring and cul-de-sacs
-CITYSIM_DEMO=city cargo run -p citysim --release    # start in a ~5,000-resident town (also: town, jam, shapes)
+CITYSIM_DEMO=city cargo run -p citysim --release    # start in a ~5,000-resident town (also: town, jam, shapes, rings)
 CITYSIM_DEMO=hierarchy cargo run -p citysim --release   # ~10,000 residents, avenues and streets (about 50 s to build)
 CITYSIM_DEMO=town CITYSIM_AUTOSHOT=/tmp/t.png cargo run -p citysim --release   # screenshot and exit
 CITYSIM_DEMO=town CITYSIM_STILLS=/tmp/s CITYSIM_STILLS_LIST="a=wide;b=street" cargo run -p citysim   # no window

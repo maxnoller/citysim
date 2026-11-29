@@ -28,7 +28,9 @@ pub(super) fn follow_speed(bumpers: f32, headway: f32) -> f32 {
 /// driven with more distance than avenues.
 pub(super) fn headway_of(kind: crate::RoadKind) -> f32 {
     match kind {
-        crate::RoadKind::Street => balance::STREET_FOLLOW_HEADWAY_S,
+        crate::RoadKind::Street | crate::RoadKind::Narrow | crate::RoadKind::Pedestrian => {
+            balance::STREET_FOLLOW_HEADWAY_S
+        }
         _ => balance::FOLLOW_HEADWAY_S,
     }
 }
@@ -303,4 +305,33 @@ pub(super) fn exit_room(
     // Seconds until this car reaches the box exit.
     let t = ((f.d_line + movement_len) / f.speed.max(2.0)).clamp(0.5, balance::EXIT_LOOKAHEAD_S);
     room + v * t >= need
+}
+
+/// On a carriageway too narrow for two vehicles side by side (a narrow or
+/// pedestrian street: its lane centres closer than two of the widest
+/// bodies): may a vehicle `half_w` wide drive onto `to` (`to_forward`), or is
+/// an oncoming vehicle on it (or heading onto it) too wide to pass? It waits
+/// before the street, as drivers do at a narrowing.
+pub(super) fn passes_oncoming(roads: &RoadNetwork, wide: &[f32], to: SegmentId, to_forward: bool, half_w: f32) -> bool {
+    let Some(seg) = roads.segments.get(to) else {
+        return true;
+    };
+    let room = 2.0 * seg.kind.lane_offset_m(0);
+    let widest = balance::VEHICLE_BODY_M.iter().fold(0.0f32, |a, b| a.max(b[1]));
+    if room >= widest {
+        return true;
+    }
+    let other = wide
+        .get(key_index(to) * 2 + RoadSegment::dir(!to_forward))
+        .copied()
+        .unwrap_or(0.0);
+    other == 0.0 || other + half_w <= room
+}
+
+/// A vehicle let onto `to` (`to_forward`): oncoming ones see it there
+/// (`passes_oncoming`).
+pub(super) fn claim_way(wide: &mut [f32], to: SegmentId, to_forward: bool, half_w: f32) {
+    if let Some(x) = wide.get_mut(key_index(to) * 2 + RoadSegment::dir(to_forward)) {
+        *x = x.max(half_w);
+    }
 }

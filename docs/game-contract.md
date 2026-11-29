@@ -64,7 +64,7 @@ autoshot counts its delay from it.
 |---|---|
 | `HoveredCell`, `HoveredPoint { pos, zone_cell }` | shared computes them from the `WorldCamera` ray against the ground: the map cell, the point in sim metres and the usable zone cell under it |
 | `PointerOverUi` | ui: the pointer is over the interface, so no world input |
-| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a drawer, so gfx's camera ignores the keys |
+| `CameraInputBlocked` | ui: a menu is open or the keyboard is in a plate (the city window, a drawer or the side panel, F6), so gfx's camera ignores the keys |
 | `ScriptPointer(Option<Vec2>)` | dev scripts without a window (the benchmark) put the pointer here, in viewport pixels; shared's hover and ui's tools read it through `ScriptPointer::position` when there is no primary window |
 
 ## Tool feedback (`tools`)
@@ -95,11 +95,13 @@ Nothing here is game state: it is what the interface is showing right now.
 
 ## Selection (`selection`)
 
-**`WorldHighlight { hovered, selected, doomed_buildings, doomed_roads }`** is written by ui's tools and panel.
+**`WorldHighlight { hovered, selected, doomed_buildings, doomed_roads, shortened_lots }`** is written by ui's tools and panel.
 - `WorldTarget` is one of `Building`, `Road(RoadStretch)` (a stretch between junctions), `Junction { node, pos }`,
   `Vehicle`, `Walker(CitizenId)` (a person on foot).
 - `doomed_buildings` are what the bulldozer or a road being drawn would take down. gfx tints them red and outlines
   their lots.
+- `shortened_lots` are buildings a road being drawn leaves standing, only the back of their lot taken (`(id, corners
+  of the lot kept)`, from `Preview::shortened`). gfx washes the part that goes in amber and outlines the lot kept.
 
 **`RouteView`:** the selected car's or person's trip. ui writes it only when it changes meaningfully (a new route,
 or the car 2.5 m further on), and gfx draws it.
@@ -153,7 +155,10 @@ or the car 2.5 m further on), and gfx draws it.
 - **`GraphicsQuality`:** low, medium or high.
 - **`DisplaySettings { edge_scroll, lot_markers }`:**
   - edge panning is off by default;
-  - empty zoned lots are marked only while zoning, unless the player picks "Always" (saved as `lot_markers_always`).
+  - empty zoned lots are marked only when the player picks "Always" (saved as `lot_markers_always`); otherwise they
+    show only in the zone overlay, which is on while zoning.
+- **`SettingsFile { dir }`:** written by dev at start-up, read by ui's settings: the folder of `settings.cfg`, `None`
+  for a windowless or scripted run (which then starts from the defaults and never writes the player's file).
 - **`PerfProbe { detail, render }`:** ui writes `detail`, the performance panel's size (`PerfDetail::{Off, Small,
   Full}`).
   - gfx fills `render` four times a second only while it is `Full`: GPU ms per top-level pass, render-thread CPU ms,

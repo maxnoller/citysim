@@ -18,3 +18,8 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # The performance panel uses the sysinfo Bevy's diagnostics are built with, so it is compiled once (#31):
+      # move it when Bevy moves.
+      - dependency-name: sysinfo
+        versions: [">= 0.40"]

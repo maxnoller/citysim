@@ -42,15 +42,29 @@ pub const GRASS_OUTSIDE: Color = c(0x86A260);
 pub const ASPHALT: Color = c(0x3F4247);
 pub const ASPHALT_HIGHWAY: Color = c(0x36393E);
 pub const MARKING: Color = c(0xE8E4D8);
-pub const MARKING_YELLOW: Color = c(0xE8C25A);
 pub const SIDEWALK: Color = c(0xB9B4A8);
 pub const KERB: Color = c(0x9A958A);
 pub const GUARDRAIL: Color = c(0xC9CCCF);
 pub const GRAVEL: Color = c(0x9C9584);
+/// Concrete of motorway barriers.
+pub const BARRIER: Color = c(0xBDB8AD);
 pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
-pub const SIGN_GREEN: Color = c(0x2E7D4F);
+/// Motorway direction signs.
+pub const SIGN_BLUE: Color = c(0x1F4F9C);
+/// Red surfacing of cycle tracks.
+pub const CYCLE_TRACK: Color = c(0xA5503F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);
+
+// ------------------------------------------------------------ water
+/// River water (deep): the shader lightens the shallows and adds the sky.
+pub const WATER: Color = c(0x2A5560);
+/// Wet mud of a river bank.
+pub const RIVER_MUD: Color = c(0x6B5B45);
+/// Reeds at the water's edge.
+pub const REED: Color = c(0x7D8A45);
+/// Brick of a quay wall.
+pub const QUAY_BRICK: Color = c(0x8E5A46);
 
 // ------------------------------------------------------------ houses
 pub const HOUSE_WALLS: [Color; 6] = [
@@ -61,13 +75,35 @@ pub const HOUSE_WALLS: [Color; 6] = [
     c(0xB8CAD6), // dusty blue
     c(0xE7C4B5), // blush
 ];
+/// Clay tiles, red and brown (the town's look; a dark tile for variety).
 pub const HOUSE_ROOFS: [Color; 6] = [
     c(0xB5553C), // terracotta
-    c(0x5C6670), // slate
+    c(0xA8452F), // red tile
     c(0x7A5540), // brown
     c(0x8E3B34), // dark red
-    c(0x474C54), // charcoal
+    c(0x5A4A44), // dark brown tile
     c(0x9C6A48), // clay
+];
+/// Rendered fronts of the town's houses and blocks (the look: German in
+/// its bones): pastel ochre, cream, pink, white, a pale green and a pale
+/// grey-blue for variety. Trim and window surrounds are `STONE`.
+pub const TOWN_RENDERS: [Color; 8] = [
+    c(0xE8C98A), // ochre
+    c(0xF0DDB0), // pale ochre
+    c(0xF3EAD6), // cream
+    c(0xF6F2EA), // white
+    c(0xEBC3B4), // old pink
+    c(0xE2B49C), // salmon
+    c(0xD5DCC2), // pale green
+    c(0xD3DADF), // pale grey-blue
+];
+/// Tiled roofs of the town: red and brown clay.
+pub const TOWN_ROOFS: [Color; 5] = [
+    c(0xA8452F), // red tile
+    c(0x8E3B2C), // dark red
+    c(0xB5553C), // terracotta
+    c(0x7A4A36), // brown
+    c(0x6B3F30), // dark brown
 ];
 /// Facing bricks: red, orange, brown, buff, grey-brown.
 pub const BRICKS: [Color; 5] = [c(0x9E5A48), c(0xAD7259), c(0x8A5E4E), c(0xC9A886), c(0x957D6F)];
@@ -185,6 +221,13 @@ pub const TYRE: Color = c(0x26282B);
 pub const ZONE_RES: Color = c(0x5CCB6B);
 pub const ZONE_COM: Color = c(0x4DA3F0);
 pub const ZONE_IND: Color = c(0xF0C24D);
+/// The town centre (shops below, flats above).
+pub const ZONE_MIX: Color = c(0xD86FB4);
+/// Houses (low-density housing): a lighter, yellower green than town
+/// housing's.
+pub const ZONE_HOUSES: Color = c(0xB4DC5A);
+/// Squares: warm stone.
+pub const ZONE_SQUARE: Color = c(0xC9B99B);
 pub const TOOL_OK: Color = c(0xBFE3FF);
 pub const TOOL_BAD: Color = c(0xF04A3C);
 pub const TOOL_BULLDOZE: Color = c(0xF08A3C);

@@ -24,7 +24,7 @@ use crate::citizens::{Activity, Citizen, CitizenId, HouseholdRole, LifeEvent, Li
 use crate::derived::rect_center;
 use crate::people::{self, habit};
 use crate::traffic::{self, Place, TripPurpose};
-use crate::{BuildingId, VehicleId, World, Zone, balance};
+use crate::{BuildingId, Use, VehicleId, World, balance};
 
 mod arrivals;
 mod leaving;
@@ -252,7 +252,7 @@ impl Household {
 
 /// Can a building be reached from the highway?
 pub(crate) fn connected(world: &World, f: crate::Footprint) -> bool {
-    crate::growth::footprint_connected(world, f)
+    crate::lots::connected(world, f)
 }
 
 pub(crate) fn place_of(world: &World, b: BuildingId) -> Option<Place> {
@@ -269,12 +269,24 @@ pub(crate) fn tick(world: &mut World) {
     if world.people.known_households != world.households.len() {
         adopt(world);
     }
-    crate::life::night(world);
+    use crate::prof::span;
+    {
+        let _p = span("households.night");
+        crate::life::night(world);
+    }
     if world.time.tick.is_multiple_of(balance::JOB_MATCH_INTERVAL_TICKS) {
+        let _p = span("households.jobs");
         crate::life::match_jobs(world);
     }
-    arrivals(world);
-    crate::day::tick(world);
+    {
+        let _p = span("households.arrivals");
+        arrivals(world);
+    }
+    {
+        let _p = span("households.day");
+        crate::day::tick(world);
+    }
+    let _p = span("households.gather");
     crate::inspect::gather(world);
     // Nobody left to commute: the average describes a city that is gone.
     // Forget it (0 = no data) so it cannot pin demand at the bottom with no

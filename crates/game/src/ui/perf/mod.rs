@@ -40,7 +40,7 @@ use super::UiState;
 use super::plate::{PlateCache, PlateMaterial, PlateStyle};
 use super::theme::{self as t, UiFonts, icon};
 use super::widgets::{
-    ButtonFg, ButtonKind, Tooltip, UiAction, UiButton, approach, caps, info_tip, label, layout, plate_node,
+    ButtonFg, ButtonKind, Ellipsis, Tooltip, UiAction, UiButton, approach, caps, info_tip, label, layout, plate_node,
     plate_shadow, slant_rule, spawn_button,
 };
 use crate::shared::{GameSet, GraphicsQuality, PerfDetail, PerfProbe, SimClock, SimStep, SimWorld};
@@ -162,6 +162,17 @@ pub fn next_detail(d: PerfDetail) -> PerfDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sysinfo_is_built_once() {
+        // The panel's sysinfo is the one Bevy's diagnostics bring (#31): two versions would compile and link both.
+        let lock = include_str!("../../../../../Cargo.lock");
+        let n = lock.lines().filter(|l| *l == "name = \"sysinfo\"").count();
+        assert_eq!(
+            n, 1,
+            "sysinfo appears {n} times in Cargo.lock: match the game's to Bevy's"
+        );
+    }
 
     fn steady(ms: f32, secs: f64) -> VecDeque<(f64, f32)> {
         let mut v = VecDeque::new();

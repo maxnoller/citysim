@@ -194,7 +194,7 @@ pub fn add_gateway_bypass(w: &mut World, kind: RoadKind) -> (u32, i64) {
 const PLAYER_RESERVE: i64 = 5_000;
 
 /// How a [`GridPlayer`] lays out its roads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     /// Streets only.
     Streets,
@@ -228,14 +228,25 @@ impl Layout {
 
 /// A block of the progressive grid: `x0..=x0+10`, `y0..=y0+5` (cells), roads
 /// on its border, the inside zoned.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Block {
     x0: i32,
     y0: i32,
 }
 
 impl Block {
+    /// Housing far from the trunk (six rows or more) is houses: a dense
+    /// core of town housing with low-density housing round it.
+    fn zone_for(&self, z: Zone) -> Zone {
+        if z == Zone::Residential && (self.y0 <= 93 || self.y0 >= 158) {
+            Zone::Houses
+        } else {
+            z
+        }
+    }
+
     fn build(&self, w: &mut World, z: Zone, layout: Layout) -> bool {
+        let z = self.zone_for(z);
         let (x0, y0, x1, y1) = (self.x0, self.y0, self.x0 + 10, self.y0 + 5);
         // A block away from the trunk is reached along the first column's
         // spine (x = 20) even before the blocks in between are built.
@@ -274,11 +285,11 @@ impl Block {
 /// afford it). Rows of housing, shops and industry alternate on both sides
 /// of the avenue so every neighbourhood has jobs nearby; the city grows east
 /// column by column, then outwards.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GridPlayer {
-    /// Next block index per zone `[R, C, I]`.
-    next: [usize; 3],
-    lists: [Vec<Block>; 3],
+    /// Next block index per zone (`derived::zone_index` order).
+    next: [usize; 6],
+    lists: [Vec<Block>; 6],
     /// Zone types this player uses.
     pub zones: Vec<Zone>,
     /// Road layout.
@@ -313,7 +324,7 @@ impl GridPlayer {
         };
         // Mixed neighbourhoods: every housing row is next to a row of jobs.
         GridPlayer {
-            next: [0; 3],
+            next: [0; 6],
             lists: [
                 order_mixed(&[
                     (0, true),
@@ -327,6 +338,9 @@ impl GridPlayer {
                 ]),
                 order_mixed(&[(1, false), (4, true), (7, false)]),
                 order_mixed(&[(1, true), (3, false), (4, false), (6, false), (7, true)]),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
             ],
             zones: zones.to_vec(),
             layout: Layout::Streets,
@@ -342,15 +356,59 @@ impl GridPlayer {
     pub fn hierarchy() -> GridPlayer {
         GridPlayer {
             layout: Layout::Hierarchy,
-            ..GridPlayer::new(&Zone::ALL)
+            ..GridPlayer::new(&Zone::APART)
         }
+    }
+
+    /// The hierarchy player's blocks over the whole map: 23 columns and 24
+    /// rows on each side of the trunk (1,104 blocks, every cell of land
+    /// zoned), handed out nearest the highway first so the city grows
+    /// outwards as a compact half-disc. Rows repeat the mixed pattern of
+    /// [`GridPlayer::new`] (housing next to jobs). The scale benchmark's
+    /// city (`examples/scale.rs`).
+    pub fn dense_map() -> GridPlayer {
+        use Zone::{Commercial as C, Industrial as I, Residential as R};
+        const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
+        const SOUTH: [Zone; 8] = [R, C, R, I, I, R, I, C];
+        let mut lists: [Vec<(i64, Block)>; 6] = Default::default();
+        for j in 0..23 {
+            for row in 0..24 {
+                for north in [true, false] {
+                    let x0 = 20 + 10 * j;
+                    let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
+                    let z = if north {
+                        NORTH[row as usize % 8]
+                    } else {
+                        SOUTH[row as usize % 8]
+                    };
+                    // Doubled block centre against the trunk's start.
+                    let (dx, dy) = ((2 * x0 + 10 - 40) as i64, (2 * y0 + 5 - 256) as i64);
+                    lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, Block { x0, y0 }));
+                }
+            }
+        }
+        let lists = lists.map(|mut l| {
+            l.sort_by_key(|(d, b)| (*d, b.x0, b.y0));
+            l.into_iter().map(|(_, b)| b).collect()
+        });
+        GridPlayer {
+            lists,
+            layout: Layout::Hierarchy,
+            ..GridPlayer::new(&Zone::APART)
+        }
+    }
+
+    /// Blocks of each zone type `[R, C, I]` this player has built and has
+    /// still to build.
+    pub fn blocks_left(&self) -> [usize; 3] {
+        [0, 1, 2].map(|z| self.lists[z].len() - self.next[z])
     }
 
     /// Same blocks, but every row hangs off one spine (all zone types).
     pub fn single_artery() -> GridPlayer {
         GridPlayer {
             layout: Layout::SingleArtery,
-            ..GridPlayer::new(&Zone::ALL)
+            ..GridPlayer::new(&Zone::APART)
         }
     }
 
@@ -361,8 +419,8 @@ impl GridPlayer {
     }
 
     /// Free zoned, empty cells per zone.
-    fn free_cells(w: &World) -> [u32; 3] {
-        let mut n = [0; 3];
+    fn free_cells(w: &World) -> [u32; 6] {
+        let mut n = [0; 6];
         for (_, cd) in w.zoning.cells() {
             if cd.free()
                 && let Some(z) = cd.zone
@@ -379,8 +437,11 @@ impl GridPlayer {
             return;
         }
         self.link(w);
-        let free = Self::free_cells(w);
-        let d = [w.demand.residential, w.demand.commercial, w.demand.industrial];
+        let mut free = Self::free_cells(w);
+        // Houses are the outer rows of the same housing.
+        free[0] += free[crate::derived::zone_index(Zone::Houses)];
+        let d = Zone::ALL.map(|z| w.demand.of(z));
+        debug_assert_eq!(d.len(), self.lists.len());
         let mut short_of_money = false;
         for z in self.zones.clone() {
             let zi = crate::derived::zone_index(z);
@@ -425,7 +486,7 @@ impl GridPlayer {
         for round in 0..blocks.into_iter().max().unwrap_or(0) {
             for z in self.zones.clone() {
                 let zi = crate::derived::zone_index(z);
-                if round >= blocks[zi] {
+                if round >= blocks.get(zi).copied().unwrap_or(0) {
                     continue;
                 }
                 let Some(b) = self.lists[zi].get(self.next[zi]).copied() else {
@@ -458,6 +519,94 @@ pub fn overbuilt(w: &mut World) {
     zone(w, (20, 118), (60, 138), Zone::Residential);
     zone(w, (61, 118), (80, 138), Zone::Commercial);
     zone(w, (81, 118), (100, 138), Zone::Industrial);
+}
+
+// ------------------------------------------------------------ town centre ----
+
+/// A compact grid town of 10 x 5 blocks east of the highway (pre-built):
+/// a main road (an avenue) along `y = 128`, streets elsewhere, a column of
+/// workshops at its east end. With `mixed` every other block is town centre
+/// (`Zone::Mixed`: shops below, flats above); without, the same blocks are
+/// zoned apart, two rows of housing to one of shops. The pair measures what
+/// living above the shop does to how people travel.
+pub fn town_centre(w: &mut World, mixed: bool) {
+    let streets = |_: (i32, i32), _: (i32, i32)| RoadKind::Street;
+    grid_town(w, streets, |col, row| {
+        if col == 5 {
+            Zone::Industrial
+        } else if mixed {
+            Zone::Mixed
+        } else if row % 3 == 1 {
+            Zone::Commercial
+        } else {
+            Zone::Residential
+        }
+    });
+}
+
+/// A European town (pre-built) on the grid of [`town_centre`]: a town
+/// centre (shops below, flats above) in the middle, along the main road,
+/// town housing round it, houses on the west and south edges, one block of
+/// shops and offices, workshops at the east end. The demo
+/// `CITYSIM_DEMO=european` and the headless scenario `european`.
+pub fn european(w: &mut World) {
+    // Narrow streets through the housing, streets in the centre and to the
+    // workshops, the main road an avenue, a pedestrian shopping street
+    // through the centre with a square beside it.
+    let kind = |a: (i32, i32), b: (i32, i32)| {
+        let (x0, x1, y0, y1) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
+        if y0 == 123 && y1 == 123 && (30..=50).contains(&x0) && x1 <= 50 {
+            RoadKind::Pedestrian
+        } else if x1 > 70
+            || ((30..=60).contains(&x0)
+                && (30..=60).contains(&x1)
+                && (118..=138).contains(&y0)
+                && (118..=138).contains(&y1))
+        {
+            RoadKind::Street
+        } else {
+            RoadKind::Narrow
+        }
+    };
+    grid_town(w, kind, |col, row| match (col, row) {
+        (5, _) => Zone::Industrial,
+        (2, 1) => Zone::Square,
+        (1..=3, 1..=4) => Zone::Mixed,
+        (4, 1) => Zone::Commercial,
+        (0, _) | (_, 5) => Zone::Houses,
+        _ => Zone::Residential,
+    });
+}
+
+/// The grid of 6 x 6 blocks (10 x 5 cells) from `x = 20`, `y = 113`, the
+/// avenue along `y = 128` to the highway; the other block edges of
+/// `kind_of(from, to)`; block `(col, row)` zoned `zone(col, row)`.
+fn grid_town(
+    w: &mut World,
+    kind_of: impl Fn((i32, i32), (i32, i32)) -> RoadKind,
+    zone_of: impl Fn(usize, usize) -> Zone,
+) {
+    let xs: Vec<i32> = (0..=6).map(|k| 20 + 10 * k).collect();
+    let ys: Vec<i32> = (0..=6).map(|k| 113 + 5 * k).collect();
+    road_of(w, (11, 128), (20, 128), RoadKind::Avenue);
+    for &y in &ys {
+        for p in xs.windows(2) {
+            let (a, b) = ((p[0], y), (p[1], y));
+            let kind = if y == 128 { RoadKind::Avenue } else { kind_of(a, b) };
+            road_of(w, a, b, kind);
+        }
+    }
+    for &x in &xs {
+        for p in ys.windows(2) {
+            let (a, b) = ((x, p[0]), (x, p[1]));
+            road_of(w, a, b, kind_of(a, b));
+        }
+    }
+    for (col, &x0) in xs[..6].iter().enumerate() {
+        for (row, &y0) in ys[..6].iter().enumerate() {
+            zone(w, (x0 + 1, y0 + 1), (x0 + 9, y0 + 4), zone_of(col, row));
+        }
+    }
 }
 
 // ---------------------------------------------------------------- organic ----

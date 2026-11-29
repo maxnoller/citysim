@@ -14,7 +14,7 @@ use crate::citizens::{Activity, Citizen, CitizenId, Job, JobTier, LifeEvent, Lif
 use crate::inspect::CityPeople;
 use crate::side::SideTable;
 use crate::traffic::TripPurpose;
-use crate::{Building, BuildingId, HouseholdId, HouseholdState, World, Zone, balance};
+use crate::{Building, BuildingId, HouseholdId, HouseholdState, Use, World, balance};
 
 /// Who lives, works and is present in a building.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -131,6 +131,14 @@ pub struct People {
     pub commute_moves_today: CommuteMoves,
     #[serde(skip)]
     pub commute_moves_yesterday: CommuteMoves,
+    /// Citizens' trips started today / yesterday by how they are made
+    /// (`TravelMode` order: driving, as a passenger, without a car, on
+    /// foot; a household moving in counts once). Saved in the extension
+    /// block.
+    #[serde(skip)]
+    pub modes_today: [u32; 4],
+    #[serde(skip)]
+    pub modes_yesterday: [u32; 4],
 }
 
 /// Households that gave up on their commute (`People::commute_moves_*`).
@@ -230,10 +238,11 @@ pub(crate) fn place(world: &mut World, b: BuildingId) -> &mut PlacePeople {
     world.people.places.entry(b)
 }
 
-/// Pay grade of a job in building `b`.
-pub fn job_tier(b: &Building) -> JobTier {
-    match (b.kind, b.level) {
-        (Zone::Commercial, l) if l >= 3 => JobTier::Professional,
+/// Pay grade of a job for use `work` of building `b`: by the building's
+/// level, the commercial uses' best paid at level 3.
+pub fn job_tier(b: &Building, work: Use) -> JobTier {
+    match (work, b.level) {
+        (Use::Shops | Use::Offices, l) if l >= 3 => JobTier::Professional,
         (_, l) if l >= 2 => JobTier::Skilled,
         _ => JobTier::Basic,
     }
@@ -380,8 +389,8 @@ fn note_until(world: &mut World, id: CitizenId, until: u64) {
     cache.until[i] = until;
 }
 
-/// Give `id` a job at `workplace` (which must have room).
-pub(crate) fn hire(world: &mut World, id: CitizenId, workplace: BuildingId, shift: crate::citizens::Shift) {
+/// Give `id` a job for use `work` of `workplace` (which must have room).
+pub(crate) fn hire(world: &mut World, id: CitizenId, workplace: BuildingId, work: Use, shift: crate::citizens::Shift) {
     let Some(b) = world.buildings.get(workplace) else {
         return;
     };
@@ -391,15 +400,21 @@ pub(crate) fn hire(world: &mut World, id: CitizenId, workplace: BuildingId, shif
     }
     let part_time = c.stage == LifeStage::Teen;
     let hid = c.household;
-    let tier = job_tier(b);
+    if !b.uses.get(work).is_some_and(|s| s.kind.is_work()) {
+        return;
+    }
+    let tier = job_tier(b, work);
     let wage = wage_of(tier, part_time);
     let day = world.time.day;
-    world.buildings[workplace].occupied += 1;
+    if let Some(s) = world.buildings[workplace].slot_mut(work) {
+        s.occupied += 1;
+    }
     place(world, workplace).workers.push(id);
     wage_count(world, wage, 1);
     update(world, id, |c| {
         c.job = Some(Job {
             workplace,
+            work,
             tier,
             wage,
             part_time,
@@ -424,8 +439,8 @@ pub(crate) fn fire(world: &mut World, id: CitizenId, log: bool) {
     let hid = c.household;
     let was_working = c.activity == Activity::Working;
     let wp = job.workplace;
-    if let Some(b) = world.buildings.get_mut(wp) {
-        b.occupied = b.occupied.saturating_sub(1);
+    if let Some(s) = world.buildings.get_mut(wp).and_then(|b| b.slot_mut(job.work)) {
+        s.occupied = s.occupied.saturating_sub(1);
     }
     if let Some(p) = world.people.places.get_mut(wp)
         && let Some(i) = p.workers.iter().position(|&w| w == id)
@@ -457,10 +472,9 @@ pub(crate) fn fire(world: &mut World, id: CitizenId, log: bool) {
 
 /// Change the wage of a worker whose workplace changed level.
 pub(crate) fn retier(world: &mut World, workplace: BuildingId) {
-    let Some(b) = world.buildings.get(workplace) else {
+    if !world.buildings.contains_key(workplace) {
         return;
-    };
-    let tier = job_tier(b);
+    }
     let workers = world
         .people
         .places
@@ -471,6 +485,7 @@ pub(crate) fn retier(world: &mut World, workplace: BuildingId) {
         let Some(job) = world.citizens.get(id).and_then(|c| c.job) else {
             continue;
         };
+        let tier = job_tier(&world.buildings[workplace], job.work);
         if job.tier == tier {
             continue;
         }
@@ -491,6 +506,12 @@ pub(crate) fn seek(world: &mut World, id: CitizenId) {
 }
 
 /// Count a trip started now.
+/// Count a citizen's trip started now by how it is made (passengers are
+/// not counted: they ride in a trip counted for its driver).
+pub(crate) fn count_mode(world: &mut World, mode: TravelMode) {
+    world.people.modes_today[mode as usize] += 1;
+}
+
 pub(crate) fn count_trip(world: &mut World, purpose: TripPurpose) {
     let h = (world.time.hour() as usize).min(23);
     let p = &mut world.people;

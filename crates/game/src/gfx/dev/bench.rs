@@ -34,8 +34,8 @@
 //! quality switch applied). The report lists the 20 slowest frames with
 //! their tags and how many frames went over 33 and 50 ms, and the frames go
 //! to `<out>.frames.csv` (one line each). `CITYSIM_BENCH_SCRIPT=quality|
-//! actions` runs a scripted test instead of the plain camera path (see
-//! `bench_script.rs`).
+//! actions|tools` runs a scripted test instead of the plain camera path
+//! (see `bench_script.rs`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
@@ -88,7 +88,7 @@ impl Plugin for BenchPlugin {
         // Render diagnostics and draw counts: `perf.rs` (always on here).
         let script = ScriptKind::from_env();
         let frames = match script {
-            Some(k @ (ScriptKind::Actions | ScriptKind::Tools)) => script::actions_frames(k),
+            Some(k @ (ScriptKind::Actions | ScriptKind::Tools | ScriptKind::Edits)) => script::actions_frames(k),
             // Ends when the last switch is done.
             Some(ScriptKind::Quality) => u32::MAX,
             None => env("CITYSIM_BENCH_FRAMES").unwrap_or(1500),
@@ -352,6 +352,8 @@ struct FrameRec {
     tool_draw_ms: f64,
     /// Commands applied (`shared::CommandTime`), ms.
     cmd_ms: f64,
+    /// CPU time of the gfx systems that follow the world (`systimes`), ms.
+    systems: Vec<(&'static str, f64)>,
     render_parts: [f64; 6],
     gpu_wait_ms: f64,
     tags: Vec<String>,
@@ -615,8 +617,15 @@ fn drive(
     match bench.phase {
         Phase::Loading => {
             if ready.0 {
-                if matches!(bench.script, Some(ScriptKind::Actions | ScriptKind::Tools)) {
-                    let (nu, nv) = script::grid_blocks();
+                if matches!(
+                    bench.script,
+                    Some(ScriptKind::Actions | ScriptKind::Tools | ScriptKind::Edits)
+                ) {
+                    let (nu, nv) = if bench.script == Some(ScriptKind::Edits) {
+                        (script::EDIT_GRID, script::EDIT_GRID)
+                    } else {
+                        script::grid_blocks()
+                    };
                     let t = Instant::now();
                     bench.site = script::find_site(&sim.world, centre, nu, nv);
                     // Money for everything the tool acts build (a player
@@ -752,6 +761,12 @@ fn drive(
                 match std::fs::write(&bench.path, &report) {
                     Ok(()) => info!("bench: wrote {}", bench.path),
                     Err(e) => error!("bench: cannot write {}: {e}", bench.path),
+                }
+                let systems = format!("{}.systems.csv", bench.path.trim_end_matches(".json"));
+                if super::systimes::on()
+                    && let Err(e) = std::fs::write(&systems, systems_csv(&bench))
+                {
+                    error!("bench: cannot write {systems}: {e}");
                 }
                 let csv = format!("{}.frames.csv", bench.path.trim_end_matches(".json"));
                 if let Err(e) = std::fs::write(&csv, frames_csv(&bench)) {
@@ -966,7 +981,7 @@ fn run_script(
             });
             bench.tag(format!("quality {from:?} -> {to:?}"));
         }
-        ScriptKind::Actions | ScriptKind::Tools => {
+        ScriptKind::Actions | ScriptKind::Tools | ScriptKind::Edits => {
             let frame = bench.frame;
             // The tool act in progress: pointer, camera, buttons.
             let cam = cams.single().ok();
@@ -1057,6 +1072,25 @@ fn run_script(
                         cmds.write(SimCommand(st.remove()));
                     }
                 }
+                Act::Grid => match &bench.site {
+                    Some(site) => {
+                        for curve in site.streets() {
+                            cmds.write(SimCommand(citysim_sim::Command::BuildCurve {
+                                curve,
+                                kind: citysim_sim::RoadKind::Street,
+                            }));
+                        }
+                    }
+                    None => bench.tag("no site for the grid"),
+                },
+                Act::District => match &bench.site {
+                    Some(site) => {
+                        let (a, b) = site.district;
+                        let quad = [[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]];
+                        cmds.write(SimCommand(citysim_sim::Command::BulldozeArea { quad }));
+                    }
+                    None => bench.tag("no site for the district"),
+                },
                 Act::Signals => match script::find_junction(w, centre) {
                     Some(node) => {
                         cmds.write(SimCommand(citysim_sim::Command::SetNodeControl {
@@ -1347,6 +1381,7 @@ fn record(
         r.main_parts = main_marks.2;
         r.tool_draw_ms = tool_draw_ms;
         r.cmd_ms = cmd_time.0 as f64;
+        r.systems = super::systimes::take();
         r.render_parts = side.parts;
         r.gpu_wait_ms = side.gpu_wait_ms;
         r.tags.extend(tags);
@@ -1364,6 +1399,28 @@ fn junction_signals(w: &World) -> usize {
 
 use citysim_sim::World;
 use citysim_sim::junction::{JunctionControl, junction_nodes, junction_view};
+
+/// `frame,act,system,ms`: the CPU time of each gfx system that follows the
+/// world, per measured frame (`systimes`; `sim_commands` is the commands
+/// applied that frame), with the act the frame belongs to.
+fn systems_csv(bench: &Bench) -> String {
+    let mut out = String::from("frame,act,system,ms\n");
+    for (k, r) in bench.recs.iter().enumerate() {
+        let act = bench
+            .acts
+            .iter()
+            .rev()
+            .find(|(start, _)| *start <= k)
+            .map_or("", |a| a.1.as_str());
+        if r.cmd_ms > 0.0 {
+            out.push_str(&format!("{k},{act},sim_commands,{:.4}\n", r.cmd_ms));
+        }
+        for (name, ms) in &r.systems {
+            out.push_str(&format!("{k},{act},{name},{ms:.4}\n"));
+        }
+    }
+    out
+}
 
 fn frames_csv(bench: &Bench) -> String {
     let mut out = String::from(
@@ -1470,7 +1527,7 @@ fn hitches(bench: &Bench) -> String {
         worst.join(",\n")
     );
     match bench.script {
-        Some(ScriptKind::Actions | ScriptKind::Tools) => {
+        Some(ScriptKind::Actions | ScriptKind::Tools | ScriptKind::Edits) => {
             let mut acts = Vec::new();
             for (k, (start, name)) in bench.acts.iter().enumerate() {
                 let end = bench.acts.get(k + 1).map_or(recs.len(), |a| a.0);

@@ -28,10 +28,23 @@ pub const AUSTERITY_BUY_DAYS: f32 = 1.2;
 /// takes this long in the shop.
 pub const SHOP_FREE_H: f32 = 2.0;
 pub const SHOP_DURATION_H: f32 = 0.75;
+/// Every destination search (`day::destination`) compares this many
+/// acceptable places, drawing at most `DESTINATION_DRAWS_PER_SAMPLE` times as
+/// many at random (full homes, shut shops and places cut off from the
+/// highway are drawn and passed over).
+pub const DESTINATION_DRAWS_PER_SAMPLE: usize = 3;
+/// A trip within one building (down from the flat to the shop or the
+/// office below) is walked, off the map, in this many seconds.
+pub const DOWNSTAIRS_S: f32 = 40.0;
 /// Shops compared when choosing one; a shop without all that is wanted
 /// counts as this much farther, metres.
 pub const SHOP_SAMPLES: usize = 6;
 pub const SHOP_SHORT_STOCK_M: f32 = 600.0;
+/// A shop on a square or a pedestrian street counts as this much nearer
+/// (`day::on_a_plaza`), metres; a venue there restores the need this many
+/// times as well when choosing one.
+pub const PLAZA_SHOP_M: f32 = 120.0;
+pub const PLAZA_VENUE_FACTOR: f32 = 1.5;
 /// Leisure need grows by this per hour awake (1.5x at work) and falls by
 /// [`LEISURE_HOME_RESTORE_PER_HOUR`] less at home; a night out restores
 /// [`LEISURE_RESTORE_PER_HOUR`] by venue level `[1, 2, 3]`.
@@ -145,6 +158,17 @@ pub const WALK_STAGE_FACTOR: [f32; 4] = [0.82, 1.04, 1.0, 0.78];
 /// people walk along their middle. Highways have none.
 pub const STREET_PAVEMENT_M: f32 = 1.25;
 pub const AVENUE_PAVEMENT_M: f32 = 1.5;
+/// Where people walk across the pavement: a personal offset between these,
+/// metres to the right of its middle line (`walk::base_offset`).
+pub const WALK_OFFSET_M: [f32; 2] = [-0.35, 0.42];
+/// People waiting at a kerb stand side by side across the crossing's width,
+/// `KERB_SLOT_ACROSS` abreast `KERB_SLOT_GAP_M` apart, further arrivals a
+/// row `KERB_ROW_M` further back (those waiting longest at the front), at
+/// most `KERB_ROWS` deep (the pavement), then further along the kerb.
+pub const KERB_SLOT_ACROSS: usize = 3;
+pub const KERB_ROWS: usize = 3;
+pub const KERB_SLOT_GAP_M: f32 = 0.55;
+pub const KERB_ROW_M: f32 = 0.5;
 /// Zebra crossings at junctions: from `ZEBRA_INSET_M` to `ZEBRA_INSET_M +
 /// ZEBRA_WIDTH_M` inside the stop line (in the junction margin), only on
 /// arms whose stop line stands at least `ZEBRA_WIDTH_M + 1` from the node.
@@ -157,7 +181,8 @@ pub const MIDBLOCK_SPACING_M: f32 = 130.0;
 /// Route choice: a crossing costs this many metres of pavement (people
 /// do not cross back and forth for nothing).
 pub const WALK_CROSSING_COST_M: f32 = 8.0;
-/// The door: the middle of a lot's front edge, this far inside the lot.
+/// A building without a known model steps people out at the middle of its
+/// lot's front edge, this far inside the lot (see `walk::doors`).
 pub const DOOR_INSET_M: f32 = 1.5;
 /// People walked in full on the map per 1,000 residents (and at least
 /// `MIN_WALKERS`, at most `MAX_WALKERS`); beyond it walks are timed off
@@ -193,7 +218,8 @@ pub const PED_SAFETY_M: f32 = 1.5;
 /// of a day unless the roads are gridlocked.
 pub const OFFSCREEN_MAX_TRIP_H: f32 = 2.5;
 /// Without a free car a trip takes this many times as long (stands in for
-/// lifts, buses and walking until stage 3).
+/// lifts, buses and long walks: transit is not modelled, short trips are
+/// walked).
 pub const CARLESS_TIME_FACTOR: f32 = 1.8;
 /// Car-sharing: a member taking the household's last car gives a lift to a
 /// member leaving for work within this many hours to a workplace within

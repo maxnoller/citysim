@@ -10,7 +10,7 @@ use common::*;
 /// A small working town that pays its way.
 fn small_town(seed: u64) -> (World, GridPlayer) {
     let mut w = World::new(seed);
-    let mut p = GridPlayer::new(&Zone::ALL);
+    let mut p = GridPlayer::new(&Zone::APART);
     for _ in 0..3 * DAY {
         p.act(&mut w);
         w.step();
@@ -25,8 +25,8 @@ fn debt_cuts_services_then_residents_leave_and_it_recovers() {
     let pop0 = w.stats.population;
     assert!(pop0 > 500, "{pop0}");
     let attract0 = demand::target(&w).1;
-    // Deep in debt.
-    w.economy.money = -60_000;
+    // Deep in debt: more than the town earns back in the days watched.
+    w.economy.money = -200_000;
     for _ in 0..DAY + 10 {
         w.step();
     }

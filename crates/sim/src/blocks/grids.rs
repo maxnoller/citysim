@@ -59,6 +59,24 @@ pub(super) fn side_blocks(z: &Zoning, s: SegmentId, side: Side) -> Vec<(LatticeI
 /// no plan, on no block grid at all)?
 pub(super) fn side_as_planned(z: &Zoning, s: SegmentId, side: Side, plan: Option<&Plan>) -> bool {
     let have = side_blocks(z, s, side);
+    planned(z, have, s, side, plan, |band| {
+        z.face_lattices
+            .iter()
+            .find(|&&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(band))
+            .copied()
+    })
+}
+
+/// `side_as_planned` with the side's blocks given and the grid of a band
+/// found by `grid_of` (the lowest face lattice id with that strip).
+fn planned(
+    z: &Zoning,
+    have: Vec<(LatticeId, [i32; 2], [i32; 2], u8)>,
+    s: SegmentId,
+    side: Side,
+    plan: Option<&Plan>,
+    grid_of: impl Fn(&Strip) -> Option<LatticeId>,
+) -> bool {
     let Some(plan) = plan else {
         return have.iter().all(|b| !z.face_lattices.contains(&b.0));
     };
@@ -67,17 +85,68 @@ pub(super) fn side_as_planned(z: &Zoning, s: SegmentId, side: Side, plan: Option
         if t != s || sd != side {
             continue;
         }
-        let Some(&id) = z
-            .face_lattices
-            .iter()
-            .find(|&&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(&plan.bands[band]))
-        else {
+        let Some(id) = grid_of(&plan.bands[band]) else {
             return false;
         };
         want.push((id, min, max, front as u8));
     }
     want.sort();
     want == have
+}
+
+/// A strip's key for finding equal strips: equal strips have equal keys.
+fn strip_key(st: &Strip) -> (i32, usize, [u32; 4]) {
+    // `+ 0.0` makes -0 and 0 (equal numbers) one key.
+    let b = |x: f32| (x + 0.0).to_bits();
+    (
+        st.i0,
+        st.frames.len(),
+        [b(st.lo[0]), b(st.lo[1]), b(st.hi[0]), b(st.hi[1])],
+    )
+}
+
+/// The blocks by segment and the face grids by strip, for asking
+/// `side_as_planned` of every segment at once (a load).
+struct Lookup {
+    blocks: BTreeMap<SegmentId, Vec<usize>>,
+    grids: BTreeMap<(i32, usize, [u32; 4]), Vec<LatticeId>>,
+}
+
+impl Lookup {
+    fn new(z: &Zoning) -> Lookup {
+        let mut blocks: BTreeMap<SegmentId, Vec<usize>> = BTreeMap::new();
+        for (k, b) in z.blocks.iter().enumerate() {
+            blocks.entry(b.segment).or_default().push(k);
+        }
+        let mut grids: BTreeMap<_, Vec<LatticeId>> = BTreeMap::new();
+        // Ascending ids, so the first equal one is the lowest.
+        for &id in &z.face_lattices {
+            if let Some(st) = z.lattice(id).and_then(|l| l.strip.as_ref()) {
+                grids.entry(strip_key(st)).or_default().push(id);
+            }
+        }
+        Lookup { blocks, grids }
+    }
+
+    fn side_as_planned(&self, z: &Zoning, s: SegmentId, side: Side, plan: Option<&Plan>) -> bool {
+        let mut have: Vec<_> = self
+            .blocks
+            .get(&s)
+            .into_iter()
+            .flatten()
+            .map(|&k| &z.blocks[k])
+            .filter(|b| b.side == side)
+            .map(|b| (b.lattice, b.min, b.max, b.front as u8))
+            .collect();
+        have.sort();
+        planned(z, have, s, side, plan, |band| {
+            self.grids
+                .get(&strip_key(band))?
+                .iter()
+                .find(|&&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(band))
+                .copied()
+        })
+    }
 }
 
 /// Faces of the road graph met while regenerating blocks: each half-edge's
@@ -186,7 +255,7 @@ pub(crate) fn renew_all(world: &mut World) {
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::growth::reseat(world);
+    crate::lots::reseat(world);
     world.cache.forget_zoning();
 }
 
@@ -214,11 +283,12 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
     let mut fp = FacePlans::default();
     let mut redo: BTreeSet<SegmentId> = BTreeSet::new();
+    let lookup = Lookup::new(&world.zoning);
     for (s, _) in world.roads.segments.iter() {
         for side in [Side::Right, Side::Left] {
             let h = faces::half(s, side);
             fp.visit(&world.roads, h, depth);
-            if !side_as_planned(&world.zoning, s, side, fp.plan_of(h)) {
+            if !lookup.side_as_planned(&world.zoning, s, side, fp.plan_of(h)) {
                 redo.insert(s);
             }
         }
@@ -239,7 +309,7 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::growth::reseat(world);
+    crate::lots::reseat(world);
     world.cache.forget_zoning();
     redo.len()
 }

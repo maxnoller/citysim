@@ -4,8 +4,8 @@
 //! the real state, so a loaded world rebuilds exactly the same thing and
 //! the simulation stays deterministic across save/load.
 //!
-//! Note: code that mutates `world.roads` or `world.grid` directly (instead
-//! of through `World::apply`) must bump `world.versions` as usual.
+//! Note: code that mutates `world.roads` directly (instead of through
+//! `World::apply`) must call `World::roads_edited` afterwards.
 
 use std::fmt;
 
@@ -26,6 +26,30 @@ pub struct Access {
 
 type RoadsKey = (u64, usize, usize);
 
+/// An axis-aligned box `(lo, hi)`, metres.
+pub(crate) type Box2 = ([f32; 2], [f32; 2]);
+
+/// What one road edit changed: the segments made, changed (curve, kind) or
+/// removed, the nodes at the ends of those that exist and of changed
+/// rings, and the boxes of their old and new centre lines and rings.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RoadChange {
+    /// `versions.roads` after the edit.
+    pub(crate) version: u64,
+    pub(crate) segments: std::collections::BTreeSet<SegmentId>,
+    pub(crate) nodes: std::collections::BTreeSet<NodeId>,
+    pub(crate) boxes: Vec<Box2>,
+}
+
+impl RoadChange {
+    /// Does a box come within `m` of a changed piece?
+    pub(crate) fn near(&self, lo: [f32; 2], hi: [f32; 2], m: f32) -> bool {
+        self.boxes
+            .iter()
+            .any(|(blo, bhi)| lo[0] <= bhi[0] + m && hi[0] >= blo[0] - m && lo[1] <= bhi[1] + m && hi[1] >= blo[1] - m)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
     roads_key: Option<RoadsKey>,
@@ -36,24 +60,54 @@ pub(crate) struct Derived {
     /// cells in a dense map, the others in a sorted list.
     conn_world: Vec<bool>,
     conn_cells: Vec<CellRef>,
-    /// Front-row cells of such blocks with the side the road is on.
+    /// Front-row cells of such blocks with the side the road is on, and
+    /// the zones the roads there let grow (bits by `zone_index`).
     conn_fronts: Vec<(CellRef, u8)>,
+    front_zones: Vec<u8>,
     /// Cell -> segments passing through it (CSR layout over all map cells).
     cell_start: Vec<u32>,
     cell_segs: Vec<SegmentId>,
+    /// The cells each segment slot's 2 m samples fall in (sorted, without
+    /// repeats), for the curve they were taken from: a road edit samples
+    /// only the segments it changed.
+    seg_cells: Vec<Option<(crate::Curve, Vec<u32>)>>,
     /// By node slot: in the same connected piece of road as the entry.
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
     seg_a: Vec<Option<NodeId>>,
+    /// By segment slot: its kind.
+    seg_kind: Vec<Option<crate::RoadKind>>,
     cand_key: Option<(u64, (u64, RoadsKey))>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
-    candidates: [Vec<CellRef>; 3],
+    candidates: [Vec<CellRef>; 6],
     road_cells_key: Option<RoadsKey>,
     road_cells: u32,
     avenue_key: Option<RoadsKey>,
     avenue_cells: u32,
     pub path: PathScratch,
+    /// Buildings by tile (`spatial::buildings`; cleared wherever a building
+    /// is added, removed or changes its footprint).
+    pub(crate) buildings_ix: crate::spatial::LazyIndex,
+    /// Segments with cars on them at the last `update_loads` (each once), and
+    /// the road version it ran on; junctions with queues then, and their
+    /// version; how many segments were jammed.
+    pub(crate) loaded: Vec<SegmentId>,
+    /// By segment slot: listed in `loaded`.
+    pub(crate) loaded_mark: Vec<bool>,
+    pub(crate) loaded_for: Option<u64>,
+    pub(crate) queued: Vec<NodeId>,
+    pub(crate) queued_for: Option<u64>,
+    pub(crate) jammed: Option<(u64, u32)>,
+    /// What the last road edit changed (`blocks::sync`), for the cars to
+    /// re-plan and the walkers to find their way again only near it.
+    pub(crate) road_change: Option<RoadChange>,
+    /// Junctions made into roundabouts (or back) since the last
+    /// `blocks::sync`: node and the box of land the ring took or gave back.
+    pub(crate) ring_changes: Vec<(NodeId, Box2)>,
+    /// What changed where, for renderers (`changes`).
+    pub(crate) changes: crate::changes::ChangeLog,
+
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.
     pub setbacks: Vec<[f32; 2]>,
@@ -76,8 +130,9 @@ pub(crate) struct Derived {
     /// `route_delay`.
     pub(crate) route_bound: crate::path::Bound,
     places_key: Option<(u64, usize)>,
-    /// Buildings by kind, in slot order (for random picks of shops, venues,
-    /// factories and free homes), for `versions.buildings`.
+    /// Buildings with homes, with a shop floor and that make goods, in slot
+    /// order (the pools destinations are drawn from), for
+    /// `versions.buildings`.
     pub homes: Vec<crate::BuildingId>,
     pub shops: Vec<crate::BuildingId>,
     pub factories: Vec<crate::BuildingId>,
@@ -125,7 +180,7 @@ pub(crate) struct Derived {
     /// Roundabouts a road edit shrank or turned back into ordinary
     /// junctions, since `World::apply` last took them (its outcome lists
     /// them).
-    pub ring_changes: Vec<crate::command::RoundaboutChange>,
+    pub ring_resizes: Vec<crate::command::RoundaboutChange>,
 }
 
 impl PartialEq for Derived {
@@ -149,6 +204,9 @@ pub(crate) fn zone_index(z: Zone) -> usize {
         Zone::Residential => 0,
         Zone::Commercial => 1,
         Zone::Industrial => 2,
+        Zone::Mixed => 3,
+        Zone::Houses => 4,
+        Zone::Square => 5,
     }
 }
 
@@ -183,33 +241,61 @@ impl Derived {
             }
         }
 
-        // Cell index: sample each segment every 2 m.
-        let mut pairs: Vec<(u32, SegmentId)> = Vec::new();
-        for (s, seg) in roads.segments.iter() {
-            let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
-                if let Some(i) = cell_index(Cell::from_pos(p)) {
-                    pairs.push((i as u32, s));
+        // Cell index: sample each segment every 2 m (again only where its
+        // curve changed), then list each cell's segments in slot order.
+        self.seg_cells.resize(roads.segments.slot_count(), None);
+        for (k, cached) in self.seg_cells.iter_mut().enumerate() {
+            let live = roads.segments.key_at(k).and_then(|s| roads.segments.get(s));
+            match (live, &*cached) {
+                (Some(seg), Some((curve, _))) if *curve == seg.curve => {}
+                (Some(seg), _) => {
+                    let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
+                    let mut cells: Vec<u32> = (0..=steps)
+                        .filter_map(|k| {
+                            let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
+                            cell_index(Cell::from_pos(p)).map(|i| i as u32)
+                        })
+                        .collect();
+                    cells.sort_unstable();
+                    cells.dedup();
+                    *cached = Some((seg.curve, cells));
+                }
+                (None, _) => *cached = None,
+            }
+        }
+        self.cell_start.clear();
+        self.cell_start.resize(ncells + 2, 0);
+        for (_, cells) in self.seg_cells.iter().flatten() {
+            for &i in cells {
+                self.cell_start[i as usize + 2] += 1;
+            }
+        }
+        for i in 0..ncells {
+            self.cell_start[i + 2] += self.cell_start[i + 1];
+        }
+        // Filled in slot order, so each cell's list is ascending as a
+        // sorted list of (cell, segment) pairs would be.
+        self.cell_segs.clear();
+        self.cell_segs
+            .resize(self.cell_start[ncells + 1] as usize, SegmentId::default());
+        for (s, _) in roads.segments.iter() {
+            if let Some((_, cells)) = &self.seg_cells[key_index(s)] {
+                for &i in cells {
+                    let at = &mut self.cell_start[i as usize + 1];
+                    self.cell_segs[*at as usize] = s;
+                    *at += 1;
                 }
             }
         }
-        pairs.sort_unstable();
-        pairs.dedup();
-        self.cell_start.clear();
-        self.cell_start.resize(ncells + 1, 0);
-        for &(i, _) in &pairs {
-            self.cell_start[i as usize + 1] += 1;
-        }
-        for i in 0..ncells {
-            self.cell_start[i + 1] += self.cell_start[i];
-        }
-        self.cell_segs = pairs.iter().map(|&(_, s)| s).collect();
+        self.cell_start.truncate(ncells + 1);
 
         self.seg_a.clear();
         self.seg_a.resize(roads.segments.slot_count(), None);
+        self.seg_kind.clear();
+        self.seg_kind.resize(roads.segments.slot_count(), None);
         for (s, seg) in roads.segments.iter() {
             self.seg_a[key_index(s)] = Some(seg.a);
+            self.seg_kind[key_index(s)] = Some(seg.kind);
         }
     }
 
@@ -231,6 +317,11 @@ impl Derived {
     /// `balance::ACCESS_SEARCH_CELLS`, preferring roads connected to the
     /// entry. Requires `ensure_roads`.
     pub fn access_near(&self, roads: &RoadNetwork, pos: [f32; 2]) -> Option<Access> {
+        // Nothing to find far off the map (a damaged save's positions).
+        let m = crate::MAP_SIZE_M * 2.0;
+        if !pos.iter().all(|v| v.is_finite() && (-m..=m).contains(v)) {
+            return None;
+        }
         let c = Cell::from_pos(pos);
         let r = balance::ACCESS_SEARCH_CELLS;
         // A segment is listed in every cell it passes: each one once (the
@@ -287,7 +378,7 @@ impl Derived {
         self.conn_cells.clear();
         self.conn_world.clear();
         self.conn_world.resize((MAP_CELLS * MAP_CELLS) as usize, false);
-        let mut fronts: Vec<(CellRef, u8)> = Vec::new();
+        let mut fronts: Vec<(CellRef, u8, u8)> = Vec::new();
         for b in &zoning.blocks {
             let connected = self.node_connected_seg(b.segment);
             if !connected {
@@ -299,7 +390,12 @@ impl Derived {
                     None => self.conn_cells.push(c),
                 }
                 if b.in_front_row(c) {
-                    fronts.push((c, b.front as u8));
+                    let kind = self.seg_kind.get(key_index(b.segment)).copied().flatten();
+                    let zones = Zone::ALL
+                        .into_iter()
+                        .filter(|&z| kind.is_none_or(|k| k.grows(z)))
+                        .fold(0u8, |m, z| m | 1 << zone_index(z));
+                    fronts.push((c, b.front as u8, zones));
                 }
             }
         }
@@ -307,8 +403,16 @@ impl Derived {
         self.conn_cells.sort_unstable();
         self.conn_cells.dedup();
         fronts.sort_unstable();
-        fronts.dedup();
-        self.conn_fronts = fronts;
+        // One entry per cell and side: the zones of any of its roads.
+        let mut merged: Vec<(CellRef, u8, u8)> = Vec::with_capacity(fronts.len());
+        for f in fronts {
+            match merged.last_mut() {
+                Some(m) if (m.0, m.1) == (f.0, f.1) => m.2 |= f.2,
+                _ => merged.push(f),
+            }
+        }
+        self.conn_fronts = merged.iter().map(|m| (m.0, m.1)).collect();
+        self.front_zones = merged.iter().map(|m| m.2).collect();
     }
 
     fn node_connected_seg(&self, s: SegmentId) -> bool {
@@ -333,6 +437,14 @@ impl Derived {
         self.conn_fronts.binary_search(&(c, f as u8)).is_ok()
     }
 
+    /// Does the connected road in front of `c` on side `f` let zone `z`
+    /// grow (`RoadKind::grows`)?
+    pub fn front_grows(&self, c: CellRef, f: crate::Facing, z: Zone) -> bool {
+        self.conn_fronts
+            .binary_search(&(c, f as u8))
+            .is_ok_and(|i| self.front_zones[i] & 1 << zone_index(z) != 0)
+    }
+
     /// Growth candidates for zone `z`: usable front cells of zone `z` of
     /// blocks whose road is connected to the entry, free or not (rebuilt
     /// only when zones, blocks or connectivity change). Requires
@@ -345,16 +457,23 @@ impl Derived {
                 v.clear();
             }
             let mut last: Option<CellRef> = None;
-            for &(c, _) in &self.conn_fronts {
-                if last == Some(c) {
-                    continue;
-                }
-                last = Some(c);
+            for (k, &(c, _)) in self.conn_fronts.iter().enumerate() {
                 if let Some(x) = zoning.cell(c)
                     && x.usable()
                     && let Some(zone) = x.zone
+                    && last != Some(c)
                 {
-                    self.candidates[zone_index(zone)].push(c);
+                    // A cell fronting several roads counts once, if any of
+                    // them lets its zone grow.
+                    let grows = self.conn_fronts[k..]
+                        .iter()
+                        .zip(&self.front_zones[k..])
+                        .take_while(|(f, _)| f.0 == c)
+                        .any(|(_, z)| z & 1 << zone_index(zone) != 0);
+                    if grows {
+                        last = Some(c);
+                        self.candidates[zone_index(zone)].push(c);
+                    }
                 }
             }
         }
@@ -393,10 +512,14 @@ impl Derived {
         self.shops.clear();
         self.factories.clear();
         for (id, b) in buildings.iter() {
-            match b.kind {
-                Zone::Residential => self.homes.push(id),
-                Zone::Commercial => self.shops.push(id),
-                Zone::Industrial => self.factories.push(id),
+            if b.has_homes() {
+                self.homes.push(id);
+            }
+            if b.has_customers() {
+                self.shops.push(id);
+            }
+            if b.makes_goods() {
+                self.factories.push(id);
             }
         }
     }
@@ -419,7 +542,7 @@ impl Derived {
         self.access_venue.clear();
         self.access_venue.resize(n, FAR);
         for b in buildings.values() {
-            if b.kind != Zone::Commercial {
+            if !b.has_customers() {
                 continue;
             }
             let c = Cell::from_pos(rect_center(b.footprint));

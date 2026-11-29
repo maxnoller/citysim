@@ -1,9 +1,10 @@
 //! Zoning on the ground.
 //!
 //! Zones are drawn only while they matter: in `OverlayMode::Zones` or while
-//! a zoning tool is active (a 40 % fill and a bright outline on every zoned
-//! cell; with the tool, faint outlines on the empty land that can be
-//! zoned). The rest of the time the ground carries no zone colour at all.
+//! a zoning tool is active (a 40 % fill and a bright outline round each
+//! zoned area, on the edges where the neighbour's zone differs; with the
+//! tool, faint outlines on the empty land that can be zoned). The rest of
+//! the time the ground carries no zone colour at all.
 //!
 //! Drawn per zoning cell on whatever lattice it belongs to (rotated quads
 //! along curved and rotated roads), each cell fitted clear of the drawn
@@ -32,6 +33,9 @@ pub fn zone_color(zone: Zone) -> Color {
         Zone::Residential => palette::ZONE_RES,
         Zone::Commercial => palette::ZONE_COM,
         Zone::Industrial => palette::ZONE_IND,
+        Zone::Mixed => palette::ZONE_MIX,
+        Zone::Houses => palette::ZONE_HOUSES,
+        Zone::Square => palette::ZONE_SQUARE,
     }
 }
 
@@ -161,6 +165,7 @@ fn rebuild_zones(
     edges: Res<RoadEdges>,
     mut fits: ResMut<land::FitCache>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("zones::rebuild_zones");
     let show = full_overlay(*mode, *tool);
     if show != state.shown {
         state.shown = show;

@@ -64,22 +64,6 @@ pub(super) fn shape_of(s: &Sheet, controls: (bool, bool, bool, Option<JunctionSe
     }
 }
 
-pub(super) fn tone_of(c: Color) -> Tone {
-    if c == t::NEGATIVE {
-        Tone::Bad
-    } else if c == t::WARNING {
-        Tone::Warn
-    } else if c == t::POSITIVE {
-        Tone::Good
-    } else if c == t::TEXT_MUTED || c == t::TEXT_FAINT {
-        Tone::Muted
-    } else if c == t::ACCENT || c == t::ACCENT_TEXT {
-        Tone::Accent
-    } else {
-        Tone::Normal
-    }
-}
-
 /// The text and colour a tagged entity shows in a sheet.
 pub(super) fn text_of(s: &Sheet, tag: SheetText) -> Option<(String, Option<Color>)> {
     Some(match tag {
@@ -88,7 +72,7 @@ pub(super) fn text_of(s: &Sheet, tag: SheetText) -> Option<(String, Option<Color
         SheetText::Subtitle => (s.subtitle.clone(), None),
         SheetText::TripTitle => (s.trip.as_ref()?.title.to_uppercase(), None),
         SheetText::TripIcon => {
-            let on_foot = s.trip.as_ref()?.title.starts_with("Walking");
+            let on_foot = s.trip.as_ref()?.on_foot;
             ((if on_foot { icon::WALK } else { icon::CAR }).to_string(), None)
         }
         SheetText::TripLeft => {

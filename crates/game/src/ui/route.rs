@@ -202,6 +202,7 @@ fn person_trip_of(world: &World, id: CitizenId, p: &inspect::DayPlan) -> Option<
 /// and go next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TripKey {
+    generation: u64,
     person: CitizenId,
     roads: u64,
     trip: Option<(Option<BuildingId>, BuildingId, Option<VehicleId>)>,
@@ -216,9 +217,19 @@ struct TripKey {
 #[derive(Resource, Default)]
 pub struct TripCache {
     kept: Option<(TripKey, Option<Trip>)>,
+    /// The world the trips are traced on (`SimWorld::generation`).
+    generation: u64,
 }
 
 impl TripCache {
+    /// Every user calls this first: a new world (a load, a new game) drops what was traced on the one before.
+    pub fn on_world(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.kept = None;
+        }
+    }
+
     pub fn person(&mut self, world: &World, id: CitizenId) -> Option<Trip> {
         let p = inspect::plan(world, id)?;
         let car = p
@@ -230,6 +241,7 @@ impl TripCache {
             return person_trip_of(world, id, &p);
         }
         let key = TripKey {
+            generation: self.generation,
             person: id,
             roads: world.versions.roads,
             trip: p.trip.map(|t| (t.from, t.to, t.vehicle)),
@@ -375,6 +387,7 @@ fn publish_route(
     }
     last.age = 0.0;
     last.target = Some(target);
+    cache.on_world(sim.generation);
     let w = &sim.world;
     let trip = match target {
         Target::Person(c) => cache.person(w, c),

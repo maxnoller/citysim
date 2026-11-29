@@ -5,7 +5,7 @@ use super::*;
 /// Shift times of citizen `id` on day `d`: (leave home, start, end),
 /// absolute ticks. They leave the expected trip time plus a personal slack
 /// before the start.
-pub(super) fn shift_times(world: &World, id: CitizenId, shift: crate::citizens::Shift, d: u32) -> (i64, i64, i64) {
+pub(crate) fn shift_times(world: &World, id: CitizenId, shift: crate::citizens::Shift, d: u32) -> (i64, i64, i64) {
     let seed = world.citizens[id].seed;
     let wobble = (daily(seed, d, 0x5717) * 2.0 - 1.0) * balance::SHIFT_DAILY_WOBBLE_H;
     let start = midnight(world, d) + shift.start as i64 + (wobble * balance::TICKS_PER_HOUR as f32) as i64;

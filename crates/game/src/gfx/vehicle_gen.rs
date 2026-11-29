@@ -1,7 +1,8 @@
 //! Low-poly vehicles: cars of six body types (saloon, hatchback, van,
-//! pickup, estate, SUV) and delivery trucks of three (box, tipper,
-//! flatbed). Local frame: the vehicle points along +x, centred on the
-//! origin, wheels on `y = 0`.
+//! pickup, estate, SUV), delivery trucks of three (box, tipper, flatbed),
+//! long-distance lorries of five (box, tipper, flatbed, curtain-side,
+//! tanker) and moving vans. Local frame: the vehicle points along +x,
+//! centred on the origin, wheels on `y = 0`.
 //!
 //! A car is lofted from a side profile: the lower body between the sill
 //! (cut by round wheel arches with dark liners, the wheels set inside) and

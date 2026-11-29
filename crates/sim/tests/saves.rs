@@ -15,25 +15,30 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     for _ in 0..DAY / 2 {
         w.step();
     }
-    let front = c(25, 127);
-    let back = c(25, 126);
-    for cell in [front, back] {
-        assert_eq!(
-            w.grid_view().get(cell).unwrap().occupant,
-            Occupant::Empty,
-            "{cell:?} free"
-        );
-    }
+    // A front cell and the one behind it, both still free.
+    let x = (12..30)
+        .rev()
+        .find(|&x| {
+            [c(x, 127), c(x, 126)]
+                .iter()
+                .all(|&cell| w.grid_view().get(cell).unwrap().occupant == Occupant::Empty)
+        })
+        .expect("a free front lot");
+    let (front, back) = (c(x, 127), c(x, 126));
     let mk = |cell: Cell, w: &mut World| {
         let id = w.buildings.insert(Building {
-            kind: Zone::Residential,
+            zone: Zone::Residential,
             footprint: citysim_sim::Footprint::world(CellRect::single(cell), Facing::PlusY),
             level: 1,
-            capacity: 4,
-            occupied: 0,
+            uses: citysim_sim::Uses::of(&[citysim_sim::UseSlot {
+                kind: citysim_sim::Use::Homes,
+                capacity: 4,
+                occupied: 0,
+            }]),
             facing: Facing::PlusY,
             seed: 1,
             created_tick: 0,
+            form: citysim_sim::Form::Detached,
         });
         citysim_sim::growth::place_cells(w, id);
         w.growth.meta.insert(id, Default::default());
@@ -42,7 +47,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     let f = mk(front, &mut w);
     let b = mk(back, &mut w);
     let hh = w.households.insert(Household::without_citizens(b, 2, 3));
-    w.buildings[b].occupied = 2;
+    w.buildings[b].slot_mut(citysim_sim::Use::Homes).unwrap().occupied = 2;
     w.versions.buildings += 1;
     w.versions.grid += 1;
     let old = citysim_sim::save::v3::save_as_v3(&w);
@@ -51,7 +56,7 @@ fn version_3_saves_load_and_second_row_buildings_are_merged() {
     assert!(!loaded.buildings.contains_key(b), "second-row building merged");
     let fb = &loaded.buildings[f];
     assert_eq!(fb.footprint.rect(), CellRect::from_corners(back, front));
-    assert_eq!((fb.capacity, fb.occupied), (8, 2));
+    assert_eq!((fb.home_capacity(), fb.residents()), (8, 2));
     assert_eq!(loaded.households[hh].home, f);
     assert_eq!(loaded.growth.legacy_lots_merged, 1);
     loaded.check_invariants().unwrap();
@@ -83,4 +88,44 @@ fn a_real_version_3_save_still_loads() {
     w.check_sim_invariants().unwrap();
     assert!(w.stats.population > pop / 2);
     assert!(junction::junction_nodes(&w).count() > 0);
+}
+
+/// A load builds the state that is otherwise built lazily (the junctions'
+/// remembered inputs, the driving tables, the clearing tables) up front.
+/// Road edits and steps after a load go exactly as in the world that was
+/// never saved: the first edit rebuilds only the junctions it touches.
+#[test]
+fn a_loaded_world_edits_and_steps_in_lockstep_with_the_original() {
+    let mut a = World::new(21);
+    let mut p = scenarios::GridPlayer::hierarchy();
+    while a.stats.population < 1_500 && a.time.day < 10 {
+        p.act(&mut a);
+        a.step();
+    }
+    let mut b = World::load(&a.save()).unwrap();
+    assert!(a == b);
+    // A street across the first block and a piece of the trunk removed.
+    let edits = [
+        Command::Clearing(Box::new(Command::BuildRoad {
+            from: c(25, 128),
+            to: c(25, 133),
+            kind: RoadKind::Street,
+        })),
+        Command::Bulldoze {
+            min: c(34, 128),
+            max: c(36, 128),
+        },
+    ];
+    for cmd in edits {
+        let (ra, rb) = (a.apply(cmd.clone()), b.apply(cmd));
+        assert!(ra.is_ok(), "{ra:?}");
+        assert_eq!(ra, rb);
+        assert!(a == b, "after an edit: {}", diff(&a, &b));
+        for _ in 0..600 {
+            a.step();
+            b.step();
+        }
+        assert!(a == b, "after steps: {}", diff(&a, &b));
+    }
+    assert_eq!(a.save(), b.save());
 }

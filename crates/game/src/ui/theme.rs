@@ -103,6 +103,9 @@ pub const SHADOW: Color = rgba(0x000000, 0.42);
 pub const ZONE_RESIDENTIAL: Color = rgb(0x48c78e);
 pub const ZONE_COMMERCIAL: Color = rgb(0x4c9bf0);
 pub const ZONE_INDUSTRIAL: Color = rgb(0xf0a73c);
+pub const ZONE_MIXED: Color = rgb(0xd86fb4);
+pub const ZONE_HOUSES: Color = rgb(0xb4dc5a);
+pub const ZONE_SQUARE: Color = rgb(0xc9b99b);
 /// De-zone has no zone colour; a neutral grey.
 pub const ZONE_NONE: Color = rgb(0x8e97a5);
 
@@ -124,12 +127,16 @@ pub const DEMOLISH_BOTTOM: Color = rgb(0x8a2e27);
 /// Grass and asphalt of the tray's picture slots.
 pub const PIC_GRASS: Color = rgb(0x6fae58);
 pub const PIC_ASPHALT: Color = rgb(0x474d59);
+pub const PIC_PAVING: Color = rgb(0xb9ad9c);
 
 pub fn zone_color(zone: Option<Zone>) -> Color {
     match zone {
         Some(Zone::Residential) => ZONE_RESIDENTIAL,
         Some(Zone::Commercial) => ZONE_COMMERCIAL,
         Some(Zone::Industrial) => ZONE_INDUSTRIAL,
+        Some(Zone::Mixed) => ZONE_MIXED,
+        Some(Zone::Houses) => ZONE_HOUSES,
+        Some(Zone::Square) => ZONE_SQUARE,
         None => ZONE_NONE,
     }
 }
@@ -177,8 +184,9 @@ pub const DESIGN_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 /// margins, and room between them; a larger interface size is held back
 /// to this).
 pub const MIN_LAYOUT: Vec2 = Vec2::new(1380.0, 700.0);
-/// Below this logical width the bar compacts (day strip and labels go).
-pub const COMPACT_W: f32 = 1660.0;
+/// Below this logical width the bar and the drawer compact (day strip and labels go; `tray::compact_tray`). The
+/// wide bar with four demand meters and the wide zones page need about 1,780.
+pub const COMPACT_W: f32 = 1800.0;
 
 // Spacing steps.
 pub const S2: f32 = 4.0;
@@ -227,6 +235,9 @@ pub mod icon {
     pub const HOUSE: char = '\u{e0f5}';
     pub const STORE: char = '\u{e3e4}';
     pub const FACTORY: char = '\u{e29f}';
+    pub const TOWN: char = '\u{e1cc}'; // building
+    pub const FLATS: char = '\u{e290}'; // building-2
+    pub const SQUARE: char = '\u{e2f5}'; // trees
     pub const ERASER: char = '\u{e28f}';
     pub const PAUSE: char = '\u{e12e}';
     pub const PLAY: char = '\u{e13c}';
@@ -310,6 +321,15 @@ impl FromWorld for UiFonts {
 }
 
 impl UiFonts {
+    /// Every face has loaded (texts can be shaped).
+    pub fn loaded(&self, assets: &AssetServer) -> bool {
+        self.text
+            .iter()
+            .chain(&self.figures)
+            .chain(std::iter::once(&self.icons))
+            .all(|h| assets.is_loaded(h))
+    }
+
     fn face(&self, weight: u16) -> Handle<Font> {
         let i = match weight {
             0..=449 => 0,

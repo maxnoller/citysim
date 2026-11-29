@@ -30,6 +30,10 @@ pub(super) struct Queues {
     /// Room the cars inside boxes (and let in this tick) heading for each
     /// out-lane will take there: bodies and bumper gaps, metres.
     pub(super) inbox: Vec<f32>,
+    /// Half the width of the widest vehicle on each segment direction
+    /// (`key_index(s) * 2 + RoadSegment::dir(forward)`), those in boxes
+    /// heading onto it and those let on this tick included (`passes_oncoming`).
+    pub(super) wide: Vec<f32>,
 }
 
 impl Queues {
@@ -91,6 +95,20 @@ impl Queues {
             let k = lane_key(jm.to, jm.to_forward, jm.to_lane);
             inbox[k] += v.class.dims()[0] + balance::BUMPER_GAP_M;
         }
+        let mut wide = vec![0.0f32; roads.segments.slot_count() * 2];
+        for v in vehicles.values() {
+            let (s, fwd) = match &v.junction {
+                Some(jm) => (jm.to, jm.to_forward),
+                None => match v.segment {
+                    Some(s) => (s, v.forward),
+                    None => continue,
+                },
+            };
+            let k = key_index(s) * 2 + RoadSegment::dir(fwd);
+            if let Some(x) = wide.get_mut(k) {
+                *x = x.max(v.class.dims()[1] * 0.5);
+            }
+        }
         Queues {
             cars,
             half,
@@ -103,6 +121,7 @@ impl Queues {
             lane_front,
             box_from,
             inbox,
+            wide,
         }
     }
 

@@ -47,6 +47,10 @@ pub fn error_text(e: &CommandError) -> String {
         CommandError::Roundabout(p) => ring_problem_text(p),
         CommandError::NotARoadCommand => "Only roads clear their way".into(),
         CommandError::NoSuchReceipt => "There's nothing to refund".into(),
+        CommandError::CannotUndo(p) => match p {
+            citysim_sim::UndoProblem::RoadsChanged => "the roads have changed since".into(),
+            citysim_sim::UndoProblem::Nothing => "there's nothing to take back".into(),
+        },
     }
 }
 
@@ -69,12 +73,16 @@ impl Band {
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn tone(self) -> Tone {
         match self {
-            Band::Free => t::POSITIVE,
-            Band::Busy => t::WARNING,
-            Band::Jammed => t::NEGATIVE,
+            Band::Free => Tone::Good,
+            Band::Busy => Tone::Warn,
+            Band::Jammed => Tone::Bad,
         }
+    }
+
+    pub fn color(self) -> Color {
+        t::tone_color(self.tone())
     }
 
     pub fn word(self) -> &'static str {
@@ -116,11 +124,13 @@ pub fn kmh(mps: f32) -> String {
     format!("{} km/h", (mps * 3.6).round() as i64)
 }
 
-/// "Street" / "Avenue".
+/// "Street" / "Avenue" / "Narrow street" / "Pedestrian street".
 pub fn road_kind_name(kind: RoadChoice) -> &'static str {
     match kind {
         RoadChoice::Street => "Street",
         RoadChoice::Avenue => "Avenue",
+        RoadChoice::Narrow => "Narrow street",
+        RoadChoice::Pedestrian => "Pedestrian",
     }
 }
 
@@ -158,11 +168,11 @@ pub(super) fn compass_letter(d: [f32; 2]) -> &'static str {
     }
 }
 
-pub fn aspect_color(a: Aspect) -> Color {
+pub fn aspect_tone(a: Aspect) -> Tone {
     match a {
-        Aspect::Green => t::POSITIVE,
-        Aspect::Yellow => t::WARNING,
-        Aspect::Red => t::NEGATIVE,
+        Aspect::Green => Tone::Good,
+        Aspect::Yellow => Tone::Warn,
+        Aspect::Red => Tone::Bad,
     }
 }
 
@@ -236,6 +246,6 @@ pub fn hours_text(ticks: u64) -> String {
     format!("{h} h")
 }
 
-/// Speed cars crawl below on a jammed road (shared.rs: ~12 km/h at
+/// Speed cars crawl below on a jammed road (shared/display.rs: ~12 km/h at
 /// `CONGESTION_JAM`).
 pub const JAM_CRAWL_MPS: f32 = 12.0 / 3.6;

@@ -1,6 +1,7 @@
-//! `CITYSIM_DEMO=town|city|hierarchy|jam`: a real town built by the sim's own scripted
-//! players (`citysim_sim::scenarios`, commands only) and fast-forwarded
-//! before the first frame, so a developed city is one command away.
+//! `CITYSIM_DEMO=town|city|hierarchy|organic|shapes|rings|jam`: a real town
+//! built by the sim's own scripted players (`citysim_sim::scenarios`,
+//! commands only) and fast-forwarded before the first frame, so a developed
+//! city is one command away. (`models`, the model sheet, is `sheet`.)
 //!
 //! * `town` — `GridPlayer` until ~1,500 residents.
 //! * `city` — `GridPlayer` until ~5,000 residents (streets only).
@@ -9,6 +10,8 @@
 //! * `organic` — the sim's free-form town (`scenarios::organic`) until
 //!   ~3,800 residents.
 //! * `shapes` — gfx's road-shape test town (`shapes`) until ~3,000.
+//! * `rings` — roundabouts of every size (`scenarios::rings`) until ~3,000.
+//! * `european` — a European town (`scenarios::european`) until ~5,000.
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.
 //!
@@ -43,6 +46,7 @@ pub fn focus(kind: DemoKind) -> (Cell, f32) {
         DemoKind::Shapes => (Cell::new(80, 125), 1000.0),
         DemoKind::Rings => (Cell::new(62, 128), 820.0),
         DemoKind::Models => (Cell::new(100, 70), 1000.0),
+        DemoKind::European => (Cell::new(48, 128), 640.0),
         _ => (Cell::new(45, 128), 560.0),
     }
 }
@@ -55,6 +59,7 @@ pub fn street(kind: DemoKind) -> Cell {
         DemoKind::Shapes => Cell::new(52, 115),
         DemoKind::Rings => Cell::new(86, 116),
         DemoKind::Models => Cell::new(60, 30),
+        DemoKind::European => Cell::new(44, 126),
         _ => Cell::new(30, 128),
     }
 }
@@ -87,6 +92,14 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
         DemoKind::Jam => {
             scenarios::prebuilt(&mut w, |w| scenarios::two_districts(w, false));
             while w.time.day < 3 {
+                w.step();
+            }
+            run_to_hour(&mut w, hour, |_| {});
+        }
+        DemoKind::European => {
+            let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(5_000);
+            scenarios::prebuilt(&mut w, scenarios::european);
+            while w.stats.population < target && w.time.day <= MAX_DAYS {
                 w.step();
             }
             run_to_hour(&mut w, hour, |_| {});

@@ -2,12 +2,15 @@
 //! * the snap marker (a different glyph for snapping to a node, onto a road,
 //!   the grid, an angle, a perpendicular / parallel alignment, an extension
 //!   or a block spacing) with a soft pulse;
-//! * dashed guide lines, coloured by why they are shown;
+//! * dashed guide lines, one amber whatever the rule (the marker glyph says
+//!   which);
 //! * highlights (issue 6): the hovered and selected building glows (a tinted
 //!   copy of its own model) with a ring on the ground, a road stretch gets a
-//!   bright band, a junction a ring coloured by its control; buildings and
-//!   road cells the bulldozer would remove glow red.
-//! * a hovered or selected car gets a ring that drives with it.
+//!   bright band, a junction a ring coloured by its control; buildings the
+//!   bulldozer would remove glow red (their lots outlined in red), roads it
+//!   would remove get red bands.
+//! * a hovered or selected car or person on foot gets a ring that moves with
+//!   them; the selected one a diamond floating above.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -46,13 +49,13 @@ struct VehicleMarker;
 
 /// Tinted copies of highlighted buildings.
 #[derive(Component)]
-struct HighlightCopy;
+pub(super) struct HighlightCopy;
 
 #[derive(Resource)]
 struct GuideMaterials {
     /// Additive tint for hovered / selected buildings.
     glow: Handle<StandardMaterial>,
-    /// Additive red for buildings the bulldozer would remove.
+    /// Blended red for buildings the bulldozer would remove.
     doom: Handle<StandardMaterial>,
 }
 
@@ -63,7 +66,14 @@ impl Plugin for GuidesPlugin {
         app.add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (draw_snap, pulse_marker, draw_highlight).in_set(GameSet::Render),
+                (
+                    draw_snap,
+                    pulse_marker,
+                    // On this frame's building entities: a rebuilt building's
+                    // glow goes on the new entity, not the one shrinking out.
+                    draw_highlight.after(super::buildings::BuildingsSync),
+                )
+                    .in_set(GameSet::Render),
             )
             // On the cars as they are drawn this frame.
             .add_systems(
@@ -541,6 +551,7 @@ fn draw_highlight(
     mut state: Local<HighlightState>,
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
 ) {
+    let _t = crate::gfx::dev::systimes::time("guides::draw_highlight");
     let _timed = tool_time.as_deref().map(|t| t.time());
     let world = &sim.world;
     // A junction's control can change under the cursor (junction tool).
@@ -648,6 +659,33 @@ fn draw_highlight(
         }
         for p in &pts[1..pts.len().saturating_sub(1)] {
             disc(&mut m, Vec2::from(*p), w * 0.5, y, red);
+        }
+    }
+    // Lots only shortened: the land that goes washed and edged in amber,
+    // the lot that stays outlined; the house keeps its colour.
+    let amber = lin(palette::TOOL_BULLDOZE.with_alpha(0.32));
+    let amber_edge = lin(palette::TOOL_BULLDOZE.with_alpha(0.95));
+    for (id, kept) in &hl.shortened_lots {
+        if let Some(b) = world.buildings.get(*id) {
+            let [_, _, br, bl] = b.corners();
+            let [_, _, kbr, kbl] = *kept;
+            let lost = [kbl, kbr, br, bl].map(Vec2::from);
+            band(
+                &mut m,
+                (lost[0] + lost[3]) * 0.5,
+                (lost[1] + lost[2]) * 0.5,
+                lost[0].distance(lost[3]),
+                y,
+                amber,
+            );
+            outline(&mut m, &lost, 0.3, y, amber_edge);
+            outline(
+                &mut m,
+                &kept.map(Vec2::from),
+                0.3,
+                y,
+                lin(palette::TOOL_OK.with_alpha(0.9)),
+            );
         }
     }
     for id in &hl.doomed_buildings {

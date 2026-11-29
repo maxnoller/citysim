@@ -13,7 +13,7 @@ use crate::roads::RoadKind;
 use crate::traffic::TrafficState;
 use crate::{
     Building, BuildingId, Demand, Economy, Household, HouseholdId, MAP_CELLS, Rng, RoadNetwork, SimTime, Stats,
-    Vehicle, VehicleId, Zone, balance, demand, economy, growth, households, save, stats, traffic,
+    Vehicle, VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
 };
 
 /// Change counters. Each is bumped whenever that part of the state changes,
@@ -126,10 +126,21 @@ impl World {
     /// (buildings now under a road go), cars are re-anchored on the changed
     /// graph (trips that cannot go on end), then the HUD figures.
     fn after_edit(&mut self) {
-        self.sync_blocks();
+        let _p = crate::prof::span("edit.after");
+        {
+            let _p = crate::prof::span("edit.blocks");
+            self.sync_blocks();
+        }
         let mut ended = Vec::new();
-        traffic::sync_network(self, &mut ended);
-        crate::day::end_trips(self, ended);
+        {
+            let _p = crate::prof::span("edit.sync_network");
+            traffic::sync_network(self, &mut ended);
+        }
+        {
+            let _p = crate::prof::span("edit.end_trips");
+            crate::day::end_trips(self, ended);
+        }
+        let _p = crate::prof::span("edit.stats");
         stats::update(self);
     }
 
@@ -155,6 +166,10 @@ impl World {
         w.buildings = self.buildings.clone();
         w.growth = self.growth.clone();
         w.economy = self.economy.clone();
+        // Junction settings and rings: ring land, ring fits and the undo
+        // record of an action read them.
+        w.traffic.junction_states = self.traffic.junction_states.clone();
+        w.traffic.control_version = self.traffic.control_version;
         w.time = self.time.clone();
         w.versions = self.versions.clone();
         // The junctions as they are (a road edit may leave a roundabout too
@@ -178,7 +193,13 @@ impl World {
     /// Validate `cmd` and report its cost and affected cells, without
     /// changing anything. Ok exactly when `apply` would succeed.
     pub fn preview(&self, cmd: &Command) -> Result<Preview, CommandError> {
-        let mut preview = command::plan(self, cmd).map(|p| p.preview(self))?;
+        let _p = crate::prof::span("preview");
+        let plan = {
+            let _p = crate::prof::span("preview.plan");
+            command::plan(self, cmd)
+        };
+        let _p = crate::prof::span("preview.report");
+        let mut preview = plan.map(|p| p.preview(self))?;
         preview.rings = self.rings_after(cmd, &preview);
         Ok(preview)
     }
@@ -217,12 +238,19 @@ impl World {
 
     /// Validate and execute `cmd`. On error nothing changes.
     pub fn apply(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
-        let plan = command::plan(self, &cmd)?;
-        self.cache.ring_changes.clear();
-        let mut outcome = command::execute(self, plan);
+        let _p = crate::prof::span("edit");
+        let plan = {
+            let _p = crate::prof::span("edit.plan");
+            command::plan(self, &cmd)?
+        };
+        self.cache.ring_resizes.clear();
+        let mut outcome = {
+            let _p = crate::prof::span("edit.execute");
+            command::execute(self, plan)
+        };
         self.after_edit();
         if !matches!(cmd, Command::SetRoundabout { .. }) {
-            outcome.rings = std::mem::take(&mut self.cache.ring_changes);
+            outcome.rings = std::mem::take(&mut self.cache.ring_resizes);
         }
         if self.time.tick == 0 {
             // The clock never ran (a new game, paused from the start):
@@ -234,23 +262,49 @@ impl World {
 
     /// Advance exactly one fixed tick (1 / TICKS_PER_SECOND of sim time).
     pub fn step(&mut self) {
+        use crate::prof::span;
+        let _p = span("step");
         // Roads edited directly (tools, tests): their blocks follow.
         if self.zoning.roads_version != self.versions.roads {
+            let _p = span("step.blocks");
             self.sync_blocks();
         }
         let new_day = self.time.advance();
-        demand::tick(self);
-        growth::tick(self);
+        {
+            let _p = span("step.demand");
+            demand::tick(self);
+        }
+        {
+            let _p = span("step.growth");
+            growth::tick(self);
+        }
         if new_day {
             // Payday and the day's budget, before the night's life events.
+            let _p = span("step.end_of_day");
             economy::end_of_day(self);
         }
         economy::hourly(self);
-        households::tick(self);
-        crate::errands::tick(self);
-        crate::walk::prepare(self);
-        traffic::tick(self);
-        crate::walk::tick(self);
+        {
+            let _p = span("step.households");
+            households::tick(self);
+        }
+        {
+            let _p = span("step.errands");
+            crate::errands::tick(self);
+        }
+        {
+            let _p = span("step.walk_prepare");
+            crate::walk::prepare(self);
+        }
+        {
+            let _p = span("step.traffic");
+            traffic::tick(self);
+        }
+        {
+            let _p = span("step.walk");
+            crate::walk::tick(self);
+        }
+        let _p = span("step.stats");
         stats::update(self);
     }
 
@@ -259,14 +313,7 @@ impl World {
     }
 
     pub fn load(bytes: &[u8]) -> Result<World, save::LoadError> {
-        let mut w = save::load(bytes)?;
-        // The junctions' conflict tables (derived, not saved): built here,
-        // as a road edit builds them, so the first step after a load does
-        // not build every junction's at once.
-        for j in w.traffic.junction_states.values_mut() {
-            j.ensure_clear();
-        }
-        Ok(w)
+        save::load(bytes)
     }
 
     /// Check the simulation's own invariants (cheap enough for big worlds):
@@ -276,16 +323,21 @@ impl World {
     /// money matches its ledger, vehicles sit on existing segments within
     /// their length and point back at their household and driver.
     pub fn check_sim_invariants(&self) -> Result<(), String> {
-        let mut occ: std::collections::BTreeMap<BuildingId, u32> = Default::default();
+        let mut occ: std::collections::BTreeMap<(BuildingId, crate::Use), u32> = Default::default();
         for (hid, h) in self.households.iter() {
             if !self.buildings.contains_key(h.home) {
                 return Err(format!("{hid:?} has missing home"));
             }
             if h.citizens.is_empty() {
                 // Legacy household not adopted yet (counts as before).
-                *occ.entry(h.home).or_default() += h.members as u32;
+                *occ.entry((h.home, crate::Use::Homes)).or_default() += h.members as u32;
                 if let Some(j) = h.job {
-                    *occ.entry(j).or_default() += 1;
+                    let work = self
+                        .buildings
+                        .get(j)
+                        .and_then(|b| b.uses.work().next())
+                        .map_or(crate::Use::Shops, |s| s.kind);
+                    *occ.entry((j, work)).or_default() += 1;
                 }
                 continue;
             }
@@ -296,14 +348,14 @@ impl World {
                     h.citizens.len()
                 ));
             }
-            *occ.entry(h.home).or_default() += h.citizens.len() as u32;
+            *occ.entry((h.home, crate::Use::Homes)).or_default() += h.citizens.len() as u32;
             for &c in &h.citizens {
                 match self.citizens.get(c) {
                     Some(ci) if ci.household == hid => {}
                     _ => return Err(format!("{hid:?} lists {c:?} which is not its member")),
                 }
                 if let Some(j) = self.citizens[c].job {
-                    *occ.entry(j.workplace).or_default() += 1;
+                    *occ.entry((j.workplace, j.work)).or_default() += 1;
                 }
             }
             if h.money != h.ledger.net() {
@@ -344,15 +396,25 @@ impl World {
                 }
             }
         }
+        for (&(bid, u), &n) in &occ {
+            if n > 0 && self.buildings.get(bid).is_none_or(|b| !b.uses.has(u)) {
+                return Err(format!("{n} people in {u:?} of {bid:?}, which has no such use"));
+            }
+        }
         for (bid, b) in self.buildings.iter() {
-            let want = occ.get(&bid).copied().unwrap_or(0);
-            if b.occupied != want {
-                return Err(format!("{bid:?} occupied {} but households say {want}", b.occupied));
+            for s in b.uses.iter() {
+                let want = occ.get(&(bid, s.kind)).copied().unwrap_or(0);
+                if s.occupied != want {
+                    return Err(format!(
+                        "{bid:?} {:?} occupied {} but households say {want}",
+                        s.kind, s.occupied
+                    ));
+                }
+                if s.occupied > s.capacity {
+                    return Err(format!("{bid:?} {:?} over capacity", s.kind));
+                }
             }
-            if b.occupied > b.capacity {
-                return Err(format!("{bid:?} over capacity"));
-            }
-            if b.kind == Zone::Commercial
+            if b.has_customers()
                 && let Some(p) = self.people.places.get(bid)
                 && !(p.stock.is_finite() && p.stock >= 0.0)
             {

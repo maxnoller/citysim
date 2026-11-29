@@ -161,18 +161,28 @@ pub(crate) fn ring_exit_held(walking: &Walking, roads: &crate::RoadNetwork, n: N
             .is_some_and(|st| st.held[usize::from(at_a)])
 }
 
-/// Must a car about to enter junction `n` from arm `from` towards arm `to`
-/// wait for people on the zebras it would cross (its own arm's, just past
-/// its stop line, and the one it turns onto)? The crossing it waits for.
+/// Must a car about to enter junction `n` from arm `from` wait at its line
+/// for people on the zebras it would cross? The crossing it waits for. The
+/// zebra of its own arm (just past its stop line) always keeps it there.
+/// Without signals the zebra it turns onto (arm `to`) does not: like a
+/// driver turning into a side street it pulls into the junction and waits
+/// there, short of that zebra, so the cars behind it are not held by people
+/// it alone has to let across. At signals (`signal`) it waits at the line:
+/// people cross at the start of the green, and a car left in the box when
+/// the green ends would hold the next phase.
 pub(crate) fn blocks_entry(
     walking: &Walking,
     roads: &crate::RoadNetwork,
     n: NodeId,
     from: u8,
     to: Option<u8>,
+    signal: bool,
 ) -> Option<u32> {
     if held_at(walking, roads, n, from, true) {
         return walking.net.at_arm(n, from);
+    }
+    if !signal {
+        return None;
     }
     to.filter(|&b| held_at(walking, roads, n, b, false))
         .and_then(|b| walking.net.at_arm(n, b))
@@ -309,8 +319,8 @@ pub(super) fn secs(s: f32) -> u64 {
 }
 
 /// What the cars are doing at crossing `ci` (after they moved this tick):
-/// (a car is over it or cannot stop short of it, a moving car reaches it
-/// within `PED_GAP_S`, a car stands waiting for the people on it). Looks
+/// (a car is over it or cannot stop short of it, seconds until the next
+/// moving car reaches it, a car stands waiting for the people on it). Looks
 /// only at the cars on its road and, at a junction, on the junction's
 /// arms and in its box (`Derived::walk_lanes` / `walk_boxed`, filled by
 /// the driving step).

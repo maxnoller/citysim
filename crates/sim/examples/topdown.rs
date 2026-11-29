@@ -245,6 +245,9 @@ fn zone_rgb(z: Zone) -> Rgb {
         Zone::Residential => [96, 176, 104],
         Zone::Commercial => [92, 140, 220],
         Zone::Industrial => [214, 170, 70],
+        Zone::Mixed => [196, 110, 84],
+        Zone::Houses => [150, 206, 110],
+        Zone::Square => [200, 196, 186],
     }
 }
 
@@ -346,7 +349,7 @@ fn draw_world_opts(c: &mut Canvas, w: &World, v: &View, show_zones: bool, cars: 
             [p[0] + d[0] / l * k, p[1] + d[1] / l * k]
         };
         let qi = q.map(|p| inset(p, 1.2));
-        let base = zone_rgb(b.kind);
+        let base = zone_rgb(b.zone);
         let col = mix(base, [30, 30, 30], 0.35 - 0.12 * b.level as f32);
         c.poly(&qi.map(|p| v.px(p)), col, 1.0);
         // Front side: a bright band along the front edge.
@@ -1007,7 +1010,7 @@ fn day(out: &str, seconds: u32) {
     let mut p = if std::env::var("CITYSIM_TOPDOWN_LAYOUT").as_deref() == Ok("hierarchy") {
         GridPlayer::hierarchy()
     } else {
-        GridPlayer::new(&Zone::ALL)
+        GridPlayer::new(&Zone::APART)
     };
     let pop = std::env::var("CITYSIM_TOPDOWN_POP")
         .ok()
@@ -1125,7 +1128,7 @@ fn watch(out: &str, args: &[String]) {
     let every: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(20);
     let mut w = World::new(7);
     let mut p = match which {
-        "streets" => GridPlayer::new(&Zone::ALL),
+        "streets" => GridPlayer::new(&Zone::APART),
         "single_artery" => GridPlayer::single_artery(),
         _ => GridPlayer::hierarchy(),
     };
@@ -2076,7 +2079,7 @@ fn rush(out: &str, seconds: u32) {
     let streets = std::env::var("CITYSIM_TOPDOWN_LAYOUT").is_ok_and(|v| v == "streets");
     let red = std::env::var("CITYSIM_TOPDOWN_RED").is_ok();
     let mut p = if streets {
-        GridPlayer::new(&Zone::ALL)
+        GridPlayer::new(&Zone::APART)
     } else {
         GridPlayer::hierarchy()
     };
