@@ -33,6 +33,11 @@ const POLE_HEAD_Y: f32 = WALK_Y + 2.9;
 const MAST_HEAD_Y: f32 = WALK_Y + 5.6;
 /// Distance between lens centres in a head.
 const LENS_STEP: f32 = 0.3;
+/// A signal pole stands this far inside the stop line (towards the node,
+/// short of the zebra, which starts 0.4 m inside the cut) and this far out
+/// from the kerb.
+const POLE_INSIDE: f32 = 0.2;
+const POLE_OUT: f32 = 0.55;
 
 /// Lit-lens meshes and materials per aspect (red, yellow, green).
 #[derive(Resource)]
@@ -195,10 +200,12 @@ fn furniture(
         // Travel towards the node is -dir; its right is (dir.y, -dir.x)
         // in sim space (traffic drives on the right).
         let right = Vec2::new(arm.dir.y, -arm.dir.x);
-        // The sim's stop line, and the pole just behind it on the
-        // sidewalk (beyond the kerb corner).
+        // The sim's stop line; the signal pole stands at it on the right
+        // (European practice: the head at the stop line, on the near side),
+        // on the pavement between the line and the zebra.
         let stop = if arm.stop > 0.0 { arm.stop } else { arm.setback };
-        let base = arm.center + arm.dir * ((stop + 0.9).max(arm.setback + 0.4) - arm.setback) + right * (st.h + 0.55);
+        let pole_at = (stop - POLE_INSIDE).max(0.5) - arm.setback;
+        let base = arm.center + arm.dir * pole_at + right * (st.h + POLE_OUT);
         let white = lin(palette::MARKING);
         let lane_lo = st.median + 0.15;
         let lane_hi = st.h - 0.25;
@@ -227,10 +234,9 @@ fn furniture(
                 housing(&mut m, c, face);
                 heads.push((arm.seg, c, face, false));
                 if avenue {
-                    // Mast arm over the approach lanes.
-                    let tip = arm.center
-                        + arm.dir * ((stop + 0.9).max(arm.setback + 0.4) - arm.setback)
-                        + right * (st.h * 0.42);
+                    // A wide avenue: a mast arm from the same pole over the
+                    // approach lanes, its head over the left-turn lanes.
+                    let tip = arm.center + arm.dir * pole_at + right * (st.h * 0.42);
                     let mid = (base + tip) * 0.5;
                     let d = tip - base;
                     let yaw = -d.y.atan2(d.x);
@@ -244,6 +250,14 @@ fn furniture(
                     let c = Vec3::new(tip.x, MAST_HEAD_Y, tip.y);
                     housing(&mut m, c, face);
                     heads.push((arm.seg, c, face, true));
+                } else if let Some(c) = repeater_spot(node, arm) {
+                    // Elsewhere a repeater on a short pole across the
+                    // junction, on the right of the way straight on.
+                    let foot = Vec3::new(c.x, WALK_Y, c.y);
+                    m.cylinder(foot, 0.07, POLE_HEAD_Y + 0.55 - WALK_Y, 6, pole, pole);
+                    let c = Vec3::new(c.x, POLE_HEAD_Y, c.y) + Vec3::new(face.x, 0.0, face.y) * 0.15;
+                    housing(&mut m, c, face);
+                    heads.push((arm.seg, c, face, false));
                 }
             }
             // Every arm of a roundabout gives way to the ring.
@@ -277,6 +291,24 @@ fn furniture(
     }
     zone_entries(&mut m, node);
     (m, heads)
+}
+
+/// Where the far-side repeater for traffic arriving on `arm` stands: on the
+/// pavement across the junction, right of the way straight on, just beyond
+/// that arm's zebra (which lies inside its cut). `None` when no arm leads
+/// straight on (a T from its stem) or it is a highway.
+fn repeater_spot(node: &NodeLayout, arm: &road_geom::Arm) -> Option<Vec2> {
+    let ahead = node
+        .arms
+        .iter()
+        .filter(|b| b.seg != arm.seg && !b.style.highway)
+        .min_by(|a, b| a.dir.dot(arm.dir).total_cmp(&b.dir.dot(arm.dir)))?;
+    if ahead.dir.dot(arm.dir) > -0.8 {
+        return None;
+    }
+    // Leaving along `ahead` the right is `perp(ahead.dir)`, `at`'s positive
+    // side; just outside its cut, where the kerb runs straight.
+    Some(ahead.at(0.3, ahead.style.h + POLE_OUT))
 }
 
 /// Entries to a 30 zone (narrow residential streets) and to a pedestrian zone: the zone's sign on the right
@@ -449,5 +481,64 @@ fn update_aspects(
         let i = a.unwrap_or(0);
         mesh.0 = assets.lens[i].clone();
         mat.0 = assets.mats[i].clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citysim_sim::{Cell, Command, World};
+
+    fn crossing(kind: RoadKind) -> NodeLayout {
+        let mut w = World::new(1);
+        w.economy.money = 1_000_000;
+        for (a, b) in [((30, 120), (30, 140)), ((20, 130), (40, 130))] {
+            w.apply(Command::BuildRoad {
+                from: Cell::new(a.0, a.1),
+                to: Cell::new(b.0, b.1),
+                kind,
+            })
+            .expect("road");
+        }
+        road_geom::layout(&w)
+            .nodes
+            .into_iter()
+            .find(|n| n.degree == 4)
+            .expect("the crossing")
+    }
+
+    /// Every approach has its head at its own stop line on its right (the near side), facing the arriving
+    /// drivers; a street's approach also has a repeater across the junction on the right of the way straight on,
+    /// an avenue's a head on a mast arm over its lanes.
+    #[test]
+    fn signal_heads_stand_at_the_stop_line_on_the_right() {
+        for kind in [RoadKind::Street, RoadKind::Avenue] {
+            let node = crossing(kind);
+            let (_, heads) = furniture(&node, JunctionControl::Signal, &HashMap::new());
+            assert_eq!(heads.len(), 2 * node.arms.len(), "{kind:?}");
+            for arm in &node.arms {
+                let right = -road_geom::perp(arm.dir);
+                let mine: Vec<_> = heads.iter().filter(|h| h.0 == arm.seg).collect();
+                assert_eq!(mine.len(), 2);
+                for h in &mine {
+                    assert!(h.2.dot(arm.dir) > 0.99, "faces the arriving traffic");
+                }
+                let near = mine[0].1;
+                let rel = Vec2::new(near.x, near.z) - arm.center;
+                assert!(rel.dot(arm.dir).abs() < 0.6, "{kind:?}: at the stop line, {rel}");
+                assert!(rel.dot(right) > arm.style.h, "{kind:?}: on the pavement to the right");
+                let second = mine[1];
+                let rel = Vec2::new(second.1.x, second.1.z) - arm.center;
+                if kind == RoadKind::Avenue {
+                    assert!(second.3, "the mast arm's head shows the left turn");
+                    assert!(rel.dot(right) > arm.style.median && rel.dot(right) < arm.style.h);
+                    assert!(second.1.y > near.y + 2.0);
+                } else {
+                    assert!(!second.3);
+                    assert!(rel.dot(-arm.dir) > 2.0 * arm.style.h, "across the junction: {rel}");
+                    assert!(rel.dot(right) > arm.style.h, "right of the way straight on");
+                }
+            }
+        }
     }
 }
