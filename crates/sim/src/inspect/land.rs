@@ -239,7 +239,10 @@ fn loudest(world: &World, spot: [f32; 2]) -> String {
 /// traffic.
 fn dirt(world: &World, spot: [f32; 2]) -> &'static str {
     let toward = crate::fields::wind(world).dir();
-    let prevailing = [libm::cosf(balance::WIND_TOWARD_RAD), libm::sinf(balance::WIND_TOWARD_RAD)];
+    let prevailing = [
+        libm::cosf(balance::WIND_TOWARD_RAD),
+        libm::sinf(balance::WIND_TOWARD_RAD),
+    ];
     let upwind = |at: [f32; 2], d: [f32; 2]| {
         let v = [spot[0] - at[0], spot[1] - at[1]];
         let len = libm::sqrtf(v[0] * v[0] + v[1] * v[1]).max(1.0);
