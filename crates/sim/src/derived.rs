@@ -330,43 +330,47 @@ impl Derived {
         let c = Cell::from_pos(pos);
         let r = balance::ACCESS_SEARCH_CELLS;
         // A segment is listed in every cell it passes: each one once (the
-        // nearest point on a curve is the costly part). Sorted as plain
-        // integers (`as_ffi`): the ranking below is a total order, so the
-        // order of the list does not matter.
-        let mut segs: Vec<u64> = Vec::new();
-        for y in c.y - r..=c.y + r {
-            for x in c.x - r..=c.x + r {
-                segs.extend(
-                    self.segments_in(Cell::new(x, y))
-                        .iter()
-                        .map(|s| slotmap::Key::data(s).as_ffi()),
-                );
-            }
-        }
-        segs.sort_unstable();
-        segs.dedup();
+        // nearest point on a curve is the costly part), marked by slot. The
+        // ranking below is a total order, so the order of the search does not
+        // matter.
+        let mut seen = vec![0u64; roads.segments.slot_count().div_ceil(64)];
         let reach = (r as f32 + 0.5) * CELL_SIZE;
         let mut best: Option<(u8, f32, usize, Access)> = None;
-        for s in segs {
-            let s = SegmentId::from(slotmap::KeyData::from_ffi(s));
-            let Some(seg) = roads.segments.get(s) else { continue };
-            // Too far by its bounding box: skip the exact search.
-            let (lo, hi) = seg.curve.bounds();
-            if pos[0] < lo[0] - reach || pos[0] > hi[0] + reach || pos[1] < lo[1] - reach || pos[1] > hi[1] + reach {
-                continue;
-            }
-            let (from_a, d, _) = seg.nearest(pos);
-            if d > reach {
-                continue;
-            }
-            // Rank: connected first, then nearer, then lower slot.
-            let rank = (u8::from(!self.node_connected(seg.a)), d, key_index(s));
-            let better = match &best {
-                None => true,
-                Some((bc, bd, bi, _)) => (rank.0, rank.1, rank.2) < (*bc, *bd, *bi),
-            };
-            if better {
-                best = Some((rank.0, d, rank.2, Access { segment: s, from_a }));
+        for y in c.y - r..=c.y + r {
+            for x in c.x - r..=c.x + r {
+                for &s in self.segments_in(Cell::new(x, y)) {
+                    let k = key_index(s);
+                    if k / 64 >= seen.len() {
+                        seen.resize(k / 64 + 1, 0);
+                    }
+                    if seen[k / 64] & (1 << (k % 64)) != 0 {
+                        continue;
+                    }
+                    seen[k / 64] |= 1 << (k % 64);
+                    let Some(seg) = roads.segments.get(s) else { continue };
+                    // Too far by its bounding box: skip the exact search.
+                    let (lo, hi) = seg.curve.bounds();
+                    if pos[0] < lo[0] - reach
+                        || pos[0] > hi[0] + reach
+                        || pos[1] < lo[1] - reach
+                        || pos[1] > hi[1] + reach
+                    {
+                        continue;
+                    }
+                    let (from_a, d, _) = seg.nearest(pos);
+                    if d > reach {
+                        continue;
+                    }
+                    // Rank: connected first, then nearer, then lower slot.
+                    let rank = (u8::from(!self.node_connected(seg.a)), d, k);
+                    let better = match &best {
+                        None => true,
+                        Some((bc, bd, bi, _)) => (rank.0, rank.1, rank.2) < (*bc, *bd, *bi),
+                    };
+                    if better {
+                        best = Some((rank.0, d, rank.2, Access { segment: s, from_a }));
+                    }
+                }
             }
         }
         best.map(|b| b.3)
