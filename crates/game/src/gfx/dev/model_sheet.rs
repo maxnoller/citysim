@@ -95,8 +95,11 @@ fn spawn_sheet(
                 for l in sheet::street_lots(k, side, lod) {
                     let flags = if l.left { building_gen::CORNER_LEFT } else { 0 }
                         | if l.open { building_gen::OPEN_FRONT } else { 0 };
+                    let ends = if l.free[0] { building_gen::END_LEFT } else { 0 }
+                        | if l.free[1] { building_gen::END_RIGHT } else { 0 };
                     let key = ModelKey {
                         form: l.form,
+                        ends,
                         ..ModelKey::of(l.kind, l.cells, l.level, l.variant | flags)
                     };
                     if let Some(m) = building_gen::generate_lod(key, lod) {

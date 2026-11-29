@@ -37,12 +37,15 @@ pub const LOD_DZ: f32 = 260.0;
 /// detached houses and pairs).
 pub const KINDS: [Zone; 4] = [Zone::Residential, Zone::Commercial, Zone::Industrial, Zone::Mixed];
 
+/// One side of a town street: kind, form, level, lot cells.
+pub type StreetSide = (Zone, Form, u8, (u8, u8));
+
 /// The town fabric as streets, west of the other blocks: each street two
 /// rows of joined buildings facing each other (the first side's fronts
 /// towards +z, the second's towards -z), a corner building at both ends of
 /// a side of rows: (kind, form, level, lot cells) per side. Town centre and
 /// shop streets front a pedestrian street (a café's tables out).
-pub const TOWN_STREETS: [[(Zone, Form, u8, (u8, u8)); 2]; 5] = [
+pub const TOWN_STREETS: [[StreetSide; 2]; 5] = [
     [
         (Zone::Residential, Form::Terrace, 1, (1, 2)),
         (Zone::Residential, Form::Terrace, 2, (1, 2)),
@@ -86,6 +89,8 @@ pub struct StreetLot {
     pub at: Vec2,
     /// Faces -z (turned half round).
     pub turned: bool,
+    /// Its party walls (left, right) stand free: the ends of a terrace.
+    pub free: [bool; 2],
 }
 
 /// The buildings of town street `k`'s side `side` at level of detail `lod`.
@@ -107,6 +112,7 @@ pub fn street_lots(k: usize, side: usize, lod: usize) -> Vec<StreetLot> {
         // The west end's side street is on the building's left when it
         // faces +z, on its right when it is turned.
         let west = i == 0;
+        let (w_end, e_end) = (!corners && i == 0, !corners && i == n - 1);
         out.push(StreetLot {
             kind,
             form: if end { Form::Corner } else { form },
@@ -117,6 +123,7 @@ pub fn street_lots(k: usize, side: usize, lod: usize) -> Vec<StreetLot> {
             open,
             at: Vec2::new(x + w * 0.5, z),
             turned,
+            free: if turned { [e_end, w_end] } else { [w_end, e_end] },
         });
         x += w;
     }

@@ -47,6 +47,11 @@ pub struct ModelKey {
     pub variant: u8,
     /// A building the player placed (`citysim_sim::services`): its model is the facility's.
     pub facility: Option<citysim_sim::Facility>,
+    /// A joined building's party walls that no joined neighbour stands
+    /// against (`END_LEFT`, `END_RIGHT`): windows and a cornice round the
+    /// end of the row. Like the variant's flags, they change what is drawn,
+    /// never the draws.
+    pub ends: u8,
 }
 
 impl ModelKey {
@@ -59,6 +64,7 @@ impl ModelKey {
             level,
             variant,
             facility: None,
+            ends: 0,
         }
     }
 }
@@ -1138,10 +1144,10 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
             // storey of dormers makes a fifth).
             (Form::Row | Form::Corner, level) => {
                 let n = if level <= 1 { 3 } else { 4 };
-                com::block_row(&mut m, &mut rng, lot, n, corner, key.variant)
+                com::block_row(&mut m, &mut rng, lot, n, corner, key.variant, key.ends)
             }
-            (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2),
-            (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3),
+            (Form::Terrace, 0 | 1) => res::town_terrace(&mut m, &mut rng, lot, 2, key.ends),
+            (Form::Terrace, _) => res::town_terrace(&mut m, &mut rng, lot, 3, key.ends),
             (Form::Semi, 0..=2) => house::semi(&mut m, &mut rng, lot, key.level),
             (_, 0..=2) => house::detached(&mut m, &mut rng, lot, key.level),
             (_, 3) => {
@@ -1159,9 +1165,9 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
         },
         Zone::Commercial => match key.level {
             0 | 1 if big => work::market(&mut m, &mut rng, lot),
-            0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner, key.variant),
+            0 | 1 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 1, corner, key.variant, key.ends),
             0 | 1 => com::shop(&mut m, &mut rng, lot, 1),
-            2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner, key.variant),
+            2 if key.form.joined() => com::shop_row(&mut m, &mut rng, lot, 2, corner, key.variant, key.ends),
             2 => com::shop(&mut m, &mut rng, lot, 2),
             3 => {
                 let n = tall(3, &mut rng);
@@ -1187,10 +1193,31 @@ pub fn generate(key: ModelKey, lod: Lod) -> MeshBuilder {
                 _ => 4,
             };
             let office = key.variant & OFFICE_GROUND != 0;
-            com::town_house(&mut m, &mut rng, lot, storeys, office, corner, key.variant)
+            com::town_house(&mut m, &mut rng, lot, storeys, office, corner, key.variant, key.ends)
         }
     }
     m
+}
+
+/// Eave height of a model drawn joined to its neighbours (the town
+/// fabric: town terraces, rows and corners of perimeter blocks, town-centre
+/// houses, shop rows), as `generate` draws it; `None` for every other
+/// model.
+pub fn joined_eave(key: &ModelKey) -> Option<f32> {
+    use super::building_town::{Kind, eave_of};
+    if key.facility.is_some() {
+        return None;
+    }
+    let big = key.cells.0 >= 2 && key.cells.1 >= 2;
+    let (kind, storeys) = match (key.kind, key.form, key.level) {
+        (Zone::Residential, Form::Row | Form::Corner, l) => (Kind::Block, if l <= 1 { 3 } else { 4 }),
+        (Zone::Residential, Form::Terrace, l) => (Kind::Terrace, if l <= 1 { 2 } else { 3 }),
+        (Zone::Mixed, _, l) => (Kind::Town, (l.max(1) as u32 + 1).min(4)),
+        (Zone::Commercial, f, 0 | 1) if f.joined() && !big => (Kind::ShopRow, 1),
+        (Zone::Commercial, f, 2) if f.joined() => (Kind::ShopRow, 2),
+        _ => return None,
+    };
+    Some(eave_of(kind, storeys))
 }
 
 /// Set in a town-centre building's `ModelKey::variant` when its ground
@@ -1202,6 +1229,12 @@ pub const CORNER_LEFT: u8 = 0x40;
 /// Set in a shop's or town-centre building's `ModelKey::variant` when it
 /// fronts a pedestrian street or a square (a café sets its tables out).
 pub const OPEN_FRONT: u8 = 0x20;
+/// `ModelKey::ends`: the party wall on the building's left (`-x`) stands
+/// free.
+pub const END_LEFT: u8 = 1;
+/// `ModelKey::ends`: the party wall on the building's right (`+x`) stands
+/// free.
+pub const END_RIGHT: u8 = 2;
 
 // ------------------------------------------------------------------ building sites
 
@@ -1531,6 +1564,7 @@ mod door_tests {
                             level,
                             variant,
                             facility: None,
+                            ends: 0,
                         })
                     })
                 })
@@ -1553,6 +1587,27 @@ mod door_tests {
                             assert!(d.x.abs() <= hw && d.z > 0.0 && d.z <= hd, "{key:?}: door {d}");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// What a model's surroundings decide (a corner's side, a café's
+    /// street, the ends of a row standing free) changes what is drawn,
+    /// never where the doors are.
+    #[test]
+    fn surroundings_never_move_the_doors() {
+        let flags = [CORNER_LEFT, OPEN_FRONT, CORNER_LEFT | OPEN_FRONT];
+        for key in keys().filter(|k| joined_eave(k).is_some()) {
+            let doors = generate(key, Lod::Mid).doors;
+            for ends in 1..4 {
+                for f in flags {
+                    let k = ModelKey {
+                        variant: key.variant | f,
+                        ends,
+                        ..key
+                    };
+                    assert_eq!(generate(k, Lod::Mid).doors, doors, "{k:?}");
                 }
             }
         }
@@ -1796,6 +1851,7 @@ mod setback_report {
                     level,
                     variant,
                     facility: None,
+                    ends: 0,
                 };
                 let m = generate(key, Lod::Near);
                 let front = cells.1 as f32 * citysim_sim::CELL_SIZE * 0.5;

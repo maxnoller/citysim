@@ -1993,7 +1993,7 @@ pub(super) fn turret(
 
 #[cfg(test)]
 mod tests {
-    use super::super::building_gen::{CORNER_LEFT, Lod, ModelKey, OPEN_FRONT, VARIANTS, generate};
+    use super::super::building_gen::{CORNER_LEFT, END_LEFT, END_RIGHT, Lod, ModelKey, OPEN_FRONT, VARIANTS, generate};
     use citysim_sim::{Form, Zone};
 
     /// The forms and levels of the town fabric: (name, kind, form, level,
@@ -2021,13 +2021,14 @@ mod tests {
 
     /// Mean triangles (near, mid, far) over every variant of a case on
     /// lots one and two cells wide, two deep.
-    fn mean(kind: Zone, form: Form, level: u8, flags: u8) -> [usize; 3] {
+    fn mean(kind: Zone, form: Form, level: u8, flags: u8, ends: u8) -> [usize; 3] {
         let mut t = [0usize; 3];
         let mut n = 0;
         for cells in [(1, 2), (2, 2)] {
             for variant in 0..VARIANTS as u8 {
                 let key = ModelKey {
                     form,
+                    ends,
                     ..ModelKey::of(kind, cells, level, variant | flags)
                 };
                 for (i, l) in Lod::ALL.into_iter().enumerate() {
@@ -2046,12 +2047,12 @@ mod tests {
     fn town_triangle_budgets() {
         let mut over = Vec::new();
         for (name, kind, form, level, before) in CASES {
-            // Every flag set (a corner on its left, a café's tables out)
-            // weighs as much as none, near enough.
-            for flags in [0, CORNER_LEFT | OPEN_FRONT] {
-                let t = mean(kind, form, level, flags);
+            // Every flag set (a corner on its left, a café's tables out,
+            // both ends of the row standing free) stays in the budget.
+            for (flags, ends) in [(0, 0), (CORNER_LEFT | OPEN_FRONT, 0), (0, END_LEFT | END_RIGHT)] {
+                let t = mean(kind, form, level, flags, ends);
                 println!(
-                    "TRI {name:<16} {flags:>3} near {:>6} mid {:>6} ({:>4}) far {:>6} ({:>4})",
+                    "TRI {name:<16} {flags:>3} {ends} near {:>6} mid {:>6} ({:>4}) far {:>6} ({:>4})",
                     t[0], t[1], before[0], t[2], before[1]
                 );
                 if t[1] as f32 > before[0] as f32 * 1.1 || t[2] as f32 > before[1] as f32 * 1.1 {

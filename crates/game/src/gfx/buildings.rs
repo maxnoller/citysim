@@ -13,7 +13,7 @@ use citysim_sim::{Building, BuildingId, CELL_SIZE, Use};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 
-use super::building_gen::{self, CORNER_LEFT, Lod, ModelKey, OFFICE_GROUND, OPEN_FRONT, VARIANTS};
+use super::building_gen::{self, CORNER_LEFT, END_LEFT, END_RIGHT, Lod, ModelKey, OFFICE_GROUND, OPEN_FRONT, VARIANTS};
 use super::follow::{DirtyChunks, WorldChanges};
 use super::land::{self, Inset, Lot, RoadEdges};
 use super::mesh_util::add_gpu;
@@ -542,6 +542,16 @@ impl Plugin for BuildingsPlugin {
 
 /// Model key and placement for a building.
 pub fn model_key(world: &citysim_sim::World, b: &Building) -> ModelKey {
+    let key = model_key_bare(b);
+    ModelKey {
+        variant: key.variant | variant_bits(world, b),
+        ends: free_ends(world, b, &key),
+        ..key
+    }
+}
+
+/// A building's model key without what its surroundings decide.
+fn model_key_bare(b: &Building) -> ModelKey {
     let (w, _) = b.size();
     let d = built_rows(b);
     let office_ground = b.zone == citysim_sim::Zone::Mixed && b.uses.first().is_some_and(|u| u.kind == Use::Offices);
@@ -550,9 +560,38 @@ pub fn model_key(world: &citysim_sim::World, b: &Building) -> ModelKey {
         form: b.form,
         cells: (w.clamp(1, 255) as u8, d.clamp(1, 255) as u8),
         level: b.level.max(1),
-        variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 } | variant_bits(world, b),
+        variant: (b.seed % VARIANTS) as u8 | if office_ground { OFFICE_GROUND } else { 0 },
         facility: b.placed.map(|p| p.facility),
+        ends: 0,
     }
+}
+
+/// `ModelKey::ends`: which of a joined building's party walls no joined
+/// neighbour as high stands against (a probe a little beyond each side of
+/// the lot, a few metres behind its front, finds the neighbour's lot).
+fn free_ends(world: &citysim_sim::World, b: &Building, key: &ModelKey) -> u8 {
+    let Some(eave) = building_gen::joined_eave(key) else {
+        return 0;
+    };
+    let lot = lot_of(b);
+    // Model +x is the building's right.
+    let right = Vec2::new(lot.f.y, -lot.f.x);
+    let back = (lot.half.y - 4.0).max(-lot.half.y * 0.5);
+    let mut ends = 0;
+    for (side, bit) in [(-1.0f32, END_LEFT), (1.0, END_RIGHT)] {
+        let p = lot.c + lot.f * back + right * side * (lot.half.x + 2.0);
+        let joined = citysim_sim::zoning::building_at(world, [p.x, p.y])
+            .and_then(|id| world.buildings.get(id))
+            // (A neighbour on the side street, facing it, is not a
+            // neighbour in the row.)
+            .filter(|n| n.footprint != b.footprint && Vec2::from(n.front_dir()).dot(lot.f) > 0.7)
+            .and_then(|n| building_gen::joined_eave(&model_key_bare(n)))
+            .is_some_and(|e| e > eave - 1.5);
+        if !joined {
+            ends |= bit;
+        }
+    }
+    ends
 }
 
 /// The flags of a building's model that its surroundings decide: which

@@ -73,6 +73,10 @@ pub(super) struct Spec {
     pub left: bool,
     /// Fronts a pedestrian street or a square (café tables out front).
     pub open: bool,
+    /// A joined building's party walls (left `-x`, right `+x`) that no
+    /// neighbour stands against: windows, the plinth and the cornice run
+    /// round the end of the row.
+    pub free: [bool; 2],
 }
 
 /// Ground floor height, upper storey height and plinth of a kind: the same
@@ -169,7 +173,7 @@ fn head_of(style: u32, s: u32, storeys: u32) -> Head {
 /// Make the building `spec` on `lot`.
 pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec) {
     if spec.kind == Kind::Terrace {
-        terrace(m, rng, lot, spec.storeys);
+        terrace(m, rng, lot, spec.storeys, spec.free);
         return;
     }
     let (gh, uh, ph) = heights(spec.kind);
@@ -285,6 +289,9 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
         0.0
     };
     let turret = corner && turret_on && storeys >= 3;
+    // The ends of the row that stand free (not the corner's side street).
+    let free_l = spec.joined && spec.free[0] && !left;
+    let free_r = spec.joined && spec.free[1] && !right;
     let faces = Face::of(r, 0.0);
     let front = faces[0];
 
@@ -548,36 +555,46 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     // One-storey shops: a clerestory band over the fascia is the parapet.
 
     // ---- the side street (corner) or the free sides.
-    let side_idx: Vec<usize> = if corner {
+    let mut side_idx: Vec<usize> = if corner {
         vec![if right { 1 } else { 3 }]
     } else if !spec.joined {
         vec![1, 3]
     } else {
         Vec::new()
     };
+    // (Ends of the row standing free: windows a little further apart than
+    // the front's.)
+    let free_idx: Vec<usize> = [(free_r, 1usize), (free_l, 3)]
+        .into_iter()
+        .filter_map(|(f, i)| f.then_some(i))
+        .collect();
+    side_idx.extend(&free_idx);
+    let street_fi = corner.then_some(if right { 1 } else { 3 });
     for &fi in &side_idx {
         let f = faces[fi];
+        let street = street_fi == Some(fi);
+        let free_end = free_idx.contains(&fi);
         // Distance from the front corner to `a` along this face.
         let from_front = |a: f32| if fi == 1 { a } else { d - a };
-        let (sa0, sa1) = if corner && cut > 0.0 {
+        let (sa0, sa1) = if street && cut > 0.0 {
             if fi == 1 { (cut, d) } else { (0.0, d - cut) }
         } else {
             (0.0, d)
         };
-        let bands = if corner {
+        let bands = if street || free_end {
             front_bands.clone()
         } else {
             back_bands.clone()
         };
         let mut wl = Wall::new(f, sa0, sa1, bands);
-        let sax = axes(d, spacing, false);
+        let sax = axes(d, if free_end { spacing * 1.6 } else { spacing }, false);
         let blank = |a: f32| {
             let t = from_front(a);
-            (turret && t < 2.7) || (cut > 0.0 && t < cut + 0.75)
+            street && ((turret && t < 2.7) || (cut > 0.0 && t < cut + 0.75))
         };
         // Ground floor: a shop front over the first part from the corner,
         // then the flats' door and windows.
-        let shop_side = corner && spec.ground != Ground::Flats;
+        let shop_side = street && spec.ground != Ground::Flats;
         let shop_to = (d * 0.55).min(9.0);
         if shop_side {
             let (t0, t1) = (cut + 0.45, shop_to);
@@ -596,25 +613,24 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
                     continue;
                 }
                 if s == 0 {
-                    if (cut > 0.0 && t < cut + 0.75) || (shop_side && t < shop_to + 2.0) {
+                    if (street && cut > 0.0 && t < cut + 0.75) || (shop_side && t < shop_to + 2.0) {
                         continue;
                     }
-                    if spec.ground != Ground::Flats && !corner {
+                    if spec.ground != Ground::Flats && free_end {
+                        // (The shop's back room: a blank wall.)
+                        continue;
+                    }
+                    if spec.ground != Ground::Flats && !street {
                         // A free-standing shop's sides: high windows.
                         window(m, &wl.f, &mut wl.holes, a, 1.6, 1.1, 1.3, &win, Head::Plain);
                         continue;
                     }
-                    window(
-                        m,
-                        &wl.f,
-                        &mut wl.holes,
-                        a,
-                        ph + 0.75,
-                        1.15,
-                        1.65,
-                        &win,
-                        head_of(heads, 0, storeys),
-                    );
+                    let head = if free_end {
+                        Head::Plain
+                    } else {
+                        head_of(heads, 0, storeys)
+                    };
+                    window(m, &wl.f, &mut wl.holes, a, ph + 0.75, 1.15, 1.65, &win, head);
                     continue;
                 }
                 let top = s + 1 == storeys && storeys >= 4;
@@ -625,17 +641,13 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
                 } else {
                     1.9
                 };
-                window(
-                    m,
-                    &wl.f,
-                    &mut wl.holes,
-                    a,
-                    floor_y(s) + 0.85,
-                    1.15,
-                    wh,
-                    &win,
-                    head_of(heads, s, storeys),
-                );
+                // (An end wall's windows are plainer than the fronts'.)
+                let head = if free_end {
+                    Head::Plain
+                } else {
+                    head_of(heads, s, storeys)
+                };
+                window(m, &wl.f, &mut wl.holes, a, floor_y(s) + 0.85, 1.15, wh, &win, head);
             }
         }
         walls.push(wl);
@@ -868,30 +880,35 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     }
 
     // ---- string course and cornice on the street fronts.
-    let mut street_faces: Vec<(Face, f32, f32)> = vec![(front, fa0, fa1)];
+    // (On a free end of the row the string course, frieze and cornice are
+    // near only.)
+    let mut street_faces: Vec<(Face, f32, f32, bool)> = vec![(front, fa0, fa1, false)];
     if let Some(bf) = bay {
-        street_faces.push((bf, 0.0, ra1 - ra0));
+        street_faces.push((bf, 0.0, ra1 - ra0, false));
     }
     for &fi in &side_idx {
-        street_faces.push((faces[fi], 0.0, d));
+        street_faces.push((faces[fi], 0.0, d, free_idx.contains(&fi)));
     }
     if cut > 0.0
         && let Some(wl) = walls.iter().find(|wl| wl.f.n.x.abs() > 0.3 && wl.f.n.z.abs() > 0.3)
     {
-        street_faces.push((wl.f, 0.0, wl.f.width));
+        street_faces.push((wl.f, 0.0, wl.f.width, false));
     }
-    for &(f, a0, a1) in &street_faces {
+    for &(f, a0, a1, end) in &street_faces {
         if one_storey {
             continue;
         }
-        if !m.lod {
+        let trim_lod = if end { !m.fine } else { m.lod };
+        if !trim_lod {
             f.ledge(m, a0, a1, gh - 0.16, gh + 0.02, 0.1, trim);
         }
         // Frieze and a moulded cornice under the eaves.
-        if !m.lod {
+        if !trim_lod {
             f.rect(m, a0, a1, eave - 0.85, eave - 0.32, 0.02, mix(wall_c, trim, 0.5));
         }
-        f.ledge(m, a0, a1, eave - 0.32, eave - 0.06, 0.3, trim);
+        if !end || m.fine {
+            f.ledge(m, a0, a1, eave - 0.32, eave - 0.06, 0.3, trim);
+        }
         m.fine_only(|m| f.ledge(m, a0, a1, eave - 0.45, eave - 0.32, 0.16, shade(trim, 0.92)));
     }
 
@@ -981,6 +998,15 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
     }
     if left {
         sloped[3] = true;
+    }
+    // A mansard turns round a free end; a pitched roof shows its gable.
+    if mansard {
+        if free_r {
+            sloped[1] = true;
+        }
+        if free_l {
+            sloped[3] = true;
+        }
     }
     let ov = 0.4;
     let over = sloped.map(|s| if s && !gable_street { ov } else { 0.0 });
@@ -1089,6 +1115,22 @@ pub(super) fn build(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, spec: Spec
                 }
             }
         }
+    }
+    // Windows in a free end's gable (the attic).
+    // (Near only: from the play height the end wall's windows below say
+    // enough.)
+    if !gable_street && !mansard {
+        m.fine_only(|m| {
+            for &fi in &free_idx {
+                let f = faces[fi];
+                for a in [d * 0.5 - 1.25, d * 0.5 + 1.25] {
+                    fa::flat_window(m, &f, a, eave + 0.55, 0.9, 1.25, &win);
+                }
+                if rise >= 4.6 {
+                    fa::flat_window(m, &f, d * 0.5, eave + 2.55, 0.6, 0.8, &win);
+                }
+            }
+        });
     }
     // Chimneys on the party walls at the ridge (or on the flat top).
     let stack = mix(Color::srgb_u32(0x8E5A46), wall_c, 0.25);
@@ -1233,7 +1275,7 @@ fn wall_dormer_on(
 /// pastel render with a stone plinth, two or three window axes, a door up
 /// a step; one steep (45-50 degree) tiled roof over the row with dormers or
 /// roof lights and chimneys on the party walls; a back garden.
-fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32) {
+fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32, free: [bool; 2]) {
     let (gh, uh, ph) = heights(Kind::Terrace);
     let storeys = storeys.max(1);
     // ---- draws.
@@ -1356,11 +1398,39 @@ fn terrace(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: u32) {
         // Party walls between the houses rise above nothing: the row's
         // ends are joined to the neighbours.
     }
-    // The row's ends.
+    // The row's ends: blank against a neighbour; standing free, windows
+    // in the end wall and the gable.
+    let end_win = |wall: Color| WinStyle {
+        frame: palette::WINDOW_FRAME,
+        glass: palette::TOWN_GLASS,
+        surround: surround.then_some(trim),
+        sill: trim,
+        reveal: shade(wall, 0.95),
+        bars,
+    };
     for fi in [1usize, 3] {
         let f = faces[fi];
         let (wall, _, _) = unit_look[if fi == 1 { units as usize - 1 } else { 0 }];
-        fa::wall(m, &f, 0.0, r.d(), &[Band::new(0.0, eave, wall, finish)], &[]);
+        if !free[if fi == 1 { 1 } else { 0 }] {
+            fa::wall(m, &f, 0.0, r.d(), &[Band::new(0.0, eave, wall, finish)], &[]);
+            continue;
+        }
+        let win = end_win(wall);
+        let bands = vec![Band::new(0.0, ph, plinth, None), Band::new(ph, eave, wall, finish)];
+        let mut wl = Wall::new(f, 0.0, r.d(), bands);
+        let d = r.d();
+        for s in 0..storeys {
+            for a in [d * 0.3, d * 0.7] {
+                let y = if s == 0 {
+                    ph + 0.6
+                } else {
+                    gh + (s - 1) as f32 * uh + 0.75
+                };
+                window(m, &wl.f, &mut wl.holes, a, y, 1.0, 1.4, &win, Head::Plain);
+            }
+        }
+        wl.draw(m);
+        fa::flat_window(m, &f, d * 0.5, eave + 0.6, 0.85, 1.15, &win);
     }
     // ---- the roof over the row.
     let roof = RoofShape {
