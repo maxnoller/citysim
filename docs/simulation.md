@@ -1008,8 +1008,9 @@ half): always re-check ids held across frames.
   11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
       growth; written as town housing in the body);
   12. narrow and pedestrian streets (by segment) and the cells of squares;
-  13. every vehicle's class `(id, VehicleClass)`. Saves with an older block give each vehicle the class its trip would
-      choose (`save::restore_classes`).
+  13. every vehicle's class `(id, VehicleClass)`, and the cars the people at zebras look at next
+      (`Derived::walk_lanes`, `walk_boxed`: where they were when the last tick began). Saves with an older block give
+      each vehicle the class its trip would choose (`save::restore_classes`).
 - What loads: format 7 with any block 1-13 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade

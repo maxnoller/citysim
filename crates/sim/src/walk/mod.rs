@@ -67,8 +67,6 @@ pub struct Walking {
     touched: Vec<u32>,
     /// Signal calls of people waiting: (node slot, arm), sorted.
     calls: Vec<(usize, u8)>,
-    /// The tick `now` / `calls` were gathered for.
-    prepared_for: u64,
     /// `versions.roads` the walkers' routes were found on (they find their
     /// way again when the roads change; saved).
     pub routes_for: u64,
@@ -172,15 +170,12 @@ pub(crate) fn restore(
 }
 
 /// Before the cars move: which zebras people hold, who calls a signal.
+/// Gathered every tick from the walkers as they are now: a command between
+/// ticks (or households starting walks) may have changed them since the
+/// last walkers' tick, and a loaded world has only the walkers to go by,
+/// so this is the one way both see the same zebras.
 pub(crate) fn prepare(world: &mut World) {
-    let built = world.walking.net.roads_version;
     ensure_net(world);
-    // Worked out at the end of the last walkers' tick (while they were
-    // still warm in the cache), unless the network changed or the world was
-    // just loaded.
-    if world.walking.prepared_for == world.time.tick && built == world.walking.net.roads_version {
-        return;
-    }
     gather(world);
 }
 
@@ -341,9 +336,9 @@ pub(crate) fn tick(world: &mut World) {
     for (id, party) in arrived {
         crate::day::walk_arrived(world, id, &party);
     }
-    // The next tick's zebra states, while the walkers are warm in memory.
+    // The zebra states as the walkers left them (what is drawn and read
+    // between ticks; `prepare` gathers them again before the cars move).
     gather(world);
-    world.walking.prepared_for = tick + 1;
 }
 
 /// People waiting at the same kerb of a crossing stand side by side across

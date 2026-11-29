@@ -574,11 +574,16 @@ impl ExtensionV12 {
 }
 
 /// Extension block, version 13: version 12 plus the class of every vehicle
-/// on the road (`traffic::VehicleClass`).
+/// on the road (`traffic::VehicleClass`), and the cars people at zebras
+/// look at next (`Derived::walk_lanes`, `walk_boxed`: where the cars were
+/// when the last tick began, so a loaded world's walkers see what the
+/// running one's would).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ExtensionV13 {
     v12: ExtensionV12,
     classes: Vec<(crate::VehicleId, crate::VehicleClass)>,
+    walk_lanes: Vec<(u32, crate::VehicleId)>,
+    walk_boxed: Vec<(u32, crate::VehicleId)>,
 }
 
 impl ExtensionV13 {
@@ -586,6 +591,8 @@ impl ExtensionV13 {
         ExtensionV13 {
             v12: ExtensionV12::of(w),
             classes: w.vehicles.iter().map(|(id, v)| (id, v.class)).collect(),
+            walk_lanes: w.cache.walk_lanes.clone(),
+            walk_boxed: w.cache.walk_boxed.clone(),
         }
     }
 
@@ -595,6 +602,13 @@ impl ExtensionV13 {
             if let Some(v) = w.vehicles.get_mut(id) {
                 v.class = class;
             }
+        }
+        // (Sorted by segment slot, as the walkers search them; cars no
+        // longer there are skipped when read.)
+        let sorted = |v: &[(u32, crate::VehicleId)]| v.windows(2).all(|p| p[0].0 <= p[1].0);
+        if sorted(&self.walk_lanes) && sorted(&self.walk_boxed) {
+            w.cache.walk_lanes = self.walk_lanes;
+            w.cache.walk_boxed = self.walk_boxed;
         }
         walking
     }
