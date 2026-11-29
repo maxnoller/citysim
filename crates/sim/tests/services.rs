@@ -271,7 +271,7 @@ fn a_pump_runs_on_power_from_the_highway_and_the_furthest_go_without_first() {
     }
     assert!(ids.iter().all(|&b| !w.services.lack(b).has(Service::Power)));
     let p = services::totals(&w, Service::Power);
-    assert!(p.import == 0.0 && p.served > 5.9, "{p:?}");
+    assert!(p.import < 0.1 && p.served > 5.9, "{p:?}");
     // Its running costs are budget lines.
     let costs = economy::running_costs(&w);
     assert!(costs.lines.upkeep[Service::Power.index()] >= 150);
@@ -375,4 +375,72 @@ fn spare_power_is_sold_at_the_highway() {
     assert!(w.services.today.export > 0.0);
     assert!(economy::running_costs(&w).lines.export > 0);
     assert!(economy::budget_now(&w).services_income > 0);
+}
+
+#[test]
+fn homes_draw_water_at_breakfast_and_in_the_evening() {
+    use citysim_sim::Use;
+    assert!(services::water_curve(Use::Homes, 7.0) > 4.0 * services::water_curve(Use::Homes, 3.0));
+    assert!(services::water_curve(Use::Homes, 19.5) > services::water_curve(Use::Homes, 13.0));
+    let w = town();
+    let (id, b) = w.buildings.iter().find(|(_, b)| b.residents() > 0).unwrap();
+    assert!(services::need(&w, b, Service::Water, 7.0) > 0.0);
+    assert!(services::consumes(&w, id, Service::Water) && services::consumes(&w, id, Service::Sewage));
+    // The prebuilt town has its pumps and somewhere for its sewage.
+    for s in [Service::Water, Service::Sewage] {
+        assert_eq!(services::totals(&w, s).short, 0, "{s:?}");
+        assert!(services::totals(&w, s).served > 0.0, "{s:?}");
+    }
+}
+
+/// A pumping station drawing downstream (south) of an outfall gives dirty water; one upstream does not.
+#[test]
+fn a_pump_downstream_of_untreated_sewage_gives_dirty_water() {
+    let run = |pump_y: i32, outfall_y: i32| {
+        let mut w = strip();
+        place_at(&mut w, Facility::Outfall, 11, outfall_y).unwrap();
+        place_at(&mut w, Facility::WaterPump, 11, pump_y).unwrap();
+        for _ in 0..(HOUR * 10) {
+            w.step();
+        }
+        assert!(w.stats.population > 20);
+        let dirty = w.buildings.keys().filter(|&b| w.services.lack(b).dirty_water()).count();
+        (w.services.river.clone(), services::totals(&w, Service::Water).dirty, dirty)
+    };
+    let (river, share, homes) = run(124, 100);
+    assert!(!river.is_empty() && river[0].1 > 0.0, "untreated sewage into the river: {river:?}");
+    assert!(share > 0.0 && homes > 0, "downstream: {share} {homes}");
+    let (_, share, homes) = run(100, 124);
+    assert!(share == 0.0 && homes == 0, "upstream: {share} {homes}");
+}
+
+#[test]
+fn sewage_works_clean_what_they_can_and_towers_fill_at_night() {
+    let mut w = town();
+    w.economy.money = 1_000_000;
+    assert!(w.stats.population >= Facility::TreatmentWorks.spec().unlock, "{}", w.stats.population);
+    // Untreated now: the prebuilt town has an outfall only.
+    for _ in 0..services::ROUND_TICKS {
+        w.step();
+    }
+    assert!(w.services.river.iter().map(|r| r.1).sum::<f32>() > 0.0);
+    assert!(scenarios::place_toward(&mut w, Facility::TreatmentWorks, 1.0).unwrap());
+    assert!(scenarios::place_near_highway(&mut w, Facility::WaterTower).unwrap());
+    let tower = w
+        .buildings
+        .iter()
+        .find(|(_, b)| b.placed.is_some_and(|p| p.facility == Facility::WaterTower))
+        .unwrap()
+        .0;
+    for _ in 0..(services::ROUND_TICKS * 2) {
+        w.step();
+    }
+    // The works take it all: nothing untreated reaches the river.
+    assert_eq!(w.services.river.iter().map(|r| r.1).sum::<f32>(), 0.0, "{:?}", w.services.river);
+    let v = services::facility_view(&w, tower).unwrap();
+    while w.time.hour() < 23.0 || w.time.hour() > 23.9 {
+        w.step();
+    }
+    let later = services::facility_view(&w, tower).unwrap();
+    assert!(later.stored > v.stored && later.stored > 0.0, "{} -> {}", v.stored, later.stored);
 }

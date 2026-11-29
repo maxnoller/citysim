@@ -165,8 +165,7 @@ fn keep_water(w: &mut World, reserve: i64) -> u32 {
         if matches!(place_toward(w, Facility::TreatmentWorks, 1.0), Ok(true)) {
             placed += 1;
         }
-    } else if sewage > firm(w, Service::Sewage) * 0.8 && w.economy.money >= Facility::Outfall.spec().price + reserve
-    {
+    } else if sewage > firm(w, Service::Sewage) * 0.8 && w.economy.money >= Facility::Outfall.spec().price + reserve {
         // (An outfall until the works can be paid for: untreated, downstream.)
         if matches!(place_toward(w, Facility::Outfall, 1.0), Ok(true)) {
             placed += 1;

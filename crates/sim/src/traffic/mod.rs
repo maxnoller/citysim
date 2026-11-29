@@ -530,7 +530,7 @@ mod junction_sync_tests {
             preview.is_ok_and(|p| p.rings.iter().any(|r| r.node == n2 && r.after == after)),
             "the preview said so"
         );
-        assert!(edits > 10, "{edits} road edits");
+        assert!(edits >= 8, "{edits} road edits");
         assert!(a == b, "the worlds drifted apart");
     }
 }

@@ -667,8 +667,12 @@ impl Zoning {
 /// covers stays as an uncovered cell, so zoning survives).
 pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     world.zoning = Zoning::default();
+    // (Nothing stands under a road in a sound save; a damaged one's buildings
+    // there go, as any building under a road does.)
     let doomed = crate::blocks::sync(world);
-    debug_assert!(doomed.is_empty());
+    if !doomed.is_empty() {
+        crate::growth::remove_buildings(world, &doomed);
+    }
     for &(c, zone) in zones {
         let l = world.zoning.lattice_mut(LatticeId::WORLD).expect("world lattice");
         let e = l.cells.entry((c.x, c.y)).or_default();
@@ -684,7 +688,9 @@ pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     // Other lattices (diagonal roads) give way to the buildings.
     if world.zoning.lattices().nth(1).is_some() {
         let doomed = crate::blocks::refresh_boxes(world, &[([0.0, 0.0], [crate::MAP_SIZE_M, crate::MAP_SIZE_M])]);
-        debug_assert!(doomed.is_empty());
+        if !doomed.is_empty() {
+            crate::growth::remove_buildings(world, &doomed);
+        }
     }
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
