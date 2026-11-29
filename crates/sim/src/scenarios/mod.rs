@@ -622,19 +622,23 @@ fn zone_where(w: &mut World, z: Zone, keep: impl Fn([f32; 2]) -> bool) {
 }
 
 /// A European town (pre-built), grown round an old core like a German
-/// town. The old town inside a ring road on the line of its wall: a curved
-/// main street from the west gate to the east gate, a market square where
-/// five streets meet at odd angles, a pedestrian shopping street from the
-/// south-east gate to it, narrow lanes, all of it town centre (shops below,
-/// flats above). Outside the ring to the north and east, 19th-century
-/// blocks of town housing between the ring and a curved outer street, on
-/// streets running out from the gates; to the south and beyond the outer
-/// street, houses on curving narrow streets. The road from the highway
-/// splits into three avenues (a goose foot) to the west, north-west and
-/// south-west gates; workshops lie between them by the highway, shops and
-/// offices outside the west gate. The demo `CITYSIM_DEMO=european` and the
-/// headless scenario `european`. Returns the road commands that were
-/// refused, with why (empty when the layout is sound).
+/// town. The old town inside a ring road (an avenue) on the line of its
+/// wall: a curved main street from the west gate to the east gate, a
+/// market square where five streets meet at odd angles, a pedestrian
+/// shopping street from the ring in the south-east to it, lanes to the
+/// gates, all of it town centre (shops below, flats above). Outside the
+/// ring to the north and east, 19th-century blocks of town housing between
+/// the ring and a curved outer avenue, on streets running out from the
+/// gates, the town centre along the ring; to the south and beyond the
+/// outer avenue north and south, houses on curving narrow streets. The
+/// road from the highway runs straight to the west gate; where the town
+/// begins, avenues branch north and south to the outer avenue. Workshops
+/// lie between them by the highway on a grid of streets (shops below flats
+/// along the main road through them) and beyond the outer avenue in the
+/// east; shops and offices outside the west gate. The demo
+/// `CITYSIM_DEMO=european` and the headless scenario `european`. Returns
+/// the road commands that were refused, with why (empty when the layout
+/// is sound).
 pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
     use crate::Curve;
     let mut refused = Vec::new();
@@ -661,9 +665,11 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
 
     // The old town: a curved main street from the west gate to the east
     // gate through the market; the shopping street up to the market from
-    // the ring in the south-east; lanes to the north gate (with a lane from
-    // the north-west gate joining it), and from the south and north-east
-    // gates to the main street.
+    // the ring in the south-east; lanes from the market to the north and
+    // north-east gates (with a lane from the north-west gate joining the
+    // first), and from the south gate to the main street. Five streets
+    // meet at the market. The lanes are streets: as narrow streets they
+    // jammed and cars gave up.
     let market = add(OLD_TOWN, [-6.0, -10.0], 1.0);
     let main_w = bend(gate(4), 8.0, market, -10.0);
     let main_e = bend(market, -10.0, gate(0), 20.0);
@@ -672,15 +678,16 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
     let shopping = bend(along(&ring[1], 0.28), 245.0, market, 230.0);
     road(w, shopping, ped);
     let n_lane = bend(market, 264.0, gate(6), 284.0);
-    road(w, n_lane, nar);
-    road(w, bend(gate(5), 45.0, along(&n_lane, 0.5), 5.0), nar);
-    road(w, bend(gate(2), 250.0, along(&main_w, 0.55), 290.0), nar);
-    road(w, bend(gate(7), 120.0, along(&main_e, 0.45), 100.0), nar);
+    road(w, n_lane, st);
+    road(w, bend(gate(5), 45.0, along(&n_lane, 0.5), 5.0), st);
+    road(w, bend(gate(2), 250.0, along(&main_w, 0.55), 290.0), st);
+    road(w, bend(gate(7), 150.0, market, 120.0), st);
 
     // From the highway: the main road to the west gate, and at the edge of
     // the town avenues north and south to the outer avenue. The workshops
     // between them on straight streets (the east street stops short of the
-    // main road: a junction there would be too near the gate).
+    // main road: a junction there would be too near the gate); their cross
+    // streets go on to the ring, two more ways in beside the west gate.
     let start = World::highway_entry_cell()
         .offset(crate::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
@@ -696,6 +703,11 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
         road(w, Curve::straight([x2, y0 + dy / 2.0], [x2, y0 + dy]), st);
     }
     road(w, Curve::straight([x1, y0 - 80.0], [x1, y0 + 80.0]), st);
+    for dy in [-40.0f32, 40.0] {
+        if let Some(q) = first_hit(w, [x2, y0 + dy], [1.0, 0.0], 120.0) {
+            road(w, Curve::straight([x2, y0 + dy], q), st);
+        }
+    }
 
     // The outer avenue round the town, from the north avenue where the
     // workshops' east street meets it, the belt's depth outside the ring,
@@ -763,7 +775,7 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
         let (deg, r) = polar_of(p);
         (deg, r - wall_r(deg))
     };
-    let all_round = |deg: f32| !(135.0..225.0).contains(&deg);
+    let north_east = |deg: f32| !(45.0..225.0).contains(&deg);
     // Houses: the south inside the avenue, and the loops.
     zone_where(w, Zone::Houses, |p| {
         let (deg, d) = beyond(p);
@@ -794,11 +806,11 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
     // Shops below flats along the main road through the workshops, corner
     // buildings where the workshops' street crosses it.
     zone_where(w, Zone::Mixed, |p| (p[1] - y0).abs() < 22.0 && p[0] > x0 && p[0] < x2);
-    // The town centre: the old town, the ring's outer side and the outer
-    // avenue's, where the main roads are lined with shops below flats.
+    // The town centre: the old town, and the ring's outer side to the north
+    // and east (shops along the ring spread the jobs among the homes).
     zone_where(w, Zone::Mixed, |p| {
         let (deg, d) = beyond(p);
-        d < 0.0 || (p[0] > x2 && all_round(deg) && (d < 26.0 || (d > BELT_M && d < BELT_M + 18.0)))
+        d < 0.0 || (p[0] > x2 && north_east(deg) && d < 26.0)
     });
     // The market square, in the wedge between the main street and the
     // shopping street.

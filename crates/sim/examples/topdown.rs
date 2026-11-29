@@ -1983,10 +1983,10 @@ fn organic(out: &str, days: u32) {
     );
 }
 
-/// The European town (`scenarios::european`) on day `days`, zones shown:
-/// `european out.png [days]`. Prints the road commands it refused and the
-/// zoned cells by zone.
-fn european(out: &str, days: u32) {
+/// The European town (`scenarios::european`) after `days` (a fraction for
+/// an hour of the day), zones shown: `european out.png [days]`. Prints the
+/// road commands it refused and the zoned cells by zone.
+fn european(out: &str, days: f64) {
     let mut w = World::new(11);
     let mut refused = Vec::new();
     scenarios::prebuilt(&mut w, |w| refused = scenarios::european(w));
@@ -2000,7 +2000,7 @@ fn european(out: &str, days: u32) {
         }
     }
     eprintln!("zoned cells: {zoned:?}");
-    for _ in 0..days * balance::TICKS_PER_DAY {
+    for _ in 0..(days * balance::TICKS_PER_DAY as f64) as u64 {
         w.step();
     }
     let (wpx, hpx) = (1600usize, 1200usize);
@@ -2279,7 +2279,7 @@ fn main() {
         "day" => day(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         "watch" => watch(&out, &args[2..]),
         "organic" => organic(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
-        "european" => european(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
+        "european" => european(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0)),
         "curve" => curve_sheet(&out),
         "junctions" => junction_sheet(&out),
         "blocks" => blocks_sheet(&out),
