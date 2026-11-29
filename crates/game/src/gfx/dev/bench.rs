@@ -263,13 +263,66 @@ struct RenderSide {
     gpu_wait_ms: f64,
 }
 
+/// The render side's figures, and a short description of each render
+/// pipeline created since the main world last took them.
 #[derive(Resource, Clone, Default)]
-struct Pipelines(Arc<Mutex<RenderSide>>);
+struct Pipelines(Arc<Mutex<RenderSide>>, Arc<Mutex<Vec<String>>>);
 
-fn count_pipelines(cache: Res<PipelineCache>, out: Res<Pipelines>) {
+fn count_pipelines(cache: Res<PipelineCache>, out: Res<Pipelines>, mut described: Local<usize>) {
+    let created = cache.pipelines().count();
     if let Ok(mut o) = out.0.lock() {
-        o.created = cache.pipelines().count();
+        o.created = created;
         o.compiling = cache.waiting_pipelines().count();
+    }
+    if created > *described
+        && let Ok(mut names) = out.1.lock()
+    {
+        names.extend(
+            cache
+                .pipelines()
+                .skip(*described)
+                .map(|p| describe_pipeline(&p.descriptor)),
+        );
+    }
+    *described = created;
+}
+
+/// A pipeline in a few words: its label, then for a render pipeline the MSAA
+/// samples, depth format, blending and the shader defs that come from the
+/// view and mesh keys (prepass, alpha mode, tonemapping...).
+fn describe_pipeline(d: &bevy::render::render_resource::PipelineDescriptor) -> String {
+    use bevy::render::render_resource::PipelineDescriptor as P;
+    match d {
+        P::RenderPipelineDescriptor(r) => {
+            let defs: Vec<String> = r
+                .fragment
+                .as_ref()
+                .map_or(&r.vertex.shader_defs, |f| &f.shader_defs)
+                .iter()
+                .map(|d| match d {
+                    bevy::shader::ShaderDefVal::Bool(k, true) => k.to_string(),
+                    bevy::shader::ShaderDefVal::Bool(k, false) => format!("!{k}"),
+                    bevy::shader::ShaderDefVal::Int(k, v) => format!("{k}={v}"),
+                    bevy::shader::ShaderDefVal::UInt(k, v) => format!("{k}={v}"),
+                })
+                .collect();
+            let blend = r
+                .fragment
+                .as_ref()
+                .and_then(|f| f.targets.first().cloned().flatten())
+                .map_or("none".to_string(), |t| {
+                    format!("{:?}{}", t.format, if t.blend.is_some() { " blended" } else { "" })
+                });
+            format!(
+                "{} msaa {} depth {:?} target {blend} [{}]",
+                r.label.as_deref().unwrap_or("-"),
+                r.multisample.count,
+                r.depth_stencil.as_ref().map(|d| d.format),
+                defs.join(" ")
+            )
+        }
+        P::ComputePipelineDescriptor(c) => format!("compute {}", c.label.as_deref().unwrap_or("-")),
+        P::MeshPipelineDescriptor(m) => format!("mesh-shader {}", m.label.as_deref().unwrap_or("-")),
     }
 }
 
@@ -345,6 +398,8 @@ struct FrameRec {
     materials: u32,
     /// Render pipelines created since the frame before, still compiling.
     new_pipelines: usize,
+    /// What those pipelines are (`describe_pipeline`).
+    pipeline_names: Vec<String>,
     compiling: usize,
     /// See `MAIN_PARTS` / `RENDER_PARTS`.
     main_parts: [f64; 6],
@@ -1365,6 +1420,11 @@ fn record(
     bench.versions = Some(now);
     let new_pipelines = created.saturating_sub(bench.pipelines_seen);
     bench.pipelines_seen = created;
+    let pipeline_names = pipelines
+        .1
+        .lock()
+        .map(|mut n| std::mem::take(&mut *n))
+        .unwrap_or_default();
     if bench.phase != Phase::Measure {
         bench.tags.clear();
         return;
@@ -1377,6 +1437,7 @@ fn record(
         r.meshes = mesh_n;
         r.materials = mat_n as u32;
         r.new_pipelines = new_pipelines;
+        r.pipeline_names = pipeline_names;
         r.compiling = compiling;
         r.main_parts = main_marks.2;
         r.tool_draw_ms = tool_draw_ms;
@@ -1590,9 +1651,25 @@ fn hitches(bench: &Bench) -> String {
                 let (frames, ms) = s.applied.map_or((-1, -1.0), |(f, m)| (f as i64, m));
                 let main_max = slice.iter().map(|r| r.main_ms).fold(0.0, f64::max);
                 let render_max = slice.iter().map(|r| r.render_ms).fold(0.0, f64::max);
+                // Pipelines compiled from the frame the switch applied on:
+                // variants the warm-up camera did not reach
+                // (`scene::spawn_warm_up`).
+                let after = s
+                    .applied
+                    .map_or(slice, |(f, _)| &slice[f.saturating_sub(1).min(slice.len())..]);
+                let late: Vec<&String> = after.iter().flat_map(|r| &r.pipeline_names).collect();
+                info!(
+                    "quality {:?} -> {:?}: {} pipelines compiled after the switch applied{}",
+                    s.from,
+                    s.to,
+                    late.len(),
+                    late.iter().map(|n| format!("\n  {n}")).collect::<String>()
+                );
+                let late_json = late.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(", ");
                 rows.push(format!(
                     "    {{ \"from\": \"{:?}\", \"to\": \"{:?}\", \"frames_to_apply\": {frames}, \"ms_to_apply\": {ms:.1}, \
                      \"worst_ms\": {:.2}, \"over_33ms\": {}, \"over_50ms\": {}, \"new_pipelines\": {}, \
+                     \"pipelines_after_applied\": {}, \"late_pipelines\": [{late_json}], \
                      \"main_ms_max\": {main_max:.2}, \"render_ms_max\": {render_max:.2}, \"worst\": {} }}",
                     s.from,
                     s.to,
@@ -1600,6 +1677,7 @@ fn hitches(bench: &Bench) -> String {
                     slice.iter().filter(|r| r.ms > 33.0).count(),
                     slice.iter().filter(|r| r.ms > 50.0).count(),
                     slice.iter().map(|r| r.new_pipelines).sum::<usize>(),
+                    after.iter().map(|r| r.new_pipelines).sum::<usize>(),
                     recs.get(w).map_or_else(|| "null".into(), |_| rec_json(w)),
                 ));
             }

@@ -204,32 +204,39 @@ pub const SKY_GLOW: Color = c(0xF6E7C8);
 pub const SUN: Color = c(0xFFF1DC);
 
 // ------------------------------------------------------------ vehicles
-/// Car paints: mostly whites, silvers, greys and black like a real car park,
-/// with a few colours.
+/// Car paints as a European street has them: mostly silver, grey, white,
+/// black and dark blue, some dark red and dark green, a few muted colours,
+/// rare bright ones (`vehicle_gen::paint` gives the shares).
 pub const CAR_BODIES: [Color; 12] = [
-    c(0xF2F1EC), // white
-    c(0xBFC4C8), // silver
-    c(0x5B6269), // grey
-    c(0x2A2D31), // black
-    c(0xD0483D), // red
-    c(0x2F6FB5), // blue
-    c(0x2F5D49), // dark green
-    c(0xD8C9A6), // beige
-    c(0xE6A83E), // amber
-    c(0x8E3B34), // maroon
-    c(0x23365A), // dark blue
-    c(0x7A5C44), // bronze
+    c(0xF0EFEA), // white
+    c(0xBCC1C5), // silver
+    c(0x5A6066), // grey
+    c(0x25282C), // black
+    c(0x22314D), // dark blue
+    c(0x6E2427), // dark red
+    c(0x2C4538), // dark green
+    c(0x3D4651), // anthracite blue-grey
+    c(0x6F8396), // muted steel blue
+    c(0xC4B89A), // beige
+    c(0xB9342B), // bright red
+    c(0xD99A2E), // amber
 ];
 pub const CAR_GLASS: Color = c(0x3E5566);
-/// Delivery trucks: (cab, cargo box, livery stripe).
+/// Delivery lorries and vans: (cab, body, livery band). Plain and muted,
+/// the odd coloured cab.
 pub const TRUCK_LIVERIES: [(Color, Color, Color); 6] = [
-    (c(0xF7F1E5), c(0xF7F1E5), c(0xE0564A)),
-    (c(0x2F8FCB), c(0xE9EEF2), c(0x2F8FCB)),
-    (c(0xE0564A), c(0xF3EFE6), c(0xE0564A)),
-    (c(0x3FA66B), c(0xF7F1E5), c(0xF2B33D)),
-    (c(0xF2B33D), c(0xEBD9A0), c(0x3F4A55)),
-    (c(0x3F4A55), c(0xE9EEF2), c(0x3FA66B)),
+    (c(0xEEEDE8), c(0xEEEDE8), c(0x22314D)),
+    (c(0xEEEDE8), c(0xD9DCDD), c(0x2C5A40)),
+    (c(0x22314D), c(0xEEEDE8), c(0x22314D)),
+    (c(0x7A2A28), c(0xE8E6DF), c(0x5A6066)),
+    (c(0xBCC1C5), c(0xC9CDD0), c(0x8E2E2A)),
+    (c(0xD27A2C), c(0xEEEDE8), c(0x3D4651)),
 ];
+/// Number plates: white, a narrow band at the left in the invented
+/// country's teal with a white emblem, black characters.
+pub const PLATE: Color = c(0xF1F0EA);
+pub const PLATE_BAND: Color = c(0x0F7A6C);
+pub const PLATE_INK: Color = c(0x1B1C1F);
 pub const TYRE: Color = c(0x26282B);
 
 // ------------------------------------------------------------ overlays & tools
