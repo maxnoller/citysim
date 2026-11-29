@@ -26,7 +26,8 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   [`architecture.md`](architecture.md), section 2, item 6, for whoever takes them on:
   - every road edit rebuilds the walking network and the connected-cell sets (`Derived::ensure_zoning`), and
     zoning's `blocks::resolve` still scans every block and building for its context;
-  - `stats::update` sums every building each tick; the midnight step pays every household (`life::payday`);
+  - `stats::update` sums every building each tick; `parking::ensure` checks every building's lot whenever any
+    building changed (every growth event of a growing town);
   - `drive::step` visits every node for signals and clears arrays sized to every segment slot.
 - Measure with the scale yardstick (`--example scale`, `docs/dev-tools.md`): it reports a tick, an edit, a preview
   and a load phase by phase at 20,000 to 356,000 residents.
@@ -67,6 +68,9 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 See the issue tracker (label `performance`). At the time of writing:
 - one road edit takes a 31-48 ms frame (#32);
 - a large grid or district bulldozed is still one long frame (#60);
-- the midnight step takes about 2 ms at 20,000 residents (#29);
+- the step at midnight only books the day (#29: payday is in the night review; growth, abandonment, the services'
+  rounds and the parking sweep keep off it): about as long as an ordinary step at 20,000 and 356,000 residents, up to
+  twice one at 100,000-200,000 (the people statistics' gathering, demand and the junctions' daily review of their
+  control still fall on it);
 - pedestrians cost about 18 % of the step (#54);
 - the scale to a million residents is #40.

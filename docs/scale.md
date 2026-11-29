@@ -22,7 +22,7 @@ land zoned) and measures it at 20,000 to 356,000 residents. Today's map holds ab
 | at 356,000 residents | `main` before the scale work | after `scale-1-sim` |
 |---|---|---|
 | a tick, 06:00-08:00 (mean) | 2.5-3.4 ms; 15.3 M instructions | 2.0-3.0 ms; 14.1 M instructions (-8 %) |
-| the step at midnight | 42 ms | 20-25 ms (payday is 13-16 ms of it) |
+| the step at midnight | 42 ms | 20-25 ms (payday is 13-16 ms of it); since #29 about 5 ms, as long as a step |
 | one road edit (apply and next step's extra) | 36-46 ms | 10-11 ms |
 | previewing a 100-cell street | 0.9 ms | 0.08 ms |
 | loading | 180 ms (quadratic checks) | 175 ms, linear (decoding is 110 ms) |
