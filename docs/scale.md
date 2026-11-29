@@ -108,6 +108,10 @@ drawing and the save:
   `Derived::ensure_zoning`, `blocks::resolve`'s context, the greens' face walk, the road layout and its chunk hashes,
   junction furniture, `zoning::LandShapes::new`. On a 36 times larger map each grows with it unless made per piece.
 
+- The fields (air, noise, ground pollution, land value: `crates/sim/src/fields`) already live in the 512 m pieces of
+  2.2: 32 x 32 cells of 16 m each, made only round what is built, a fixed slice of each piece's cells a tick. On a
+  12 km map the cost follows the built city, not the map; the cell count per tick is fixed per piece that exists.
+
 ## 4. Citizens at more than one level of detail
 
 `day::tick` steps every citizen the same way today. A million needs three levels:

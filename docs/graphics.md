@@ -289,7 +289,16 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
   `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table
   -- --ignored`, which `door_tests` checks).
-- `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low.
+- `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low. A
+  stack smokes only while its works has workers on shift, thicker the busier it is, and the puffs drift with the
+  simulation's wind (`citysim_sim::fields::wind`, the wind that carries the air pollution).
+- `fields`: the simulation's fields drawn, each as one textured quad over the map with a pixel per 16 m field cell
+  (linear filtering): the air, noise and land value maps (`OverlayMode::field()`, coloured by `shared::field_scale`;
+  land value fades out where no work is within reach), haze (three thin layers at 21-44 m whose opacity follows the
+  live air: it drifts with the wind; off on Low and while a map is shown) and spoilt ground (a dull brown wash where
+  the ground pollution is). Textures are rewritten `ROWS_PER_FRAME` rows a frame, a whole texture every second (the
+  maps, haze) or four (the ground): a fixed cost per frame whatever the city, nothing re-meshed. The veil of
+  `overlay` lies under the field maps too.
 
 ## What moves
 

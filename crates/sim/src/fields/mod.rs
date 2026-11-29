@@ -369,7 +369,7 @@ impl Wind {
 }
 
 /// The wind at `tick` of a world with `seed`: the prevailing direction
-/// (`balance::WIND_FROM_RAD`, the way it blows) wandering slowly by up to
+/// (`balance::WIND_TOWARD_RAD`, the way it blows) wandering slowly by up to
 /// `WIND_SWING_RAD` over days, and its speed. A pure function of the clock
 /// and the seed (nothing saved).
 pub fn wind_at(seed: u64, tick: u64) -> Wind {
@@ -380,7 +380,7 @@ pub fn wind_at(seed: u64, tick: u64) -> Wind {
     };
     let [p0, p1] = balance::WIND_PERIODS_DAYS;
     let swing = 0.65 * libm::sin(TAU * days / p0 as f64 + ph(1)) + 0.35 * libm::sin(TAU * days / p1 as f64 + ph(2));
-    let toward = balance::WIND_FROM_RAD + balance::WIND_SWING_RAD * swing as f32;
+    let toward = balance::WIND_TOWARD_RAD + balance::WIND_SWING_RAD * swing as f32;
     let [mean, var] = balance::WIND_SPEED_MPS;
     let speed = mean + var * libm::sin(TAU * days / 1.9 + ph(3)) as f32;
     Wind {

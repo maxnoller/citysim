@@ -75,6 +75,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
 | `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
+| `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -105,7 +106,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |
@@ -142,7 +143,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
   `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
   `power-budget`, `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
-  `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
+  `maps-zones`, `maps-air`, `maps-noise`, `maps-value`, `land-home` (the panel of the home on the worst land;
+  `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
   `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
@@ -341,6 +343,10 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
 - `scripts/rplay.py`: the roundabout video on `rings` (the avenue crossing at cell 80, 128 made a medium ring, a car
   followed round). `launch` (with `CITYSIM_FRAME_STEP=30`), `record OUT.mp4` (plays while capturing the screen),
   `join RAW OUT` (drops repeated frames, plays the rest at 30 fps).
+- `scripts/lplay.py`: the land value video on `works_upwind`: the air map over the town, the works dezoned and
+  cleared, homes zoned there, an industrial quarter built east of the town (downwind), the days run on with the air
+  and land value maps. `[--display :N] [--ctl DIR] all OUT.mp4` launches, plays, records (x11grab) and squeezes the
+  capture into 55 s (`join RAW OUT [SECONDS]`).
 
 ## Graphics dev aids
 
@@ -427,6 +433,11 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `resolve.*`, `preview.*`, `load.*`; a parent includes its children). Chart:
   `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
   `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
+- `land dump SCENARIO DAYS DIR [SEED]` (`hierarchy`, `streets`, `european`, `organic`, `short`, `upwind`,
+  `downwind`): grows the town and writes its fields (`SCENARIO_cells.csv`, every layer of every cell), its buildings
+  with their land (`SCENARIO_buildings.csv`) and the wind, and prints the layers over homes, shops and works;
+  `plot_land.py DIR/SCENARIO out.png` maps them. `land stats SAVE` (that summary of a save), `land prof SAVE [TICKS]`
+  (the step's phases), `land district` (the district-up-front player of `tests/balance.rs`, hour by hour).
 - `million memory SAVE... | density SAVE... | flows [N] | routes [KM]`: the measurements behind `docs/scale.md`:
   memory per resident, building and road piece (RSS before and after loading, record sizes); residents per hectare of
   a grown city; the prototype of citizens as counts in flows (12 bytes each, a day of N stepped by the minute); A* on a

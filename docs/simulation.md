@@ -11,7 +11,8 @@ modules are directories with submodules, re-exported at the old paths.
 - `World` holds everything: `seed`, `rng`, `time`, `roads`, `buildings`, `households`, `vehicles`, `citizens`,
   `economy`, `demand`, `stats`, `versions`, `traffic` (trips, junction states, queues), `growth`, `people`
   (population bookkeeping and statistics), `zoning`, `walking` (people on foot), `parking`, `services` (city
-  services: who lacks what, the networks) and a private cache of derived indices
+  services: who lacks what, the networks), `fields` (air, noise and ground pollution, land value) and a private cache
+  of derived indices
   (not saved, ignored by `==`).
 - State changes only through `World::apply(Command)` and `World::step()`. `World::preview(&cmd)` validates a command
   without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
@@ -20,7 +21,7 @@ modules are directories with submodules, re-exported at the old paths.
   demand, growth, midnight booking (on a new day), the hourly money, city services shared out (`services::tick`, every
   `ROUND_TICKS`), parking spaces up to date (`parking::ensure`),
   households and citizens, goods errands, `walk::prepare`, traffic, `walk::tick`, cars looked after
-  (`day::parking_tick`), statistics.
+  (`day::parking_tick`), the fields (`fields::tick`, a slice of the map), statistics.
 - `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
   bookkeeping, money, clock) without people or traffic, for checking a plan of several commands ahead; previews and
   results on it are what they would be on the world. A field that commands start to read must be copied there too.
@@ -933,8 +934,10 @@ for what going without does.
   residential demand); it grows at 16 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
 - Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
-  hour at demand 1); each event builds on a random free zoned cell with road access, or (`UPGRADE_SHARE` 0.2, or when
-  no land is left) upgrades a full building (its uses together at least 90 % full, an eighth of a day old) one level,
+  hour at demand 1); each event builds on a free zoned cell with road access (of `GROWTH_CHOICES` (2) drawn at random,
+  the second when its land is clearly (`GROWTH_CLEARLY_BETTER` 0.1) more desirable: `land::desirability`; the next if no
+  lot fits), or (`UPGRADE_SHARE` 0.2, or when no land is left) upgrades a full building (its uses together at least 90 %
+  full, an eighth of a day old, and its land allowing the next level: `land::level_allowed`) one level,
   each use growing to the new level's capacity and never shrinking; levels up to
   `MAX_LEVEL` [3, 3, 2]. Capacity per cell `CAPACITY_PER_CELL`: residents [4, 9, 18], shop jobs [4, 8, 13], industry
   jobs [5, 10, 10] by level. Candidate lists change only with zoning or roads.
@@ -943,6 +946,56 @@ for what going without does.
   consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
 - Helpers: `lots::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
   id)` (marks a hand-inserted building's cells; also re-exported from `growth`). `derived::rect_center(footprint)` is the footprint's centre.
+
+## Land: pollution and land value (`fields`, `land`)
+
+- **The grid** (`fields`): cells of `FIELD_M` (16 m) in pieces of `PIECE` x `PIECE` (512 m, the pieces of
+  `docs/scale.md`). A piece is made the first time anything is put into it or next to it and never dropped, so land
+  far from the town costs nothing. Layers per cell (`fields::Layer`, `u16`-quantised so a save continues exactly):
+  `Air` (index points, about µg/m³ above country air), `Noise` (dB(A)), the day's `AirDay` / `NoiseDay` (following the
+  live ones by `FIELD_DAY_SHARE` a cycle: what the rules read), `Ground`, `Value` and its slow mean `ValueSlow`, and
+  how near (1 here .. 0 at `REACH_*`) parks and squares (`Green`), shops, cafés and bars (`Shops`), workplaces
+  (`Work`), the town centre and pedestrian streets (`Centre`) and a works (`Works`).
+- **A cycle**: every cell once every `FIELD_CYCLE_TICKS` (300: 15 real seconds), a slice a tick in a fixed order
+  (piece by piece). What feeds a cycle was gathered during the one before (`Sources`, double-buffered): a slice of the
+  buildings each tick (works: air `AIR_PER_WORKER` by level, ground, noise, by workers on shift; shops and bars:
+  noise of their guests in the evening `NOISE_NIGHT_H`; jobs; the town centre; how much of each cell is built; power
+  stations by how hard they run, `AIR_PER_PLANT` x `Spec::pollution`, the rule of `services::emitters`), the cars on
+  the road every `FIELD_TRAFFIC_SAMPLE_TICKS` (`class_emission`: air more in queues, noise from `NOISE_CAR_DB` with
+  the square of the speed), and once a cycle the squares and pedestrian streets. The small greens on left-over land
+  are not counted (finding them walks the whole road network).
+- **Each cell**: air is carried by the wind (semi-Lagrangian: what arrives was upwind one cycle ago; double-buffered),
+  mixed a little with the neighbours (`AIR_SPREAD`), settling (`AIR_SETTLE_PER_CYCLE`; a plume fades over about
+  500 m); noise is the loudest of what is made in the cell and what arrives from a neighbour less `NOISE_DB_PER_M`,
+  less `NOISE_SCREEN_DB` times the built share of the cell (a row of buildings screens a courtyard); ground builds up
+  and leaves slowly (`GROUND_DECAY_PER_CYCLE`, a half-life of about 20 in-game days); what is near is the best of the
+  cell's own and a neighbour's less the distance; land value follows `land::value` of all of these by `VALUE_SHARE`
+  (these two every other cycle, alternate cells).
+- **Wind** (`fields::wind(world)`, `wind_at(seed, tick)`): blows towards `WIND_TOWARD_RAD` (east-south-east on the map),
+  wandering by up to `WIND_SWING_RAD` over days (periods `WIND_PERIODS_DAYS`), `WIND_SPEED_MPS`; a function of the
+  clock and the seed, nothing saved.
+- **Land value** (`land::value`, 0..1): `VALUE_BASE` plus parks and squares, the river (`water_at`: beyond the west
+  edge), shops, work and the town centre within reach, plus the hooks (`land::Hooks::at`: city services, schools,
+  public transport, weighted `VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`; nothing provides them yet: **the
+  hook** for coverage), less noise (`NOISE_QUIET_DB` .. `NOISE_LOUD_DB`), air (`AIR_CLEAN` .. `AIR_BAD`), ground
+  (`GROUND_OK` .. `GROUND_BAD`) and a works next door.
+- **What it does**, all through `land`: growth's preference (`land::desirability(zone, parts, value)`, **the one
+  place**: homes take the value itself, shops and offices the centre, shops and work near with pollution counting a
+  third (`ENV_WEIGHT_BUSINESS`), the town centre both, industry cheap land away from the centre and pollution not at
+  all) and how far a building may level up (`level_allowed`: `LEVEL_NEEDS` [0.2, 0.36] for levels 2 and 3; industry
+  free); newcomers pick among homes by room, then desirability (`NEWCOMER_VALUE_WEIGHT`); rents (`rent_factor`,
+  `RENT_LAND`), business tax (`tax_factor`, `TAX_LAND`) and the property tax on homes; happiness with the
+  surroundings (`land::surroundings`) and health (`land::health`, plus `land::health_care`: **the hook** for health
+  services, nothing yet) and so moving out; deaths of old age.
+- **Read API**: `fields::Fields::{get, at, has, pieces, cells_per_side}`, `land::{parts_at, value_at,
+  desirability_at, building_desirability, spot_of}`, `inspect::land(world, building) -> LandView { value, price_m2,
+  band, noise_db, air, ground, reasons: [LandReason { text, good, weight }], declining, desirability, level_cap }`
+  (reasons in words: "Noisy: the avenue", "Bad air: smoke from the works upwind", "Shops within a walk", "Faces a
+  square"; `declining` when the value is `VALUE_DECLINE` under its slow mean, with the worst reason), and
+  `inspect::land_summary(world)` (shares of residents in dirty air and in noise, homes' land, declining homes).
+- Cost: about 9 µs a tick at 20,000 residents, 25 µs at 180,000 (the slice of cells is fixed per piece that exists,
+  the buildings' sweep one slot in `FIELD_CYCLE_TICKS` per tick); the first step after a load or a zoning edit up to
+  0.5 ms (squares found again).
 
 ## People
 
@@ -1007,12 +1060,17 @@ for what going without does.
 ### Life, happiness and leaving (`life`, `households`)
 
 - Midnight: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
-  taken from wages, rent is paid (`RENT_PER_PLACE` [12, 14.4, 16.8] by level, rising with residential demand), goods
+  taken from wages, rent is paid (`RENT_PER_PLACE` [12, 14.4, 16.8] by level, rising with residential demand and with
+  the land's value: `land::rent_factor`), goods
   are used up, everyone ages, stages change, people over 70 may die, couples may have a child if there is room, money
-  and city services allow, grown-up children move out when a home is free, singles may pair up. The nightly review is
+  and city services allow (poor health makes old age shorter: `DEATH_HEALTH_FACTOR`), grown-up children move out when
+  a home is free, singles may pair up. The nightly review is
   spread over `NIGHT_CHUNKS` ticks after midnight.
-- Happiness parts `[employment, commute, affordability, access, taxes, finances, housing]`, weights
-  `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04]. Commute happiness is the worse of its length
+- Happiness parts `[employment, commute, affordability, access, taxes, finances, housing, surroundings, health]`,
+  weights `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04, 0.10, 0.06]: the total is the weighted mean of
+  the first seven less what the last two take off (`HappinessPart::penalty_only`: weight times how far each falls
+  short; clean air and quiet leave it as it was). Surroundings and health come from the land at home (`land::
+  surroundings`, `land::health`; below). Commute happiness is the worse of its length
   (`COMMUTE_OK_S` 130 s .. `HOPELESS_COMMUTE_S` 300 s) and the worker's own last commute over its free-flow estimate
   plus `COMMUTE_RATIO_SLACK_S` (15 s): full up to `COMMUTE_RATIO_OK` (1.3), none at `COMMUTE_RATIO_BAD` (3.0)
   (`life::commute_ratio`). Below `UNHAPPY_BELOW` (0.65) a citizen counts as unhappy.
@@ -1094,8 +1152,9 @@ for what going without does.
 - `Budget { residential_tax, commercial_tax, industrial_tax, road_upkeep, services }` with `income()`, `expenses()`
   (upkeep + services), `net()`. `economy.last_day` is yesterday's, `economy::budget_now(world)` today so far,
   `economy.history[i].budget` per finished day (`DaySummary`, also population, money, demand, peaks and `traffic`).
-- Taxes: residential from wages; commercial and industrial per filled job ($68 / $56 a day of taxable value) times the
-  rate, paid on the share of scheduled shift time workers actually worked (`economy.attendance`: `Attendance {
+- Taxes: residential from wages, plus a property tax on homes (`PROPERTY_TAX_OF_RENT` 3 % of the day's rents at the
+  default rate, `life::property_tax`); commercial and industrial per filled job ($68 / $56 a day of taxable value, times
+  `land::tax_factor` of where the job is: 0.9 to 1.2 with the land's value) times the rate, paid on the share of scheduled shift time workers actually worked (`economy.attendance`: `Attendance {
   scheduled_ticks, worked_ticks, last_day_share }`, `share()`; late arrivals work less).
 - Running costs (`economy::running_costs(world)`, yesterday's `economy.last_day_costs`; `RunningCosts { streets,
   avenues, highway, signals, signal_count, roundabouts, roundabout_count, services_base, services_city_size,
@@ -1186,7 +1245,7 @@ for what going without does.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 16 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 17 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1217,7 +1276,11 @@ for what going without does.
       each building's supply record, water in towers, providers' output, the networks at the last sharing-out, the
       day's bill and the river; and the services' budget lines of yesterday and every booked day. Checked before it is
       put in (`save::check::services`, `Damage::Services`).
-- What loads: format 7 with any block 1-14 or 16 (a block older than 6 leaves walks timed off screen); block grids are found
+  17. Block 16 plus the fields (`fields::Fields`: every piece's layers, the air being made, the sources of this cycle
+      and the next), every citizen's surroundings and health (bytes of 1/250, in citizen slot order) and the city
+      statistics' happiness parts beyond the body's seven (the body's arrays keep seven: `save::seven`). Checked before
+      it is put in (`Fields::damage`, `Damage::Fields`). A save without it starts the fields afresh.
+- What loads: format 7 with any block 1-14, 16 or 17 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,

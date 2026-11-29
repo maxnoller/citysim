@@ -13,10 +13,11 @@ pub const FIELD_TRAFFIC_SAMPLE_TICKS: u64 = 20;
 
 // ------------------------------------------------------------------ wind ----
 
-/// The prevailing wind blows from this direction (radians, sim axes: 0 is
-/// from the west towards the east; the map's west edge, where the highway
-/// and the river are, is upwind most of the time).
-pub const WIND_FROM_RAD: f32 = 0.35;
+/// The prevailing wind blows towards this heading (radians, sim axes: 0
+/// blows from the west towards the east, +y is south on the map: 0.35 is
+/// from the west-north-west towards the east-south-east; the map's west
+/// edge, where the highway and the river are, is upwind most of the time).
+pub const WIND_TOWARD_RAD: f32 = 0.35;
 /// The wind's direction wanders round the prevailing one by up to about
 /// this much (radians), slowly (periods of [`WIND_PERIODS_DAYS`]).
 pub const WIND_SWING_RAD: f32 = 0.55;

@@ -93,7 +93,7 @@ fn the_wind_wanders_round_the_prevailing_direction_slowly() {
         seen = (seen.0.min(w.toward_rad), seen.1.max(w.toward_rad));
         last = w;
     }
-    let prevailing = balance::WIND_FROM_RAD;
+    let prevailing = balance::WIND_TOWARD_RAD;
     assert!(seen.0 > prevailing - balance::WIND_SWING_RAD - 0.01);
     assert!(seen.1 < prevailing + balance::WIND_SWING_RAD + 0.01);
     assert!(seen.1 - seen.0 > 0.4, "it does wander: {seen:?}");

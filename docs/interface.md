@@ -204,6 +204,13 @@ What the tools do:
   at every sharing-out). The maps page has Power, Water and Sewage maps (O cycles them after parking) with their
   legend and figures (supply, demand, buildings going without, bought in or stored). The budget page's running costs
   have Power, Water & sewage and Car parks lines, and "Other services, per resident"; power sold is an income line.
+- **Air, noise and land value**: the maps page has Air, Noise and Land value maps (keys H, N, L; O cycles them after
+  parking) with their legends from `shared::field_scale` (the air map's also says where the wind comes from) and
+  figures (`citysim_sim::inspect::land_summary`: residents in dirty air, in noise, homes' land per m², declining
+  homes). A building's panel has a foldable "Land" section (`people/build.rs` `land_section`, from
+  `citysim_sim::inspect::land`): its land value per m² and band, a declining district's reason, what raises and lowers
+  it in words ("Noisy: the avenue", "Bad air: smoke from the works upwind", "Shops within a walk"), its noise and air,
+  and "Its land keeps it at level N" when the land caps it. A citizen's happiness lists "Air & noise" and "Health".
 - **Parking in the panels** (`citysim_sim::parking::stage`): a driver's trip bar and "Now" say "Walking to their car",
   "Driving", "Looking for parking" or "Walking from their car" (`people/build.rs` `car_stage_word`); a person on foot
   to or from their car is placed where they walk and their car where it stands. A street's card has a "Kerb
@@ -296,7 +303,8 @@ What the tools do:
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T, K | cycle maps (zones, traffic, parking, power, water, sewage, off); traffic map on / off in every state; parking map on / off |
+| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, off); traffic map on / off in every state; parking map on / off |
+| H, N, L | air map, noise map, land value map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |
 | F6, Shift+F6 | keyboard into the city window, drawer and side panel (arrows, Enter, Esc; pages scroll to it) |
