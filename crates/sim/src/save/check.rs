@@ -54,6 +54,8 @@ pub enum Damage {
     Roundabouts,
     /// Money, tax and the clock.
     Economy,
+    /// Air, noise, ground and land value (extension block 15).
+    Fields,
 }
 
 impl Corruption {
@@ -78,6 +80,7 @@ impl fmt::Display for Damage {
             Damage::Walkers => "the people on foot",
             Damage::Roundabouts => "the roundabouts",
             Damage::Economy => "the money or the clock",
+            Damage::Fields => "the air, noise and land values",
         })
     }
 }
@@ -511,6 +514,15 @@ pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: Sa
         if !near_map(st.lo) || !near_map(st.hi) {
             return bad("bounds off the map");
         }
+    }
+    Ok(())
+}
+
+/// The fields of extension block 15: the grid for this map, every piece
+/// whole, numbers that are numbers.
+pub(crate) fn fields(_w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
+    if let Some(why) = f.damage() {
+        return Err(Corruption::new(part, Damage::Fields, why));
     }
     Ok(())
 }

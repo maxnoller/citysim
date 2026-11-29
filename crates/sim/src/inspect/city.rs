@@ -38,11 +38,15 @@ pub struct CityPeople {
     /// Average happiness (`0..=1`) and of each component
     /// (`HappinessPart::ALL` order).
     pub avg_happiness: f32,
-    pub avg_parts: [f32; 7],
+    /// (The body of a save holds the first seven; the rest travel in
+    /// extension block 15.)
+    #[serde(with = "crate::save::seven")]
+    pub avg_parts: [f32; HappinessPart::COUNT],
     /// Citizens with happiness below `balance::UNHAPPY_BELOW`, and how many
     /// of them each part hurts most (`HappinessPart::ALL` order).
     pub unhappy: u32,
-    pub unhappy_reasons: [u32; 7],
+    #[serde(with = "crate::save::seven")]
+    pub unhappy_reasons: [u32; HappinessPart::COUNT],
     /// Average household money, daily rent and rent burden (rent / daily
     /// income after tax, households with income).
     pub avg_money: f32,
@@ -96,7 +100,8 @@ pub fn trips_today(world: &World) -> &[u32; TripPurpose::COUNT] {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct StatsAcc {
     pub(super) stats: CityPeople,
-    pub(super) parts: [f64; 7],
+    #[serde(with = "crate::save::seven")]
+    pub(super) parts: [f64; HappinessPart::COUNT],
     pub(super) happy: f64,
     pub(super) need: f64,
     pub(super) money: f64,
@@ -104,6 +109,19 @@ pub struct StatsAcc {
     pub(super) burden: f64,
     pub(super) with_income: u32,
     pub(super) households: u32,
+}
+
+impl StatsAcc {
+    /// The parts beyond the save body's seven (extension block 15).
+    pub(crate) fn extra_parts(&self) -> &[f64] {
+        &self.parts[7..]
+    }
+
+    pub(crate) fn set_extra_parts(&mut self, v: &[f64]) {
+        for (o, &x) in self.parts[7..].iter_mut().zip(v) {
+            *o = x;
+        }
+    }
 }
 
 /// Add the citizens and households of slots `i % n == k` to `a`.
@@ -189,7 +207,7 @@ pub(super) fn finish(world: &World, a: StatsAcc) -> CityPeople {
         s.avg_leisure_need = (a.need / n) as f32;
     } else {
         s.avg_happiness = balance::HAPPINESS_START;
-        s.avg_parts = [balance::HAPPINESS_START; 7];
+        s.avg_parts = [balance::HAPPINESS_START; HappinessPart::COUNT];
     }
     if a.households > 0 {
         s.avg_money = (a.money / a.households as f64) as f32;

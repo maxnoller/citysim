@@ -282,20 +282,36 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     if n == 0 {
         return false;
     }
-    // A random free candidate: a few random tries (the list also holds
-    // built-up cells), then the next free one after the last try.
-    let mut pick = None;
+    // A few random free candidates (the list also holds built-up cells),
+    // or the next free one after the last try; of those found, the most
+    // desirable land (`land::desirability`).
+    let mut found: Vec<crate::zoning::CellRef> = Vec::new();
     let mut at = 0;
     for _ in 0..24 {
         at = world.rng.below(n as u32) as usize;
         let c = world.cache.candidates_built(z)[at];
-        if free_for(world, c, z) {
-            pick = Some(c);
-            break;
+        if free_for(world, c, z) && !found.contains(&c) {
+            found.push(c);
+            if found.len() >= balance::GROWTH_CHOICES {
+                break;
+            }
         }
     }
     let list = world.cache.candidates_built(z);
-    let Some(c) = pick.or_else(|| (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z))) else {
+    if found.is_empty()
+        && let Some(c) = (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z))
+    {
+        found.push(c);
+    }
+    let mut best: Option<(f32, crate::zoning::CellRef)> = None;
+    for &c in &found {
+        let Some(p) = world.zoning.cell_center(c) else { continue };
+        let d = crate::land::desirability_at(world, z, p);
+        if best.is_none_or(|(b, _)| d > b) {
+            best = Some((d, c));
+        }
+    }
+    let Some((_, c)) = best else {
         return false;
     };
     let zi = zone_index(z);
@@ -353,7 +369,26 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     if eligible.is_empty() {
         return false;
     }
-    let id = eligible[world.rng.below(eligible.len() as u32) as usize];
+    // Those whose land lets them grow (`land::level_allowed`); of a few of
+    // them at random, the most desirable.
+    let eligible: Vec<(BuildingId, f32)> = eligible
+        .into_iter()
+        .map(|id| (id, crate::land::building_desirability(world, id)))
+        .filter(|&(id, d)| crate::land::level_allowed(z, world.buildings[id].level + 1, d))
+        .collect();
+    if eligible.is_empty() {
+        return false;
+    }
+    let mut best: Option<(f32, BuildingId)> = None;
+    for _ in 0..balance::GROWTH_CHOICES.min(eligible.len()) {
+        let (id, d) = eligible[world.rng.below(eligible.len() as u32) as usize];
+        if best.is_none_or(|(b, _)| d > b) {
+            best = Some((d, id));
+        }
+    }
+    let Some((_, id)) = best else {
+        return false;
+    };
     world.buildings[id].level += 1;
     let (level, fp, facing, old) = {
         let b = &world.buildings[id];

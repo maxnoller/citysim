@@ -283,6 +283,14 @@ pub struct Happiness {
     /// A home of one's own (grown-up children who cannot move out are not
     /// happy).
     pub housing: f32,
+    /// Air and noise at home (`land::surroundings`; saved in extension
+    /// block 15).
+    #[serde(skip)]
+    pub surroundings: f32,
+    /// Health: the air, ground and noise at home, care within reach
+    /// (`land::health`; saved in extension block 15).
+    #[serde(skip)]
+    pub health: f32,
 }
 
 impl Default for Happiness {
@@ -296,6 +304,8 @@ impl Default for Happiness {
             taxes: balance::HAPPINESS_START,
             finances: balance::HAPPINESS_START,
             housing: balance::HAPPINESS_START,
+            surroundings: balance::HAPPINESS_START,
+            health: balance::HAPPINESS_START,
         }
     }
 }
@@ -310,10 +320,13 @@ pub enum HappinessPart {
     Taxes,
     Finances,
     Housing,
+    Surroundings,
+    Health,
 }
 
 impl HappinessPart {
-    pub const ALL: [HappinessPart; 7] = [
+    pub const COUNT: usize = 9;
+    pub const ALL: [HappinessPart; Self::COUNT] = [
         HappinessPart::Employment,
         HappinessPart::Commute,
         HappinessPart::Affordability,
@@ -321,6 +334,8 @@ impl HappinessPart {
         HappinessPart::Taxes,
         HappinessPart::Finances,
         HappinessPart::Housing,
+        HappinessPart::Surroundings,
+        HappinessPart::Health,
     ];
 
     pub fn index(self) -> usize {
@@ -337,6 +352,8 @@ impl HappinessPart {
             HappinessPart::Taxes => "Taxes too high",
             HappinessPart::Finances => "City services cut",
             HappinessPart::Housing => "No home of their own",
+            HappinessPart::Surroundings => "Noise or bad air at home",
+            HappinessPart::Health => "Poor health",
         }
     }
 }
@@ -352,6 +369,8 @@ impl Happiness {
             HappinessPart::Taxes => self.taxes,
             HappinessPart::Finances => self.finances,
             HappinessPart::Housing => self.housing,
+            HappinessPart::Surroundings => self.surroundings,
+            HappinessPart::Health => self.health,
         }
     }
 

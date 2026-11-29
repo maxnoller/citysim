@@ -107,6 +107,10 @@ pub(crate) struct Derived {
     pub(crate) ring_changes: Vec<(NodeId, Box2)>,
     /// What changed where, for renderers (`changes`).
     pub(crate) changes: crate::changes::ChangeLog,
+    /// The fields' squares (for `zoning.zones_version`) and greens and
+    /// pedestrian streets (for the roads and blocks): `fields::sources`.
+    pub(crate) land_squares: Option<(u64, std::sync::Arc<Vec<crate::fields::Static>>)>,
+    pub(crate) land_greens: Option<((u64, u64), std::sync::Arc<Vec<crate::fields::Static>>)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

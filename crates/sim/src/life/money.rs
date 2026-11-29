@@ -3,12 +3,26 @@
 use super::*;
 
 /// Daily rent of a home for `n` residents: per place by the building's
-/// level, times the housing market (residential demand).
+/// level, times the housing market (residential demand), times what its
+/// land is worth (`land::rent_factor`).
 pub fn rent_for(world: &World, home: BuildingId, n: u32) -> i64 {
     let level = world.buildings.get(home).map_or(1, |b| b.level.clamp(1, 3));
     let base = balance::RENT_PER_PLACE[(level - 1) as usize] * n as f32;
     let market = 1.0 + balance::RENT_MARKET_WEIGHT * world.demand.residential.clamp(-1.0, 1.0);
-    (base * market).round().max(0.0) as i64
+    (base * market * crate::land::rent_factor(world, home)).round().max(0.0) as i64
+}
+
+/// The property tax on homes for a day of rents: `PROPERTY_TAX_OF_RENT` of
+/// them at the default tax rate, more or less with the rate.
+pub fn property_tax(world: &World) -> i64 {
+    let rents: i64 = world
+        .households
+        .values()
+        .filter(|h| !h.citizens.is_empty())
+        .map(|h| h.rent)
+        .sum();
+    let share = balance::PROPERTY_TAX_OF_RENT * world.economy.tax_rate / balance::DEFAULT_TAX_RATE;
+    (rents as f64 * share as f64).round() as i64
 }
 
 /// Expected daily income of a household (wages after tax, pensions).
@@ -42,11 +56,12 @@ pub(super) fn goods_per_day(world: &World, hid: HouseholdId) -> f32 {
 }
 
 /// Pay wages and pensions, take tax and rent. Returns the residential tax
-/// collected (the budget's `residential_tax`). Called by
+/// collected (the budget's `residential_tax`: the tax on wages and the
+/// property tax on homes, `property_tax`). Called by
 /// `economy::end_of_day`.
 pub(crate) fn payday(world: &mut World) -> i64 {
     let rate = world.economy.tax_rate;
-    let mut total_tax = 0;
+    let mut total_tax = property_tax(world);
     let citizens = &world.citizens;
     for h in world.households.values_mut() {
         let (mut wages, mut pensions, mut tax) = (0i64, 0i64, 0i64);

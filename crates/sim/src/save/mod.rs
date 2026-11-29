@@ -62,8 +62,10 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// plus building forms and the houses zone; 12: version 11 plus narrow and
 /// pedestrian streets and squares; 13: version 12 plus the household cars,
 /// where they stand and the car trips under way; 14: version 13 plus the
-/// vehicles' classes and the cars people at zebras look at next.
-pub const EXTENSION_VERSION: u32 = 14;
+/// vehicles' classes and the cars people at zebras look at next; 15:
+/// version 14 plus the fields (air, noise, ground, land value) and the
+/// happiness parts that come from them.
+pub const EXTENSION_VERSION: u32 = 15;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -670,6 +672,83 @@ impl ExtensionV14 {
     }
 }
 
+/// Extension block, version 15: version 14 plus the fields (`fields::Fields`:
+/// air, noise, ground pollution and land value, the air being made and the
+/// sources of this cycle and the next), every citizen's happiness with
+/// their surroundings and health (in citizen slot order, as bytes of
+/// 1/250), and the city statistics' parts beyond the body's seven.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV15 {
+    v14: ExtensionV14,
+    fields: crate::fields::Fields,
+    happiness: Vec<[u8; 2]>,
+    avg_parts: Vec<f32>,
+    unhappy_reasons: Vec<u32>,
+    acc_parts: Vec<f64>,
+}
+
+/// A happiness part as the block keeps it.
+fn part_byte(v: f32) -> u8 {
+    libm::roundf(v.clamp(0.0, 1.0) * 250.0) as u8
+}
+
+impl ExtensionV15 {
+    pub(crate) fn of(w: &World) -> ExtensionV15 {
+        let s = &w.people.stats;
+        ExtensionV15 {
+            v14: ExtensionV14::of(w),
+            fields: w.fields.clone(),
+            happiness: w
+                .citizens
+                .values()
+                .map(|c| [part_byte(c.happiness.surroundings), part_byte(c.happiness.health)])
+                .collect(),
+            avg_parts: s.avg_parts[7..].to_vec(),
+            unhappy_reasons: s.unhappy_reasons[7..].to_vec(),
+            acc_parts: w.people.stats_acc.extra_parts().to_vec(),
+        }
+    }
+
+    /// The fields and the happiness parts (the rest is block 14's).
+    fn restore_own(self, w: &mut World) {
+        w.fields = self.fields;
+        if self.happiness.len() == w.citizens.len() {
+            for (c, [s, h]) in w.citizens.values_mut().zip(self.happiness) {
+                c.happiness.surroundings = s as f32 / 250.0;
+                c.happiness.health = h as f32 / 250.0;
+            }
+        }
+        let st = &mut w.people.stats;
+        for (o, v) in st.avg_parts[7..].iter_mut().zip(self.avg_parts) {
+            *o = v;
+        }
+        for (o, v) in st.unhappy_reasons[7..].iter_mut().zip(self.unhappy_reasons) {
+            *o = v;
+        }
+        w.people.stats_acc.set_extra_parts(&self.acc_parts);
+    }
+}
+
+/// Everything of a block of version 14 (returns the walkers' block).
+fn restore_v14(e: ExtensionV14, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+    let ExtensionV14 {
+        v13,
+        classes,
+        walk_lanes,
+        walk_boxed,
+    } = e;
+    let walking = v13.v12.restore(w, walk_redo);
+    v13.parking.restore(w);
+    ExtensionV14 {
+        v13: ExtensionV13::default(),
+        classes,
+        walk_lanes,
+        walk_boxed,
+    }
+    .restore_own(w);
+    walking
+}
+
 /// Saves from before vehicle classes: each vehicle on the road gets the
 /// class its trip would get now.
 fn restore_classes(w: &mut World) {
@@ -743,7 +822,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV15::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -772,7 +851,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         11 => postcard::to_stdvec(&(11u32, ExtensionV11::of(w))).ok(),
         12 => postcard::to_stdvec(&(12u32, ExtensionV12::of(w))).ok(),
         13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV14::of(w))).ok(),
+        14 => postcard::to_stdvec(&(14u32, ExtensionV14::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV15::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -889,21 +969,15 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 e.parking.restore(&mut world);
             }
             14 => {
-                let ExtensionV14 {
-                    v13,
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                } = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
-                walking = Some(v13.v12.restore(&mut world, &mut walk_redo));
-                v13.parking.restore(&mut world);
-                ExtensionV14 {
-                    v13: ExtensionV13::default(),
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                }
-                .restore_own(&mut world);
+                let e = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
+                walking = Some(restore_v14(e, &mut world, &mut walk_redo));
+                classes = true;
+            }
+            15 => {
+                let mut e = postcard::from_bytes::<ExtensionV15>(rest).map_err(bad)?;
+                let v14 = std::mem::take(&mut e.v14);
+                walking = Some(restore_v14(v14, &mut world, &mut walk_redo));
+                e.restore_own(&mut world);
                 classes = true;
             }
             _ => {}
@@ -1066,8 +1140,12 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        11..=14 => {
-            let e = if version == 14 {
+        11..=15 => {
+            let e = if version == 15 {
+                let e = postcard::from_bytes::<ExtensionV15>(bytes).map_err(read)?;
+                check::fields(w, &e.fields, part)?;
+                e.v14.v13.v12.v11
+            } else if version == 14 {
                 postcard::from_bytes::<ExtensionV14>(bytes).map_err(read)?.v13.v12.v11
             } else if version == 13 {
                 postcard::from_bytes::<ExtensionV13>(bytes).map_err(read)?.v12.v11
@@ -1153,6 +1231,47 @@ fn upgrade_people(w: &mut World) {
     crate::households::adopt(w);
     crate::inspect::refresh(w);
     crate::stats::update(w);
+}
+
+/// Arrays of the happiness parts, of which the save's body has always held
+/// the first seven (`HappinessPart`): written and read as seven, the rest
+/// left at their default (extension block 15 brings them).
+pub(crate) mod seven {
+    use serde::de::{Error, SeqAccess, Visitor};
+    use serde::ser::SerializeTuple;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    const BODY: usize = 7;
+
+    pub fn serialize<S: Serializer, T: Serialize, const N: usize>(v: &[T; N], s: S) -> Result<S::Ok, S::Error> {
+        let mut t = s.serialize_tuple(BODY)?;
+        for x in v.iter().take(BODY) {
+            t.serialize_element(x)?;
+        }
+        t.end()
+    }
+
+    pub fn deserialize<'de, D, T, const N: usize>(d: D) -> Result<[T; N], D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de> + Default + Copy,
+    {
+        struct V<T, const N: usize>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de> + Default + Copy, const N: usize> Visitor<'de> for V<T, N> {
+            type Value = [T; N];
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{BODY} values")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<[T; N], A::Error> {
+                let mut out = [T::default(); N];
+                for (k, o) in out.iter_mut().enumerate().take(BODY) {
+                    *o = seq.next_element()?.ok_or_else(|| A::Error::invalid_length(k, &self))?;
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_tuple(BODY, V::<T, N>(std::marker::PhantomData))
+    }
 }
 
 #[cfg(test)]

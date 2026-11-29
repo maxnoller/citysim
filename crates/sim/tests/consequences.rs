@@ -175,7 +175,14 @@ fn a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned() {
     for seed in [1, 2, 3] {
         let (w, fixed) = (towns.next().unwrap(), towns.next().unwrap());
         let v = jobs_view(&w);
-        eprintln!("seed {seed}: jobless {:.3}, demand {:?}, {v:?}", v.rate(), w.demand);
+        eprintln!(
+            "seed {seed}: jobless {:.3}, demand {:?}, {v:?} pop {} happy {} parts {:?}",
+            v.rate(),
+            w.demand,
+            w.stats.population,
+            w.people.stats.avg_happiness,
+            w.people.stats.avg_parts
+        );
         // People are out of work, industry is what is short, it has no free
         // land, and the demand bar says so loudly.
         // (2.5-6 % by seed since vehicles have their real lengths: fewer

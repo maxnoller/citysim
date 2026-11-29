@@ -282,7 +282,7 @@ pub fn tax_on(wages: u32, rate: f32) -> i64 {
 /// differ by a few dollars).
 pub fn residential_tax(world: &World) -> i64 {
     let wages: u64 = world.people.wage_counts.iter().map(|&(w, n)| w as u64 * n as u64).sum();
-    (wages as f64 * world.economy.tax_rate as f64).round() as i64
+    (wages as f64 * world.economy.tax_rate as f64).round() as i64 + crate::life::property_tax(world)
 }
 
 // --------------------------------------------------- citizen changes ----

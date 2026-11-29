@@ -340,7 +340,7 @@ pub struct HappinessReason {
 
 /// Every happiness component of a citizen in words, the biggest complaint
 /// first (no allocation).
-pub fn happiness_reasons(world: &World, id: CitizenId) -> Option<[HappinessReason; 7]> {
+pub fn happiness_reasons(world: &World, id: CitizenId) -> Option<[HappinessReason; HappinessPart::COUNT]> {
     let c = world.citizens.get(id)?;
     let h = world.households.get(c.household)?;
     let hp = &c.happiness;
@@ -386,6 +386,22 @@ pub fn happiness_reasons(world: &World, id: CitizenId) -> Option<[HappinessReaso
             HappinessPart::Finances => "City services cut",
             HappinessPart::Housing if good => "A home of their own",
             HappinessPart::Housing => "Still living with their parents",
+            HappinessPart::Surroundings | HappinessPart::Health => {
+                let land = world
+                    .buildings
+                    .get(h.home)
+                    .map(|b| crate::land::parts_at(world, crate::land::spot_of(b)))
+                    .unwrap_or_default();
+                let noisy = land.noise_pen() >= land.air_pen();
+                match (part, good, noisy) {
+                    (HappinessPart::Surroundings, true, _) => "Quiet and clean at home",
+                    (HappinessPart::Surroundings, false, true) => "A noisy home",
+                    (HappinessPart::Surroundings, false, false) => "Bad air at home",
+                    (_, true, _) => "In good health",
+                    _ if land.air_pen() > 0.0 => "Poor health from the bad air",
+                    _ => "Poor health",
+                }
+            }
         };
         HappinessReason {
             part,

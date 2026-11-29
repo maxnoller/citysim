@@ -41,6 +41,18 @@ pub(super) fn happiness(world: &mut World, hid: HouseholdId, income: i64, costs:
     // Home: shops and leisure nearby.
     let (shop_d, venue_d) = world.cache.access_at(world.buildings.get(home).map(|b| b.footprint));
     let shop = lin(shop_d, balance::ACCESS_GOOD_M, balance::ACCESS_BAD_M);
+    // Home: its air and noise, and the residents' health.
+    let (surroundings, health) = match world.buildings.get(home) {
+        Some(b) => {
+            let spot = crate::land::spot_of(b);
+            let land = crate::land::parts_at(world, spot);
+            (
+                crate::land::q8(crate::land::surroundings(&land)),
+                crate::land::q8(crate::land::health(world, spot, &land)),
+            )
+        }
+        None => (1.0, 1.0),
+    };
     let venue = lin(venue_d, balance::ACCESS_GOOD_M, balance::ACCESS_BAD_M * 1.3);
     let mut sum = 0.0;
     let members = h.citizens.clone();
@@ -89,6 +101,8 @@ pub(super) fn happiness(world: &mut World, hid: HouseholdId, income: i64, costs:
         hp.taxes = taxes;
         hp.finances = finances;
         hp.housing = housing;
+        hp.surroundings = surroundings;
+        hp.health = health;
         hp.recompute_total();
         sum += hp.total;
     }

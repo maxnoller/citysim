@@ -393,7 +393,13 @@ fn kerb_slots(walkers: &mut Walkers, net: &WalkNet) {
         // those behind all move up the same way and never cross paths); up
         // to `KERB_ROWS` rows deep (the pavement), then further along the
         // kerb, alternately either side.
-        let col = (k % across) as f32 - (across as f32 - 1.0) * 0.5;
+        let row = (k / across) % balance::KERB_ROWS;
+        let c = if row % 2 == 1 {
+            across - 1 - k % across
+        } else {
+            k % across
+        };
+        let col = c as f32 - (across as f32 - 1.0) * 0.5;
         let band = k / (across * balance::KERB_ROWS);
         let side = match band {
             0 => 0.0,

@@ -494,16 +494,25 @@ pub fn budget_now(world: &World) -> Budget {
 
 fn budget_before_traffic(world: &World) -> Budget {
     let rate = world.economy.tax_rate;
-    let (mut com, mut ind) = (0u64, 0u64);
+    let (mut com, mut ind) = (0f64, 0f64);
     // Each use pays into its own line: a shop floor under flats is
-    // commercial, the flats pay through their residents' wages.
+    // commercial, the flats pay through their residents' wages. A job pays
+    // on the value of the land it is on (`land::tax_factor`).
     for b in world.buildings.values() {
-        com += b.uses.workers_in(Business::Commercial) as u64;
-        ind += b.uses.workers_in(Business::Industrial) as u64;
+        let (c, i) = (
+            b.uses.workers_in(Business::Commercial),
+            b.uses.workers_in(Business::Industrial),
+        );
+        if c + i == 0 {
+            continue;
+        }
+        let f = crate::land::tax_factor(world, b) as f64;
+        com += c as f64 * f;
+        ind += i as f64 * f;
     }
     // Business pays on the hours its workers were actually there.
     let worked = world.economy.attendance.share() as f64;
-    let tax = |n: u64, base: f32| (n as f64 * base as f64 * rate as f64 * worked).round() as i64;
+    let tax = |n: f64, base: f32| (n * base as f64 * rate as f64 * worked).round() as i64;
     let costs = running_costs(world);
     Budget {
         residential_tax: crate::people::residential_tax(world),
