@@ -774,6 +774,27 @@ pub(crate) fn car_of(world: &World, id: CitizenId) -> Option<CarKey> {
         .map(|(&k, _)| k)
 }
 
+/// How far (straight line, metres) the car `id` would take stands from the door of `from`: the one they hold,
+/// else the household's free one nearest that door. `None`: no car on a space (out of sight, or none).
+pub(crate) fn car_walk(world: &World, id: CitizenId, from: Option<BuildingId>) -> Option<f32> {
+    let hid = world.citizens.get(id)?.household;
+    let door = crate::walk::door(world.buildings.get(from?)?);
+    let at = |c: &Car| match c.at {
+        CarAt::Spot(s) => spot_pose(world, s).map(|p| geom::dist(p.0, door)),
+        _ => None,
+    };
+    let cars = world.parking.cars.range((hid, 0)..=(hid, u8::MAX));
+    if let Some((_, c)) = cars.clone().find(|(_, c)| c.holder == Some(id)) {
+        return at(c);
+    }
+    cars.filter(|(_, c)| {
+        c.holder
+            .is_none_or(|h| !world.citizens.get(h).is_some_and(|x| x.has_car))
+    })
+    .filter_map(|(_, c)| at(c))
+    .min_by(|a, b| a.total_cmp(b))
+}
+
 /// `id` no longer holds a car (back home: the car stays where it stands, free for the household).
 pub(crate) fn let_go(world: &mut World, id: CitizenId) {
     if let Some(k) = car_of(world, id)

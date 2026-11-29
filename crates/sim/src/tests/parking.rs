@@ -94,7 +94,7 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
     // Drivers who just parked: where their car stands.
     let mut parked: std::collections::BTreeMap<CitizenId, (parking::CarKey, SpotKey)> = Default::default();
     let mut confirmed = 0;
-    for _ in 0..4 * HOUR {
+    for _ in 0..10 * HOUR {
         let before: Vec<(CitizenId, parking::CarKey, Leg)> =
             w.parking.trips.iter().map(|(&c, t)| (c, t.car, t.leg)).collect();
         w.step();
@@ -368,4 +368,39 @@ fn a_household_moving_in_brings_its_car_and_parks_it() {
     }
     let _ = seen;
     parking::check(&w).unwrap();
+}
+
+/// Nobody walks to their car to drive somewhere about as far away as the car
+/// (they walk there instead), unless walking is not for them today.
+#[test]
+fn nobody_walks_to_their_car_to_drive_round_the_corner() {
+    let mut w = grid_town(30, DAY + 7 * HOUR);
+    let (mut trips, mut near) = (0, 0);
+    let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
+    for _ in 0..8 * HOUR {
+        w.step();
+        for (&c, t) in &w.parking.trips {
+            if t.leg != Leg::ToCar || !seen.insert(c) {
+                continue;
+            }
+            let Some(x) = w.walking.walkers.get(&c) else { continue };
+            let (Some(from), Some(to)) = (x.from.and_then(|b| w.buildings.get(b)), w.buildings.get(t.to)) else {
+                continue;
+            };
+            let door = crate::walk::door(from);
+            let Some(car) = parking::car_position(&w, c) else {
+                continue;
+            };
+            trips += 1;
+            if geom::dist(door, crate::walk::door(to)) <= geom::dist(door, car) + balance::CAR_AS_FAR_M {
+                near += 1;
+            }
+        }
+    }
+    eprintln!("{near} of {trips}");
+    assert!(trips > 30, "{trips} walks to a car");
+    assert!(
+        (near as f32) < 0.15 * trips as f32,
+        "{near} of {trips} drove about as far as their car stood"
+    );
 }

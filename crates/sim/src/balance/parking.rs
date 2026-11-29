@@ -33,9 +33,12 @@ pub const PARK_WALK_MAX_M: f32 = 80.0;
 /// A free space across the street from the door counts as this much
 /// further, metres (people park on their own side when they can).
 pub const PARK_ACROSS_M: f32 = 30.0;
-/// Drivers start looking for a space this far (straight line) from where
-/// they are going, metres.
-pub const PARK_SEARCH_M: f32 = 220.0;
+/// Drivers are looking for a space (the interface says so) once this far
+/// (straight line) from where they are going, metres.
+pub const PARK_SEARCH_M: f32 = 120.0;
+/// Someone whose car stands within this much of as far away as where they
+/// are going walks there instead (if it is a walk they would make), metres.
+pub const CAR_AS_FAR_M: f32 = 40.0;
 /// A car pulling into a kerb bay stands in its lane this long first
 /// (parallel parking: the cars behind wait), seconds.
 pub const KERB_PARK_DWELL_S: f32 = 3.0;

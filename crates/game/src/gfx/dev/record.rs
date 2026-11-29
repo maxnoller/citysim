@@ -268,8 +268,9 @@ fn record(
     ),
 ) {
     clock.speed = rec.speed;
-    // Frames before the piece asked for are not drawn.
-    let drawn = rec.frames.is_none_or(|(a, _)| rec.saved >= a);
+    // Frames before the piece asked for are not drawn (but the last few
+    // before it are, so the scene is filled in by its first frame).
+    let drawn = rec.frames.is_none_or(|(a, _)| rec.saved + 8 >= a);
     for (cam, target, mut c) in &mut cams {
         if c.is_active != drawn {
             c.is_active = drawn;

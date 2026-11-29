@@ -555,10 +555,12 @@ car; a car is in one place (`parking::check`).
   to `CAR_WALK_FULL_POP` (5,000) residents and for a share falling to `CAR_WALK_SHARE_LARGE` (0.3) at
   `CAR_WALK_LARGE_POP` (20,000), the same people each time (the rest reach the car at once): a level of detail like
   the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive.
-  Back home, the car stays where it stands, free for the household. A household's cars are made, parked near home,
+  Back home, the car stays where it stands, free for the household. Parking's part of the mode choice
+  (`day::mode`): someone whose car stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks
+  there instead, if it is a walk they would make (`parking::car_walk`). A household's cars are made, parked near home,
   as it gets them, and go with it (every `CAR_SWEEP_TICKS`).
 - **Read**: `parking::stage(world, citizen) -> Option<CarStage::{WalkingToCar, Driving, LookingForParking,
-  WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 220 m to the space), `parked(world)` (every
+  WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 120 m to the door), `parked(world)` (every
   parked car: key, centre, heading, looks seed; re-read when `world.parking.version` changes),
   `car_on_road(world, vehicle)`, `segment_use(world, segment)` and `lot_use(world, building)` (spaces taken, all),
   `taken(world, space)`, `spot_pose(world, space)`, `world.parking.stats` (`ParkingStats { lot, kerb, far, gave_up,

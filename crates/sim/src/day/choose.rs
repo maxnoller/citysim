@@ -225,7 +225,17 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
     // On foot when the way is short enough; a worker's lunch may be walked
     // though the car is at work.
     let lunch_break = a.purpose == TripPurpose::Leisure && on_shift(world, a.id).is_some();
-    if (!car_with_them || lunch_break)
+    // Parking's part: nobody walks to their car to drive somewhere about as
+    // far away as the car itself.
+    let car_as_far = car_with_them
+        && a.from.zip(world.buildings.get(a.to)).is_some_and(|(f, b)| {
+            let door = crate::walk::door(b);
+            world.buildings.get(f).is_some_and(|fb| {
+                crate::parking::car_walk(world, a.id, a.from)
+                    .is_some_and(|c| c + balance::CAR_AS_FAR_M >= geom::dist(crate::walk::door(fb), door))
+            })
+        });
+    if (!car_with_them || lunch_break || car_as_far)
         && let Some(r) = walk_choice(world, a.id, a.from, a.to, a.purpose)
     {
         let mut pace = crate::walk::pace(world, a.id);
