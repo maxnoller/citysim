@@ -646,9 +646,15 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
                         return Err(format!("{id:?} walks without a walker"));
                     }
                 } else if j.vehicle.is_none() && j.arrive_tick.is_none() && j.mode != TravelMode::Passenger {
-                    let waiting = world.traffic.pending.iter().any(|d| d.citizen == Some(id));
+                    let waiting = world.traffic.pending.iter().any(|d| d.citizen == Some(id))
+                        // Walking to or from their car.
+                        || (crate::parking::on_foot(world, id) && world.walking.walkers.contains_key(&id));
                     if !waiting {
-                        return Err(format!("{id:?} waits for a car that is not queued"));
+                        return Err(format!(
+                            "{id:?} waits for a car that is not queued: {j:?} trip {:?} walker {}",
+                            world.parking.trips.get(&id),
+                            world.walking.walkers.contains_key(&id)
+                        ));
                     }
                 }
             }

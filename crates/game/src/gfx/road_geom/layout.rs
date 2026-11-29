@@ -82,6 +82,9 @@ pub struct SegLayout {
     /// Mid-block zebra crossings, metres from `a`
     /// (`citysim_sim::walk::midblock_positions`).
     pub zebras: Vec<f32>,
+    /// Kerb bays per side (0: left of `a -> b`), runs of metres from `a`
+    /// (`citysim_sim::parking::kerb_bays`): the pavement steps out round them.
+    pub bays: [Vec<(f32, f32)>; 2],
     /// Where the kerbs drop for people crossing (metres from `a`, both
     /// sides): mid-block zebras, junction zebras reaching up to the cut and
     /// a roundabout's zebras out on its arms. See `surface::pavement`.
@@ -105,6 +108,7 @@ impl SegLayout {
             avoid: Vec::new(),
             pockets: [None; 2],
             zebras: Vec::new(),
+            bays: [Vec::new(), Vec::new()],
             drops: Vec::new(),
         }
     }
@@ -231,6 +235,7 @@ pub fn layout(world: &World) -> RoadLayout {
             pockets: [true, false]
                 .map(|fwd| citysim_sim::junction::turn_pocket(world, sid, fwd).map(|p| p.from_a(seg.length))),
             zebras: citysim_sim::walk::midblock_positions(world, sid),
+            bays: citysim_sim::parking::kerb_bays(world, sid),
             drops: Vec::new(),
         });
     }
@@ -253,6 +258,7 @@ pub fn layout(world: &World) -> RoadLayout {
                 avoid: Vec::new(),
                 pockets: [None; 2],
                 zebras: Vec::new(),
+                bays: [Vec::new(), Vec::new()],
                 drops: Vec::new(),
             });
         }

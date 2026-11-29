@@ -34,12 +34,14 @@ use crate::traffic::{self, Departure, Ended, Place, TripEnd, TripPurpose};
 use crate::{BuildingId, TICKS_PER_SECOND, World, balance, geom};
 
 mod arrive;
+mod car;
 mod choose;
 mod decide;
 mod estimate;
 mod schedule;
 mod trip;
 pub(crate) use arrive::*;
+pub(crate) use car::{abandon as drop_car_trip, boarded, parking_tick};
 pub(crate) use choose::*;
 pub(crate) use decide::*;
 pub(crate) use estimate::*;
@@ -145,6 +147,8 @@ pub(crate) fn decide(world: &mut World, id: CitizenId) {
                         .is_none_or(|d| !matches!(d.location, Location::Travelling(dj) if dj.arrive_tick.is_none()))
                 }),
                 TravelMode::Walking => crate::walk::walker_of(world, id).is_none(),
+                // Walking to or from the car.
+                _ if world.walking.walkers.contains_key(&id) && world.parking.trips.contains_key(&id) => false,
                 _ => match j.vehicle {
                     Some(v) => !world.vehicles.contains_key(v),
                     None => !world.traffic.pending.iter().any(|d| d.citizen == Some(id)),

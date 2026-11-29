@@ -82,6 +82,7 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  3  growth::tick            abandonment; every 10 ticks spawn / upgrade buildings (RNG)
  4  economy::end_of_day     only on a new day: stats, payday, the day's budget, fiscal state (RNG)
  5  economy::hourly         a 24th of yesterday's net each hour
+    parking::ensure         kerb spaces for these roads, lot spaces of changed buildings, occupancy
  6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
                             day::tick (each citizen's next step), inspect::gather (city stats)
  7  errands::tick           goods deliveries, every 10 ticks
@@ -89,6 +90,7 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  9  traffic::tick           sync with the road graph, drive::step (cars move), re-plans,
                             departures, segment loads, trips that ended
 10  walk::tick              walkers move, cross, arrive
+    day::parking_tick       cars looked after (every CAR_SWEEP_TICKS), drivers who turned back look for a space
 11  stats::update           HUD figures
 ```
 
@@ -119,14 +121,16 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((10, ExtensionV10)) optional; older readers ignore trailing bytes
+                                   | postcard((13, ExtensionV13)) optional; older readers ignore trailing bytes
 
-ExtensionV10 { v9: ExtensionV9 { v8: ExtensionV8 { v7: ExtensionV7 { v6: .. { v1: ExtensionV1 { .. } .. }, rings .. }, uses, jobs }, mixed .. }, walk_redo }
+ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
   block 4 strips of curved roads          block 9 the town centre, trips by mode
   block 5 per-day traffic losses, advanced_today   block 10 where roads changed since the walkers found their way
+  block 11 building forms, the houses zone             block 12 narrow and pedestrian streets, squares
+  block 13 household cars, where they stand, car trips
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.

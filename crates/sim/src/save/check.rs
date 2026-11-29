@@ -321,6 +321,41 @@ fn people(w: &World) -> Result<(), Corruption> {
             return bad(format!("{b:?} lists someone missing"));
         }
     }
+    // Who lives and who is inside where, as the buildings' lists say (the
+    // upgrades of older formats remove buildings by these lists).
+    for (hid, h) in w.households.iter() {
+        if !p.places.get(h.home).is_some_and(|pl| pl.households.contains(&hid)) {
+            return bad(format!("{hid:?} not listed by its home"));
+        }
+    }
+    let mut guests: std::collections::BTreeMap<crate::BuildingId, Vec<crate::CitizenId>> = Default::default();
+    for (id, c) in w.citizens.iter() {
+        if let Location::In(b) = c.location
+            && w.households.get(c.household).is_some_and(|h| h.home != b)
+        {
+            guests.entry(b).or_default().push(id);
+        }
+    }
+    for (b, pl) in p.places.iter() {
+        if !building(b) {
+            continue;
+        }
+        if pl
+            .households
+            .iter()
+            .any(|&h| w.households.get(h).is_some_and(|h| h.home != b))
+        {
+            return bad(format!("{b:?} lists a household living elsewhere"));
+        }
+        let mut have = pl.guests.clone();
+        have.sort_unstable();
+        if have != guests.remove(&b).unwrap_or_default() {
+            return bad(format!("{b:?} lists its guests wrong"));
+        }
+    }
+    if !guests.is_empty() {
+        return bad("people inside a building that lists nobody".into());
+    }
     if p.seekers.iter().any(|&c| !w.citizens.contains_key(c)) && p.seekers.len() > 4 * w.citizens.len() + 64 {
         return bad("too many job seekers".into());
     }

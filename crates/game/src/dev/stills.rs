@@ -64,8 +64,9 @@ fn parse_list(s: &str) -> Vec<Still> {
             let (view, overlay) = match spec.split_once('+') {
                 Some((v, "zones")) => (v, OverlayMode::Zones),
                 Some((v, "traffic")) => (v, OverlayMode::Traffic),
+                Some((v, "parking")) => (v, OverlayMode::Parking),
                 Some((v, o)) => {
-                    error!("stills: unknown overlay {o:?} in {entry:?} (zones or traffic)");
+                    error!("stills: unknown overlay {o:?} in {entry:?} (zones, traffic or parking)");
                     (v, OverlayMode::None)
                 }
                 None => (spec, OverlayMode::None),

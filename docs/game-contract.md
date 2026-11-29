@@ -149,7 +149,8 @@ or the car 2.5 m further on), and gfx draws it.
 
 ## Display (`display`)
 
-- **`OverlayMode`:** none, zones or traffic.
+- **`OverlayMode`:** none, zones, traffic or parking (kerb runs by the share of spaces taken, lot spaces; ui's maps
+  page shows the legend, gfx's `overlay` draws it).
   - The traffic bands are below `CONGESTION_BUSY` (0.5) free, below `CONGESTION_JAM` busy, and jammed from it on.
   - `CONGESTION_JAM` is `citysim_sim::balance::JAMMED_CONGESTION` (0.8), the same threshold the statistics use.
 - **`GraphicsQuality`:** low, medium or high.

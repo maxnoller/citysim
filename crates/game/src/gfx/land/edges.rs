@@ -33,9 +33,16 @@ pub(super) fn bucket(p: Vec2) -> IVec2 {
 impl RoadEdges {
     pub fn new(world: &World) -> RoadEdges {
         let mut lines = Vec::new();
-        for (_, seg) in world.roads.segments.iter() {
+        for (sid, seg) in world.roads.segments.iter() {
             let pts: Vec<Vec2> = seg.curve.flatten(0.25).into_iter().map(Vec2::from).collect();
-            lines.push((pts, road_geom::style(seg.kind).outer()));
+            let outer = road_geom::style(seg.kind).outer();
+            lines.push((pts, outer));
+            // Kerb bays: the pavement stands further out along them.
+            let bays = citysim_sim::parking::kerb_bays(world, sid);
+            for &(a, b) in bays[0].iter().chain(bays[1].iter().filter(|r| !bays[0].contains(r))) {
+                let pts: Vec<Vec2> = seg.curve.sub(a, b).flatten(0.25).into_iter().map(Vec2::from).collect();
+                lines.push((pts, outer + citysim_sim::balance::KERB_BAY_W_M));
+            }
         }
         for (n, node) in world.roads.nodes.iter() {
             let walk = node

@@ -55,6 +55,7 @@ pub mod inspect;
 pub mod junction;
 pub mod life;
 pub mod lots;
+pub mod parking;
 mod path;
 pub mod people;
 pub mod prof;

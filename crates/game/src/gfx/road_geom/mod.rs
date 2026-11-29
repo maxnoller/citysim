@@ -382,6 +382,8 @@ mod tests {
                         MARK_Y + 0.004,
                         ROAD_Y + 0.13,
                         0.025,
+                        // Kerb parking bays.
+                        ROAD_Y + 0.002,
                         ROAD_Y + 0.004,
                         ROAD_Y + 0.006,
                         ROAD_Y + 0.007,

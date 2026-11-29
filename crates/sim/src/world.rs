@@ -69,6 +69,10 @@ pub struct World {
     /// [`crate::walk`]; walkers travel in save extension block 6).
     #[serde(skip)]
     pub walking: crate::walk::Walking,
+    /// Household cars and where they stand, parking spaces, drawn car trips
+    /// (see [`crate::parking`]; travels in save extension block 10).
+    #[serde(skip)]
+    pub parking: crate::parking::Parking,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -98,6 +102,7 @@ impl World {
             people: People::default(),
             zoning: crate::Zoning::default(),
             walking: Default::default(),
+            parking: Default::default(),
             cache: Derived::default(),
         };
         let start = World::highway_entry_cell();
@@ -241,6 +246,12 @@ impl World {
         }
         economy::hourly(self);
         {
+            // Parking spaces and occupancy for these roads and buildings
+            // (every trip below reads them).
+            let _p = span("step.parking");
+            crate::parking::ensure(self);
+        }
+        {
             let _p = span("step.households");
             households::tick(self);
         }
@@ -259,6 +270,10 @@ impl World {
         {
             let _p = span("step.walk");
             crate::walk::tick(self);
+        }
+        {
+            let _p = span("step.parking_tick");
+            crate::day::parking_tick(self);
         }
         let _p = span("step.stats");
         stats::update(self);
@@ -338,6 +353,8 @@ impl World {
             return Err("households changed behind the population model".into());
         }
         crate::people::check(self)?;
+        // Every car in one place, never two on a space.
+        crate::parking::check(self)?;
         for (cid, c) in self.citizens.iter() {
             if let Location::Travelling(j) = &c.location
                 && j.mode == crate::citizens::TravelMode::Passenger

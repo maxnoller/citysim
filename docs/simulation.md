@@ -16,8 +16,9 @@ modules are directories with submodules, re-exported at the old paths.
   without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
   (`Outcome` is `Preview`). A refused command changes nothing.
 - `World::step()` advances one tick, in this order: zone blocks follow roads edited directly, the clock advances,
-  demand, growth, midnight booking (on a new day), the hourly money, households and citizens, goods errands,
-  `walk::prepare`, traffic, `walk::tick`, statistics.
+  demand, growth, midnight booking (on a new day), the hourly money, parking spaces up to date (`parking::ensure`),
+  households and citizens, goods errands, `walk::prepare`, traffic, `walk::tick`, cars looked after
+  (`day::parking_tick`), statistics.
 - `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
   bookkeeping, money, clock) without people or traffic, for checking a plan of several commands ahead; previews and
   results on it are what they would be on the world. A field that commands start to read must be copied there too.
@@ -442,7 +443,8 @@ half): always re-check ids held across frames.
   stood, and the commute counts as hopeless. At a red light the timer runs at half speed (twice as long, longer than
   any cycle). A car not moving inside a box for `BOX_DEADLOCK_S` (20 s) is taken off the road the same way
   (`deadlocks_resolved`; only road edits cause it).
-- Parking is modelled but off (`PARK_DWELL_S` 0): a car arriving is gone at once.
+- A car pulling into a kerb bay stands in its lane `KERB_PARK_DWELL_S` (3 s) first (the cars behind wait); any other
+  arriving car is gone at once (`PARK_DWELL_S` 0). See "Parking".
 
 ### How much traffic is drawn
 
@@ -547,6 +549,56 @@ half): always re-check ids held across frames.
   them (which zebras a car is over or cannot stop for, then the walkers move).
 - Junction-bench walkers: `capacity::Bench::walkers(per_min)` / `walk::bench_walk` (no citizen behind them, never
   saved, gone on arrival). Tests: `walk::people_on_crossings(world)`, `walk::debug_holds(world)`.
+
+## Parking (`parking`)
+
+Every household car is a real car (`world.parking.cars`, keyed `(household, number)`, `CarKey`): it stands on a
+parking space (`CarAt::Spot`), drives as a vehicle (`CarAt::Road`), or is out of sight (`CarAt::Away`: on a trip made
+off the map, or left where no space could be found: a garage or car park not on the map). A space holds at most one
+car; a car is in one place (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
+damaged-save searches check it). A resident leaving the city, or put back by undo, ends any car trip of theirs
+(`day::drop_car_trip`).
+
+- **Kerb bays** (`parking::kerb_bays(world, segment) -> [Vec<(from, to)>; 2]`, metres from `a`, side 0 left of
+  `a -> b`, 1 right): parallel bays `KERB_BAY_W_M` (2 m) beside the carriageway of streets (both sides) and narrow
+  streets (the right side only: one row beside the shared carriageway); none on pedestrian streets, avenues or the
+  highway. Between the corners: none within `KERB_CLEAR_M` (5 m) of a junction's zebra or stop line or of a
+  mid-block zebra, runs of at least two cars. The pavement steps out round each run (`parking::bay_out(runs, d)`: 0
+  outside, `KERB_BAY_W_M` along it, a ramp of `KERB_RAMP_M`): the walking network's pavement follows it, and gfx
+  draws the bays and the stepped kerb from it. Junction geometry keeps the narrow street (bays end before the
+  corners: build-outs). One space per `KERB_SPOT_M` (5.8 m), named `SpotKey::Kerb { segment, side, k }`; their poses
+  and the pavement point beside each: `parking::kerb_spot(world, key) -> KerbSpot { pos, heading, walk }`, all of
+  them `world.parking.index.spots` (derived, rebuilt with the roads).
+- **Lot spaces** (`parking::lot_spots(world, building)`, `SpotKey::Lot { building, k }`): the spaces the building's
+  model has (a house's driveway, the marked bays of a supermarket or a block of flats: `walk::model_spots`, written
+  from the game's generators like the doors), then a car park in the yard of a shop or office (rows of
+  `LOT_BAY_W_M` bays `LOT_ROW_M` deep, an aisle between two rows, up to `WORK_YARD_ROWS` rows) or of a works (its first
+  yard row). Used by trips to that building (residents, staff, customers).
+- **Choosing a space** (`parking::choose`): a free space on the destination's lot, else the nearest free kerb space
+  within `PARK_WALK_OK_M` (40 m) of the door (one across the street counts `PARK_ACROSS_M` 30 m further: people
+  park on their own side), else within `PARK_WALK_MAX_M` (80 m: "further away when full"), else none: the car goes
+  out of sight on arrival and the trip goes on (`ParkingStats::gave_up`). Short because people walk in real time on
+  a compressed clock (80 m is about an hour of the day). Nobody circles: the space is chosen when the car sets off
+  and held for it, and the car is routed there once.
+- **A car trip drawn on the map** (`world.parking.trips`, `CarTrip { car, leg, to, depart, then }`, legs
+  `Leg::{ToCar, Driving, Searching(space), GaveUp, FromCar}`): the driver takes their car (the one they hold, else a
+  free one of the household nearest the door: `take_car`), walks to it with everyone coming along (a walker; a car
+  within `CAR_AT_DOOR_M` 30 m of the door, or on the lot, is reached at once), the car pulls out from its space, drives
+  to the space held near where they are going, parks, and they walk to the door. The walks are drawn for everyone up
+  to `CAR_WALK_FULL_POP` (5,000) residents and for a share falling to `CAR_WALK_SHARE_LARGE` (0.3) at
+  `CAR_WALK_LARGE_POP` (20,000), the same people each time (the rest reach the car at once): a level of detail like
+  the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive.
+  Back home, the car stays where it stands, free for the household. Parking's part of the mode choice
+  (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
+  stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
+  draw, if the way is within how far they ever walk (`parking::car_walk`). A household's cars are made, parked near home,
+  as it gets them, and go with it (every `CAR_SWEEP_TICKS`).
+- **Read**: `parking::stage(world, citizen) -> Option<CarStage::{WalkingToCar, Driving, LookingForParking,
+  WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 120 m to the door), `parked(world)` (every
+  parked car: key, centre, heading, looks seed; re-read when `world.parking.version` changes),
+  `car_on_road(world, vehicle)`, `segment_use(world, segment)` and `lot_use(world, building)` (spaces taken, all),
+  `taken(world, space)`, `spot_pose(world, space)`, `world.parking.stats` (`ParkingStats { lot, kerb, far, gave_up,
+  walked_m }`).
 
 ## Zoning (`zoning`)
 
@@ -933,7 +985,7 @@ half): always re-check ids held across frames.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 12 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 13 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -952,8 +1004,11 @@ half): always re-check ids held across frames.
      when its walkers were routed for its roads, else `None`).
   11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
       growth; written as town housing in the body);
-  12. narrow and pedestrian streets (by segment) and the cells of squares.
-- What loads: format 7 with any block 1-12 (a block older than 6 leaves walks timed off screen); block grids are found
+  12. narrow and pedestrian streets (by segment) and the cells of squares;
+  13. parking: every household car (`(household, number)`, where it stands, who holds it, its looks seed), the car
+      trips drawn on the map under way (`CarTrip`), the counts (`ParkingStats`). A save without it gets its cars on
+      the first step: parked near home (or on the road where a member is driving one).
+- What loads: format 7 with any block 1-13 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,

@@ -530,15 +530,17 @@ pub(super) fn detached(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
         m.driveways.push((dx0, dx1));
         let car = rng.chance(0.8);
         let cover = rng.chance(0.4);
+        // The household's own car stands here when it is home (the
+        // simulation parks it: `MeshBuilder::drive_cars`).
+        let len = 4.2;
+        let cz = (lot.z1 - 0.4 - len * 0.5).min(body_r.z1 + 0.5);
+        m.spots.push((Vec2::new((dx0 + dx1) * 0.5, cz), Vec2::Y));
         if car {
-            let len = 4.2;
-            let cz = (lot.z1 - 0.4 - len * 0.5).min(body_r.z1 + 0.5);
-            let yaw = if rng.chance(0.6) {
-                -std::f32::consts::FRAC_PI_2
-            } else {
-                std::f32::consts::FRAC_PI_2
-            };
-            lot_props::parked_car(m, rng, Vec3::new((dx0 + dx1) * 0.5, 0.045, cz), yaw);
+            // (The draws a drawn car used, so the rest of the model stays
+            // as it was.)
+            let _ = rng.chance(0.6);
+            let _ = rng.next_u32();
+            let _ = rng.below(8);
             if cover && dx1 - dx0 > 2.2 {
                 carport(m, dx0 + 0.05, dx1 - 0.05, cz - 2.4, cz + 2.0, st.roof, st.trim);
             }
@@ -1039,9 +1041,12 @@ pub(super) fn apartments(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, store
             );
         }
         for k in 0..bays {
+            let x = park.x0 + 0.2 + (k as f32 + 0.5) * 2.6;
+            m.spots.push((Vec2::new(x, park.z0 + 2.5), Vec2::NEG_Y));
+            // (The draws a drawn car used.)
             if rng.chance(0.6) {
-                let x = park.x0 + 0.2 + (k as f32 + 0.5) * 2.6;
-                lot_props::parked_car(m, rng, Vec3::new(x, 0.04, park.z0 + 2.5), std::f32::consts::FRAC_PI_2);
+                let _ = rng.next_u32();
+                let _ = rng.below(8);
             }
         }
     }

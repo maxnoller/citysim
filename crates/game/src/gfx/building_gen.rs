@@ -1611,7 +1611,8 @@ mod door_tests {
     fn the_simulation_knows_where_every_model_has_its_doors() {
         assert_eq!(VARIANTS, citysim_sim::walk::DOOR_VARIANTS);
         for key in keys() {
-            let drawn: Vec<Vec3> = generate(key, Lod::Mid).doors;
+            let model = generate(key, Lod::Mid);
+            let drawn: Vec<Vec3> = model.doors;
             let sim = citysim_sim::walk::model_doors(key.kind, key.form, key.cells, key.level, key.variant);
             assert_eq!(drawn.len(), sim.len(), "{key:?}: run write_door_table");
             for (d, s) in drawn.iter().zip(&sim) {
@@ -1620,23 +1621,44 @@ mod door_tests {
                     "{key:?}: drawn {d}, sim {s:?}: run write_door_table"
                 );
             }
+            let spots = citysim_sim::walk::model_spots(key.kind, key.form, key.cells, key.level, key.variant);
+            assert_eq!(model.spots.len(), spots.len(), "{key:?}: run write_door_table");
+            for (&(c, n), s) in model.spots.iter().zip(&spots) {
+                let nose = n.y.atan2(n.x);
+                assert!(
+                    (c.x - s.0[0]).abs() < 0.011 && (c.y - s.0[1]).abs() < 0.011 && (nose - s.1).abs() < 0.02,
+                    "{key:?}: spot {c} {n}, sim {s:?}: run write_door_table"
+                );
+            }
+            let other: Vec<Vec<(Vec2, Vec2)>> = Lod::ALL.iter().map(|&l| generate(key, l).spots).collect();
+            assert!(
+                other.iter().all(|x| x == &model.spots),
+                "{key:?}: levels of detail disagree on spots"
+            );
         }
     }
 
     #[test]
     #[ignore = "writes crates/sim/src/walk/door_table.rs from the models"]
     fn write_door_table() {
-        let mut start = Vec::new();
-        let mut doors = Vec::new();
+        let (mut start, mut spot_start) = (Vec::new(), Vec::new());
+        let (mut doors, mut spots) = (Vec::new(), Vec::new());
         for key in keys() {
             start.push(doors.len());
-            for d in generate(key, Lod::Mid).doors {
+            spot_start.push(spots.len());
+            let m = generate(key, Lod::Mid);
+            for d in m.doors {
                 doors.push([(d.x * 100.0).round() as i16, (d.z * 100.0).round() as i16]);
+            }
+            for (c, n) in m.spots {
+                let deg = n.y.atan2(n.x).to_degrees().round() as i16;
+                spots.push([(c.x * 100.0).round() as i16, (c.y * 100.0).round() as i16, deg]);
             }
         }
         start.push(doors.len());
+        spot_start.push(spots.len());
         let mut out = String::from(
-            "//! Where each building model has its doors, written from the models by\n\
+            "//! Where each building model has its doors and parking spaces, written from the models by\n\
              //! `cargo test -p citysim --bin citysim write_door_table -- --ignored` (the\n\
              //! game's test `the_simulation_knows_where_every_model_has_its_doors` checks\n\
              //! they agree). Do not edit by hand.\n\n\
@@ -1662,6 +1684,30 @@ mod door_tests {
             out += &c
                 .iter()
                 .map(|d| format!("[{}, {}],", d[0], d[1]))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out += "\n";
+        }
+        out += "];\n\n/// Index of each model's first parking space in [`SPOTS`], as [`START`].\n";
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) static SPOT_START: [u16; {}] = [\n",
+            spot_start.len()
+        );
+        for c in spot_start.chunks(16) {
+            out += "    ";
+            out += &c.iter().map(|x| format!("{x},")).collect::<Vec<_>>().join(" ");
+            out += "\n";
+        }
+        out += "];\n\n/// Parking spaces: the car's centre (model x and z, centimetres) and the\n/// way its nose points (degrees from model +x towards +z).\n";
+        out += &format!(
+            "#[rustfmt::skip]\npub(super) static SPOTS: [[i16; 3]; {}] = [\n",
+            spots.len()
+        );
+        for c in spots.chunks(8) {
+            out += "    ";
+            out += &c
+                .iter()
+                .map(|d| format!("[{}, {}, {}],", d[0], d[1], d[2]))
                 .collect::<Vec<_>>()
                 .join(" ");
             out += "\n";

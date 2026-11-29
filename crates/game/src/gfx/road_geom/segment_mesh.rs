@@ -71,10 +71,21 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
     surface::verges(m, f, t0, t1, &st);
     if st.walk > 0.0 {
         for side in [1.0f32, -1.0] {
-            surface::pavement_along(m, f, t0, t1, side * h, side * (h + st.walk), &s.drops);
-            if st.cycle > 0.0 {
-                surface::cycle_track(m, f, t0, t1, side, h + st.walk, st.cycle);
+            let bays = &s.bays[usize::from(side > 0.0)];
+            if bays.is_empty() {
+                surface::pavement_along(m, f, t0, t1, side * h, side * (h + st.walk), &s.drops);
+                if st.cycle > 0.0 {
+                    surface::cycle_track(m, f, t0, t1, side, h + st.walk, st.cycle);
+                }
+                continue;
             }
+            // The kerb steps out round the bays (build-outs at their ends).
+            let ts = bay_steps(f, t0, t1, bays);
+            let out = |t: f32| citysim_sim::parking::bay_out(bays, t);
+            let kerb: Vec<Vec2> = ts.iter().map(|&t| f.at(t, side * (h + out(t)))).collect();
+            let outer: Vec<Vec2> = ts.iter().map(|&t| f.at(t, side * (h + st.walk + out(t)))).collect();
+            surface::pavement_poly(m, &kerb, &outer, ts[0], &s.drops);
+            bay_surface(m, f, &ts, side, h, bays, lin(palette::ASPHALT));
         }
     } else {
         // Highway: hard shoulders (in the asphalt), a gravel verge, exposed
@@ -167,6 +178,70 @@ pub fn mesh_segment_with(m: &mut MeshBuilder, s: &SegLayout, furniture: bool) {
         // streets.
         dashes(m, f, 0.0, m0, m1, 3.0, 5.0, 0.12, white);
     }
+}
+
+/// Frame stations from `t0` to `t1` with the bays' ends and ramps (and every
+/// few metres along them, for curves).
+fn bay_steps(f: &Frame, t0: f32, t1: f32, bays: &[(f32, f32)]) -> Vec<f32> {
+    let r = citysim_sim::balance::KERB_RAMP_M;
+    let mut ts = f.steps(t0, t1);
+    for &(a, b) in bays {
+        ts.extend([a, a + r, b - r, b]);
+        let mut t = a + r;
+        while t < b - r {
+            ts.push(t);
+            t += 4.0;
+        }
+    }
+    ts.retain(|&t| t >= t0 && t <= t1);
+    ts.sort_by(|x, y| x.total_cmp(y));
+    ts.dedup_by(|x, y| (*x - *y).abs() < 0.01);
+    ts
+}
+
+/// The bays' surface between the carriageway and the stepped kerb, a line
+/// along the carriageway's edge and a mark between every two spaces.
+fn bay_surface(m: &mut MeshBuilder, f: &Frame, ts: &[f32], side: f32, h: f32, bays: &[(f32, f32)], asphalt: [f32; 4]) {
+    use citysim_sim::balance::{KERB_RAMP_M, KERB_SPOT_M};
+    let out = |t: f32| citysim_sim::parking::bay_out(bays, t);
+    let bay = [asphalt[0] * 1.06, asphalt[1] * 1.06, asphalt[2] * 1.08, asphalt[3]];
+    for w in ts.windows(2) {
+        let (o0, o1) = (out(w[0]), out(w[1]));
+        if o0 <= 0.0 && o1 <= 0.0 {
+            continue;
+        }
+        let q = [
+            f.at(w[0], side * h),
+            f.at(w[1], side * h),
+            f.at(w[1], side * (h + o1)),
+            f.at(w[0], side * (h + o0)),
+        ];
+        m.quad_up(q.map(|p| lift(p, ROAD_Y + 0.002)), bay);
+    }
+    let white = lin(palette::MARKING);
+    // (Painted: the worn-paint look of every marking.)
+    surface::paint(m, |m| {
+        for &(a, b) in bays {
+            let usable = b - a - 2.0 * KERB_RAMP_M;
+            let n = (usable / KERB_SPOT_M).floor() as usize;
+            if n == 0 {
+                continue;
+            }
+            let pad = (usable - n as f32 * KERB_SPOT_M) * 0.5 + KERB_RAMP_M;
+            let (s0, s1) = (a + pad, a + pad + n as f32 * KERB_SPOT_M);
+            // Along the carriageway's edge, broken.
+            dashes(m, f, side * (h + 0.08), s0, s1, 1.0, 0.6, 0.1, white);
+            // Between the spaces: a short mark from the edge.
+            for k in 0..=n {
+                let t = s0 + k as f32 * KERB_SPOT_M;
+                let (p, d) = f.pose(t);
+                let nrm = perp(d) * side;
+                let (i, o) = (p + nrm * (h + 0.05), p + nrm * (h + 0.75));
+                let w = d * 0.06;
+                m.quad_up([i - w, i + w, o + w, o - w].map(|v| lift(v, MARK_Y)), white);
+            }
+        }
+    });
 }
 
 /// A concrete step barrier along the centre line of a motorway.

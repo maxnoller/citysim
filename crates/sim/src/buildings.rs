@@ -188,15 +188,17 @@ impl Uses {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &UseSlot> + '_ {
-        self.slots[..self.len as usize].iter()
+        self.slots[..self.len()].iter()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut UseSlot> + '_ {
-        self.slots[..self.len as usize].iter_mut()
+        let n = self.len();
+        self.slots[..n].iter_mut()
     }
 
     pub fn len(&self) -> usize {
-        self.len as usize
+        // (A damaged save's count is held to the slots there are.)
+        (self.len as usize).min(MAX_USES)
     }
 
     pub fn is_empty(&self) -> bool {
