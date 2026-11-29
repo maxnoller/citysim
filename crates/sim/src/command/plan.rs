@@ -515,7 +515,11 @@ pub(super) fn plan_area(world: &World, quad: &[[f32; 2]; 4], rect: Option<CellRe
     let mut buildings = Vec::new();
     let mut bcells: Vec<Cell> = Vec::new();
     let mut building_cells = 0u32;
-    for (id, b) in world.buildings.iter() {
+    // Buildings whose corners' box touches the quad's, in id order.
+    let mut slots = Vec::new();
+    crate::spatial::buildings(world).query(lo, hi, &mut slots);
+    for id in slots.into_iter().filter_map(|k| world.buildings.key_at(k as usize)) {
+        let b = &world.buildings[id];
         if quads_overlap(&b.corners(), quad) {
             buildings.push(id);
             building_cells += b.footprint.area();

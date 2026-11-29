@@ -406,6 +406,10 @@ pub struct Zoning {
     /// `face_lattices`).
     #[serde(skip)]
     pub(crate) band_links: BTreeMap<LatticeId, BandLink>,
+    /// Lattices by where their cells can be (`spatial::lattices`; derived,
+    /// cleared wherever a lattice is made or gains a cell).
+    #[serde(skip)]
+    pub(crate) index: crate::spatial::Quiet,
 }
 
 /// Where one band of a block's grid meets the next: an L-shaped block's
@@ -431,6 +435,7 @@ impl Default for Zoning {
             zones_version: 0,
             face_lattices: BTreeSet::new(),
             band_links: BTreeMap::new(),
+            index: Default::default(),
         }
     }
 }
@@ -473,6 +478,18 @@ impl Zoning {
         self.lattices.get_mut(id.0 as usize).and_then(|l| l.as_mut())
     }
 
+    /// The world grid, then the other lattices that may have a cell at
+    /// `pos`, by id: every lattice that has one is among them.
+    pub(crate) fn lattices_at(&self, pos: [f32; 2]) -> impl Iterator<Item = (LatticeId, &Lattice)> + '_ {
+        let mut ids = Vec::new();
+        crate::spatial::lattices(self).query(pos, pos, &mut ids);
+        let world = self.lattice(LatticeId::WORLD).map(|l| (LatticeId::WORLD, l));
+        world.into_iter().chain(ids.into_iter().filter_map(move |k| {
+            let id = LatticeId(k as u16);
+            self.lattice(id).map(|l| (id, l))
+        }))
+    }
+
     /// Live lattices with their ids.
     pub fn lattices(&self) -> impl Iterator<Item = (LatticeId, &Lattice)> + '_ {
         self.lattices
@@ -508,8 +525,18 @@ impl Zoning {
     /// The cell under a world position: a usable one if any lattice has
     /// one there, else any existing cell; lower lattice ids first.
     pub fn cell_at(&self, pos: [f32; 2]) -> Option<CellRef> {
+        let r = self.cell_at_in(pos, self.lattices_at(pos));
+        debug_assert_eq!(r, self.cell_at_in(pos, self.lattices()), "lattice index at {pos:?}");
+        r
+    }
+
+    fn cell_at_in<'a>(
+        &'a self,
+        pos: [f32; 2],
+        lattices: impl Iterator<Item = (LatticeId, &'a Lattice)>,
+    ) -> Option<CellRef> {
         let mut fallback = None;
-        for (id, l) in self.lattices() {
+        for (id, l) in lattices {
             let (i, j) = l.cell_of(pos);
             if let Some(c) = l.cells.get(&(i, j)) {
                 let r = CellRef::new(id, i, j);

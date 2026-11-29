@@ -26,6 +26,30 @@ pub struct Access {
 
 type RoadsKey = (u64, usize, usize);
 
+/// An axis-aligned box `(lo, hi)`, metres.
+pub(crate) type Box2 = ([f32; 2], [f32; 2]);
+
+/// What one road edit changed: the segments made, changed (curve, kind) or
+/// removed, the nodes at the ends of those that exist and of changed
+/// rings, and the boxes of their old and new centre lines and rings.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RoadChange {
+    /// `versions.roads` after the edit.
+    pub(crate) version: u64,
+    pub(crate) segments: std::collections::BTreeSet<SegmentId>,
+    pub(crate) nodes: std::collections::BTreeSet<NodeId>,
+    pub(crate) boxes: Vec<Box2>,
+}
+
+impl RoadChange {
+    /// Does a box come within `m` of a changed piece?
+    pub(crate) fn near(&self, lo: [f32; 2], hi: [f32; 2], m: f32) -> bool {
+        self.boxes
+            .iter()
+            .any(|(blo, bhi)| lo[0] <= bhi[0] + m && hi[0] >= blo[0] - m && lo[1] <= bhi[1] + m && hi[1] >= blo[1] - m)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
     roads_key: Option<RoadsKey>,
@@ -41,6 +65,10 @@ pub(crate) struct Derived {
     /// Cell -> segments passing through it (CSR layout over all map cells).
     cell_start: Vec<u32>,
     cell_segs: Vec<SegmentId>,
+    /// The cells each segment slot's 2 m samples fall in (sorted, without
+    /// repeats), for the curve they were taken from: a road edit samples
+    /// only the segments it changed.
+    seg_cells: Vec<Option<(crate::Curve, Vec<u32>)>>,
     /// By node slot: in the same connected piece of road as the entry.
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
@@ -54,6 +82,26 @@ pub(crate) struct Derived {
     avenue_key: Option<RoadsKey>,
     avenue_cells: u32,
     pub path: PathScratch,
+    /// Buildings by tile (`spatial::buildings`; cleared wherever a building
+    /// is added, removed or changes its footprint).
+    pub(crate) buildings_ix: crate::spatial::LazyIndex,
+    /// Segments with cars on them at the last `update_loads` (each once), and
+    /// the road version it ran on; junctions with queues then, and their
+    /// version; how many segments were jammed.
+    pub(crate) loaded: Vec<SegmentId>,
+    /// By segment slot: listed in `loaded`.
+    pub(crate) loaded_mark: Vec<bool>,
+    pub(crate) loaded_for: Option<u64>,
+    pub(crate) queued: Vec<NodeId>,
+    pub(crate) queued_for: Option<u64>,
+    pub(crate) jammed: Option<(u64, u32)>,
+    /// What the last road edit changed (`blocks::sync`), for the cars to
+    /// re-plan and the walkers to find their way again only near it.
+    pub(crate) road_change: Option<RoadChange>,
+    /// Junctions made into roundabouts (or back) since the last
+    /// `blocks::sync`: node and the box of land the ring took or gave back.
+    pub(crate) ring_changes: Vec<(NodeId, Box2)>,
+
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.
     pub setbacks: Vec<[f32; 2]>,
@@ -181,28 +229,53 @@ impl Derived {
             }
         }
 
-        // Cell index: sample each segment every 2 m.
-        let mut pairs: Vec<(u32, SegmentId)> = Vec::new();
-        for (s, seg) in roads.segments.iter() {
-            let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
-                if let Some(i) = cell_index(Cell::from_pos(p)) {
-                    pairs.push((i as u32, s));
+        // Cell index: sample each segment every 2 m (again only where its
+        // curve changed), then list each cell's segments in slot order.
+        self.seg_cells.resize(roads.segments.slot_count(), None);
+        for (k, cached) in self.seg_cells.iter_mut().enumerate() {
+            let live = roads.segments.key_at(k).and_then(|s| roads.segments.get(s));
+            match (live, &*cached) {
+                (Some(seg), Some((curve, _))) if *curve == seg.curve => {}
+                (Some(seg), _) => {
+                    let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
+                    let mut cells: Vec<u32> = (0..=steps)
+                        .filter_map(|k| {
+                            let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
+                            cell_index(Cell::from_pos(p)).map(|i| i as u32)
+                        })
+                        .collect();
+                    cells.sort_unstable();
+                    cells.dedup();
+                    *cached = Some((seg.curve, cells));
+                }
+                (None, _) => *cached = None,
+            }
+        }
+        self.cell_start.clear();
+        self.cell_start.resize(ncells + 2, 0);
+        for (_, cells) in self.seg_cells.iter().flatten() {
+            for &i in cells {
+                self.cell_start[i as usize + 2] += 1;
+            }
+        }
+        for i in 0..ncells {
+            self.cell_start[i + 2] += self.cell_start[i + 1];
+        }
+        // Filled in slot order, so each cell's list is ascending as a
+        // sorted list of (cell, segment) pairs would be.
+        self.cell_segs.clear();
+        self.cell_segs
+            .resize(self.cell_start[ncells + 1] as usize, SegmentId::default());
+        for (s, _) in roads.segments.iter() {
+            if let Some((_, cells)) = &self.seg_cells[key_index(s)] {
+                for &i in cells {
+                    let at = &mut self.cell_start[i as usize + 1];
+                    self.cell_segs[*at as usize] = s;
+                    *at += 1;
                 }
             }
         }
-        pairs.sort_unstable();
-        pairs.dedup();
-        self.cell_start.clear();
-        self.cell_start.resize(ncells + 1, 0);
-        for &(i, _) in &pairs {
-            self.cell_start[i as usize + 1] += 1;
-        }
-        for i in 0..ncells {
-            self.cell_start[i + 1] += self.cell_start[i];
-        }
-        self.cell_segs = pairs.iter().map(|&(_, s)| s).collect();
+        self.cell_start.truncate(ncells + 1);
 
         self.seg_a.clear();
         self.seg_a.resize(roads.segments.slot_count(), None);

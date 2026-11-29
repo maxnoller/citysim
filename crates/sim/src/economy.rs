@@ -513,12 +513,25 @@ fn budget_before_traffic(world: &World) -> Budget {
 
 /// Called once when a new day starts.
 pub(crate) fn end_of_day(world: &mut World) {
-    crate::stats::update(world);
+    use crate::prof::span;
+    {
+        let _p = span("day.stats");
+        crate::stats::update(world);
+    }
     // Wages, pensions, rent; the residential tax comes out of the wages.
-    let tax = crate::life::payday(world);
-    let mut b = budget_now(world);
+    let tax = {
+        let _p = span("day.payday");
+        crate::life::payday(world)
+    };
+    let mut b = {
+        let _p = span("day.budget");
+        budget_now(world)
+    };
     b.residential_tax = tax;
-    let costs = running_costs(world);
+    let costs = {
+        let _p = span("day.running_costs");
+        running_costs(world)
+    };
     let traffic = traffic_loss_now(world);
     let e = &mut world.economy;
     e.last_day_costs = costs;

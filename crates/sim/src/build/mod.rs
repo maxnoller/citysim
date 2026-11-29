@@ -511,12 +511,14 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
     let others: Vec<SegmentId> = cands.iter().copied().filter(|&s| !overlap_seg(s)).collect();
     if !others.is_empty() {
         let n = (len / 1.0).ceil().max(1.0) as usize;
+        // `pose_at` would build the table at every metre.
+        let table = curve.arc_table();
         for k in 0..=n {
             let d = len * k as f32 / n as f32;
             if in_overlap(d) {
                 continue;
             }
-            let p = curve.pose_at(d, 0.0).pos;
+            let p = curve.pose_at_with(&table, d, 0.0).pos;
             if allow.iter().any(|&(q, r)| geom::dist(p, q) < r) {
                 continue;
             }
