@@ -142,7 +142,8 @@ impl World {
     }
 
     /// A copy of the parts of the world that commands read and change
-    /// (roads, zoning, buildings, growth bookkeeping, money, the clock),
+    /// (roads, zoning, buildings, growth bookkeeping, money, the clock, the
+    /// junctions),
     /// without people or traffic, so applying commands to it is cheap. For
     /// checking plans of several commands ahead: a command's preview and
     /// result on the copy are what they would be on this world. A field that
@@ -156,6 +157,11 @@ impl World {
         w.economy = self.economy.clone();
         w.time = self.time.clone();
         w.versions = self.versions.clone();
+        // The junctions as they are (a road edit may leave a roundabout too
+        // little room; only the junctions it touches are built again).
+        w.traffic.junction_states = self.traffic.junction_states.clone();
+        w.cache.junction_inputs = self.cache.junction_inputs.clone();
+        w.traffic.junctions_version = self.traffic.junctions_version;
         // Distinct from the fresh world's versions so its lazily built indices
         // are rebuilt for the copied roads and zoning.
         w.versions.roads += 1;
@@ -172,14 +178,52 @@ impl World {
     /// Validate `cmd` and report its cost and affected cells, without
     /// changing anything. Ok exactly when `apply` would succeed.
     pub fn preview(&self, cmd: &Command) -> Result<Preview, CommandError> {
-        command::plan(self, cmd).map(|p| p.preview(self))
+        let mut preview = command::plan(self, cmd).map(|p| p.preview(self))?;
+        preview.rings = self.rings_after(cmd, &preview);
+        Ok(preview)
+    }
+
+    /// The roundabouts a road command would shrink or remove (it leaves them
+    /// too little room): found by applying it to a scratch copy, only when a
+    /// ring is near what it builds or removes.
+    fn rings_after(&self, cmd: &Command, preview: &Preview) -> Vec<command::RoundaboutChange> {
+        const NEAR_M: f32 = 150.0;
+        if matches!(cmd, Command::SetRoundabout { .. }) {
+            return Vec::new();
+        }
+        let curves: Vec<crate::Curve> = preview
+            .pieces
+            .iter()
+            .map(|p| p.curve)
+            .chain(preview.removed.iter().copied())
+            .collect();
+        let near = |c: [f32; 2]| {
+            curves.iter().any(|k| {
+                let (lo, hi) = k.bounds();
+                c[0] > lo[0] - NEAR_M && c[0] < hi[0] + NEAR_M && c[1] > lo[1] - NEAR_M && c[1] < hi[1] + NEAR_M
+            })
+        };
+        let any = self
+            .traffic
+            .junction_states
+            .iter()
+            .any(|(n, j)| j.ring.is_some() && self.roads.nodes.get(n).is_some_and(|x| near(x.pos)));
+        if !any {
+            return Vec::new();
+        }
+        let mut scratch = self.command_scratch();
+        scratch.apply(cmd.clone()).map(|o| o.rings).unwrap_or_default()
     }
 
     /// Validate and execute `cmd`. On error nothing changes.
     pub fn apply(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
         let plan = command::plan(self, &cmd)?;
-        let outcome = command::execute(self, plan);
+        self.cache.ring_changes.clear();
+        let mut outcome = command::execute(self, plan);
         self.after_edit();
+        if !matches!(cmd, Command::SetRoundabout { .. }) {
+            outcome.rings = std::mem::take(&mut self.cache.ring_changes);
+        }
         if self.time.tick == 0 {
             // The clock never ran (a new game, paused from the start):
             // demand follows every command at once.

@@ -308,6 +308,12 @@ fn lane_target(
             }
             if gap.is_finite() {
                 target = target.min(follow_speed(gap, hw));
+                // Not past where it waits unless it can get into the box:
+                // nobody stands with its nose over the line behind a car
+                // stopped just inside.
+                if gap - balance::MIN_GAP_M < f.d_line + 0.5 {
+                    target = target.min(stop_speed(f.d_line - f.back));
+                }
             }
             if f.reaches {
                 enter = Some(f);

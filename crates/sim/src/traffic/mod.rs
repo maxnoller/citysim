@@ -472,7 +472,12 @@ mod junction_sync_tests {
         );
         // A street across an arm of a third ring, just beyond its give-way
         // line: no room left for the ring.
-        let n2 = rings[2];
+        let n2 = rings[2..]
+            .iter()
+            .copied()
+            .find(|&n| a.roads.nodes.contains_key(n) && crate::roundabout::roundabout(&a, n).is_some())
+            .expect("a third ring");
+        let before = crate::roundabout::roundabout(&a, n2);
         let c = a.roads.nodes[n2].pos;
         let s = a.roads.nodes[n2].segments[0];
         let seg = &a.roads.segments[s];
@@ -487,11 +492,17 @@ mod junction_sync_tests {
             curve,
             kind: RoadKind::Street,
         }));
-        assert!(a.preview(&cmd).is_ok(), "the street across the arm at {c:?}");
+        let preview = a.preview(&cmd);
+        assert!(preview.is_ok(), "the street across the arm at {c:?}");
         apply(&mut a, &mut b, cmd, "a street close across an arm");
+        let after = crate::roundabout::roundabout(&a, n2);
         assert!(
-            crate::roundabout::roundabout(&a, n2).is_none(),
-            "the ring at {c:?} had to go"
+            after < before,
+            "the ring at {c:?} had to shrink or go: {before:?} -> {after:?}"
+        );
+        assert!(
+            preview.is_ok_and(|p| p.rings.iter().any(|r| r.node == n2 && r.after == after)),
+            "the preview said so"
         );
         assert!(edits > 10, "{edits} road edits");
         assert!(a == b, "the worlds drifted apart");

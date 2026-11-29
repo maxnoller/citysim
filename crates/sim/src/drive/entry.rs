@@ -149,6 +149,15 @@ fn ring_entries(
             .then(fx.eta.total_cmp(&fy.eta))
             .then(fx.idx.cmp(&fy.idx))
     });
+    // Fronts with their nose past the line are in the others' way already.
+    let mut nose_of = vec![usize::MAX; fronts.len()];
+    for (fi, f) in fronts.iter().enumerate() {
+        if body_in_box(f) {
+            nose_of[fi] = ring_cars.len();
+            let half = f.back - balance::STOP_LINE_M;
+            ring_cars.push(crate::roundabout::RingCar::new(j, f.movement, -f.d_line, f.speed, half));
+        }
+    }
     // (front, its car in `ring_cars`), and whether its exit had room.
     let mut let_in: Vec<(usize, usize)> = Vec::new();
     let mut rooms = vec![true; fronts.len()];
@@ -174,14 +183,31 @@ fn ring_entries(
             let other = lane_key(car.segment.expect("on a lane"), car.forward, mv_lane);
             queues.lane_front[other] > car.progress + f.d_line - stop_back_m(false) - balance::MIN_GAP_M
         };
-        let ok = committed(&f)
-            || (room
-                && !lane_busy
-                && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, half, &ring_cars));
+        let mine = nose_of[fi];
+        let others: Vec<crate::roundabout::RingCar> = if mine == usize::MAX {
+            Vec::new()
+        } else {
+            ring_cars
+                .iter()
+                .enumerate()
+                .filter(|&(y, _)| y != mine)
+                .map(|(_, c)| *c)
+                .collect()
+        };
+        let seen = if mine == usize::MAX { &ring_cars } else { &others };
+        let ok = if committed(&f) || body_in_box(&f) {
+            crate::roundabout::way_in_free(ring, f.movement, f.d_line, half, seen)
+        } else {
+            room && !lane_busy && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, half, seen)
+        };
         fronts[fi].permit = ok;
         if ok {
-            let_in.push((fi, ring_cars.len()));
-            ring_cars.push(crate::roundabout::RingCar::new(j, f.movement, -f.d_line, f.speed, half));
+            if mine == usize::MAX {
+                let_in.push((fi, ring_cars.len()));
+                ring_cars.push(crate::roundabout::RingCar::new(j, f.movement, -f.d_line, f.speed, half));
+            } else {
+                let_in.push((fi, mine));
+            }
             if f.reaches {
                 queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_add(1);
             }
@@ -191,7 +217,7 @@ fn ring_entries(
     // another's path passes too soon waits (unless it can no longer stop).
     for &(fi, x) in &let_in {
         let f = fronts[fi];
-        if committed(&f) {
+        if committed(&f) || body_in_box(&f) {
             continue;
         }
         let others: Vec<crate::roundabout::RingCar> = ring_cars
@@ -202,7 +228,9 @@ fn ring_entries(
             .collect();
         if !crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, ring_cars[x].half, &others) {
             fronts[fi].permit = false;
-            ring_cars[x].movement = usize::MAX;
+            if nose_of[fi] == usize::MAX {
+                ring_cars[x].movement = usize::MAX;
+            }
             if f.reaches {
                 queues.inbox[f.exit_key] = queues.inbox[f.exit_key].saturating_sub(1);
             }
@@ -368,6 +396,15 @@ fn junction_entries(
         // going first (a key that does not flip while they creep, unlike
         // the arrival time).
         let both_go = fx.go_before && fy.go_before;
+        // A bend or a merge (two arms): lanes merging take turns, the one
+        // that has waited longer first (zip merging).
+        if j.arms.len() < 3 {
+            return fy
+                .wait
+                .cmp(&fx.wait)
+                .then(fy.go_before.cmp(&fx.go_before))
+                .then(fx.idx.cmp(&fy.idx));
+        }
         fy.go_before
             .cmp(&fx.go_before)
             .then(class(j, fy).cmp(&class(j, fx)))
@@ -494,7 +531,7 @@ fn junction_entries(
                 // to clear goes next: nobody of lower precedence slips in
                 // ahead of it (a chain of permissive left turns would
                 // otherwise starve the oncoming stream).
-                if o.held_by_box && theirs > mine && o.d_line < o.back + 1.5 {
+                if o.held_by_box && (theirs > mine || j.arms.len() < 3) && o.d_line < o.back + 1.5 {
                     ok = false;
                     break;
                 }

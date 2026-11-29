@@ -17,7 +17,7 @@ pub(super) fn move_boxed(
     let rear = &mut queues.rear;
     let mut i = 0;
     while i < boxed.len() {
-        let (slot, mv, _, _) = boxed[i];
+        let slot = boxed[i].0;
         let node = vehicles[boxed[i].3].junction.expect("boxed").node;
         if let Some(ring) = traffic.junction_states.get(node).and_then(|j| j.ring_geom.0.clone()) {
             // Roundabouts: every car of the ring at once.
@@ -26,16 +26,34 @@ pub(super) fn move_boxed(
                 e += 1;
             }
             let ids: Vec<VehicleId> = boxed[i..e].iter().map(|b| b.3).collect();
-            move_ring(net, traffic, vehicles, node, &ring, &ids, rear);
+            move_ring(net, traffic, vehicles, node, &ring, &ids, &queues.cars, rear);
             i = e;
             continue;
         }
-        let mut e = i;
-        while e < boxed.len() && boxed[e].0 == slot && boxed[e].1 == mv {
-            e += 1;
+        // Every car in this box by the lane it came from (cars from one lane
+        // on different movements follow each other until they part).
+        let mut end = i;
+        while end < boxed.len() && boxed[end].0 == slot {
+            end += 1;
         }
-        move_movement(net, traffic, cache, vehicles, &boxed[i..e], rear);
-        i = e;
+        let in_box: Vec<(usize, usize, f32, bool)> = boxed[i..end]
+            .iter()
+            .map(|b| {
+                let v = &vehicles[b.3];
+                let jm = v.junction.expect("boxed");
+                let long = body_of(traffic.trips.get(b.3)).long();
+                (lane_key(jm.from, v.forward, jm.from_lane), b.1 as usize, b.2, long)
+            })
+            .collect();
+        while i < end {
+            let mv = boxed[i].1;
+            let mut e = i;
+            while e < end && boxed[e].1 == mv {
+                e += 1;
+            }
+            move_movement(net, traffic, cache, vehicles, &boxed[i..e], &in_box, rear);
+            i = e;
+        }
     }
 }
 
@@ -71,6 +89,7 @@ fn leave_box(
 }
 
 /// The cars of one ring, all at once.
+#[allow(clippy::too_many_arguments)]
 fn move_ring(
     net: &Net<'_>,
     traffic: &TrafficState,
@@ -78,11 +97,12 @@ fn move_ring(
     node: NodeId,
     ring: &crate::roundabout::Ring,
     ids: &[VehicleId],
+    cars: &[(u32, f32, VehicleId)],
     rear: &mut [f32],
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
     let j = traffic.junction_states.get(node).expect("ring junction");
-    let ring_cars: Vec<crate::roundabout::RingCar> = ids
+    let mut ring_cars: Vec<crate::roundabout::RingCar> = ids
         .iter()
         .map(|&id| {
             let v = &vehicles[id];
@@ -91,6 +111,34 @@ fn move_ring(
             crate::roundabout::RingCar::new(j, jm.movement as usize, jm.distance, v.speed, half)
         })
         .collect();
+    // Cars at a give-way line with their nose already past it are in the
+    // way of the ring (it brakes for them).
+    for arm in &j.arms {
+        let Some(seg) = roads.segments.get(arm.segment) else {
+            continue;
+        };
+        let fwd = seg.b == node;
+        let (_, stop) = lane_range(setbacks, arm.segment, fwd, seg.length);
+        for lane in 0..arm.lanes_in {
+            let key = lane_key(arm.segment, fwd, lane) as u32;
+            let at = cars.partition_point(|c| c.0 < key);
+            let Some(&(k, p, id)) = cars.get(at) else { continue };
+            let half = stop_back_m(is_truck(traffic.trips.get(id))) - balance::STOP_LINE_M;
+            if k != key || p + half < stop + 0.2 {
+                continue;
+            }
+            let v = &vehicles[id];
+            let pose = seg.pose_dir(fwd, p.min(seg.length), lane_offset(seg.kind, v.lane, 0.0));
+            ring_cars.push(crate::roundabout::RingCar {
+                movement: usize::MAX,
+                d: 0.0,
+                speed: 0.0,
+                half,
+                pos: pose.pos,
+                dir: pose.dir,
+            });
+        }
+    }
     let free = crate::roundabout::free_ahead(ring, j, &ring_cars);
     for (x, &id) in ids.iter().enumerate() {
         let hold = crate::roundabout::crossing_hold(ring, j, &ring_cars[x], &ring_cars);
@@ -164,6 +212,7 @@ fn move_movement(
     cache: &mut crate::derived::Derived,
     vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
     on_movement: &[(u32, u16, f32, VehicleId)],
+    in_box: &[(usize, usize, f32, bool)],
     rear: &mut [f32],
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
@@ -182,6 +231,19 @@ fn move_movement(
         let mut target = turn_speed(m.turn, exit_seg.speed_limit) * driver(v.seed);
         let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
         let hw = headway_of(exit_seg.kind);
+        // A car ahead from the same lane on another movement, until their
+        // ways part.
+        let my_lane = lane_key(jm.from, v.forward, jm.from_lane);
+        let long = body_of(traffic.trips.get(id)).long();
+        for &(lk, om, od, olong) in in_box {
+            if lk == my_lane
+                && om != jm.movement as usize
+                && od > jm.distance
+                && j.conflict_for(om, jm.movement as usize, long || olong)
+            {
+                target = target.min(follow_speed(od - jm.distance, hw));
+            }
+        }
         match lead {
             Some(d) => target = target.min(follow_speed(d - jm.distance, hw)),
             None => {

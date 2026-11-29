@@ -175,9 +175,8 @@ pub(crate) fn build_state(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let centre = box_centre(&movements);
-        let (conflicts, car) = build_tables(centre, &movements, table_body(false));
-        let (long_conflicts, long) = build_tables(centre, &movements, table_body(true));
+        let (conflicts, car) = build_tables(&movements, table_body(false));
+        let (long_conflicts, long) = build_tables(&movements, table_body(true));
         (
             conflicts,
             ClearTable {

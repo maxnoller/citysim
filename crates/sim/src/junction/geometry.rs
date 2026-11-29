@@ -65,6 +65,24 @@ impl PartialEq for Movement {
 }
 
 impl Movement {
+    /// A movement along `curve`.
+    pub(crate) fn cubic(from_arm: u8, to_arm: u8, from_lane: u8, to_lane: u8, turn: Turn, curve: Curve) -> Movement {
+        let arc = curve.arc_table();
+        let length = curve.length_with(&arc).max(0.5);
+        Movement {
+            from_arm,
+            to_arm,
+            from_lane,
+            to_lane,
+            turn,
+            preferred: true,
+            curve,
+            length,
+            arc,
+            ring: None,
+        }
+    }
+
     /// A movement along the quadratic `p0`, `p1`, `p2` (as a cubic).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn quadratic(
@@ -222,13 +240,6 @@ pub(super) fn pseudo_angle(v: [f32; 2]) -> f32 {
     } else {
         3.0 + x / s
     }
-}
-
-/// Is `a` strictly inside the counter-clockwise arc from `from` to `to`?
-pub(super) fn on_arc(from: f32, to: f32, a: f32) -> bool {
-    let span = (to - from).rem_euclid(4.0);
-    let off = (a - from).rem_euclid(4.0);
-    off > 0.0 && off < span
 }
 
 pub(crate) fn classify_turn(din: [f32; 2], dout: [f32; 2]) -> Turn {
@@ -433,16 +444,34 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
                     p0 = geom_add(p0, scale(din, -0.25));
                     p2 = geom_add(p2, scale(dout, 0.25));
                 }
-                let p1 = match turn {
-                    Turn::UTurn => {
+                let span = geom::dist(p0, p2);
+                let meet =
+                    intersect(p0, din, p2, dout).filter(|q| geom::dist(*q, p0) <= span && geom::dist(*q, p2) <= span);
+                let mut m = match (turn, meet) {
+                    (Turn::UTurn, _) => {
                         // Loop around the node.
                         let mid = [(p0[0] + p2[0]) * 0.5, (p0[1] + p2[1]) * 0.5];
-                        geom_add(mid, scale(din, a.kind.half_width_m() + 2.0))
+                        let p1 = geom_add(mid, scale(din, a.kind.half_width_m() + 2.0));
+                        Movement::quadratic(i as u8, j as u8, fl, tl, turn, p0, p1, p2)
                     }
-                    _ => intersect(p0, din, p2, dout).unwrap_or([(p0[0] + p2[0]) * 0.5, (p0[1] + p2[1]) * 0.5]),
+                    // The quadratic through the lane lines' meeting point.
+                    (_, Some(p1)) => Movement::quadratic(i as u8, j as u8, fl, tl, turn, p0, p1, p2),
+                    // Lanes side by side (a merge box, a lane shift): an S
+                    // leaving and joining each lane along it.
+                    (_, None) => Movement::cubic(
+                        i as u8,
+                        j as u8,
+                        fl,
+                        tl,
+                        turn,
+                        Curve::new(
+                            p0,
+                            geom_add(p0, scale(din, span / 3.0)),
+                            geom_add(p2, scale(dout, -span / 3.0)),
+                            p2,
+                        ),
+                    ),
                 };
-                // The quadratic through the lane lines' meeting point.
-                let mut m = Movement::quadratic(i as u8, j as u8, fl, tl, turn, p0, p1, p2);
                 m.preferred = preferred;
                 movements.push(m);
             }
@@ -479,7 +508,11 @@ pub(crate) const SWEEP_MARGIN_W_M: f32 = 0.2;
 
 impl Sweep {
     pub(crate) fn of(m: &Movement, body: crate::drive::Body) -> Sweep {
-        let end = m.length + body.half_len;
+        Sweep::of_range(m, body, m.length + body.half_len)
+    }
+
+    /// The poses up to `end` metres along.
+    pub(crate) fn of_range(m: &Movement, body: crate::drive::Body, end: f32) -> Sweep {
         let n = (end / SWEEP_STEP_M).ceil().max(1.0) as usize;
         let poses: Vec<(f32, [f32; 2], [f32; 2])> = (0..=n)
             .map(|k| {
@@ -531,18 +564,6 @@ impl Sweep {
     }
 }
 
-/// The middle of a junction box for ordering its movements' ends round it:
-/// the mean of their ends.
-pub(crate) fn box_centre(movements: &[Movement]) -> [f32; 2] {
-    let mut c = [0.0f32; 2];
-    for m in movements {
-        let (a, b) = (m.curve.start(), m.curve.end());
-        c = [c[0] + a[0] + b[0], c[1] + a[1] + b[1]];
-    }
-    let k = (2 * movements.len().max(1)) as f32;
-    [c[0] / k, c[1] / k]
-}
-
 /// The body the tables of `long` vehicles are laid out for, margins
 /// included.
 pub(crate) fn table_body(long: bool) -> crate::drive::Body {
@@ -563,18 +584,8 @@ pub(crate) fn table_body(long: bool) -> crate::drive::Body {
 /// box, side by side round a tight bend). Movements from one lane share its
 /// queue and do not conflict. Only products, sums and square roots: the
 /// same on every machine.
-pub(crate) fn build_tables(
-    node_pos: [f32; 2],
-    movements: &[Movement],
-    body: crate::drive::Body,
-) -> (Vec<u128>, Vec<f32>) {
+pub(crate) fn build_tables(movements: &[Movement], body: crate::drive::Body) -> (Vec<u128>, Vec<f32>) {
     let n = movements.len().min(128);
-    let ang = |p: [f32; 2]| pseudo_angle(geom::sub(p, node_pos));
-    let ends: Vec<(f32, f32)> = movements
-        .iter()
-        .take(n)
-        .map(|m| (ang(m.curve.start()), ang(m.curve.end())))
-        .collect();
     let sweeps: Vec<Sweep> = movements.iter().take(n).map(|m| Sweep::of(m, body)).collect();
     let mut conflicts = vec![0u128; n];
     let mut clear = vec![f32::INFINITY; n * n];
@@ -603,16 +614,8 @@ pub(crate) fn build_tables(
                 continue;
             }
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
-            let parallel = a.from_arm == b.from_arm
-                && a.to_arm == b.to_arm
-                && a.from_lane != b.from_lane
-                && a.to_lane != b.to_lane
-                && (a.from_lane < b.from_lane) == (a.to_lane < b.to_lane);
-            let (a0, a1) = ends[i];
-            let (b0, b1) = ends[j];
-            let crossing = !parallel && on_arc(a0, a1, b0) != on_arc(a0, a1, b1);
             let meet_ij = sweeps[i].last_meeting(&sweeps[j], body);
-            let c = same_out || uturn || crossing || meet_ij.is_some();
+            let c = same_out || uturn || meet_ij.is_some();
             if !c {
                 continue;
             }

@@ -308,6 +308,11 @@ pub struct Preview {
     pub road_cost: i64,
     /// Zoning: the cells that get (un)zoned.
     pub zone_cells: Vec<CellRef>,
+    /// Road commands: roundabouts the edit leaves too little room, rebuilt
+    /// at the largest size that still fits (`after`) or turned back into
+    /// ordinary junctions (`after: None`; their land goes back to zoning).
+    #[serde(default)]
+    pub rings: Vec<RoundaboutChange>,
 }
 
 /// One road piece of a [`Preview`].

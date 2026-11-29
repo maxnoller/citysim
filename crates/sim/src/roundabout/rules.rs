@@ -66,12 +66,7 @@ pub(crate) fn may_enter(
     let Some(points) = ring.points.get(m) else {
         return true;
     };
-    // The start of its own way is free (a car ahead on the same path, or let
-    // in this tick from another lane onto it).
-    if cars
-        .iter()
-        .any(|y| y.movement == m && y.d + d_line < half + y.half + balance::RING_FRONT_GAP_M + 0.5)
-    {
+    if !way_in_free(ring, m, d_line, half, cars) {
         return false;
     }
     let vmax = path_speed(ring, j, m);
@@ -101,6 +96,39 @@ pub(crate) fn may_enter(
             }
         }
     }
+    // Body against body: no car on the ring will be where this car's body is
+    // at the moment it passes each point of its way in (give or take
+    // `RING_SAFETY_S`; ring cars at their speed).
+    if let Some(mv) = j.movements.get(m) {
+        let reach = last_entry + 2.0 * half + balance::RING_CLEAR_M;
+        let mut s = -d_line.min(2.0);
+        while s <= reach {
+            let (c, dir) = mv.chord_at(s, half);
+            let t = arrival(d_line + s, speed, vmax);
+            for y in cars
+                .iter()
+                .filter(|y| y.movement != usize::MAX && y.movement != m && y.d >= 0.0)
+            {
+                let Some(my) = j.movements.get(y.movement) else {
+                    continue;
+                };
+                let lo = y.d + y.speed * (t - balance::RING_SAFETY_S).max(0.0) - 1.0;
+                let hi = y.d + y.speed * (t + balance::RING_SAFETY_S) + 1.0;
+                let mut u = lo.max(y.d);
+                while u <= hi {
+                    let (q, e) = my.chord_at(u, y.half);
+                    let d = geom::sub(q, c);
+                    if geom::dot(d, d) < 64.0
+                        && geom::boxes_overlap((c, dir, half + 0.3, CAR_HALF_W + 0.15), (q, e, y.half, CAR_HALF_W))
+                    {
+                        return false;
+                    }
+                    u += 0.5;
+                }
+            }
+            s += 1.0;
+        }
+    }
     // Room on the ring beyond the merge: nobody standing there.
     let Some(path) = j.movements.get(m).and_then(|x| x.ring_path()) else {
         return true;
@@ -120,6 +148,22 @@ pub(crate) fn may_enter(
         }
     }
     true
+}
+
+/// Is the way in of a car on movement `m`, `d_line` before its give-way
+/// line, physically free: no car ahead on the same path too close, no car
+/// from a neighbouring lane of the arm whose way in crosses or squeezes
+/// this one's still in the way? (Even a car that can no longer stop at its
+/// line waits for these.)
+pub(crate) fn way_in_free(ring: &Ring, m: usize, d_line: f32, half: f32, cars: &[RingCar]) -> bool {
+    !cars.iter().any(|y| {
+        y.movement != usize::MAX
+            && ((y.movement == m && y.d + d_line < half + y.half + balance::RING_FRONT_GAP_M + 0.5)
+                || (y.movement != m && {
+                    let c = ring.arm_clear(y.movement, m);
+                    c > 0.0 && y.d < c
+                }))
+    })
 }
 
 /// Free distance ahead of each car in the ring (how far its centre may

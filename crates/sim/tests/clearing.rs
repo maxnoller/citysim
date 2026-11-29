@@ -107,7 +107,27 @@ fn geom_dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 #[test]
 fn a_street_through_homes_takes_them_down_and_pays_for_it() {
     let mut w = town();
-    let curve = *through_homes(&w, 30.0).first().expect("a street through a home");
+    // A street through a home whose lot reaches beyond the new road's
+    // reserve (part of its land stays zoned).
+    let curve = through_homes(&w, 30.0)
+        .into_iter()
+        .find(|&c| {
+            let mut t = w.clone();
+            let recs: Vec<BuildingRecord> = t
+                .preview(&clearing(c, RoadKind::Street))
+                .map(|p| p.buildings.iter().filter_map(|&b| t.building_record(b)).collect())
+                .unwrap_or_default();
+            t.apply(clearing(c, RoadKind::Street)).is_ok()
+                && recs.iter().any(|r| {
+                    r.cells.iter().any(|&(_, at)| {
+                        t.zoning
+                            .cell_at(at)
+                            .and_then(|x| t.zoning.cell(x))
+                            .is_some_and(|x| x.zone == Some(r.building.kind))
+                    })
+                })
+        })
+        .expect("a street through a home with land to spare");
     let cmd = clearing(curve, RoadKind::Street);
     let preview = w.preview(&cmd).unwrap();
     assert!(!preview.buildings.is_empty());

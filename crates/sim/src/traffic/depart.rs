@@ -85,11 +85,9 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
                 } else {
                     hi
                 };
-                let lo = if lo > 0.0 {
-                    (lo + balance::NO_LANE_CHANGE_AFTER_BOX_M).min(hi)
-                } else {
-                    lo
-                };
+                // Clear of the first metres of the lane, where cars coming
+                // out of the box (or over a join) are.
+                let lo = (lo + balance::NO_LANE_CHANGE_AFTER_BOX_M).min(hi);
                 p.clamp(lo, hi)
             } else {
                 p

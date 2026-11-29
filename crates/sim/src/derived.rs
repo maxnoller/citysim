@@ -122,6 +122,10 @@ pub(crate) struct Derived {
     /// What each junction's state was last built from
     /// (`traffic::sync_junctions` rebuilds only those whose roads changed).
     pub junction_inputs: crate::side::SideTable<NodeId, crate::junction::JunctionInputs>,
+    /// Roundabouts a road edit shrank or turned back into ordinary
+    /// junctions, since `World::apply` last took them (its outcome lists
+    /// them).
+    pub ring_changes: Vec<crate::command::RoundaboutChange>,
 }
 
 impl PartialEq for Derived {

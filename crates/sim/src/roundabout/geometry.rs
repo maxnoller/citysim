@@ -31,6 +31,10 @@ pub(super) fn sweep(from: f32, to: f32) -> f32 {
     (from - to).rem_euclid(std::f32::consts::TAU)
 }
 
+/// How far onto the ring the entries of one arm's lanes are compared for
+/// crossing each other, metres.
+const RING_ENTRY_SWEEP_M: f32 = 8.0;
+
 /// Spacing of [`RingPath`] samples, metres.
 pub(crate) const SAMPLE_M: f32 = 0.5;
 
@@ -373,11 +377,20 @@ pub(crate) fn build(
                     continue;
                 }
                 let py = m.ring_path().expect("ring movement");
-                // The first sample near the point.
-                if let Some(k) = py.samples.iter().position(|p| {
-                    let d = geom::sub(*p, q);
-                    geom::dot(d, d) < w2
-                }) {
+                // Where it passes the point: the sample nearest to it (if it
+                // comes near at all).
+                let near = py
+                    .samples
+                    .iter()
+                    .enumerate()
+                    .map(|(k, p)| {
+                        let d = geom::sub(*p, q);
+                        (k, geom::dot(d, d))
+                    })
+                    .filter(|x| x.1 < w2)
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                    .map(|x| x.0);
+                if let Some(k) = near {
                     // A car on the same way before the point follows (or
                     // leads): the same entry lane for a merge, the same ring
                     // lane to the same exit lane for a crossing on the way out.
@@ -394,6 +407,30 @@ pub(crate) fn build(
             }
         }
     }
+    // Entries from neighbouring lanes of one arm: their bodies swept over
+    // the way in (entry curve and a little of the ring).
+    let mut arm_clear = vec![0.0f32; if tables { nm * nm } else { 0 }];
+    if tables {
+        let body = crate::junction::table_body(false);
+        let sweeps: Vec<crate::junction::Sweep> = movements
+            .iter()
+            .map(|m| {
+                let p = m.ring_path().expect("ring movement");
+                crate::junction::Sweep::of_range(m, body, p.entry_len + RING_ENTRY_SWEEP_M)
+            })
+            .collect();
+        for mx in 0..nm {
+            for my in 0..nm {
+                let (a, b) = (&movements[mx], &movements[my]);
+                if mx == my || a.from_arm != b.from_arm || a.from_lane == b.from_lane {
+                    continue;
+                }
+                if let Some(k) = sweeps[mx].last_meeting(&sweeps[my], body) {
+                    arm_clear[mx * nm + my] = sweeps[mx].poses[k].0 + crate::junction::SWEEP_STEP_M;
+                }
+            }
+        }
+    }
     let ring = Ring {
         size,
         center: c,
@@ -401,6 +438,7 @@ pub(crate) fn build(
         arms: ring_arms,
         points,
         passes,
+        arm_clear,
         n: nm,
         sig,
         movements: movements.clone(),

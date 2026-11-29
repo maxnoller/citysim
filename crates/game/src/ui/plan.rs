@@ -218,6 +218,11 @@ impl Evaluated {
         self.previews().map(|p| p.road_cost).filter(|&c| c > 0).collect()
     }
 
+    /// Roundabouts the plan leaves too little room: shrunk or gone.
+    pub fn rings(&self) -> Vec<citysim_sim::command::RoundaboutChange> {
+        self.previews().flat_map(|p| p.rings.iter().copied()).collect()
+    }
+
     /// Buildings demolished (bulldozed, or in the way of a road).
     pub fn buildings(&self) -> Vec<BuildingId> {
         let mut out: Vec<BuildingId> = self.previews().flat_map(|p| p.buildings.iter().copied()).collect();

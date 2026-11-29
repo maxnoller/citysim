@@ -98,6 +98,30 @@ fn price_line(cost: i64, upkeep_per_day: f64) -> Line {
 pub const LARGE_LOSS_BUILDINGS: usize = 10;
 pub const LARGE_LOSS_PEOPLE: usize = 100;
 
+/// Roundabouts a road plan leaves too little room, one line each: "Medium
+/// roundabout becomes small (less room)", "Small roundabout goes (no room)".
+pub fn ring_lines(changes: &[citysim_sim::command::RoundaboutChange]) -> Vec<Line> {
+    changes
+        .iter()
+        .filter_map(|c| {
+            let before = c.before?;
+            let name = |s: citysim_sim::RoundaboutSize| {
+                let n = s.name();
+                let mut ch = n.chars();
+                ch.next()
+                    .map_or(String::new(), |f| f.to_uppercase().collect::<String>() + ch.as_str())
+            };
+            Some(match c.after {
+                Some(after) => Line::text(
+                    format!("{} roundabout becomes {} (less room)", name(before), after.name()),
+                    Tone::Warn,
+                ),
+                None => Line::text(format!("{} roundabout goes (no room left)", name(before)), Tone::Bad),
+            })
+        })
+        .collect()
+}
+
 pub fn large_loss(buildings: usize, people: usize) -> bool {
     buildings > LARGE_LOSS_BUILDINGS || people > LARGE_LOSS_PEOPLE
 }
@@ -332,6 +356,7 @@ pub fn road(
     }
     // The grown buildings in the road's way go with it.
     lines.extend(loss_lines(world, &plan.eval.buildings(), Some(demolition_cost(plan))));
+    lines.extend(ring_lines(&plan.eval.rings()));
     if let Some(s) = live.and_then(|s| snap_words(s, suspended)) {
         lines.push(Line::text(s, Tone::Accent));
     }
@@ -441,6 +466,7 @@ pub fn upgrade(world: &World, plan: &ToolPlan, dragging: bool) -> Option<Readout
             ));
         }
         lines.extend(loss_lines(world, &plan.eval.buildings(), Some(demolition_cost(plan))));
+        lines.extend(ring_lines(&plan.eval.rings()));
         if let Some(e) = error {
             lines.push(Line::text(super::context::error_text(e), Tone::Bad));
         }
@@ -529,6 +555,7 @@ pub fn bulldoze(plan: &ToolPlan, world: &World, mode: BulldozeMode) -> Option<Re
         lines.push(Line::new("Length", metres(road), Tone::Normal));
     }
     lines.extend(loss_lines(world, &houses, None));
+    lines.extend(ring_lines(&plan.eval.rings()));
     if hint.is_none() && road == 0.0 && houses.is_empty() {
         lines.push(Line::text("Nothing to remove here", Tone::Muted));
     }

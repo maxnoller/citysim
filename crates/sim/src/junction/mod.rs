@@ -195,9 +195,8 @@ impl JunctionState {
     /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.car.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let centre = box_centre(&self.movements);
-            let (conflicts, car) = build_tables(centre, &self.movements, table_body(false));
-            let (long_conflicts, long) = build_tables(centre, &self.movements, table_body(true));
+            let (conflicts, car) = build_tables(&self.movements, table_body(false));
+            let (long_conflicts, long) = build_tables(&self.movements, table_body(true));
             self.conflicts = conflicts;
             self.clear_after = ClearTable {
                 car,

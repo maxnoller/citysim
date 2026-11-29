@@ -120,3 +120,17 @@ pub fn overlapping_bodies(bodies: &[(VehicleId, [[f32; 2]; 4])], tol: f32) -> Ve
     }
     out
 }
+
+/// Put a car with no trip on segment `s` (driving `forward`) at `progress`,
+/// standing (tests).
+pub fn debug_place(world: &mut World, s: SegmentId, forward: bool, progress: f32) -> VehicleId {
+    let mut v = Vehicle {
+        segment: Some(s),
+        forward,
+        progress,
+        seed: world.vehicles.len() as u32,
+        ..Default::default()
+    };
+    set_pose(&world.roads, &mut v);
+    world.vehicles.insert(v)
+}
