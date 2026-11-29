@@ -35,6 +35,7 @@ use citysim_sim::{Building, BuildingId, World, Zone, balance};
 
 use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use super::land::RoadEdges;
+use super::lorry_gen;
 use super::lot_props;
 use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL};
 use super::noise::Stream;
@@ -42,7 +43,6 @@ use super::palette::{self, lin, mix, shade};
 use super::props;
 use super::road_geom::chunk_of;
 use super::scene::WorldMaterials;
-use super::vehicle_gen;
 use crate::shared::{GameSet, SimWorld};
 
 /// Chunk size, metres.
@@ -750,7 +750,7 @@ fn storage(m: &mut MeshBuilder, rng: &mut Stream, level: u8, r: (f32, f32, f32, 
     if level >= 2 && rest > 9.0 && w > 5.0 && rng.chance(0.5) {
         let l = lorry.get_or_insert_with(|| {
             let (cab, cargo, stripe) = palette::TRUCK_LIVERIES[0];
-            vehicle_gen::truck_model(cab, cargo, stripe, 0, super::building_gen::Lod::Mid)
+            lorry_gen::truck_model(cab, cargo, stripe, 0, super::building_gen::Lod::Mid)
         });
         let start = m.pos.len();
         m.append(

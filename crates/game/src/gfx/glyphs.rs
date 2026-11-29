@@ -115,6 +115,7 @@ pub fn runs(text: &str, h: f32) -> Vec<(f32, f32, f32, f32)> {
 /// Draw `text` on a plane: `origin` is the bottom-left of the first letter,
 /// `right` and `up` unit vectors in the plane (the face is `right x up`),
 /// letters `h` high, glowing as `glow` (`None`: plain paint).
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     m: &mut MeshBuilder,
     origin: Vec3,

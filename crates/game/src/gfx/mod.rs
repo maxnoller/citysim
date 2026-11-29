@@ -18,6 +18,7 @@ mod greens;
 mod guides;
 mod land;
 mod loading;
+mod lorry_gen;
 mod lot_props;
 mod lots;
 mod mesh_util;

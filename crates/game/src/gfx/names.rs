@@ -164,6 +164,30 @@ pub fn works_name(seed: u32) -> String {
     format!("{} {}", pick(&WORKS, h), pick(&FAMILIES, h >> 8))
 }
 
+/// The name on a haulier's lorry from a seed ("SPEDITION KESSLER",
+/// "BRANDT LOGISTIK").
+pub fn haulier_name(seed: u32) -> String {
+    let h = hash(seed ^ 0x7feb_352d);
+    let family = pick(&FAMILIES, h >> 8);
+    match h % 5 {
+        0 | 1 => format!("SPEDITION {family}"),
+        2 => format!("{family} LOGISTIK"),
+        3 => format!("{family} TRANSPORTE"),
+        _ => format!("{family} & SÖHNE"),
+    }
+}
+
+/// The name on a removal firm's van from a seed ("UMZÜGE LORENZ").
+pub fn removal_name(seed: u32) -> String {
+    let h = hash(seed ^ 0x846c_a68b);
+    let family = pick(&FAMILIES, h >> 8);
+    if h & 1 == 0 {
+        format!("UMZÜGE {family}")
+    } else {
+        format!("{family} UMZÜGE")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +206,8 @@ mod tests {
             }
             assert!(ok(&office_name(seed)));
             assert!(ok(&works_name(seed)));
+            assert!(ok(&haulier_name(seed)));
+            assert!(ok(&removal_name(seed)));
         }
     }
 

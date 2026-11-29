@@ -26,7 +26,10 @@ pub fn patch(m: &mut MeshBuilder, x0: f32, z0: f32, x1: f32, z1: f32, y: f32, co
 
 /// A parked car (no lights lit) centred at `c` heading along `yaw`.
 pub fn parked_car(m: &mut MeshBuilder, rng: &mut Stream, c: Vec3, yaw: f32) {
-    let body = palette::CAR_BODIES[vehicle_gen::paint(rng.next_u32())];
+    // The plates take their characters from the paint's draw (no draw of
+    // their own: the lot's later draws stay as they were).
+    let draw = rng.next_u32();
+    let body = palette::CAR_BODIES[vehicle_gen::paint(draw)];
     let shape = [1, 1, 4, 0, 1, 4, 2, 5][rng.below(8) as usize];
     // The middle building model takes the simple car (it is a few pixels
     // there); up close the detailed one.
@@ -35,7 +38,7 @@ pub fn parked_car(m: &mut MeshBuilder, rng: &mut Stream, c: Vec3, yaw: f32) {
     } else {
         super::building_gen::Lod::Far
     };
-    let car = vehicle_gen::car_model(body, shape, lod);
+    let car = vehicle_gen::car_model(body, shape, draw, lod);
     let start = m.pos.len();
     m.append(&car, c, yaw, Vec3::ONE, [1.0; 4]);
     // Parked: its lights stay dark at night.
