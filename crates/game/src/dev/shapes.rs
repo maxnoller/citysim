@@ -3,7 +3,8 @@
 //! curved avenue from the highway, a grid rotated 25 degrees north of it
 //! meeting a straight grid south of it, a ring road with a street through
 //! it, curved cul-de-sacs, a five-arm junction, a street leaving the avenue
-//! at 30 degrees and a T on the outside of a bend. The free-form tool
+//! at 30 degrees, a T on the outside of a bend and a street along the
+//! west edge by the river. The free-form tool
 //! samples (`CITYSIM_GFX_TOOLDEMO=4..7`) are placed on it.
 
 use citysim_sim::{Command, Curve, RoadKind, World, Zone};
@@ -230,5 +231,10 @@ pub fn shapes(w: &mut World) -> Vec<String> {
         Zone::Industrial,
         &mut log,
     );
+    // A riverside street along the map's west edge, south of the highway,
+    // joined to the south grid: the river beyond gets a quay beside it.
+    street(w, [12.0, 1110.0], [12.0, 1290.0], &mut log);
+    street(w, [12.0, 1110.0], [xs[0], 1110.0], &mut log);
+    street(w, [12.0, 1290.0], [xs[0], 1290.0], &mut log);
     log
 }

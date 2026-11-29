@@ -39,6 +39,7 @@ mod squares;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
+mod water;
 mod yards;
 mod zones;
 
@@ -87,6 +88,7 @@ impl Plugin for GfxPlugin {
             dev::model_sheet::ModelSheetPlugin,
             people::PeoplePlugin,
         ));
+        app.add_plugins(water::WaterPlugin);
     }
 }
 
@@ -95,3 +97,9 @@ mod reload_tests;
 
 #[cfg(test)]
 mod follow_tests;
+
+#[cfg(test)]
+mod highlight_tests;
+
+#[cfg(test)]
+mod lod_tests;

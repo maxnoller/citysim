@@ -52,7 +52,7 @@ pub struct Curve {
 /// curve is rebuilt on the fly).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArcTable {
-    cum: Vec<f32>,
+    pub(crate) cum: Vec<f32>,
 }
 
 fn add(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {

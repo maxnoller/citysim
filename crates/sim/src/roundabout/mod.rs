@@ -152,6 +152,7 @@ pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
         .map(|s| s.dims().reserve_r())
         .fold(0.0f32, f32::max);
     let boxes = [([pos[0] - r, pos[1] - r], [pos[0] + r, pos[1] + r])];
+    world.cache.ring_changes.push((n, boxes[0]));
     let doomed = crate::blocks::refresh_boxes(world, &boxes);
     crate::growth::remove_buildings(world, &doomed);
     // Cars on an arm that now stand past the ring's give-way line (the ring

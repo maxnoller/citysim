@@ -1278,7 +1278,7 @@ pub fn site(key: ModelKey, stage: u8) -> MeshBuilder {
         z1: d * 0.5,
     };
     let mud = mix(palette::EARTH, Color::srgb_u32(0x8A7558), 0.5);
-    lot_ground(&mut m, lot, mud);
+    m.glow(Glow::Soil, super::mesh_util::SOIL_EARTH, |m| lot_ground(m, lot, mud));
     let body = Rect {
         x0: lot.x0 + 1.2,
         x1: lot.x1 - 1.2,

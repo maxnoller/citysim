@@ -33,7 +33,7 @@ use citysim_sim::{Building, BuildingId, World, Zone, balance};
 
 use super::land::RoadEdges;
 use super::lot_props;
-use super::mesh_util::MeshBuilder;
+use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL};
 use super::noise::Stream;
 use super::palette::{self, lin, mix, shade};
 use super::props;
@@ -398,8 +398,17 @@ fn draw_yard(
             Boundary::Wire,
         ),
     };
+    // Lawns are mown (stripes in the shader), works yards gravel.
+    let surface = match y.kind {
+        Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => Some((Glow::Ground, GROUND_MOWN)),
+        Zone::Industrial => Some((Glow::Soil, SOIL_GRAVEL)),
+        Zone::Commercial => None,
+    };
     for m in [&mut *near, &mut *far] {
-        m.quad_up(q.map(|p| v3(p, GROUND_Y)), lin(ground));
+        match surface {
+            Some((kind, mode)) => m.glow(kind, mode, |m| m.quad_up(q.map(|p| v3(p, GROUND_Y)), lin(ground))),
+            None => m.quad_up(q.map(|p| v3(p, GROUND_Y)), lin(ground)),
+        }
     }
     // Back and both sides; the front (the building's back) stays open.
     // Gardens are hedged at the back; between neighbours mostly fences.
@@ -446,7 +455,9 @@ fn common_green(near: &mut MeshBuilder, far: &mut MeshBuilder, quad: [Vec2; 4], 
     let Some(q) = clear_of_roads(quad, edges) else { return };
     let green = lin(mix(palette::GRASS, palette::GRASS_LIGHT, 0.35));
     for m in [&mut *near, &mut *far] {
-        m.quad_up(q.map(|p| v3(p, GROUND_Y)), green);
+        m.glow(Glow::Ground, GROUND_MOWN, |m| {
+            m.quad_up(q.map(|p| v3(p, GROUND_Y)), green)
+        });
     }
     let area = 0.5 * ((q[2] - q[0]).perp_dot(q[3] - q[1])).abs();
     let mut rng = Stream::new(seed ^ 0x6c3e_9a11);

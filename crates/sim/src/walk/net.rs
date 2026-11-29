@@ -96,6 +96,9 @@ pub struct WalkNet {
     pub(super) node_cross: Vec<Vec<(u8, u32)>>,
     /// Pavement edges per bucket.
     pub(super) grid: Vec<Vec<u32>>,
+    /// Bounding box of each edge's polyline `[min x, min y, max x, max y]`
+    /// (`snap` skips edges that cannot be nearer than the best so far).
+    pub(super) bounds: Vec<[f32; 4]>,
     // Search scratch.
     pub(super) stamp: Vec<u32>,
     pub(super) cur: u32,
@@ -130,6 +133,11 @@ impl WalkNet {
 
     pub(super) fn add_edge(&mut self, a: u32, b: u32, kind: EdgeKind, pts: Vec<[f32; 2]>) {
         let len = poly_len(&pts);
+        let mut bb = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        for q in &pts {
+            bb = [bb[0].min(q[0]), bb[1].min(q[1]), bb[2].max(q[0]), bb[3].max(q[1])];
+        }
+        self.bounds.push(bb);
         self.edges.push(Edge { a, b, len, kind, pts });
     }
 
@@ -142,6 +150,16 @@ impl WalkNet {
         for y in (by - r).max(0)..=(by + r).min(BUCKETS - 1) {
             for x in (bx - r).max(0)..=(bx + r).min(BUCKETS - 1) {
                 for &e in &self.grid[(y * BUCKETS + x) as usize] {
+                    // A lower bound from the edge's box (less a margin for
+                    // rounding): an edge that cannot reach `max`, or come
+                    // as near as the best so far, cannot win.
+                    let bb = self.bounds[e as usize];
+                    let dx = (bb[0] - p[0]).max(p[0] - bb[2]).max(0.0);
+                    let dy = (bb[1] - p[1]).max(p[1] - bb[3]).max(0.0);
+                    let lb = (dx * dx + dy * dy).sqrt() - 0.01;
+                    if lb > max || best.is_some_and(|b| lb > b.0) {
+                        continue;
+                    }
                     let (d, along, q) = poly_nearest(&self.edges[e as usize].pts, p);
                     if d <= max && best.is_none_or(|b| (d, e) < (b.0, b.1)) {
                         best = Some((d, e, along, q));

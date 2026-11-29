@@ -66,6 +66,7 @@ pub(super) fn drafts(curve: &Curve, depth: i32) -> Vec<Draft> {
 
 /// A new lattice in the lowest free slot.
 pub(super) fn alloc(z: &mut Zoning, l: Lattice) -> LatticeId {
+    z.index.0.clear();
     match z.lattices.iter().position(|x| x.is_none()) {
         Some(k) => {
             z.lattices[k] = Some(l);
