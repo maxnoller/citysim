@@ -16,7 +16,6 @@ use bevy::prelude::*;
 use super::building_gen::{
     Face, Rect, Roof, Win, body, cornice, downpipe, flat_patch, lot_ground, pitched, roof_details, spread,
 };
-use super::building_house::tree_in;
 use super::glyphs;
 use super::mesh_util::{Glow, MeshBuilder};
 use super::names;
@@ -105,7 +104,8 @@ pub(super) fn office(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: 
     let sign = rng.pick(&palette::FIRM_SIGNS);
     let attic = !old && storeys >= 4 && rng.chance(0.55);
     let hipped = old && rng.chance(0.5);
-    let trees = rng.chance(0.6);
+    // (A draw for the trees that stood in the forecourt.)
+    let _ = rng.chance(0.6);
     let name_seed = rng.next_u32();
     let wide = lot.w() > 12.0;
     let margin = if wide { 1.0 } else { 0.5 };
@@ -113,7 +113,7 @@ pub(super) fn office(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: 
         x0: lot.x0 + margin,
         x1: lot.x1 - margin,
         z0: lot.z0 + 0.6,
-        z1: lot.z1 - 2.2,
+        z1: lot.z1 - margin - 0.4,
     };
     let sh = 3.3;
     let ground = 3.8;
@@ -339,23 +339,18 @@ pub(super) fn office(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, storeys: 
         let mut scratch = MeshBuilder::new();
         roof_details(&mut scratch, rng, r, top);
     }
-    // The forecourt: paving, a tree or two, bicycle stands (near).
-    if trees && wide {
-        tree_in(m, rng, lot, Vec2::new(lot.x0 + 1.6, lot.z1 - 1.2), 0.45);
-        tree_in(m, rng, lot, Vec2::new(lot.x1 - 1.6, lot.z1 - 1.2), 0.45);
-    } else {
-        for _ in 0..8 {
-            rng.next_u32();
-        }
+    // The forecourt: bicycle stands (near).
+    for _ in 0..8 {
+        rng.next_u32();
     }
     m.fine_only(|m| {
         let x = r.x0 + door_a + 2.3;
         if x + 1.6 < lot.x1 {
             for k in 0..4 {
-                let c = Vec3::new(x + k as f32 * 0.45, 0.0, lot.z1 - 1.0);
+                let c = Vec3::new(x + k as f32 * 0.45, 0.0, lot.z1 - 0.35);
                 m.cuboid(
-                    c - Vec3::new(0.02, 0.0, 0.3),
-                    c + Vec3::new(0.02, 0.75, 0.3),
+                    c - Vec3::new(0.02, 0.0, 0.25),
+                    c + Vec3::new(0.02, 0.75, 0.25),
                     palette::METAL_DARK,
                 );
             }
