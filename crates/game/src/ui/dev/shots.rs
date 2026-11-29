@@ -528,6 +528,8 @@ fn steps() -> Vec<Step> {
                 w.write_message(UiAction::Place(id));
                 let p = building_pos(w, Some(id)).unwrap_or_default();
                 look(w, p, 160.0);
+                // The cursor out on the open land, off the panel.
+                point(w, Some([p[0] - 400.0, p[1] - 400.0]));
             },
         },
         Step {

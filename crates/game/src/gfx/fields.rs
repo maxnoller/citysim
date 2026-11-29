@@ -30,7 +30,7 @@ const HAZE_Y: [f32; 3] = [21.0, 31.0, 44.0];
 const STAIN_Y: f32 = 0.055;
 /// The haze's colour, and how thick it gets (per layer) in bad air.
 const HAZE_RGB: [f32; 3] = [0.66, 0.61, 0.53];
-const HAZE_MAX_ALPHA: f32 = 0.26;
+const HAZE_MAX_ALPHA: f32 = 0.14;
 /// Air (index points) where haze starts and where it is thickest.
 const HAZE_AIR: [f32; 2] = [10.0, 55.0];
 const STAIN_RGB: [f32; 3] = [0.40, 0.35, 0.26];
