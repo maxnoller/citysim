@@ -176,8 +176,7 @@ impl RebuildBudget {
 impl Share<'_> {
     /// The frame's budget is used up (counting this cache's work so far).
     pub fn spent(&self) -> bool {
-        !self.budget.unlimited
-            && self.budget.used_ms() + self.start.elapsed().as_secs_f64() * 1000.0 > REBUILD_MS
+        !self.budget.unlimited && self.budget.used_ms() + self.start.elapsed().as_secs_f64() * 1000.0 > REBUILD_MS
     }
 
     /// No limit this frame.

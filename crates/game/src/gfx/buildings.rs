@@ -14,11 +14,11 @@ use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 
 use super::building_gen::{self, Lod, ModelKey, OFFICE_GROUND, VARIANTS};
+use super::follow::{DirtyChunks, WorldChanges};
 use super::land::{self, Inset, Lot, RoadEdges};
 use super::mesh_util::add_gpu;
-use super::scene::{QualityApplied, WorldMaterials};
-use super::follow::{DirtyChunks, WorldChanges};
 use super::road_geom::chunk_of;
+use super::scene::{QualityApplied, WorldMaterials};
 use crate::shared::{GameSet, GraphicsQuality, SimWorld, WorldCamera};
 
 const GROW_SECS: f32 = 0.75;

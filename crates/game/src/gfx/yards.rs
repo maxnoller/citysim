@@ -31,6 +31,7 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use citysim_sim::{Building, BuildingId, World, Zone, balance};
 
+use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use super::land::RoadEdges;
 use super::lot_props;
 use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL};
@@ -40,7 +41,6 @@ use super::props;
 use super::road_geom::chunk_of;
 use super::scene::WorldMaterials;
 use super::vehicle_gen;
-use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use crate::shared::{GameSet, SimWorld};
 
 /// Chunk size, metres.

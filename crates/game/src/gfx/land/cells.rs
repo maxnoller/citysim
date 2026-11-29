@@ -53,6 +53,9 @@ pub struct FitCache {
     pub(super) pending: Option<Vec<CellRef>>,
 }
 
+/// How far from a cell road edges can change its fit, metres.
+const FIT_PAD_M: f32 = 12.0;
+
 /// Time [`warm_fits`] may spend a frame, milliseconds.
 pub(super) const WARM_MS: f64 = 1.5;
 
@@ -61,9 +64,20 @@ impl FitCache {
     pub(super) fn follow(&mut self, world: &World, edges: &RoadEdges) {
         if self.key != edges.key {
             self.key = edges.key;
-            self.quads.clear();
+            // A cell's fit changes only with the road edges near it (and
+            // its lattice: a lattice made again for a changed road lies
+            // there too): the rest stay.
+            let keep = |c: &CellRef| {
+                world.zoning.lattice(c.lattice).is_some_and(|l| {
+                    let q = l.cell_corners(c.i, c.j).map(Vec2::from);
+                    let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - Vec2::splat(FIT_PAD_M);
+                    let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + Vec2::splat(FIT_PAD_M);
+                    edges.unchanged_in(lo, hi)
+                })
+            };
+            self.quads.retain(|c, _| keep(c));
+            self.shape_of.retain(|c, _| keep(c));
             self.shapes = None;
-            self.shape_of.clear();
             self.pending = None;
         }
         if self.shapes.is_none() && world.zoning.lattices().nth(1).is_some() {
@@ -112,7 +126,9 @@ pub(super) fn warm_fits(
     let budget = FrameBudget::start(WARM_MS);
     let c = cache.bypass_change_detection();
     c.follow(world, &edges);
-    let mut pending = c.pending.take().unwrap_or_else(|| {
+    let cached = &c.quads;
+    let listed = c.pending.take();
+    let mut pending = listed.unwrap_or_else(|| {
         let mut v: Vec<CellRef> = world
             .zoning
             .lattices()
@@ -122,6 +138,7 @@ pub(super) fn warm_fits(
                     .filter(|(_, z)| z.usable())
                     .map(move |(&(i, j), _)| CellRef::new(id, i, j))
             })
+            .filter(|x| !cached.contains_key(x))
             .collect();
         v.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
         v

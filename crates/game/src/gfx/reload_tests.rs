@@ -234,9 +234,17 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
     let mut fresh = app(w);
     settle(&mut fresh);
     let (a, b) = (content(&mut followed), content(&mut fresh));
-    assert!(a.0.len() > 10 && !a.1.is_empty(), "{} chunks, {} buildings", a.0.len(), a.1.len());
+    assert!(
+        a.0.len() > 10 && !a.1.is_empty(),
+        "{} chunks, {} buildings",
+        a.0.len(),
+        a.1.len()
+    );
     let only_a: Vec<_> = a.0.iter().filter(|x| !b.0.contains(x)).collect();
     let only_b: Vec<_> = b.0.iter().filter(|x| !a.0.contains(x)).collect();
-    assert!(only_a.is_empty() && only_b.is_empty(), "followed only: {only_a:?}\nfresh only: {only_b:?}");
+    assert!(
+        only_a.is_empty() && only_b.is_empty(),
+        "followed only: {only_a:?}\nfresh only: {only_b:?}"
+    );
     assert_eq!(a.1, b.1, "buildings placed differently");
 }

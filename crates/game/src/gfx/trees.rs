@@ -434,8 +434,12 @@ fn rebuild_trees(
             for a in made {
                 state.dirty.mark_area(a, size, 0.0);
             }
-            let gone: Vec<citysim_sim::changes::Area> =
-                state.greens_area.iter().filter(|(k, _)| !now.contains(k)).map(|(_, a)| *a).collect();
+            let gone: Vec<citysim_sim::changes::Area> = state
+                .greens_area
+                .iter()
+                .filter(|(k, _)| !now.contains(k))
+                .map(|(_, a)| *a)
+                .collect();
             for a in gone {
                 state.dirty.mark_area(a, size, 0.0);
             }
