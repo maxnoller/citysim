@@ -1380,6 +1380,31 @@ mod tests {
     }
 
     #[test]
+    fn fields_round_trip_and_damaged_fields_are_refused() {
+        let w = town();
+        assert!(w.fields.pieces().count() > 0);
+        let loaded = load(&save(&w)).unwrap();
+        assert!(loaded.fields == w.fields);
+        // A piece cut short, then a grid of another size: refused, naming
+        // the fields.
+        for cut in [true, false] {
+            let mut e = ExtensionV15::of(&w);
+            if cut {
+                let p = e.fields.pieces.iter_mut().flatten().next().unwrap();
+                p.layers.truncate(10);
+            } else {
+                e.fields.side += 1;
+            }
+            let mut bytes = body_only(&w);
+            bytes.extend_from_slice(&postcard::to_stdvec(&(EXTENSION_VERSION, e)).unwrap());
+            match load(&bytes) {
+                Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Fields, "{c}"),
+                other => panic!("{:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    #[test]
     fn traffic_losses_are_kept_per_day() {
         let mut w = town();
         for _ in 0..balance::TICKS_PER_DAY {

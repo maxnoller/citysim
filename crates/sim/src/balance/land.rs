@@ -148,7 +148,7 @@ pub const GROWTH_CLEARLY_BETTER: f32 = 0.1;
 /// Rent and the business tax follow land value: times `RENT_LAND[0] +
 /// RENT_LAND[1] * value` (about 1 at a middling value of 0.45).
 pub const RENT_LAND: [f32; 2] = [0.66, 0.75];
-pub const TAX_LAND: [f32; 2] = [0.82, 0.40];
+pub const TAX_LAND: [f32; 2] = [0.9, 0.3];
 /// Property tax on homes: this share of the rent, at the default tax rate.
 pub const PROPERTY_TAX_OF_RENT: f32 = 0.03;
 /// Newcomers choosing among homes count a home of no value as this much

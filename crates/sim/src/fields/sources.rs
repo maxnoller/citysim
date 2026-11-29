@@ -143,7 +143,7 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
     }
 }
 
-/// Squares, greens and pedestrian streets, into the next cycle's sources
+/// Squares and pedestrian streets, into the next cycle's sources
 /// (once a cycle).
 pub(super) fn statics(world: &mut World) {
     let squares = squares(world);
@@ -168,6 +168,7 @@ fn squares(world: &mut World) -> std::sync::Arc<Vec<Static>> {
     {
         return v.clone();
     }
+    let _p = crate::prof::span("fields.statics_squares");
     let v: Vec<Static> = world
         .zoning
         .cells()
@@ -179,8 +180,11 @@ fn squares(world: &mut World) -> std::sync::Arc<Vec<Static>> {
     v
 }
 
-/// The greens (left-over land made into small parks) and the pedestrian
-/// streets (cached until the roads change).
+/// The pedestrian streets, a point every 8 m (cached until the roads
+/// change: one pass over the road pieces). The small greens on left-over
+/// land (`faces::leftovers`) are not counted: finding them walks every face
+/// of the road network, too much for a step after every road edit; parks
+/// the player places will come with the services (`land::Hooks`).
 fn greens(world: &mut World) -> std::sync::Arc<Vec<Static>> {
     let key = (world.versions.roads, world.zoning.roads_version);
     if let Some((k, v)) = &world.cache.land_greens
@@ -188,20 +192,8 @@ fn greens(world: &mut World) -> std::sync::Arc<Vec<Static>> {
     {
         return v.clone();
     }
+    let _p = crate::prof::span("fields.statics_roads");
     let mut v: Vec<Static> = Vec::new();
-    for g in crate::faces::leftovers(world) {
-        // Bigger greens count for more; one point every 8 m.
-        let strength = (140.0 + g.area_m2 / 12.0).min(255.0) as u8;
-        let every = (crate::CELL_SIZE / g.step).max(1.0) as u32;
-        for y in (0..g.size[1]).step_by(every as usize) {
-            for x in (0..g.size[0]).step_by(every as usize) {
-                if g.inside[(y * g.size[0] + x) as usize] {
-                    let p = [g.origin[0] + x as f32 * g.step, g.origin[1] + y as f32 * g.step];
-                    v.push((p, 1, strength));
-                }
-            }
-        }
-    }
     for seg in world.roads.segments.values() {
         if seg.kind != crate::RoadKind::Pedestrian {
             continue;

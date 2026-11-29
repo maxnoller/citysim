@@ -28,6 +28,11 @@ fn main() {
             dump(&w, &format!("{out}/{name}"));
             summary(&w);
         }
+        // The summary of a saved city.
+        Some("stats") => {
+            let w = World::load(&std::fs::read(&args[1]).expect("read save")).expect("save loads");
+            summary(&w);
+        }
         // The step's phases over `TICKS` steps of a saved city (where the
         // time goes).
         Some("prof") => {

@@ -17,7 +17,7 @@
 //! (works on shift, shops and bars at night, workplaces, how much of each
 //! cell is built), the cars on the road every
 //! [`balance::FIELD_TRAFFIC_SAMPLE_TICKS`] (by class and speed), and once a
-//! cycle the squares, greens and pedestrian streets.
+//! cycle the squares and pedestrian streets.
 //!
 //! Each cell then works out, from its sources and its neighbours:
 //! * **air**: carried by the wind (a semi-Lagrangian step: the air that now
@@ -73,7 +73,7 @@ pub enum Layer {
     /// Land value (0..1) and its slow mean.
     Value,
     ValueSlow,
-    /// How near (1 here, 0 out of reach) parks, squares and greens; shops,
+    /// How near (1 here, 0 out of reach) parks and squares; shops,
     /// cafés and bars; workplaces; the town centre and pedestrian streets;
     /// a works.
     Green,
@@ -420,7 +420,7 @@ pub(crate) fn tick(world: &mut World) {
 
 /// A new cycle: what was gathered becomes what feeds it, the air made in
 /// the last one becomes the air, the neighbours of pieces with anything in
-/// them are made, and the squares, greens and pedestrian streets are put
+/// them are made, and the squares and pedestrian streets are put
 /// into the next cycle's sources.
 fn start_cycle(world: &mut World) {
     let f = &mut world.fields;
