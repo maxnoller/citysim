@@ -274,9 +274,15 @@ fn rebuild_yards(
         st.dirty.clear(c);
         let yards = by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
         let hash = yard_hash(yards);
-        // The same yards can still need re-drawing (they are fitted to the
-        // road edges beside them, which the hash does not see): a chunk a
-        // change reached is always redone.
+        // The same yards with the same road edges beside them (they are
+        // fitted to those, which the hash does not see): nothing to redo.
+        let (lo, hi) = (c.as_vec2() * CHUNK_M, (c.as_vec2() + 1.0) * CHUNK_M);
+        if !all
+            && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash)
+            && edges.unchanged_in(lo - Vec2::splat(REACH_M), hi + Vec2::splat(REACH_M))
+        {
+            continue;
+        }
         let mut near = MeshBuilder::new();
         let mut far = MeshBuilder { lod: true, ..default() };
         let mut lines: HashSet<[i32; 4]> = HashSet::new();
