@@ -112,14 +112,15 @@ pub fn milestone(pop: u32) -> (&'static str, Option<(&'static str, u32)>, f32) {
     }
 }
 
-/// A name for the city from its world seed.
+/// A name for the city from its world seed: an invented root and the ending of a German place name (the roots are
+/// no words, so the names are of no real place).
 pub fn city_name(seed: u64) -> String {
     const HEADS: [&str; 16] = [
-        "Ash", "Elm", "Brook", "Wren", "Stone", "Mill", "Oak", "Hollow", "Lark", "Fern", "Clay", "Marsh", "Holt",
-        "Pine", "Kings", "Alder",
+        "Vessen", "Kardel", "Ormel", "Trebbel", "Mirren", "Silden", "Falmer", "Ulven", "Quarn", "Holvern", "Brassel",
+        "Wanzel", "Gerwel", "Pfannel", "Lunder", "Dormel",
     ];
     const TAILS: [&str; 12] = [
-        "ford", "field", "haven", "bury", "wick", "dale", "port", "ton", "mere", "stead", "worth", "gate",
+        "au", "feld", "bach", "stedt", "heim", "dorf", "brück", "hausen", "rode", "ingen", "hagen", "wald",
     ];
     let h = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17);
     let head = HEADS[(h % HEADS.len() as u64) as usize];
@@ -533,5 +534,9 @@ mod tests {
     fn city_names_are_stable() {
         assert_eq!(city_name(7), city_name(7));
         assert!(city_name(1).len() >= 5);
+        // Invented roots with German endings.
+        let names: std::collections::BTreeSet<String> = (0..64).map(city_name).collect();
+        assert!(names.len() > 40, "{names:?}");
+        assert!(names.iter().all(|n| !n.contains("worth") && !n.starts_with("Kings")));
     }
 }

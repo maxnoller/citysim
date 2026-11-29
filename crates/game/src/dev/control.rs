@@ -198,7 +198,7 @@ fn stats_line(sim: &SimWorld, clock: &SimClock, tool: ActiveTool, overlay: Overl
     let s = &w.stats;
     let e = &w.economy;
     // Zoned, still empty cells per zone (what a player sees as free land).
-    let mut free = [0u32; 3];
+    let mut free = [0u32; citysim_sim::Zone::ALL.len()];
     for (_, zc) in w.zoning.cells() {
         if zc.free()
             && let Some(z) = zc.zone
@@ -210,7 +210,7 @@ fn stats_line(sim: &SimWorld, clock: &SimClock, tool: ActiveTool, overlay: Overl
         "day={} hour={:.2} tick={} pop={} households={} unemployment={:.3} jobs={} buildings={} res={} com={} ind={} \
          cars={} money={} income={} expenses={} tax={:.3} commute_s={:.1} speed={:.2} congestion={:.3} \
          demand_r={:.3} demand_c={:.3} demand_i={:.3} paused={} speed_idx={} segments={} nodes={} road_cells={} \
-         tool={} overlay={:?} days_logged={} free_r={} free_c={} free_i={} {}",
+         tool={} overlay={:?} days_logged={} free_r={} free_c={} free_i={} free_m={} free_h={} {}",
         w.time.day,
         w.time.hour(),
         w.time.tick,
@@ -244,6 +244,8 @@ fn stats_line(sim: &SimWorld, clock: &SimClock, tool: ActiveTool, overlay: Overl
         free[0],
         free[1],
         free[2],
+        free[3],
+        free[4],
         extra,
     )
 }
