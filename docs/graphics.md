@@ -220,9 +220,11 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `roads` keeps street furniture clear of driveways (`buildings::DrivewayMouths`).
 - `ring_geom` draws a roundabout inside its junction mesh: the circulating carriageway with kerb fillets onto the
   outer kerb, a pavement round the outside, an island with a mountable apron (a low painted dome on a mini) and a
-  planting or feature picked by a seed from the ring's position (the same after a save and load), lane line,
-  circulation arrows, a zebra per arm, splitter islands on street arms, lamps. Its give-way lines and signs are
-  drawn by `signals`.
+  planting or feature picked by a seed from the ring's position (the same after a save and load), lane line
+  (dashed on two lanes, solid between a grand ring's three: lanes by exit, no changing), circulation arrows, a zebra
+  per arm, splitter islands on street arms, lamps; a grand ring's slip lanes as their own strips with edge lines
+  along the sim's slip paths (`RingDraw::slips`), the pavement outside them. Its give-way lines and signs are drawn by
+  `signals`.
 - `signals`: static furniture (poles, mast arms over avenues, signs, shark teeth) is one mesh per junction, rebuilt
   when its control or geometry changes; each signal head has one lens entity that swaps mesh and material handle
   when the aspect changes.

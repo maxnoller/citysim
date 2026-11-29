@@ -72,7 +72,7 @@ What the tools do:
 - **Upgrade**: click a road for the stretch between junctions, or drag along it for a part. It becomes the chosen
   kind.
 - **Junctions** (J): a click switches a junction's control, or builds a roundabout with the drawer's "Ring" size
-  (`ToolOptions::ring_brush`, `UiAction::RingBrush`).
+  (`ToolOptions::ring_brush`, `UiAction::RingBrush`: mini, small, compact, medium, large, grand).
   - Ring previews are checked on the frame (`World::preview`), cached until the node, size or world changes.
   - A click made while a plan is still going out in parts waits for its last part (`ToolState::junction_wait`, the
     simulation held).
