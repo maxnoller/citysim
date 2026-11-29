@@ -15,6 +15,8 @@
 //! and `<scenario>_seed<k>_hours.csv` (per in-game hour: mean and peak cars
 //! on the road, the share of cars with an identified driver, trucks, cars
 //! given up, departures waiting). `--days N` overrides the length.
+//! `CITYSIM_HEADLESS_SAVES=dir` also writes each run's final save and the
+//! same world loaded and saved again (`<scenario>_seed<k>[_reload].citysave`).
 //! "min" is real minutes assuming the player runs at 2.5x on average.
 //! Money columns: `income` (taxes), `upkeep` (roads), `svc` (services),
 //! `net` (income - upkeep - services, before construction), `d/100c`
@@ -511,6 +513,15 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     }
     std::fs::write(format!("{out_dir}/{}_seed{seed}_days.csv", sc.name), daily).expect("write csv");
     std::fs::write(format!("{out_dir}/{}_seed{seed}_hours.csv", sc.name), hours).expect("write csv");
+    if let Ok(dir) = std::env::var("CITYSIM_HEADLESS_SAVES") {
+        // The final world and the same world loaded and saved again, for
+        // byte comparisons between builds.
+        let bytes = w.save();
+        let again = World::load(&bytes).expect("load own save").save();
+        std::fs::create_dir_all(&dir).expect("saves dir");
+        std::fs::write(format!("{dir}/{}_seed{seed}.citysave", sc.name), &bytes).expect("write save");
+        std::fs::write(format!("{dir}/{}_seed{seed}_reload.citysave", sc.name), &again).expect("write save");
+    }
     let day_of = |t: Option<u64>| {
         t.map_or("-".to_string(), |t| {
             format!("{}", t / balance::TICKS_PER_DAY as u64 + 1)

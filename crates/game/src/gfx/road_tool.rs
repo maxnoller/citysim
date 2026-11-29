@@ -216,6 +216,9 @@ fn plan_meshes(view: &CurveToolView, k: f32) -> (MeshBuilder, MeshBuilder) {
     for (curve, change) in &view.pieces {
         let seg = SegLayout::bare(curve, kind);
         road_geom::mesh_segment_with(&mut road, &seg, false);
+        // The ghost blends by the vertex alpha, which holds surface
+        // coordinates for the city shader.
+        road.opaque();
         let edge = if *change == PieceChange::New { WHITE } else { AMBER };
         // A soft fill of the road's width (what the x-ray copy shows of it
         // through trees and buildings).

@@ -382,7 +382,13 @@ half): always re-check ids held across frames.
 - Searches are budgeted (`PATH_EXPANSIONS_PER_TICK` 2,500; re-plans first, departures at least half) and at most
   `DEPARTURES_PER_TICK` (24) waiting departures are tried per tick.
 - Road edits re-anchor cars by position; broken routes are re-planned; cars whose road vanished are removed and their
-  trip ends off screen.
+  trip ends off screen. Only the cars an edit concerns are looked at and queued for a new route (`blocks::sync` notes
+  the change, `derived::RoadChange`: segments made, changed or removed, their nodes, rings set or taken away, and the
+  boxes of their old and new centre lines): a car on, in a junction of, or routed over a changed piece, routed through
+  a node a changed road meets, or bound for a place within the access search (`ACCESS_SEARCH_CELLS` + 1 cells) of a
+  changed piece. Broken routes go to the front of the queue. Cars elsewhere keep their routes (a new road far from
+  them is not considered until their next trip). A road change not made by a command and not noted (none today)
+  queues every car.
 
 ### Driving rules
 
@@ -491,8 +497,10 @@ half): always re-check ids held across frames.
 - At most `walk::walker_budget(world)` people walk on the map at once (`WALKERS_PER_1000` 300 per 1,000 residents,
   200-8,000); beyond it walks are timed off screen. A walked commute plans by the walking time, counts as a fine
   commute for happiness and loses no business tax to traffic.
-- A road edit makes every walker find their way again from where they stand (`Walking::routes_for`); without a way
-  they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
+- After a road edit the walkers whose way ahead, position or door comes within `REDO_REACH_M` (50 m) of a changed
+  piece find their way again from where they stand, the first time the walking network is made for the new roads
+  (`Walking::routes_for`; the changed boxes gather in `Walking::redo` until then, saved in block 8; `None`, every
+  walker, when not known); without a way they finish off screen. `walking.stats` (`WalkStats`: walks today / yesterday and by hour against other trips,
   `share()`).
 - Cars give way: a car does not enter a junction while someone is on, or stepping onto, the zebra of its own arm on its
   half of the road; at junctions without signals a turning car pulls into the box and waits there, short of the zebra
@@ -863,15 +871,17 @@ half): always re-check ids held across frames.
   6. walkers, crossing timers by `CrossingKey`, the day's walking counts, `routes_for`;
   7. roundabouts `(node, size)` and yesterday's roundabout upkeep; rings are restored before the walking network is
      made for them. In the body a roundabout's control is written as `Priority`;
-  11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
-      growth; written as town housing in the body); 10 is reserved for another branch;
-  9. the town centre: its cells and buildings (written as residential in the body), its pending growth
-     (`GrowthState::acc_mixed`), and the day's trips by mode;
   8. the uses of buildings the body does not describe (several uses, or one other than their zone's) and the use of
      each job at a workplace of more than one (`Job::work`). In the body a building is written with the use of its
      zone (its homes on residential land), or else its ground floor's, as its capacity and occupancy, so an older
-     build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use.
-- What loads: format 7 with any block 1-9 or 11 (a block older than 6 leaves walks timed off screen); block grids are found
+     build reads it as a building of that use; without block 8 a job is for its workplace's first workplace use;
+  9. the town centre: its cells and buildings (written as residential in the body), its pending growth
+     (`GrowthState::acc_mixed`), and the day's trips by mode;
+  10. `Walking::redo`, where the roads changed since the walkers found their way (a block 1-9 save gets `Some([])`
+     when its walkers were routed for its roads, else `None`).
+  11. building forms that differ from what zone and level imply, and the houses zone (cells, buildings, pending
+      growth; written as town housing in the body).
+- What loads: format 7 with any block 1-11 (a block older than 6 leaves walks timed off screen); block grids are found
   again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
   move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
   (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
@@ -881,7 +891,10 @@ half): always re-check ids held across frames.
   the rest stay until rebuilt. Format 5 is refused (`LoadError::UnsupportedVersion(5)`), as is anything below 3.
 - `World::load` rejects structurally damaged saves (`LoadError::Corrupt`). Fixtures in `crates/sim/tests/data/`:
   `v3_town.citysave`, `curves_v6.citysave`, `hand_blocks_v7.citysave`.
-- Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices).
+- Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices), and the
+  state otherwise built on first use is built then too: the junctions' remembered inputs (so the first edit after a
+  load rebuilds only the junctions it touches), the driving tables, each junction movement's arc table and clearing
+  table. Load time is linear in the city (`--example scale`).
 
 ## Scenarios, tests and tools
 

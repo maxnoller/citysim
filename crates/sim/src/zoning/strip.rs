@@ -21,7 +21,7 @@ pub struct Strip {
 
 /// How far from its kerb line a strip's cells can reach (and its inverse
 /// mapping is trusted), metres.
-pub(super) const STRIP_REACH: f32 = (crate::balance::MAX_BLOCK_DEPTH as f32 + 1.5) * CELL_SIZE;
+pub(crate) const STRIP_REACH: f32 = (crate::balance::MAX_BLOCK_DEPTH as f32 + 1.5) * CELL_SIZE;
 
 impl Strip {
     pub fn new(i0: i32, frames: Vec<([f32; 2], [f32; 2])>) -> Strip {

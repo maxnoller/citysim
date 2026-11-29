@@ -137,12 +137,16 @@ pub(crate) fn update(world: &mut World) {
     } else {
         0.0
     };
-    s.congested_segments = world
-        .roads
-        .segments
-        .values()
-        .filter(|seg| seg.congestion() > balance::JAMMED_CONGESTION)
-        .count() as u32;
+    // Counted by the traffic tick if the roads are as they were then.
+    s.congested_segments = match world.cache.jammed {
+        Some((v, n)) if v == world.versions.roads => n,
+        _ => world
+            .roads
+            .segments
+            .values()
+            .filter(|seg| seg.congestion() > balance::JAMMED_CONGESTION)
+            .count() as u32,
+    };
     s.congestion_share = world.traffic.congestion_share;
     world.stats = s;
 }

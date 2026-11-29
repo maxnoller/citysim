@@ -194,7 +194,7 @@ pub fn add_gateway_bypass(w: &mut World, kind: RoadKind) -> (u32, i64) {
 const PLAYER_RESERVE: i64 = 5_000;
 
 /// How a [`GridPlayer`] lays out its roads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     /// Streets only.
     Streets,
@@ -228,7 +228,7 @@ impl Layout {
 
 /// A block of the progressive grid: `x0..=x0+10`, `y0..=y0+5` (cells), roads
 /// on its border, the inside zoned.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Block {
     x0: i32,
     y0: i32,
@@ -285,7 +285,7 @@ impl Block {
 /// afford it). Rows of housing, shops and industry alternate on both sides
 /// of the avenue so every neighbourhood has jobs nearby; the city grows east
 /// column by column, then outwards.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GridPlayer {
     /// Next block index per zone (`derived::zone_index` order).
     next: [usize; 5],
@@ -357,6 +357,50 @@ impl GridPlayer {
             layout: Layout::Hierarchy,
             ..GridPlayer::new(&Zone::APART)
         }
+    }
+
+    /// The hierarchy player's blocks over the whole map: 23 columns and 24
+    /// rows on each side of the trunk (1,104 blocks, every cell of land
+    /// zoned), handed out nearest the highway first so the city grows
+    /// outwards as a compact half-disc. Rows repeat the mixed pattern of
+    /// [`GridPlayer::new`] (housing next to jobs). The scale benchmark's
+    /// city (`examples/scale.rs`).
+    pub fn dense_map() -> GridPlayer {
+        use Zone::{Commercial as C, Industrial as I, Residential as R};
+        const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
+        const SOUTH: [Zone; 8] = [R, C, R, I, I, R, I, C];
+        let mut lists: [Vec<(i64, Block)>; 5] = Default::default();
+        for j in 0..23 {
+            for row in 0..24 {
+                for north in [true, false] {
+                    let x0 = 20 + 10 * j;
+                    let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
+                    let z = if north {
+                        NORTH[row as usize % 8]
+                    } else {
+                        SOUTH[row as usize % 8]
+                    };
+                    // Doubled block centre against the trunk's start.
+                    let (dx, dy) = ((2 * x0 + 10 - 40) as i64, (2 * y0 + 5 - 256) as i64);
+                    lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, Block { x0, y0 }));
+                }
+            }
+        }
+        let lists = lists.map(|mut l| {
+            l.sort_by_key(|(d, b)| (*d, b.x0, b.y0));
+            l.into_iter().map(|(_, b)| b).collect()
+        });
+        GridPlayer {
+            lists,
+            layout: Layout::Hierarchy,
+            ..GridPlayer::new(&Zone::APART)
+        }
+    }
+
+    /// Blocks of each zone type `[R, C, I]` this player has built and has
+    /// still to build.
+    pub fn blocks_left(&self) -> [usize; 3] {
+        [0, 1, 2].map(|z| self.lists[z].len() - self.next[z])
     }
 
     /// Same blocks, but every row hangs off one spine (all zone types).
