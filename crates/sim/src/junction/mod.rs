@@ -184,6 +184,16 @@ impl PartialEq for ClearTable {
 }
 
 impl JunctionState {
+    /// Build the caches a loaded state lacks: each movement's arc table
+    /// (without it every pose along the movement builds the table again)
+    /// and [`JunctionState::clear_after`].
+    pub(crate) fn restore_caches(&mut self) {
+        for m in &mut self.movements {
+            m.restore_arc();
+        }
+        self.ensure_clear();
+    }
+
     /// Fill [`JunctionState::clear_after`] if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.0.is_empty() && !self.movements.is_empty() {
