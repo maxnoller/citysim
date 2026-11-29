@@ -145,7 +145,15 @@ fn band(m: &mut MeshBuilder, pts: &[Vec2], half: f32, y: f32, col: [f32; 4]) {
     for w in pts.windows(2) {
         let d = (w[1] - w[0]).normalize_or_zero();
         let n = perp(d) * half;
-        m.quad_up([lift(w[0] - n, y), lift(w[1] - n, y), lift(w[1] + n, y), lift(w[0] + n, y)], col);
+        m.quad_up(
+            [
+                lift(w[0] - n, y),
+                lift(w[1] - n, y),
+                lift(w[1] + n, y),
+                lift(w[0] + n, y),
+            ],
+            col,
+        );
     }
 }
 
@@ -259,7 +267,14 @@ fn ring_marks(m: &mut MeshBuilder, node: &NodeLayout, r: &RingDraw, white: [f32;
     // to its exits, nobody changes lanes on the ring).
     if d.lanes >= 3 {
         for k in 1..d.lanes {
-            annulus(m, c, d.outer_r - d.lane_w * k as f32 - 0.08, d.outer_r - d.lane_w * k as f32 + 0.08, MARK_Y, white);
+            annulus(
+                m,
+                c,
+                d.outer_r - d.lane_w * k as f32 - 0.08,
+                d.outer_r - d.lane_w * k as f32 + 0.08,
+                MARK_Y,
+                white,
+            );
         }
     }
     // Lane line of a two-lane ring: dashes round it.
