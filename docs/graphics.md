@@ -65,7 +65,17 @@ z-fight. Tests live in files of their own:
   of greens made or gone), roads (chunk hashes from the layout: each segment's curve, cuts, kind and whole
   cross-section, kerb bays, turn pockets, zebras, dropped kerbs and driveways; each node's arms with their kinds),
   squares (128 m), and the land fits (`FitCache` drops only the cells of
-  the road-edge buckets that changed).
+  the road-edge buckets that changed). The road layout itself is kept piece by piece (`road_geom::LiveLayout`: each
+  segment and node laid out again only when its own inputs changed, `SharedLayout::change_since` tells readers
+  which); road edges, junction furniture, quays and driveway mouths follow it. Zones and lot markers redo the chunks
+  the zoning and road changes reached (`cells_by_chunk_in`, through `zoning::cells_in_box`). Greens keep their faces
+  by segment (`FaceBook`) and walk again the faces round the roads a frame touched, 16 roads at a time for at most
+  `greens::WALK_MS` (1.5 ms) a frame; the roads a frame's zoning changes reach are found in one query over all its
+  boxes (`LiveLayout::segs_in_any`). Buildings take the frame's chunks nearest the camera first, working out each
+  chunk's fits as they go and stopping when the frame's share is spent (at most 12 chunks and 16 models not made yet a
+  frame).
+- The change log merges a note into one of the last few of its kind when both fit in 128 m, so an edit that clears a
+  district (hundreds of lots) stays a few dozen boxes and readers do not fall more than the log's length behind.
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
   caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
   ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
@@ -77,8 +87,9 @@ z-fight. Tests live in files of their own:
   a square laid out, a pedestrian street and a street made narrow.
   `a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays` makes a street narrow whose cuts the avenues
   at its ends hold in place (#108: its chunk kept a street's drawing and bays until something else redrew it).
-- The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
-  version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
+- The other caches (signals, the overlays, water, the road tool, the route, highlights) are still keyed on
+  `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation, version)`; each is cheap after an
+  edit (under 3 ms at 77,000 residents). `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
   start over.
 - Roads are drawn from `world.roads` (the graph) only, never from the grid.
