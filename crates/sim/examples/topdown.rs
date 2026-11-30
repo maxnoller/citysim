@@ -2289,8 +2289,101 @@ fn main() {
         "organic-video" => organic_video(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(25)),
         "save" => save_view(&out, &args[2..]),
         "savewatch" => save_watch(&out, &args[2..]),
+        "loadpanel" => load_panel(&out, &args[2..]),
         "rush" => rush(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         "rings" => rings_sheet(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(90)),
         _ => panic!("modes: signal, lots, video, day, watch, organic, curve, junctions, blocks, lattices, queue"),
     }
+}
+
+/// One panel of a town before saving and after loading:
+/// `loadpanel out.png <save> <file|load> <hours> <x m> <y m> <px per m> <title>`. `file`: the town as the file holds it;
+/// `load`: loaded, then played `hours` hours. Zoned cells show their lattice; buildings of the file that are gone are
+/// outlined red, buildings cut off from the highway now orange.
+fn load_panel(out: &str, args: &[String]) {
+    let bytes = std::fs::read(&args[0]).expect("save file");
+    let hours: f32 = args[2].parse().unwrap();
+    let cx: f32 = args[3].parse().unwrap();
+    let cy: f32 = args[4].parse().unwrap();
+    let k: f32 = args[5].parse().unwrap();
+    let title = args.get(6).cloned().unwrap_or_default();
+    let file = written(&bytes);
+    let mut w = if args[1] == "file" {
+        file.clone()
+    } else {
+        World::load(&bytes).expect("loads")
+    };
+    for _ in 0..(hours * balance::TICKS_PER_HOUR as f32) as u32 {
+        w.step();
+    }
+    let (wpx, hpx) = (900usize, 760usize);
+    let view = View::centred([cx, cy], wpx, hpx - 64, k);
+    let mut map = Canvas::new(wpx, hpx - 64, GRASS);
+    // Zoned land, cell by cell, with the cells' edges.
+    for (cr, cd) in w.zoning.cells() {
+        let (Some(z), true) = (cd.zone, cd.covered) else {
+            continue;
+        };
+        let Some(q) = w.zoning.cell_corners(cr) else { continue };
+        let p = q.map(|p| view.px(p));
+        map.poly(&p, mix(zone_rgb(z), GRASS, 0.45), 1.0);
+        for e in 0..4 {
+            line(&mut map, p[e], p[(e + 1) % 4], mix(zone_rgb(z), [20, 20, 20], 0.5));
+        }
+    }
+    draw_world_opts(&mut map, &w, &view, false, false);
+    let gone: Vec<_> = file
+        .buildings
+        .iter()
+        .filter(|(id, _)| !w.buildings.contains_key(*id))
+        .collect();
+    for (_, b) in &gone {
+        let q = b.corners().map(|p| view.px(p));
+        for d in [-1.0f32, 0.0, 1.0] {
+            for e in 0..4 {
+                let (a, c) = (q[e], q[(e + 1) % 4]);
+                line(&mut map, [a[0] + d, a[1]], [c[0] + d, c[1]], [235, 50, 45]);
+                line(&mut map, [a[0], a[1] + d], [c[0], c[1] + d], [235, 50, 45]);
+            }
+        }
+        line(&mut map, q[0], q[2], [235, 50, 45]);
+        line(&mut map, q[1], q[3], [235, 50, 45]);
+    }
+    let cut: Vec<_> = w
+        .growth
+        .meta
+        .iter()
+        .filter(|(_, m)| m.unreachable_since.is_some())
+        .filter_map(|(id, _)| w.buildings.get(id))
+        .collect();
+    for b in &cut {
+        let q = b.corners().map(|p| view.px(p));
+        for d in [-1.0f32, 0.0, 1.0] {
+            for e in 0..4 {
+                let (a, c) = (q[e], q[(e + 1) % 4]);
+                line(&mut map, [a[0] + d, a[1] + d], [c[0] + d, c[1] + d], [250, 160, 30]);
+            }
+        }
+    }
+    let mut cv = Canvas::new(wpx, hpx, GRASS);
+    cv.blit(&map, 0, 64);
+    header(
+        &mut cv,
+        &title,
+        &format!(
+            "DAY {} {:05.2}H  BUILDINGS {} OF {} IN THE FILE  GONE {}  CUT OFF {}",
+            w.time.day,
+            w.time.hour(),
+            w.buildings.keys().filter(|id| file.buildings.contains_key(*id)).count(),
+            file.buildings.len(),
+            gone.len(),
+            cut.len()
+        ),
+    );
+    ffmpeg_png(&cv, out);
+}
+
+/// The world as a save file holds it (nothing a load re-derives).
+fn written(bytes: &[u8]) -> World {
+    citysim_sim::save::as_written(bytes).expect("decodes")
 }

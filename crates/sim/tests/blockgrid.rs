@@ -394,3 +394,53 @@ fn land_cut_where_rows_meet_never_overlaps_another_lattices_land() {
     );
     assert!(worst < 32.0, "overlap {worst} m²");
 }
+
+/// A square block drawn street by street, in every order of its four
+/// streets and both directions: the town loads as it was saved (#118: the
+/// grid of a block followed the street its face's walk began on, which a
+/// running town and its reload chose differently, so the reload laid the
+/// block out again, changing zoning and taking buildings).
+#[test]
+fn a_square_block_drawn_in_any_order_loads_as_it_was() {
+    let mut orders = Vec::new();
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                for d in 0..4 {
+                    let mut s = [a, b, c, d];
+                    s.sort();
+                    if s == [0, 1, 2, 3] {
+                        orders.push([a, b, c, d]);
+                    }
+                }
+            }
+        }
+    }
+    for order in orders {
+        for backwards in [false, true] {
+            let mut w = world();
+            street(&mut w, [100.0, 1028.0], [130.0, 1028.0]);
+            let c = [[130.0, 1018.0], [180.0, 1018.0], [180.0, 1068.0], [130.0, 1068.0]];
+            for k in order {
+                let (a, b) = (c[k], c[(k + 1) % 4]);
+                if backwards {
+                    street(&mut w, b, a);
+                } else {
+                    street(&mut w, a, b);
+                }
+            }
+            let cells: Vec<_> = w.zoning.cells().filter(|(_, x)| x.usable()).map(|(c, _)| c).collect();
+            w.apply(Command::ZoneCells {
+                cells,
+                zone: Some(Zone::Residential),
+            })
+            .unwrap();
+            let loaded = World::load(&w.save()).unwrap();
+            assert!(
+                loaded.zoning == w.zoning,
+                "{order:?} backwards {backwards}: {:?}",
+                w.zoning.differences(&loaded.zoning)
+            );
+        }
+    }
+}

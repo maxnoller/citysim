@@ -328,86 +328,51 @@ pub(crate) fn widen(world: &mut World, id: BuildingId) -> Option<Footprint> {
 /// After zoning blocks were made again (an older save): buildings standing
 /// on cells no block covers any more move onto the free lot of the new
 /// cells under their front, as wide and up to as deep as they were (at
-/// least the built rows), keeping their people. Those that do not fit stay
-/// where they are. Returns how many moved.
-pub(crate) fn reseat(world: &mut World) -> u32 {
-    let ids: Vec<BuildingId> = world.buildings.keys().collect();
+/// least the built rows), keeping their people. All of them are lifted
+/// off the land first, so the new cells under them are blocked by none of
+/// them (#121); then each, in id order, takes the lot right under its
+/// front, or else the nearest free front-row lot within a cell or so along
+/// its road. Those that fit nowhere are put back where they stood.
+/// Returns how many moved and how many were put back.
+pub(crate) fn reseat(world: &mut World) -> (u32, u32) {
+    let lifted: Vec<(BuildingId, Footprint, Facing)> = world
+        .buildings
+        .iter()
+        .filter(|(_, b)| {
+            !b.footprint
+                .cells()
+                .all(|c| world.zoning.cell(c).is_some_and(|x| x.covered))
+        })
+        .map(|(id, b)| (id, b.footprint, b.facing))
+        .collect();
+    if lifted.is_empty() {
+        return (0, 0);
+    }
+    // Off the land: the cells under them as they would be without them.
+    let mut fps = Vec::with_capacity(lifted.len());
+    for &(id, fp, _) in &lifted {
+        claim(world, fp.cells(), None);
+        world.buildings[id].footprint.center = LIFTED;
+        fps.push(fp);
+    }
+    world.cache.buildings_ix.clear();
+    refresh_around(world, &fps);
     let mut moved = 0;
-    for id in ids {
+    let mut stay = Vec::new();
+    for (id, fp, facing) in lifted {
         let b = &world.buildings[id];
-        let (fp, kind) = (b.footprint, b.zone);
-        if fp.cells().all(|c| world.zoning.cell(c).is_some_and(|x| x.covered)) {
-            continue;
-        }
-        let Some(q) = world.zoning.lot_quad(&fp) else { continue };
-        let fd = b.front_dir();
-        let probe = [
-            (q[0][0] + q[1][0]) * 0.5 - fd[0] * 2.0,
-            (q[0][1] + q[1][1]) * 0.5 - fd[1] * 2.0,
-        ];
-        let Some(c) = world.zoning.cell_at(probe).filter(|c| c.lattice != fp.lattice) else {
-            continue;
-        };
-        let Some(cell) = world.zoning.cell(c).copied() else {
-            continue;
-        };
-        if !cell.free() || cell.fronts == 0 {
-            continue;
-        }
-        let Some(l) = world.zoning.lattice(c.lattice) else {
-            continue;
-        };
-        let x = c.i as f32 + 0.5;
-        let Some(f) = Facing::ALL
-            .into_iter()
-            .filter(|&f| cell.fronts_on(f))
-            .max_by(|a, b| geom_dot(l.dir_at(x, *a), fd).total_cmp(&geom_dot(l.dir_at(x, *b), fd)))
-        else {
-            continue;
-        };
-        let usable_free = |w: &World, c: CellRef| w.zoning.cell(c).is_some_and(|x| x.free());
-        let mut front = vec![c];
-        if fp.size[0] >= 2 {
-            let ctr = b.center();
-            let side = sideways(f)
+        let kind = b.zone;
+        let fd = [libm::cosf(fp.rotation), libm::sinf(fp.rotation)];
+        let seat = world.zoning.lot_quad(&fp).and_then(|q| {
+            let mid = [(q[0][0] + q[1][0]) * 0.5, (q[0][1] + q[1][1]) * 0.5];
+            seat_candidates(world, mid, fd, fp.lattice)
                 .into_iter()
-                .map(|s| c.step(s))
-                .filter(|&s| usable_free(world, s) && world.zoning.cell(s).is_some_and(|x| x.fronts_on(f)))
-                .min_by(|a, b| {
-                    let da = world
-                        .zoning
-                        .cell_center(*a)
-                        .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
-                    let db = world
-                        .zoning
-                        .cell_center(*b)
-                        .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
-                    da.total_cmp(&db)
-                });
-            match side {
-                Some(s) => front.push(s),
-                None => continue,
-            }
-        }
-        let mut cells = front.clone();
-        let want = fp.size[1] as usize;
-        for depth in 1..want {
-            let row: Vec<CellRef> = front.iter().map(|&c| (0..depth).fold(c, |c, _| behind(c, f))).collect();
-            if !row
-                .iter()
-                .all(|&c| usable_free(world, c) && world.zoning.cell(c).is_some_and(|x| x.fronts == 0))
-            {
-                break;
-            }
-            cells.extend(row);
-        }
-        let rows = cells.len() / front.len();
-        if rows < want.min(balance::BUILT_DEPTH as usize) {
+                .find_map(|c| seat_on(world, c, fd, fp.size, fp.center))
+        });
+        let Some((cells, f)) = seat else {
+            stay.push((id, fp, facing));
             continue;
-        }
-        // Move: free the old cells, zone and take the new ones.
-        let old: Vec<CellRef> = fp.cells().collect();
-        claim(world, old.into_iter(), None);
+        };
         for &n in &cells {
             if let Some(x) = world.zoning.cell_mut(n) {
                 x.zone = Some(kind);
@@ -415,18 +380,120 @@ pub(crate) fn reseat(world: &mut World) -> u32 {
         }
         let nf = footprint_of(world, &cells, f);
         claim(world, cells.into_iter(), Some(id));
-        let b = &mut world.buildings[id];
         world.cache.buildings_ix.clear();
+        let b = &mut world.buildings[id];
         b.footprint = nf;
         b.facing = f;
-        refresh_around(world, &[fp, nf]);
+        refresh_around(world, &[nf]);
         moved += 1;
     }
+    // Back where they stood.
+    let left = stay.len() as u32;
+    let mut back = Vec::with_capacity(stay.len());
+    for (id, fp, facing) in stay {
+        claim(world, fp.cells(), Some(id));
+        let b = &mut world.buildings[id];
+        b.footprint = fp;
+        b.facing = facing;
+        back.push(fp);
+    }
+    world.cache.buildings_ix.clear();
+    refresh_around(world, &back);
     if moved > 0 {
         world.versions.buildings += 1;
         world.zoning.zones_version += 1;
     }
-    moved
+    (moved, left)
+}
+
+/// Where a building being moved by [`reseat`] is while it is off the land:
+/// far off the map, so no cell sees it.
+const LIFTED: [f32; 2] = [-1.0e6, -1.0e6];
+
+/// Front-row cells of other lattices than `own` near the front of a lot
+/// whose front edge's middle is `mid`, facing `fd`: right under the front
+/// first, then further along the road and deeper, nearest first.
+fn seat_candidates(world: &World, mid: [f32; 2], fd: [f32; 2], own: crate::LatticeId) -> Vec<CellRef> {
+    let along = [-fd[1], fd[0]];
+    let mut out: Vec<CellRef> = Vec::new();
+    for (back, side) in [
+        (2.0, 0.0),
+        (2.0, -5.0),
+        (2.0, 5.0),
+        (6.0, 0.0),
+        (2.0, -9.0),
+        (2.0, 9.0),
+        (6.0, -5.0),
+        (6.0, 5.0),
+        (10.0, 0.0),
+    ] {
+        let p = [
+            mid[0] - fd[0] * back + along[0] * side,
+            mid[1] - fd[1] * back + along[1] * side,
+        ];
+        for (lid, l) in world.zoning.lattices_at(p) {
+            if lid == own {
+                continue;
+            }
+            let (i, j) = l.cell_of(p);
+            let c = CellRef::new(lid, i, j);
+            if world.zoning.cell(c).is_some_and(|x| x.free() && x.fronts != 0) && !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The lot a building of `size` (columns, rows) facing about `fd` would
+/// take with its front on cell `c`: its cells and facing, if they are free
+/// (at least the built rows deep).
+fn seat_on(world: &World, c: CellRef, fd: [f32; 2], size: [u8; 2], ctr: [f32; 2]) -> Option<(Vec<CellRef>, Facing)> {
+    let cell = world.zoning.cell(c).copied()?;
+    let l = world.zoning.lattice(c.lattice)?;
+    let x = c.i as f32 + 0.5;
+    let f = Facing::ALL
+        .into_iter()
+        .filter(|&f| cell.fronts_on(f))
+        .max_by(|a, b| geom_dot(l.dir_at(x, *a), fd).total_cmp(&geom_dot(l.dir_at(x, *b), fd)))?;
+    // Still facing its road, more or less.
+    if geom_dot(l.dir_at(x, f), fd) < 0.3 {
+        return None;
+    }
+    let usable_free = |c: CellRef| world.zoning.cell(c).is_some_and(|x| x.free());
+    let mut front = vec![c];
+    if size[0] >= 2 {
+        let side = sideways(f)
+            .into_iter()
+            .map(|s| c.step(s))
+            .filter(|&s| usable_free(s) && world.zoning.cell(s).is_some_and(|x| x.fronts_on(f)))
+            .min_by(|a, b| {
+                let da = world
+                    .zoning
+                    .cell_center(*a)
+                    .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
+                let db = world
+                    .zoning
+                    .cell_center(*b)
+                    .map_or(f32::MAX, |p| crate::geom::dist(p, ctr));
+                da.total_cmp(&db)
+            })?;
+        front.push(side);
+    }
+    let mut cells = front.clone();
+    let want = size[1] as usize;
+    for depth in 1..want {
+        let row: Vec<CellRef> = front.iter().map(|&c| (0..depth).fold(c, |c, _| behind(c, f))).collect();
+        if !row
+            .iter()
+            .all(|&c| usable_free(c) && world.zoning.cell(c).is_some_and(|x| x.fronts == 0))
+        {
+            break;
+        }
+        cells.extend(row);
+    }
+    let rows = cells.len() / front.len();
+    (rows >= want.min(balance::BUILT_DEPTH as usize)).then_some((cells, f))
 }
 
 fn geom_dot(a: [f32; 2], b: [f32; 2]) -> f32 {
