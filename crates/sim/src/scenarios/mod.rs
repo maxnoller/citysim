@@ -104,19 +104,13 @@ pub fn two_districts(w: &mut World, grid: bool) {
 }
 
 /// The grid town of [`two_districts`] (good roads) zoned with far too
-/// little industry: housing as there, shops on the first block of their row, industrial
-/// land only in the first two columns of the southern rows (about a
-/// tenth). Build it
-/// inside [`prebuilt`]. Its jobless rate stays high while industry demand
-/// shows what is missing; [`add_industry_land`] is the fix.
+/// little industry: housing and shops as there, industrial land only in the
+/// first two columns of the southern rows (about a tenth). Build it inside
+/// [`prebuilt`]. Its jobless rate stays high while industry demand shows
+/// what is missing; [`add_industry_land`] is the fix.
 pub fn short_of_industry(w: &mut World) {
     two_districts(w, true);
-    // Shops on the western half of their row only; industry on a strip.
-    let _ = w.apply(Command::SetZone {
-        min: c(WEST_X + 11, 130),
-        max: c(EAST_X + 2, 137),
-        zone: None,
-    });
+    // Industry on a strip.
     let _ = w.apply(Command::SetZone {
         min: c(WEST_X + 4, 139),
         max: c(EAST_X + 2, SOUTH_RIBS[4] + 2),
@@ -140,7 +134,7 @@ pub fn add_connections(w: &mut World) {
 
 /// Rescue a streets-only grid city: upgrade the built streets on the lines
 /// the [`Layout::Hierarchy`] player makes avenues (the trunk `y = 128` and
-/// every third block row, every second block column) to avenues, piece by
+/// every second block row, every second block column) to avenues, piece by
 /// piece, as far as the money goes. Pieces a building stands in the way of
 /// stay streets. Returns `(pieces upgraded, pieces refused, money spent)`.
 pub fn upgrade_to_hierarchy(w: &mut World) -> (u32, u32, i64) {
@@ -151,7 +145,7 @@ pub fn upgrade_to_hierarchy(w: &mut World) -> (u32, u32, i64) {
             continue;
         }
         let (a, b) = (Cell::from_pos(seg.curve.start()), Cell::from_pos(seg.curve.end()));
-        let row = a.y == b.y && (a.y - 128).rem_euclid(15) == 0 && a.x >= 11;
+        let row = a.y == b.y && hierarchy_row(a.y) && a.x >= 11;
         let col = a.x == b.x && (a.x - 20).rem_euclid(20) == 0 && a.x >= 20;
         if row || col {
             pieces.push(if a <= b { (a, b) } else { (b, a) });
@@ -199,14 +193,22 @@ pub fn add_gateway_bypass(w: &mut World, kind: RoadKind) -> (u32, i64) {
 /// cells' worth for repairs and the night's bills).
 const PLAYER_RESERVE: i64 = 5_000;
 
+/// A [`GridPlayer`] lays out a new block of a zone type when that type has
+/// fewer free front-row cells than this (where lots start: about an hour of
+/// growth at full demand), up to `BLOCKS_PER_HOUR` blocks a type an in-game
+/// hour.
+const FREE_LAND_CELLS: u32 = 40;
+const BLOCKS_PER_HOUR: usize = 2;
+
 /// How a [`GridPlayer`] lays out its roads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     /// Streets only.
     Streets,
-    /// A road hierarchy: the trunk `y = 128` and every third block row
-    /// (`y = 113, 143, ...`), and every second block column (`x = 20, 40,
-    /// 60, ...`) are avenues; the streets inside the blocks connect to them.
+    /// A road hierarchy: the trunk `y = 128` and every second block row
+    /// boundary ([`hierarchy_row`]), and every second block column (`x = 20,
+    /// 40, 60, ...`) are avenues; the streets inside the blocks connect to
+    /// them.
     Hierarchy,
     /// Everything hangs off one spine at `x = 20`: block rows are linked
     /// only through it (no north-south streets elsewhere), so all traffic
@@ -215,9 +217,9 @@ pub enum Layout {
 }
 
 impl Layout {
-    fn horizontal(self, y: i32) -> RoadKind {
+    fn horizontal(self, avenue: bool) -> RoadKind {
         match self {
-            Layout::Hierarchy if (y - 128).rem_euclid(15) == 0 => RoadKind::Avenue,
+            Layout::Hierarchy if avenue => RoadKind::Avenue,
             _ => RoadKind::Street,
         }
     }
@@ -232,19 +234,54 @@ impl Layout {
     }
 }
 
-/// A block of the progressive grid: `x0..=x0+10`, `y0..=y0+5` (cells), roads
-/// on its border, the inside zoned.
+/// Block rows of the progressive grid on each side of the trunk `y = 128`.
+pub const GRID_ROWS: i32 = 10;
+/// The first `TOWN_ROWS` rows from the trunk are town blocks `TOWN_ROW_H`
+/// cells deep (centre line to centre line: 80 m x 64 m blocks, lots three or
+/// four rows deep, so a perimeter block has its courtyard); the rows beyond
+/// are `HOUSE_ROW_H` deep (lots five or six rows deep: houses in their
+/// gardens).
+pub const TOWN_ROWS: i32 = 5;
+pub const TOWN_ROW_H: i32 = 8;
+pub const HOUSE_ROW_H: i32 = 12;
+/// Block columns of the progressive grid, 10 cells wide from `x = 20`.
+pub const GRID_COLS: i32 = 22;
+
+/// Depth (cells) of block row `k` of the progressive grid.
+pub fn row_depth(k: i32) -> i32 {
+    if k < TOWN_ROWS { TOWN_ROW_H } else { HOUSE_ROW_H }
+}
+
+/// Distance (cells) from the trunk to the near edge of block row `k`.
+pub fn row_offset(k: i32) -> i32 {
+    (0..k).map(row_depth).sum()
+}
+
+/// Is the east-west road at `y` an avenue of the progressive grid's
+/// hierarchy: the trunk and every second row boundary from it.
+pub fn hierarchy_row(y: i32) -> bool {
+    let d = (y - 128).abs();
+    (0..=GRID_ROWS).any(|k| k % 2 == 0 && row_offset(k) == d)
+}
+
+/// A block of the progressive grid: `x0..=x0+10`, `y0..=y0+h` (cells),
+/// roads on its border, the inside zoned.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Block {
     x0: i32,
     y0: i32,
+    /// Depth, cells.
+    h: i32,
+    /// Housing here is houses (the outer rows: a dense core of town
+    /// housing with low-density housing round it).
+    houses: bool,
+    /// The edges at `y0` and `y0 + h` are avenues in a road hierarchy.
+    avenue: [bool; 2],
 }
 
 impl Block {
-    /// Housing far from the trunk (six rows or more) is houses: a dense
-    /// core of town housing with low-density housing round it.
     fn zone_for(&self, z: Zone) -> Zone {
-        if z == Zone::Residential && (self.y0 <= 93 || self.y0 >= 158) {
+        if z == Zone::Residential && self.houses {
             Zone::Houses
         } else {
             z
@@ -253,7 +290,7 @@ impl Block {
 
     fn build(&self, w: &mut World, z: Zone, layout: Layout) -> bool {
         let z = self.zone_for(z);
-        let (x0, y0, x1, y1) = (self.x0, self.y0, self.x0 + 10, self.y0 + 5);
+        let (x0, y0, x1, y1) = (self.x0, self.y0, self.x0 + 10, self.y0 + self.h);
         // A block away from the trunk is reached along the first column's
         // spine (x = 20) even before the blocks in between are built.
         if x0 == 20 && (y0 > 128 || y1 < 128) {
@@ -262,8 +299,8 @@ impl Block {
                 road_of(w, (20, a), (20, b), k);
             }
         }
-        let mut ok = road_of(w, (x0, y0), (x1, y0), layout.horizontal(y0))
-            && road_of(w, (x0, y1), (x1, y1), layout.horizontal(y1));
+        let mut ok = road_of(w, (x0, y0), (x1, y0), layout.horizontal(self.avenue[0]))
+            && road_of(w, (x0, y1), (x1, y1), layout.horizontal(self.avenue[1]));
         for x in [x0, x1] {
             if let Some(k) = layout.vertical(x) {
                 ok = ok && road_of(w, (x, y0), (x, y1), k);
@@ -276,21 +313,25 @@ impl Block {
     }
 
     /// Rough cost if nothing were built yet.
-    fn max_cost(layout: Layout) -> i64 {
+    fn max_cost(&self, layout: Layout) -> i64 {
+        let cells = 20 + 2 * self.h as i64;
         match layout {
-            Layout::Hierarchy => 20 * crate::balance::ROAD_COST_PER_CELL + 10 * crate::balance::AVENUE_COST_PER_CELL,
-            _ => 30 * crate::balance::ROAD_COST_PER_CELL,
+            Layout::Hierarchy => cells * crate::balance::AVENUE_COST_PER_CELL,
+            _ => cells * crate::balance::ROAD_COST_PER_CELL,
         }
     }
 }
 
-/// A scripted "sensible player": grows a grid of 10x5 blocks east of the
-/// highway, following the demand bars. Each in-game hour, for every zone
-/// type whose demand is clearly positive and that has little free zoned
-/// land left, it builds and zones the next block for that type (if it can
-/// afford it). Rows of housing, shops and industry alternate on both sides
-/// of the avenue so every neighbourhood has jobs nearby; the city grows east
-/// column by column, then outwards.
+/// A scripted "sensible player": grows a grid of blocks east of the
+/// highway, following the demand bars: town blocks of 10 x 8 cells (80 m x
+/// 64 m between centre lines) in the five rows on each side of the trunk,
+/// blocks of houses 10 x 12 beyond ([`row_depth`]), 22 columns. Each in-game
+/// hour, for every zone type whose demand is clearly positive and that has
+/// little free zoned land left, it builds and zones the next block for that
+/// type (if it can afford it). Rows of housing, shops and industry alternate
+/// on both sides of the avenue so every neighbourhood has jobs nearby; the
+/// blocks are handed out nearest the highway first, so the town grows
+/// outwards from its gateway.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GridPlayer {
     /// Next block index per zone (`derived::zone_index` order).
@@ -317,41 +358,45 @@ pub struct GridPlayer {
 
 impl GridPlayer {
     pub fn new(zones: &[Zone]) -> GridPlayer {
-        let cols = 9;
-        // Rows `(index, north)`, filled column by column (east-growing band).
-        let order_mixed = |rows: &[(i32, bool)]| {
-            let mut v: Vec<(i32, Block)> = Vec::new();
-            for (k, &(row, north)) in rows.iter().enumerate() {
-                for j in 0..cols {
+        use Zone::{Commercial as C, Industrial as I, Residential as R};
+        // The zone of each block row, from the trunk outwards: housing next
+        // to a row of jobs everywhere.
+        const NORTH: [Zone; GRID_ROWS as usize] = [R, I, R, R, C, R, R, I, R, C];
+        const SOUTH: [Zone; GRID_ROWS as usize] = [R, C, R, I, I, R, I, C, R, I];
+        let mut lists: [Vec<(i64, Block)>; 6] = Default::default();
+        for j in 0..GRID_COLS {
+            for row in 0..GRID_ROWS {
+                for north in [true, false] {
                     let x0 = 20 + 10 * j;
-                    let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
-                    let band = row / 3;
-                    v.push((band * 1000 + j * 10 + k as i32, Block { x0, y0 }));
+                    let h = row_depth(row);
+                    let off = row_offset(row);
+                    let y0 = if north { 128 - off - h } else { 128 + off };
+                    let z = if north {
+                        NORTH[row as usize]
+                    } else {
+                        SOUTH[row as usize]
+                    };
+                    let block = Block {
+                        x0,
+                        y0,
+                        h,
+                        houses: row >= TOWN_ROWS,
+                        avenue: [hierarchy_row(y0), hierarchy_row(y0 + h)],
+                    };
+                    // Doubled block centre against the trunk's start: the
+                    // town grows outwards from the gateway.
+                    let (dx, dy) = ((2 * x0 + 10 - 40) as i64, (2 * y0 + h - 256) as i64);
+                    lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, block));
                 }
             }
-            v.sort_by_key(|(d, b)| (*d, b.x0, b.y0));
-            v.into_iter().map(|(_, b)| b).collect::<Vec<_>>()
-        };
-        // Mixed neighbourhoods: every housing row is next to a row of jobs.
+        }
+        let lists = lists.map(|mut l| {
+            l.sort_by_key(|(d, b)| (*d, b.x0, b.y0));
+            l.into_iter().map(|(_, b)| b).collect()
+        });
         GridPlayer {
             next: [0; 6],
-            lists: [
-                order_mixed(&[
-                    (0, true),
-                    (0, false),
-                    (2, true),
-                    (2, false),
-                    (3, true),
-                    (5, true),
-                    (5, false),
-                    (6, true),
-                ]),
-                order_mixed(&[(1, false), (4, true), (7, false)]),
-                order_mixed(&[(1, true), (3, false), (4, false), (6, false), (7, true)]),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            ],
+            lists,
             zones: zones.to_vec(),
             layout: Layout::Streets,
             blocks_built: 0,
@@ -371,12 +416,13 @@ impl GridPlayer {
         }
     }
 
-    /// The hierarchy player's blocks over the whole map: 23 columns and 24
-    /// rows on each side of the trunk (1,104 blocks, every cell of land
-    /// zoned), handed out nearest the highway first so the city grows
-    /// outwards as a compact half-disc. Rows repeat the mixed pattern of
-    /// [`GridPlayer::new`] (housing next to jobs). The scale benchmark's
-    /// city (`examples/scale.rs`).
+    /// A hierarchy player's blocks over the whole map: 23 columns and 24
+    /// rows of 10 x 5 cells on each side of the trunk (1,104 blocks, every
+    /// cell of land zoned, all housing town housing, avenues every third
+    /// row), handed out nearest the highway first so the city grows outwards
+    /// as a compact half-disc. Rows repeat a mixed pattern (housing next to
+    /// jobs). The scale benchmark's city (`examples/scale.rs`): as dense as
+    /// the map holds.
     pub fn dense_map() -> GridPlayer {
         use Zone::{Commercial as C, Industrial as I, Residential as R};
         const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
@@ -394,7 +440,16 @@ impl GridPlayer {
                     };
                     // Doubled block centre against the trunk's start.
                     let (dx, dy) = ((2 * x0 + 10 - 40) as i64, (2 * y0 + 5 - 256) as i64);
-                    lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, Block { x0, y0 }));
+                    // Every row town housing (the benchmark's city is as
+                    // dense as the map holds); avenues every third row.
+                    let block = Block {
+                        x0,
+                        y0,
+                        h: 5,
+                        houses: false,
+                        avenue: [(y0 - 128).rem_euclid(15) == 0, (y0 + 5 - 128).rem_euclid(15) == 0],
+                    };
+                    lists[crate::derived::zone_index(z)].push((dx * dx + dy * dy, block));
                 }
             }
         }
@@ -426,14 +481,15 @@ impl GridPlayer {
     /// The road from the highway stub to the first block (re-laid if it
     /// was bulldozed; costs nothing when it is there).
     fn link(&self, w: &mut World) {
-        road_of(w, (11, 128), (20, 128), self.layout.horizontal(128));
+        road_of(w, (11, 128), (20, 128), self.layout.horizontal(true));
     }
 
-    /// Free zoned, empty cells per zone.
+    /// Free zoned, empty front-row cells per zone (where lots can start).
     fn free_cells(w: &World) -> [u32; 6] {
         let mut n = [0; 6];
         for (_, cd) in w.zoning.cells() {
             if cd.free()
+                && cd.fronts != 0
                 && let Some(z) = cd.zone
             {
                 n[crate::derived::zone_index(z)] += 1;
@@ -464,17 +520,25 @@ impl GridPlayer {
             let zi = crate::derived::zone_index(z);
             // Always keep a little land of each used type available early on.
             let want = d[zi] > 0.1 || (free[zi] == 0 && self.next[zi] == 0);
-            let Some(b) = self.lists[zi].get(self.next[zi]).copied() else {
-                continue;
-            };
-            if !want || free[zi] >= 24 {
-                continue;
-            }
-            if saving || w.economy.money <= Block::max_cost(self.layout) + PLAYER_RESERVE {
-                short_of_money = true;
-            } else if b.build(w, z, self.layout) {
+            // Up to `BLOCKS_PER_HOUR` blocks while the land left is short
+            // of `FREE_LAND_CELLS`.
+            for _ in 0..BLOCKS_PER_HOUR {
+                let Some(b) = self.lists[zi].get(self.next[zi]).copied() else {
+                    break;
+                };
+                if !want || free[zi] >= FREE_LAND_CELLS {
+                    break;
+                }
+                if saving || w.economy.money <= b.max_cost(self.layout) + PLAYER_RESERVE {
+                    short_of_money = true;
+                    break;
+                }
+                if !b.build(w, z, self.layout) {
+                    break;
+                }
                 self.next[zi] += 1;
                 self.blocks_built += 1;
+                free[zi] += 2 * (9 + b.h as u32 - 1);
             }
         }
         let now = w.time.tick;

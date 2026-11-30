@@ -30,8 +30,9 @@
 //! * **load**: `World::load` of the file, best of 3, by phase;
 //! * **tick**: the mean step from 06:00 to 08:00 (the morning rush, 1,600
 //!   steps), by phase, and the 99th percentile;
-//! * **midnight**: the step at midnight on the `-night` snapshot, best of
-//!   3 on clones, by phase;
+//! * **midnight**: the step at midnight a day after the `-night` snapshot
+//!   (the first step after a load also rebuilds the parking occupancy of
+//!   every car), best of 3 on clones, by phase;
 //! * **edit**: road edits spread over the city: three streets removed and
 //!   two built across grown blocks (buildings in their way cleared), after a
 //!   warm-up edit (a third street built, reported as `first_edit`: the first
@@ -476,7 +477,14 @@ fn measure_one(path: &str) -> (Vec<Row>, World) {
     });
     let night = path.replace(".citysave", "-night.citysave");
     if let Ok(bytes) = std::fs::read(&night) {
-        let n = World::load(&bytes).expect("night snapshot loads");
+        let mut n = World::load(&bytes).expect("night snapshot loads");
+        // A day on: the first step after a load also rebuilds what the load
+        // leaves to it (the parking occupancy of every car), which is not the
+        // midnight's work.
+        n.step();
+        while n.time.tick_of_day != balance::TICKS_PER_DAY - 1 {
+            n.step();
+        }
         let (phases, total) = best_step(&n);
         rows.push(Row {
             metric: "midnight",

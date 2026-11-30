@@ -5,10 +5,11 @@ use super::*;
 /// Growth runs every this many ticks.
 pub const GROWTH_INTERVAL_TICKS: u64 = 10;
 /// New buildings (or upgrades) per in-game hour at demand 1.0, per zone
-/// `[residential, commercial, industrial, town centre]`. Scales linearly
-/// with demand. (The earlier 4-minute day's `[5.0, 2.7, 2.8]` per hour,
-/// scaled by `DAY_SCALE`: the same per real minute.)
-pub const GROWTH_PER_HOUR: [f32; 5] = [20.0, 10.8, 11.2, 16.0, 20.0];
+/// `[housing, commercial, industrial, town centre, houses]` (houses grow
+/// from the housing stream). Scales linearly with demand. Set so a town
+/// grows by about as many residents and jobs an hour as it did when its
+/// buildings held two to three times as many (`HOMES_PER_CELL`).
+pub const GROWTH_PER_HOUR: [f32; 5] = [60.0, 22.0, 22.0, 48.0, 60.0];
 /// Fraction of growth events that upgrade an existing full building
 /// instead of building a new one (when both are possible).
 pub const UPGRADE_SHARE: f32 = 0.2;
@@ -18,24 +19,42 @@ pub const UPGRADE_MIN_FULL: f32 = 0.9;
 pub const UPGRADE_MIN_AGE_TICKS: u64 = TICKS_PER_DAY as u64 / 8;
 /// Highest level per zone `[town housing, C, I, town centre, houses]`.
 pub const MAX_LEVEL: [u8; 5] = [3, 3, 2, 3, 3];
-/// Residents (R) or jobs (C, I) per footprint cell at levels 1, 2, 3.
-/// (Every adult has a job of their own, ~0.6 workers per resident; job
-/// buildings hold about a quarter more jobs than for ~0.45, so the city
-/// needs no more land for its jobs.)
-pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[4, 9, 18], [4, 8, 13], [5, 10, 10]];
+/// Residents (R) or jobs (C, I) per built cell (8 m x 8 m of footprint)
+/// at levels 1, 2, 3. Housing uses [`HOMES_PER_CELL`] by form; this row of
+/// residents is only the town-housing default. Jobs follow what the models
+/// show: a shop floor of one or two storeys (35-40 m² a job), offices of
+/// four storeys at level 3 (25 m² a job); works of one or two halls (about
+/// 12 m² a job: dense for a works, so a town needs no more industrial land
+/// than about a quarter of its housing land).
+pub const CAPACITY_PER_CELL: [[u32; 3]; 3] = [[2, 2, 5], [2, 4, 8], [3, 5, 5]];
 /// Residents per built cell of housing by form `[detached, semi-detached,
-/// terrace, row, corner]` and level 1, 2, 3. Houses (detached and
+/// terrace, row, corner]` and level 1, 2, 3, so that each form on the lot it
+/// grows on is as dense as its European counterpart (net, per hectare of
+/// lot): a level-3 row of a perimeter block (4-5 storeys, about 45 m² of
+/// floor a resident) holds 10 residents on a lot one cell wide, about 450 a
+/// hectare on a lot three or four rows deep with its courtyard (300-600);
+/// terraces of 2-3 storeys 3-4 a house, 130-180 on such a lot, 100-130 on a
+/// deeper one (80-150); a detached house or a semi-detached half one
+/// household, 2-6 residents as it gets better and wider, 45-85 a hectare on
+/// a garden lot five or six rows deep (30-60). A capacity is rounded to
+/// whole residents (`growth::homes_on`). Houses (detached and
 /// semi-detached) level up by becoming better houses, hardly more homes;
 /// town housing puts more homes on a metre of street (terraces, then rows
-/// of flats).
-pub const HOMES_PER_CELL: [[u32; 3]; 5] = [[3, 4, 5], [4, 5, 6], [5, 9, 12], [5, 9, 18], [5, 9, 18]];
+/// of flats). `docs/simulation.md`, "Densities", has the table.
+pub const HOMES_PER_CELL: [[f32; 3]; 5] = [
+    [0.75, 1.0, 1.25],
+    [0.75, 1.0, 1.25],
+    [1.0, 1.25, 2.0],
+    [1.0, 1.25, 4.5],
+    [1.0, 1.25, 3.0],
+];
 /// A town-centre building per footprint cell at levels 1, 2, 3, from the
 /// street up: the ground floor's shop jobs, the offices of level 3 (one
-/// floor), the flats above (residents). About the housing of a residential
-/// building of the level less its ground floor, plus a shop floor.
-pub const MIXED_SHOPS_PER_CELL: [u32; 3] = [3, 4, 4];
-pub const MIXED_OFFICES_PER_CELL: [u32; 3] = [0, 0, 5];
-pub const MIXED_HOMES_PER_CELL: [u32; 3] = [5, 10, 16];
+/// floor), the flats above (residents: one floor at level 1, two at 2,
+/// three or four at 3, as the models draw them).
+pub const MIXED_SHOPS_PER_CELL: [u32; 3] = [2, 2, 2];
+pub const MIXED_OFFICES_PER_CELL: [u32; 3] = [0, 0, 2];
+pub const MIXED_HOMES_PER_CELL: [f32; 3] = [1.0, 2.0, 3.5];
 /// Share (percent, by the building's seed) of town-centre buildings with
 /// offices on the ground floor instead of a shop.
 pub const MIXED_OFFICE_GROUND_PERCENT: u32 = 20;
@@ -43,8 +62,9 @@ pub const MIXED_OFFICE_GROUND_PERCENT: u32 = 20;
 /// demand (it houses people and serves them).
 pub const MIXED_DEMAND_WEIGHTS: [f32; 2] = [0.7, 0.3];
 /// Chance (percent) that a new C / I / town-centre building tries a 2x2
-/// footprint.
-pub const BIG_FOOTPRINT_PERCENT: [u32; 5] = [0, 35, 60, 25, 0];
+/// footprint, and that a new house tries a lot two cells wide (a detached
+/// house in its garden).
+pub const BIG_FOOTPRINT_PERCENT: [u32; 5] = [0, 35, 60, 25, 50];
 /// A building empty at this many consecutive midnights is abandoned.
 pub const ABANDON_EMPTY_DAYS: u8 = 2;
 /// A building that has been continuously without road access to the

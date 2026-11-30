@@ -161,7 +161,11 @@ fn placing_and_bulldozing_are_undone_exactly() {
     // (On land beside the road no zone grows on, so nothing has grown there
     // by now, whatever the town's growth chose.)
     let before = w.clone();
-    let o = place_at(&mut w, Facility::GasPlant, 28, 132).unwrap();
+    // (Where the strip's shops left room by now.)
+    let y = (98..124)
+        .find(|&y| place_at(&mut w.clone(), Facility::GasPlant, 16, y).is_ok())
+        .expect("room for a gas plant beside the shops");
+    let o = place_at(&mut w, Facility::GasPlant, 16, y).unwrap();
     let rec = EditRecord::new(&before, &w, &before);
     assert!(!rec.is_empty());
     assert_eq!(rec.placed().count(), 1);
@@ -171,7 +175,7 @@ fn placing_and_bulldozing_are_undone_exactly() {
     assert_eq!(w.economy.money, before.economy.money);
     w.check_invariants().unwrap();
     // Placed, then bulldozed; the bulldozing taken back.
-    let fp = place_at(&mut w, Facility::GasPlant, 28, 132).unwrap().placed.unwrap();
+    let fp = place_at(&mut w, Facility::GasPlant, 16, y).unwrap().placed.unwrap();
     assert_eq!(fp, o.placed.unwrap());
     let placed = w.clone();
     let c = fp.center;

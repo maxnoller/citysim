@@ -45,6 +45,52 @@ fn report(name: &str, w: &World) {
     }
 }
 
+/// Residents (places) per hectare of zoned land by zone (lots, empty cells
+/// and the cells no lot reached).
+fn zoned(w: &World) {
+    let mut cells: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
+    let cell_ha = (CELL_SIZE * CELL_SIZE) as f64 / 10_000.0;
+    for (_, c) in w.zoning.cells() {
+        if let Some(z) = c.zone {
+            cells.entry(format!("{z:?}")).or_default().0 += cell_ha;
+        }
+    }
+    for b in w.buildings.values() {
+        cells.entry(format!("{:?}", b.zone)).or_default().1 += b.home_capacity() as f64;
+    }
+    let (mut ha, mut res) = (0.0, 0.0);
+    for (z, (a, r)) in &cells {
+        println!(
+            "  zoned {z:<12} {a:>7.2} ha, {r:>6.0} places, {:>5.0} per ha",
+            r / a.max(1e-9)
+        );
+        if z == "Residential" || z == "Houses" || z == "Mixed" {
+            ha += a;
+            res += r;
+        }
+    }
+    println!(
+        "  zoned housing (town housing, houses, town centre): {ha:.2} ha, {:.0} places per ha",
+        res / ha.max(1e-9)
+    );
+}
+
+/// Lots by size (width x depth, cells) per zone.
+fn lot_sizes(w: &World) {
+    let mut m: std::collections::BTreeMap<(String, u32, u32), u32> = Default::default();
+    for b in w.buildings.values() {
+        *m.entry((
+            format!("{:?}", b.zone),
+            b.footprint.size[0] as u32,
+            b.footprint.size[1] as u32,
+        ))
+        .or_default() += 1;
+    }
+    for ((z, wd, d), n) in m {
+        println!("  lots {z:<12} {wd} x {d}: {n}");
+    }
+}
+
 fn form_of(b: &Building) -> String {
     format!("{:?} l{}", b.form, b.level)
 }
@@ -59,10 +105,13 @@ fn main() {
         w.step();
     }
     report("avenue city", &w);
+    zoned(&w);
+    lot_sizes(&w);
     let mut e = World::new(1);
     scenarios::prebuilt(&mut e, scenarios::european);
     while e.time.tick < days * day {
         e.step();
     }
     report("european town", &e);
+    zoned(&e);
 }

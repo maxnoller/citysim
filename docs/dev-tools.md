@@ -78,7 +78,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues | 5,000 |
+| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues (ends near 2,400) | 2,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
@@ -417,8 +417,11 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   delay factor, cars given up as a share of trips, the placed buildings, buildings short of power now and at the
   worst, the power bought in, and yesterday's power and per-resident services costs and net. `--seeds N` runs each for seeds 1..=N, one per core
   (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
-  sets the length. "min" is real minutes at 2.5x on average. Ten 10,000-resident cities take ≈85 s
-  (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
+  sets the length (the avenue and streets-only cities run 22 days, the avenue city to about 18,000 residents). The
+  daily CSV also has the day's parkings by kind (`parked_lot`, `parked_kerb`, `parked_far`, `parked_gave_up`), the
+  household cars and the hourly mean and peak share of them out of sight for want of a space (`unseen_mean`,
+  `unseen_peak`), and the lot land of housing and of all buildings (`housing_ha`, `lots_ha`). "min" is real minutes
+  at 2.5x on average. Ten avenue cities take ≈8 min on 8 cores (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
   loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
@@ -434,7 +437,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
   after one warm-up edit reported as `first_edit`; each on a clone, `World::apply` by phase plus what the next step
   costs beyond a step without the edit), times the morning rush (06:00-08:00, mean and 99th percentile by phase) and
-  the midnight step (night snapshot, best of 3), and writes `measure.csv`
+  the midnight step (a day after the night snapshot, best of 3), and writes `measure.csv`
   (`city,population,citizens,buildings,segments,nodes,vehicles,walkers,metric,phase,us`). Phases are
   `citysim_sim::prof` spans (`step.*`, `traffic.*`, `households.*`, `day.*`, `edit.*`, `roads.*`, `blocks.*`,
   `resolve.*`, `preview.*`, `load.*`, and the driving step's phases `drive.prepare`, `drive.lanes`, `drive.queues`,

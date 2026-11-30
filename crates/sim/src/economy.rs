@@ -11,9 +11,9 @@ use crate::{Business, World, balance};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Budget {
     /// Taxes paid by residents: the tax rate times the daily wages of the
-    /// employed (rounded per household), taken from each household's money
-    /// at payday (`people::residential_tax` projects today's). Pensions are
-    /// not taxed.
+    /// employed at midnight (`people::residential_tax`); each household pays
+    /// its own (rounded on its wages) with them at its payday, early in the
+    /// night (`life::payday_of`). Pensions are not taxed.
     pub residential_tax: i64,
     /// Taxes paid per filled commercial job: filled jobs *
     /// `COMMERCIAL_TAX_BASE_PER_JOB_PER_DAY` * tax rate * the attendance
@@ -604,16 +604,12 @@ pub(crate) fn end_of_day(world: &mut World) {
         let _p = span("day.stats");
         crate::stats::update(world);
     }
-    // Wages, pensions, rent; the residential tax comes out of the wages.
-    let tax = {
-        let _p = span("day.payday");
-        crate::life::payday(world)
-    };
-    let mut b = {
+    // The residential tax of the day's wages (each household pays it with
+    // its wages in its night review, in the ticks after midnight).
+    let b = {
         let _p = span("day.budget");
         budget_now(world)
     };
-    b.residential_tax = tax;
     let costs = {
         let _p = span("day.running_costs");
         running_costs(world)

@@ -86,7 +86,10 @@ fn vehicle_bodies_never_overlap_in_grown_cities() {
     let res = common::par_map(names, overlaps);
     for (name, (pairs, cars, deepest, first)) in names.iter().zip(res) {
         eprintln!("{name}: {pairs} overlapping pair-ticks, {cars} car-ticks, deepest {deepest:.2} m");
-        assert!(cars > 100_000, "{name}: traffic to check ({cars} car-ticks)");
+        // (The European town on its grid of narrow blocks holds some 2,400
+        // residents at European densities: fewer cars.)
+        let enough = if *name == "european" { 40_000 } else { 100_000 };
+        assert!(cars > enough, "{name}: traffic to check ({cars} car-ticks)");
         // (Known residue, open: now and then a body brushes another by a few
         // centimetres where a turn cuts past a vehicle waiting at its line:
         // a van turning into a pedestrian street past a car at its exit, a

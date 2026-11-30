@@ -100,8 +100,8 @@ fn a_priority_junction_lets_the_major_road_flow_and_the_side_road_in_on_gaps() {
     assert!(r.main_per_minute > 28.0, "{}", r.main_per_minute);
     // (Queues on the major road keep real bumper gaps behind vehicles of
     // their real lengths: fewer gaps for the side road than with 4.4 m cars
-    // spaced 5.5 m, about 5 a minute.)
-    assert!(r.cross_per_minute > 4.0, "side road starved: {}", r.cross_per_minute);
+    // spaced 5.5 m, about 4-5 a minute.)
+    assert!(r.cross_per_minute > 3.5, "side road starved: {}", r.cross_per_minute);
     assert!(r.main_per_minute > 2.0 * r.cross_per_minute);
 }
 

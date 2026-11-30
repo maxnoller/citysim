@@ -23,20 +23,28 @@
 //   costs business tax (`TRAFFIC_OUTPUT_PER_S`, shown as
 //   `economy::TrafficLoss`), jammed residents are unhappy, move nearer work
 //   or leave, and newcomers stay away. A road hierarchy earns back its
-//   extra construction and upkeep; the same blocks on streets only run
-//   into a deficit as they grow past 12,000 residents.
+//   extra construction and upkeep and its net keeps rising past 18,000
+//   residents; the same blocks on streets only lose seven times as much
+//   business tax to traffic at 10,000 residents (more than their net)
+//   and net half as much a resident; one spine for everything
+//   (`single_artery`) stalls near 1,300 residents with its traffic losses
+//   as large as its net.
 // * A network far bigger than its town needs (the pre-built `overbuilt`
 //   mesh, ~9,000 cells) loses money every day.
 
-/// Money at the start of a new game: the first 460 road cells.
-pub const STARTING_MONEY: i64 = 30_000;
+/// Money at the start of a new game: the first 1,000 road cells (a European
+/// town needs about 0.2 cells of road a resident, and a power station soon).
+pub const STARTING_MONEY: i64 = 45_000;
 /// Cost of one cell of newly built road (per cell-to-cell piece of length).
 /// The main money sink: an expanding city spends most of its surplus here.
-pub const ROAD_COST_PER_CELL: i64 = 65;
+/// (A town of European densities needs about 0.2 cells of road a resident,
+/// half as much again as the denser town before: the road a resident costs
+/// stayed where it was.)
+pub const ROAD_COST_PER_CELL: i64 = 45;
 /// Cost of one cell of avenue (a hierarchy must be affordable to the player
 /// who builds it). Upgrading a street to an avenue costs the difference;
 /// downgrading is free (no refund).
-pub const AVENUE_COST_PER_CELL: i64 = 75;
+pub const AVENUE_COST_PER_CELL: i64 = 52;
 /// Cost per cell cleared by the bulldozer (road cell or building cell).
 pub const BULLDOZE_COST_PER_CELL: i64 = 1;
 /// Daily upkeep per road cell (charged at midnight; can push money negative).
@@ -75,13 +83,13 @@ pub const SERVICES_DENSITY_PER_RESIDENT: [f32; 3] = [0.0, 0.4, 1.0];
 /// Traffic costs business: every commute's time beyond
 /// `TRAFFIC_FREE_FACTOR` times its free-flow estimate (rush-hour traffic in
 /// a city that works costs nothing) is output lost at
-/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second (about $36 an in-game
+/// `TRAFFIC_OUTPUT_PER_S` dollars per vehicle second (about $64 an in-game
 /// hour, 40 vehicle seconds, of one worker), and the business tax on it (tax rate times that)
 /// is not paid, up to `TRAFFIC_LOSS_MAX_SHARE` of the day's business tax
 /// (`economy::TrafficLoss`, taken off the commercial and industrial tax
 /// lines).
 pub const TRAFFIC_FREE_FACTOR: f32 = 2.0;
-pub const TRAFFIC_OUTPUT_PER_S: f32 = 0.9;
+pub const TRAFFIC_OUTPUT_PER_S: f32 = 1.6;
 pub const TRAFFIC_LOSS_MAX_SHARE: f32 = 0.7;
 
 /// Debt: every midnight with money below zero cuts city services by this

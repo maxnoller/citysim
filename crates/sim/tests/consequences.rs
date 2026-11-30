@@ -146,9 +146,12 @@ fn nobody_spends_most_of_a_day_on_a_trip() {
         // (each up to `PARK_WALK_MAX_M`, together about an hour of the day,
         // people walking in real time) are part of it.)
         // (Under 1 % over eight hours: with the land fields, water and
-        // sewage the busiest seed has 0.5 %.)
+        // sewage the busiest seed has 0.5 %. 15 % over four hours, 160 s of
+        // travel: at European densities the same town covers three times
+        // the land, and a commute across it at free flow takes three hours
+        // of the day.)
         assert!(over8 < 0.01, "{t:?}");
-        assert!(over4 < 0.10, "{t:?}");
+        assert!(over4 < 0.15, "{t:?}");
         assert!(t.share_over(8.0) < 0.03, "{t:?}");
     }
 }

@@ -50,7 +50,7 @@ pub const LOW_TAX_DEMAND_MAX: f32 = 0.06;
 /// Average car commutes on the road (`TrafficState::avg_commute_s`, the
 /// drawn car share) longer than this (vehicle seconds) cut residential
 /// demand ...
-pub const COMMUTE_OK_S: f32 = 130.0;
+pub const COMMUTE_OK_S: f32 = 170.0;
 /// The city's traffic (`traffic::delay_factor`, commutes over free-flow
 /// time): up to `DELAY_OK_FACTOR` nobody minds; beyond it residential
 /// demand drops by `DELAY_DEMAND_PER_UNIT` per unit. (Commute happiness
