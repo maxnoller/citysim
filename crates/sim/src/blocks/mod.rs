@@ -81,6 +81,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     if world.zoning.roads_version == world.versions.roads {
         return Vec::new();
     }
+    let from = world.zoning.roads_version;
     world.zoning.roads_version = world.versions.roads;
     let _p = crate::prof::span("blocks.sync");
     let roads: &RoadNetwork = &world.roads;
@@ -102,6 +103,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     record_change(world, &changed);
     let roads: &RoadNetwork = &world.roads;
     if changed.is_empty() {
+        let to = world.zoning.roads_version;
+        world.cache.block_log.push((from, to, Vec::new()));
         return Vec::new();
     }
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
@@ -213,6 +216,11 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             .then(a.side.cmp(&b.side))
             .then(a.priority.cmp(&b.priority))
     });
+    let to = z.roads_version;
+    world
+        .cache
+        .block_log
+        .push((from, to, changed.iter().copied().collect()));
     let m = 2.0 * CELL_SIZE;
     let boxes: Vec<([f32; 2], [f32; 2])> = boxes
         .into_iter()

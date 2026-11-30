@@ -200,6 +200,8 @@ impl World {
         w.versions.roads += 1;
         w.versions.grid += 1;
         w.versions.buildings += 1;
+        // (The zoning it was given is not the one its indices followed.)
+        w.cache.forget_zoning();
         w
     }
 
@@ -503,7 +505,8 @@ impl World {
     /// than made again after each) is what making it again gives: the kerb
     /// spaces, lot spaces and occupancy. For tests; costly.
     pub fn check_derived(&self) -> Result<(), String> {
-        crate::parking::check_index(self)
+        crate::parking::check_index(self)?;
+        self.cache.check_zoning(&self.zoning)
     }
 
     /// The world-grid cell `c` as zoning sees it (for tools and tests).

@@ -38,6 +38,7 @@ pub mod capacity;
 pub mod changes;
 pub mod citizens;
 pub mod command;
+mod connected;
 pub mod curve;
 pub(crate) mod day;
 pub mod demand;

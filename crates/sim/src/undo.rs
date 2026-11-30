@@ -467,8 +467,14 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         // The land is back as it was, so the zoning is not made again;
         // what changed is noted here instead (cars and walkers near it
         // find their way again).
+        let from = world.zoning.roads_version;
         world.zoning.roads_version = world.versions.roads;
+        let segs = rec.zoning.blocks.iter().map(|b| b.0).collect();
+        world.cache.block_log.push((from, world.zoning.roads_version, segs));
         note_road_change(world, rec);
+    } else if !rec.zoning.blocks.is_empty() {
+        // (Blocks put back without a road edit: counted again.)
+        world.cache.forget_zoning();
     }
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
