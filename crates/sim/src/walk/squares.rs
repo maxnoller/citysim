@@ -445,7 +445,7 @@ pub fn people_on_squares(world: &World) -> Vec<OnSquare> {
                 citizen: id,
                 building: b,
                 cell: near[(seed / 100) as usize % near.len()].1,
-                sitting: (seed / 1000) % 3 != 0,
+                sitting: !(seed / 1000).is_multiple_of(3),
                 seed,
             });
         }

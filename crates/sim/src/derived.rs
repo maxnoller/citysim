@@ -52,6 +52,8 @@ impl RoadChange {
 
 /// Points of green or public land for the fields (`fields::sources`).
 pub(crate) type Statics = std::sync::Arc<Vec<crate::fields::Static>>;
+/// The cells of squares (`walk::squares_now`).
+pub(crate) type SquareCells = std::sync::Arc<Vec<crate::zoning::CellRef>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
@@ -116,7 +118,7 @@ pub(crate) struct Derived {
     pub(crate) land_streets: Option<((u64, u64), Statics)>,
     /// The cells of squares for the walking network (`walk::squares_now`),
     /// for `(zoning.zones_version, zoning.roads_version)`.
-    pub(crate) walk_squares: Option<((u64, u64), std::sync::Arc<Vec<crate::zoning::CellRef>>)>,
+    pub(crate) walk_squares: Option<((u64, u64), SquareCells)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

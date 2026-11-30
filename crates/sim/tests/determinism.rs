@@ -41,9 +41,11 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-/// (0xf1d5414081b536e3: a cancelled car trip takes the car out of view,
-/// #119; a person keeps their place at each new leg of a walk, #120.)
-const PINNED_CHECKSUM: u64 = 0xf1d5414081b536e3;
+/// (0xc4481662b5866628: save block 18, the block grids. The same world
+/// written with block 17 still sums to the value before, 0xd5a325a777fee017.
+/// A cancelled car trip taking its car out of view, #119, is a rule this
+/// day of the scripted town never meets.)
+const PINNED_CHECKSUM: u64 = 0xc4481662b5866628;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and

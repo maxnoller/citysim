@@ -74,8 +74,6 @@ pub struct PersonVisual {
     far: bool,
     /// Drawn pose this frame (for the selection ring and the camera).
     pub drawn: Vec3,
-    /// Drawn behind where it stands (walking to its place in a queue).
-    catching: bool,
 }
 
 /// A person's state at one sample.
@@ -159,38 +157,36 @@ fn sample_people(
         if let Ok(mut vis) = q.get_mut(e)
             && let Some(w) = walkers.get(&id)
         {
-            let mut now = sample(w, slot);
+            let now = sample(w, slot);
             vis.poses = if vis.poses[2].0.0.distance(now.0.0) > TELEPORT_M {
                 [now; 3]
             } else {
-                // The figure turns at most `TURN_PER_SAMPLE` a sample: round
-                // a corner's short legs it swings through the turn rather
-                // than snapping to each leg's way (#120).
-                let prev = vis.poses[2].0.1;
-                let d = wrap_angle(now.0.1 - prev);
-                now.0.1 = prev + d.clamp(-TURN_PER_SAMPLE, TURN_PER_SAMPLE);
-                // In a queue at a kerb people shuffle to their place, which
-                // the simulation moves four ticks' worth at a time: drawn,
-                // they walk there at their pace.
-                // (Until the drawn point has caught up: no hop on stepping
-                // off.)
-                if now.1 || vis.poses[2].1 || vis.catching {
-                    let (from, to) = (vis.poses[2].0.0, now.0.0);
-                    let step = from.distance(to);
-                    vis.catching = step > QUEUE_STEP_M;
-                    if vis.catching {
-                        now.0.0 = from + (to - from) * (QUEUE_STEP_M / step);
-                    }
-                }
-                [vis.poses[1], vis.poses[2], now]
+                [vis.poses[1], vis.poses[2], drawn_next(&vis.poses[2], now)]
             };
         }
     }
 }
 
-/// Most a figure waiting at a kerb is drawn moving in a tick (a little over
-/// walking pace), metres.
-const QUEUE_STEP_M: f32 = 0.12;
+/// The next drawn sample of a figure on foot after `prev`, towards where the
+/// sim has them now (#120): it moves at most `STEP_M` and turns at most
+/// `TURN_PER_SAMPLE` a tick. Where the sim's point jumps (sideways at the
+/// joins of a corner's short legs, a queue at a kerb shuffled four ticks'
+/// worth at a time) the figure glides there and catches up: drawn, nobody
+/// hops or zigzags; walking it follows the sim's point exactly.
+fn drawn_next(prev: &Sample, mut now: Sample) -> Sample {
+    let d = wrap_angle(now.0.1 - prev.0.1);
+    now.0.1 = prev.0.1 + d.clamp(-TURN_PER_SAMPLE, TURN_PER_SAMPLE);
+    let (from, to) = (prev.0.0, now.0.0);
+    let step = from.distance(to);
+    if step > STEP_M {
+        now.0.0 = from + (to - from) * (STEP_M / step);
+    }
+    now
+}
+
+/// Most a figure on foot is drawn moving in a tick, metres (a little over
+/// the fastest walking pace, 0.1 m a tick).
+const STEP_M: f32 = 0.13;
 
 /// Most a figure on foot turns from one sample (a tick) to the next,
 /// radians: a right angle in about four ticks.
@@ -264,7 +260,6 @@ fn sync_people(
                         shown: None,
                         far: false,
                         drawn: Vec3::new(now.0.0.x, now.0.3, now.0.0.y),
-                        catching: false,
                     },
                     Mesh3d(models.mesh(build, STAND, false)),
                     MeshMaterial3d(mats.lit.clone()),
@@ -602,10 +597,11 @@ mod tests {
     use super::*;
 
     /// A person is drawn where the simulation has them, walking, waiting at
-    /// a kerb and crossing alike: from tick to tick the drawn point moves no
-    /// further than the person walks (#120: those waiting were drawn up to
+    /// a kerb and crossing alike (#120: those waiting were drawn up to
     /// 1.45 m back from their place and hopped forward when they stepped
-    /// off), and the drawn heading turns at most `TURN_PER_SAMPLE` a tick.
+    /// off), and where the sim's point jumps (the joins of a corner's short
+    /// legs, a queue at a kerb) the drawn one glides at most `STEP_M` a tick
+    /// and is never far behind.
     #[test]
     fn people_are_drawn_where_they_stand_and_move_smoothly() {
         let mut w = World::new(31);
@@ -617,32 +613,40 @@ mod tests {
             w.step();
         }
         let dt = 1.0 / citysim_sim::TICKS_PER_SECOND as f32;
-        let mut last: HashMap<CitizenId, (Vec2, WalkState)> = HashMap::new();
-        let (mut waited, mut stepped_off) = (0, 0);
+        let mut drawn: HashMap<CitizenId, (Sample, WalkState)> = HashMap::new();
+        let (mut waited, mut stepped_off, mut jumps, mut worst_lag) = (0, 0, 0, 0.0f32);
         for _ in 0..2 * citysim_sim::balance::TICKS_PER_HOUR {
             w.step();
-            let mut now = HashMap::new();
+            let mut next = HashMap::new();
             for (&id, wk) in w.walking.walkers.iter() {
-                let ((p, ..), standing, _) = sample(wk, 0);
+                let now = sample(wk, 0);
                 assert!(
-                    p.distance(Vec2::from(wk.pos)) < 1e-4,
-                    "{id:?} drawn away from where it is"
+                    now.0.0.distance(Vec2::from(wk.pos)) < 1e-4,
+                    "{id:?} sampled away from where it is"
                 );
-                if let Some(&(q, before)) = last.get(&id) {
-                    let kerb = before == WalkState::Waiting || standing;
-                    let pace = wk.speed * dt * if kerb { 6.0 } else { 1.25 };
-                    assert!(p.distance(q) <= pace + 0.02, "{id:?}: {before:?} -> {:?}", wk.state);
-                    waited += usize::from(standing);
-                    stepped_off += usize::from(before == WalkState::Waiting && wk.state == WalkState::Crossing);
-                }
-                now.insert(id, (p, wk.state));
+                let d = match drawn.get(&id) {
+                    Some((prev, before)) => {
+                        // Where the sim's point jumps, the drawn one glides.
+                        jumps += usize::from(prev.0.0.distance(now.0.0) > wk.speed * dt * 1.5);
+                        let d = drawn_next(prev, now);
+                        assert!(d.0.0.distance(prev.0.0) <= STEP_M + 1e-4, "{id:?} hops");
+                        waited += usize::from(now.1);
+                        stepped_off += usize::from(*before == WalkState::Waiting && wk.state == WalkState::Crossing);
+                        d
+                    }
+                    None => now,
+                };
+                worst_lag = worst_lag.max(d.0.0.distance(now.0.0));
+                next.insert(id, (d, wk.state));
             }
-            last = now;
+            drawn = next;
         }
         assert!(
-            waited > 100 && stepped_off > 2,
-            "{waited} waits, {stepped_off} stepped off"
+            waited > 100 && stepped_off > 2 && jumps > 0,
+            "{waited} waits, {stepped_off} stepped off, {jumps} jumps"
         );
+        // Drawn never far behind where the sim has them.
+        assert!(worst_lag < 1.0, "drawn {worst_lag:.2} m behind");
         assert!((wrap_angle(3.0 * std::f32::consts::PI) - std::f32::consts::PI).abs() < 1e-5);
     }
 }
