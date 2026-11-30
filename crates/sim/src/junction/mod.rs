@@ -85,6 +85,54 @@ fn control_in_body<S: serde::Serializer>(c: &JunctionControl, s: S) -> Result<S:
     }
 }
 
+impl Serialize for JunctionState {
+    /// The fields in their order, as a derived impl writes them, with the
+    /// conflicts as [`JunctionState::conflict_bits`] gives them.
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename = "JunctionState")]
+        struct Body<'a> {
+            setting: &'a JunctionSetting,
+            #[serde(serialize_with = "control_ref_in_body")]
+            control: &'a JunctionControl,
+            arms: &'a Vec<Arm>,
+            movements: &'a Vec<Movement>,
+            conflicts: &'a [u128],
+            plan: &'a Option<SignalPlan>,
+            signal: &'a SignalState,
+            queue: &'a Vec<u16>,
+            entered_minute: u16,
+            peak_minute_today: u16,
+            peak_minute_yesterday: u16,
+            busy: bool,
+            clear_at: u64,
+            last_served: u8,
+            phase_count: u16,
+        }
+        fn control_ref_in_body<S: serde::Serializer>(c: &&JunctionControl, s: S) -> Result<S::Ok, S::Error> {
+            control_in_body(c, s)
+        }
+        Body {
+            setting: &self.setting,
+            control: &self.control,
+            arms: &self.arms,
+            movements: &self.movements,
+            conflicts: &self.conflict_bits(),
+            plan: &self.plan,
+            signal: &self.signal,
+            queue: &self.queue,
+            entered_minute: self.entered_minute,
+            peak_minute_today: self.peak_minute_today,
+            peak_minute_yesterday: self.peak_minute_yesterday,
+            busy: self.busy,
+            clear_at: self.clear_at,
+            last_served: self.last_served,
+            phase_count: self.phase_count,
+        }
+        .serialize(s)
+    }
+}
+
 /// What the player asked for at a junction (`Command::SetJunctionControl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum JunctionSetting {
@@ -117,7 +165,7 @@ pub enum Turn {
 
 /// Everything the sim keeps per junction (node with three or more arms;
 /// nodes with fewer arms keep geometry only).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct JunctionState {
     /// Player override.
     pub setting: JunctionSetting,
@@ -127,7 +175,12 @@ pub struct JunctionState {
     /// Arms in `node.segments` order.
     pub arms: Vec<Arm>,
     pub movements: Vec<Movement>,
-    /// Bit `j` of `conflicts[i]`: movements `i` and `j` cross or merge.
+    /// Bit `j` of `conflicts[i]`: movements `i` and `j` cross or merge, as
+    /// saved or set by hand. Where the tables are worked out from the
+    /// movements (`clear_after.pairs` due: every junction but a roundabout
+    /// or one without movements) it is empty and the bits are those of the
+    /// car table, worked out when first needed (`conflict`,
+    /// `conflict_bits`; a save writes them).
     pub conflicts: Vec<u128>,
     /// For conflicting movements `i`, `j`: how far along `i` (metres, the
     /// car's centre) a car must be before it no longer blocks `j` (it is
@@ -213,7 +266,7 @@ pub struct ClearTable {
     /// By the table tiers of the two vehicles (`drive::Body::tier`, the one
     /// on the first movement times 3 plus the other's): conflict bits and
     /// clear distances (`car` is tier 0 against tier 0).
-    pub(crate) pairs: Vec<(Vec<u128>, Vec<f32>)>,
+    pub(crate) pairs: Pairs,
     /// `build_wait_limits`: the in-lanes and how far back their waiting
     /// vehicles keep while a long vehicle is on each movement.
     pub(crate) wait_lanes: Vec<(u8, u8)>,
@@ -237,6 +290,47 @@ pub struct ClearTable {
     pub(crate) index_arms: usize,
     /// `lane_hold` by arm and lane (`arm * HOLD_LANES + lane`), when built.
     pub(crate) hold_at: Vec<f32>,
+}
+
+/// [`ClearTable::pairs`]: the nine tables of [`build_tables`], each worked
+/// out the first time it is asked for (`tier_tables`: a pair of tiers and
+/// its mirror together). Absent until [`Pairs::due`]: then the readers fall
+/// back to the saved conflicts, as for a roundabout.
+#[derive(Debug, Clone, Default)]
+pub struct Pairs {
+    due: bool,
+    tables: [std::sync::OnceLock<TierTable>; 9],
+}
+
+impl Pairs {
+    /// Tables to be worked out from the movements when asked for.
+    pub(crate) fn due() -> Pairs {
+        Pairs {
+            due: true,
+            tables: Default::default(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.due
+    }
+
+    /// Table `k` (`tier of the first movement * 3 + the other's`) for
+    /// `movements` (those the tables are for: always the same ones).
+    pub(crate) fn get(&self, movements: &[Movement], k: usize) -> Option<&TierTable> {
+        if !self.due || k >= 9 {
+            return None;
+        }
+        if let Some(t) = self.tables[k].get() {
+            return Some(t);
+        }
+        let (ta, tb) = ((k / 3) as u8, (k % 3) as u8);
+        let (lo, hi) = (ta.min(tb), ta.max(tb));
+        let (x, y) = tier_tables(movements, lo, hi);
+        let _ = self.tables[(hi * 3 + lo) as usize].set(y);
+        let _ = self.tables[(lo * 3 + hi) as usize].set(x);
+        self.tables[k].get()
+    }
 }
 
 /// The movements between two arms, in movement order
@@ -293,9 +387,9 @@ impl JunctionState {
     /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.pairs.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let pairs = build_tables(&self.movements);
-            self.conflicts = pairs[0].0.clone();
-            self.clear_after.pairs = pairs;
+            // The conflicts follow the movements (as built, not as saved).
+            self.clear_after.pairs = Pairs::due();
+            self.conflicts = Vec::new();
         }
         self.ensure_waits();
     }
@@ -378,7 +472,11 @@ impl JunctionState {
             return false;
         }
         let n = self.movements.len().min(128);
-        let Some((_, clear)) = self.clear_after.pairs.get(to.min(2) as usize * 3 + tm.min(2) as usize) else {
+        let Some((_, clear)) = self
+            .clear_after
+            .pairs
+            .get(&self.movements, to.min(2) as usize * 3 + tm.min(2) as usize)
+        else {
             return true;
         };
         match clear.get(o * n + m) {
@@ -390,7 +488,11 @@ impl JunctionState {
     /// Do movements `a` and `b` conflict for vehicles of table tiers `ta`
     /// and `tb` on them?
     pub fn conflict_for(&self, a: usize, b: usize, ta: u8, tb: u8) -> bool {
-        match self.clear_after.pairs.get(ta.min(2) as usize * 3 + tb.min(2) as usize) {
+        match self
+            .clear_after
+            .pairs
+            .get(&self.movements, ta.min(2) as usize * 3 + tb.min(2) as usize)
+        {
             Some((bits, _)) => a < 128 && b < 128 && bits.get(a).is_some_and(|c| c >> b & 1 == 1),
             None => self.conflict(a, b),
         }
@@ -498,7 +600,19 @@ impl JunctionState {
     }
 
     pub fn conflict(&self, a: usize, b: usize) -> bool {
-        a < 128 && b < 128 && self.conflicts.get(a).is_some_and(|c| c >> b & 1 == 1)
+        let bits = match self.clear_after.pairs.get(&self.movements, 0) {
+            Some((bits, _)) => bits.as_slice(),
+            None => self.conflicts.as_slice(),
+        };
+        a < 128 && b < 128 && bits.get(a).is_some_and(|c| c >> b & 1 == 1)
+    }
+
+    /// The conflict bits (see [`JunctionState::conflicts`]).
+    pub fn conflict_bits(&self) -> std::borrow::Cow<'_, [u128]> {
+        match self.clear_after.pairs.get(&self.movements, 0) {
+            Some((bits, _)) => std::borrow::Cow::Borrowed(bits.as_slice()),
+            None => std::borrow::Cow::Borrowed(self.conflicts.as_slice()),
+        }
     }
 
     /// Aspect shown to movement `m` right now (`None` without signals).

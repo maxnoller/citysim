@@ -325,7 +325,7 @@ impl JunctionStateFrozen {
                     }
                 })
                 .collect(),
-            conflicts: j.conflicts.clone(),
+            conflicts: j.conflict_bits().into_owned(),
             plan: j.plan.clone(),
             signal: j.signal,
             queue: j.queue.clone(),

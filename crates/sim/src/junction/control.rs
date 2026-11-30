@@ -175,12 +175,15 @@ pub(crate) fn build_state(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let pairs = build_tables(&movements);
+        // The tables (and with the car table the conflicts) are worked out
+        // from the movements when first asked for.
+        let pairs = super::Pairs::due();
+        let conflicts = Vec::new();
         let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
         let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);
         (
-            pairs[0].0.clone(),
+            conflicts,
             ClearTable {
                 pairs,
                 wait_lanes,

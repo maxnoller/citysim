@@ -1154,10 +1154,12 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         // (the same content whenever it is built).
         let _p = crate::prof::span("load.warm");
         crate::traffic::remember_junction_inputs(&mut world);
-        crate::drive::ensure_tables(&mut world);
+        // The movements' arc tables first: everything after samples poses
+        // along them.
         for j in world.traffic.junction_states.values_mut() {
             j.restore_caches();
         }
+        crate::drive::ensure_tables(&mut world);
     }
     {
         let _p = crate::prof::span("load.check_settled");
