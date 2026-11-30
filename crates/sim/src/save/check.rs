@@ -552,7 +552,9 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
     if s.placed.len() > n || s.supply.len() > n || s.stored.len() > n || s.output.len() > n {
         return bad("more service records than buildings".into());
     }
-    if s.networks.len() > 3 * (w.roads.nodes.len() + 1) || s.river.len() > n {
+    // (The networks are the last sharing-out's: roads bulldozed since leave
+    // their slots behind.)
+    if s.networks.len() > 3 * (w.roads.nodes.slot_count() + 1) || s.river.len() > n.max(w.buildings.slot_count()) {
         return bad("more networks than roads".into());
     }
     for &(id, _, funding) in &s.placed {
