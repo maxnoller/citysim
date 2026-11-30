@@ -1018,14 +1018,18 @@ mod tests {
             road_upkeep: 40,
             services: 30,
             services_income: 12,
+            transit_fares: 9,
+            transit_costs: 7,
         };
         let sum: i64 = [
             Line::Residential,
             Line::Commercial,
             Line::Industrial,
             Line::Sales,
+            Line::Fares,
             Line::Upkeep,
             Line::Services,
+            Line::Transit,
         ]
         .iter()
         .map(|l| l.amount(&b))
