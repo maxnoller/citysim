@@ -45,14 +45,46 @@ impl Default for DayParams {
 
 impl DayParams {
     /// The buffer contents: two vec4s, then the people's colours
-    /// (`PERSON_COLOURS_AT`, read by `city.wesl`).
+    /// (`PERSON_COLOURS_AT`, read by `city.wesl`), then the brown-out grid
+    /// (`BROWNOUT_AT`), all lit.
     pub fn to_buffer(self) -> Vec<[f32; 4]> {
+        self.to_buffer_with(&BrownoutGrid::default())
+    }
+
+    /// The buffer contents with the brown-out grid `dark`.
+    pub fn to_buffer_with(self, dark: &BrownoutGrid) -> Vec<[f32; 4]> {
         let mut out = vec![
             [self.night, self.windows, self.clouds, 0.0],
             [self.wind.x, self.wind.y, self.wind.z, 0.0],
         ];
         out.extend(person_colours());
+        debug_assert_eq!(out.len(), 2 + BROWNOUT_AT);
+        out.extend(
+            dark.0
+                .chunks(4)
+                .map(|c| [0, 1, 2, 3].map(|i| c.get(i).copied().unwrap_or(0.0))),
+        );
         out
+    }
+}
+
+/// Where the brown-out grid starts in the colours after the two parameter
+/// vec4s (after the people's 40; keep in sync with `city.wesl`).
+pub const BROWNOUT_AT: usize = 40;
+/// The brown-out grid's cells, metres, and cells a side (over the map).
+pub const BROWNOUT_CELL_M: f32 = 32.0;
+pub const BROWNOUT_N: usize = (citysim_sim::MAP_SIZE_M / BROWNOUT_CELL_M) as usize;
+
+/// Where street lamps and lit signs are dark at night for want of power
+/// (`buildings::brownout_grid`): one value per `BROWNOUT_CELL_M` cell of
+/// the map, row by row from the north-west (`z` rows, `x` along), 1 dark,
+/// packed four to a vec4 into the day buffer at `BROWNOUT_AT`.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct BrownoutGrid(pub Vec<f32>);
+
+impl Default for BrownoutGrid {
+    fn default() -> Self {
+        BrownoutGrid(vec![0.0; BROWNOUT_N * BROWNOUT_N])
     }
 }
 
@@ -83,6 +115,12 @@ pub fn day_buffer(params: DayParams) -> ShaderBuffer {
 
 /// `MeshTag` bit: the vehicle's brake lights are on.
 pub const TAG_BRAKE: u32 = 1;
+/// `MeshTag` bit: a service vehicle's blue lights flash (`Glow::Beacon`).
+pub const TAG_SIREN: u32 = 4;
+/// `MeshTag` bit of a building's models: a fire damaged it (soot over the
+/// walls, its windows dark; `city.wesl`). High, clear of the bits people's
+/// tags use for their colours (`person_gen::person_tag`).
+pub const TAG_SCORCHED: u32 = 1 << 20;
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub struct CityExt {
@@ -148,7 +186,7 @@ pub struct CityMaterialPlugin;
 
 impl Plugin for CityMaterialPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
+        app.init_resource::<BrownoutGrid>().add_plugins((
             MaterialPlugin::<CityMaterial>::default(),
             MaterialPlugin::<SkyMaterial>::default(),
         ));

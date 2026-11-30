@@ -85,12 +85,12 @@ const CONTAINERS: [Color; 6] = [
 
 /// Wheel radius of lorries and their tyres' width (a rear axle's twin
 /// tyres drawn as one wide tyre).
-const WHEEL_R: f32 = 0.48;
-const TYRE_W: f32 = 0.3;
-const TWIN_W: f32 = 0.5;
+pub(super) const WHEEL_R: f32 = 0.48;
+pub(super) const TYRE_W: f32 = 0.3;
+pub(super) const TWIN_W: f32 = 0.5;
 
 /// A seed for a model's name and plates from its colours and kind.
-fn seed_of(colours: [Color; 3], kind: u32) -> u32 {
+pub(super) fn seed_of(colours: [Color; 3], kind: u32) -> u32 {
     colours.iter().fold(hash(kind ^ 0x2545_f491), |h, col| {
         let s = col.to_srgba();
         let rgb = (((s.red * 255.0) as u32) << 16) | (((s.green * 255.0) as u32) << 8) | (s.blue * 255.0) as u32;
@@ -101,7 +101,14 @@ fn seed_of(colours: [Color; 3], kind: u32) -> u32 {
 /// Extrude a side profile in (x, y), star-shaped from its first point and
 /// counter-clockwise seen from +z, between `z0` and `z1`; `around(i)` is
 /// the colour of the face along edge `i`.
-fn extrude(m: &mut MeshBuilder, prof: &[Vec2], z0: f32, z1: f32, side: Color, around: &dyn Fn(usize) -> Color) {
+pub(super) fn extrude(
+    m: &mut MeshBuilder,
+    prof: &[Vec2],
+    z0: f32,
+    z1: f32,
+    side: Color,
+    around: &dyn Fn(usize) -> Color,
+) {
     let n = prof.len();
     let p = |i: usize, z: f32| Vec3::new(prof[i].x, prof[i].y, z);
     for i in 1..n - 1 {
@@ -116,7 +123,7 @@ fn extrude(m: &mut MeshBuilder, prof: &[Vec2], z0: f32, z1: f32, side: Color, ar
 
 /// A quad on a side of the vehicle (`s` = +1 the +z side, -1 the other),
 /// facing out, from `x0..x1` and `y0..y1` at distance `z` from the middle.
-fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
+pub(super) fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
     m.quad_facing(
         [
             Vec3::new(x0, y0, s * z),
@@ -131,7 +138,7 @@ fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1)
 
 /// A quad across the vehicle at `x` facing `sgn * x`, from `z0..z1` and
 /// `y0..y1`.
-fn end_quad(m: &mut MeshBuilder, x: f32, sgn: f32, (z0, z1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
+pub(super) fn end_quad(m: &mut MeshBuilder, x: f32, sgn: f32, (z0, z1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
     m.quad_facing(
         [
             Vec3::new(x, y0, z0),
@@ -148,7 +155,7 @@ fn end_quad(m: &mut MeshBuilder, x: f32, sgn: f32, (z0, z1): (f32, f32), (y0, y1
 /// distance `z` from the middle, letters `h` high within `max_w` (near
 /// model only).
 #[allow(clippy::too_many_arguments)]
-fn side_name(m: &mut MeshBuilder, name: &str, x: f32, y: f32, z: f32, h: f32, max_w: f32, ink: Color) {
+pub(super) fn side_name(m: &mut MeshBuilder, name: &str, x: f32, y: f32, z: f32, h: f32, max_w: f32, ink: Color) {
     m.fine_only(|m| {
         for s in [1.0f32, -1.0] {
             let n = Vec3::Z * s;
@@ -161,7 +168,17 @@ fn side_name(m: &mut MeshBuilder, name: &str, x: f32, y: f32, z: f32, h: f32, ma
 /// A prism along x (pipe, tank, coil) of radius `r` round `(cy, cz)` from
 /// `x0` to `x1`, with end caps when `caps`.
 #[allow(clippy::too_many_arguments)]
-fn prism_x(m: &mut MeshBuilder, cy: f32, cz: f32, r: f32, x0: f32, x1: f32, sides: usize, color: Color, caps: bool) {
+pub(super) fn prism_x(
+    m: &mut MeshBuilder,
+    cy: f32,
+    cz: f32,
+    r: f32,
+    x0: f32,
+    x1: f32,
+    sides: usize,
+    color: Color,
+    caps: bool,
+) {
     let ring: Vec<Vec2> = (0..sides)
         .map(|i| {
             let a = (i as f32 + 0.5) / sides as f32 * std::f32::consts::TAU;
@@ -200,7 +217,7 @@ fn prism_x(m: &mut MeshBuilder, cy: f32, cz: f32, r: f32, x0: f32, x1: f32, side
 /// front with the grille, the windscreen leaning a little, lamps in the
 /// bumper, the steps behind the front wheel. Returns the x of its back.
 #[allow(clippy::too_many_arguments)]
-fn cab_over(
+pub(super) fn cab_over(
     m: &mut MeshBuilder,
     hl: f32,
     hw: f32,
@@ -391,7 +408,7 @@ fn deflector(m: &mut MeshBuilder, hl: f32, hw: f32, xb: f32, top: f32, to: f32, 
 
 /// Tail lamps on a lamp bar across the back at `x` (with the rear plate
 /// between them and the underrun bar below).
-fn rear_lamps(m: &mut MeshBuilder, x: f32, hw: f32, seed: u32) {
+pub(super) fn rear_lamps(m: &mut MeshBuilder, x: f32, hw: f32, seed: u32) {
     m.detail_only(|m| {
         m.cuboid(
             Vec3::new(x, 0.55, -hw + 0.06),
@@ -411,7 +428,7 @@ fn rear_lamps(m: &mut MeshBuilder, x: f32, hw: f32, seed: u32) {
 }
 
 /// Side marker lamps (amber, glowing at night) along a body's lower edge.
-fn markers(m: &mut MeshBuilder, x0: f32, x1: f32, y: f32, hw: f32) {
+pub(super) fn markers(m: &mut MeshBuilder, x0: f32, x1: f32, y: f32, hw: f32) {
     m.fine_only(|m| {
         let n = ((x1 - x0) / 1.6).ceil().max(1.0) as usize;
         for k in 0..=n {
@@ -427,7 +444,7 @@ fn markers(m: &mut MeshBuilder, x0: f32, x1: f32, y: f32, hw: f32) {
 
 /// Wheels of an axle at `x`: single tyres, or twin (one wide tyre).
 /// The middle model's wheels are cheap ([`wheel_lite`]): a lorry has many.
-fn axle(m: &mut MeshBuilder, x: f32, hw: f32, twin: bool, lod: Lod) {
+pub(super) fn axle(m: &mut MeshBuilder, x: f32, hw: f32, twin: bool, lod: Lod) {
     let w = if twin { TWIN_W } else { TYRE_W };
     for s in [-1.0f32, 1.0] {
         let c = Vec3::new(x, WHEEL_R, s * (hw - 0.02 - w * 0.5));
@@ -441,7 +458,7 @@ fn axle(m: &mut MeshBuilder, x: f32, hw: f32, twin: bool, lod: Lod) {
 
 /// A six-sided wheel for the middle model: the tread over the top (the
 /// rest is under the body or on the road), the outer face, a hub.
-fn wheel_lite(m: &mut MeshBuilder, c: Vec3, r: f32, w: f32, s: f32) {
+pub(super) fn wheel_lite(m: &mut MeshBuilder, c: Vec3, r: f32, w: f32, s: f32) {
     let n = 6;
     let p = |i: usize, rad: f32, z: f32| {
         let a = (i as f32 + 0.5) / n as f32 * std::f32::consts::TAU;
@@ -488,7 +505,7 @@ fn wheel_lite(m: &mut MeshBuilder, c: Vec3, r: f32, w: f32, s: f32) {
 }
 
 /// Side underrun guards between `x0` and `x1` (two rails a side).
-fn side_guards(m: &mut MeshBuilder, x0: f32, x1: f32, hw: f32) {
+pub(super) fn side_guards(m: &mut MeshBuilder, x0: f32, x1: f32, hw: f32) {
     m.detail_only(|m| {
         for s in [1.0f32, -1.0] {
             for y in [0.5, 0.78] {

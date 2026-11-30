@@ -226,8 +226,23 @@ pub fn keep_civic(w: &mut World, reserve: i64) -> u32 {
         }
         // (While the grace lasts, only with money to spare: blocks first.)
         let grace_ends =
-            w.services.civic.grace_until.saturating_sub(w.time.tick) < crate::balance::TICKS_PER_DAY as u64 / 2;
-        let keep = if grace_ends && !busy { reserve } else { 3 * reserve };
+            w.services.civic.grace_until.saturating_sub(w.time.tick) < crate::balance::TICKS_PER_DAY as u64;
+        let in_grace = w.services.civic.in_grace(w.time.tick);
+        let keep = if have == 0 && s == Service::Fire && (pop >= 1_000 || !in_grace) {
+            // The town's first fire station comes first: without it nothing
+            // grows tall once the grace is over.
+            reserve.min(URGENT_RESERVE)
+        } else if have == 0 && (grace_ends || !in_grace) {
+            // The town's first, needed now: a little less kept back.
+            reserve.min(URGENT_RESERVE)
+        } else if in_grace && pop < 1_500 {
+            // (A small town in its grace builds its blocks first.)
+            continue;
+        } else if busy {
+            2 * reserve
+        } else {
+            3 * reserve
+        };
         if w.economy.money < f.spec().price + keep {
             continue;
         }
@@ -236,7 +251,9 @@ pub fn keep_civic(w: &mut World, reserve: i64) -> u32 {
         } else {
             mean(&all)
         };
-        if matches!(place_near(w, f, at, 260.0), Ok(true)) {
+        // Near where it is wanted, else farther out (the free land at the
+        // town's edge).
+        if matches!(place_near(w, f, at, 260.0), Ok(true)) || matches!(place_near(w, f, at, 900.0), Ok(true)) {
             placed += 1;
         }
     }
@@ -352,6 +369,10 @@ fn keep_water(w: &mut World, reserve: i64) -> u32 {
             placed += 1;
         } else {
             for _ in 0..4 {
+                // (Each as long as the reserve stays.)
+                if w.economy.money < well + keep {
+                    break;
+                }
                 if matches!(place_near_highway(w, Facility::Well), Ok(true)) {
                     placed += 1;
                 }
@@ -416,7 +437,10 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
             _ => break,
         }
     }
-    placed + keep_water(w, reserve) + keep_civic(w, reserve)
+    // (The town's first fire station before more water: without it nothing
+    // grows tall once the grace is over.)
+    let civic = keep_civic(w, reserve);
+    placed + civic + keep_water(w, reserve)
 }
 
 /// After a static layout is built (inside `prebuilt`): enough power stations for its zoned land once it is

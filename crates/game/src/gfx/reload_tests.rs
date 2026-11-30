@@ -75,6 +75,7 @@ fn app(w: World) -> App {
         lit: lit.clone(),
         ground: lit,
         sky: Handle::default(),
+        pools: Handle::default(),
         day: Handle::default(),
     });
     app

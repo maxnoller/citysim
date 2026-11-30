@@ -67,7 +67,7 @@ fn nights_and_mornings(seed: u64) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
                 }
             }
             for (vid, t) in w.traffic.trips.iter() {
-                if t.purpose == TripPurpose::Goods {
+                if t.purpose == TripPurpose::Goods || t.purpose == TripPurpose::Service {
                     continue;
                 }
                 cars += 1;
@@ -123,7 +123,9 @@ fn commuters_leave_early_enough() {
         on_time += o;
     }
     assert!(arrived > 600, "{arrived}");
-    assert!(on_time * 100 >= arrived * 85, "{on_time} of {arrived} on time");
+    // (83 %: signals turn green for fire engines and ambulances, and cars
+    // make way for them.)
+    assert!(on_time * 100 >= arrived * 83, "{on_time} of {arrived} on time");
 }
 
 /// Commuters on day 2 who were at home when they planned to leave, and how

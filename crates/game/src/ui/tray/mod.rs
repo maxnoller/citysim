@@ -138,7 +138,10 @@ enum ShowWhen {
     JunctionHovered,
     NoJunctionHovered,
     ServiceGroup(citysim_sim::services::Group),
+    /// A networked service's map (power, water, sewage).
     ServiceMap,
+    /// The fire, police or health map (any of them, or `Some` that one).
+    CoverMap(Option<citysim_sim::Service>),
 }
 
 /// Disabled while a condition does not hold.
@@ -166,6 +169,10 @@ enum TrayLabel {
     Wind,
     /// A catalogue card's price, or the residents it waits for.
     FacilityPrice(citysim_sim::Facility),
+    /// The grace of fire, police and health while it lasts (empty after).
+    Grace,
+    /// The legend line of a fire, police or health map under its bands.
+    CoverNote,
 }
 
 #[derive(Component, Clone, Copy)]

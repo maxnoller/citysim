@@ -924,6 +924,75 @@ fn steps() -> Vec<Step> {
             wait: 2.0,
             setup: |w| water_shot(w, 2),
         },
+        // Fire, police and health: a fire station, police station, clinic and hospital near the middle of the town
+        // (placed if the town has none), a fire and a patient raised by hand; the station's panel with its engine
+        // out, the engine's and the ambulance's panels, the hospital's, the safety page, the three maps, a home's
+        // safety lines, the drawer's card, the budget's lines, the alarm's toast and the patient's panel.
+        Step {
+            name: "safety-station",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 0),
+        },
+        Step {
+            name: "safety-engine",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 1),
+        },
+        Step {
+            name: "safety-ambulance",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 2),
+        },
+        Step {
+            name: "safety-hospital",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 3),
+        },
+        Step {
+            name: "safety-page",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 4),
+        },
+        Step {
+            name: "safety-fire-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 5),
+        },
+        Step {
+            name: "safety-police-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 6),
+        },
+        Step {
+            name: "safety-health-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 7),
+        },
+        Step {
+            name: "safety-home",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 8),
+        },
+        Step {
+            name: "safety-drawer",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 9),
+        },
+        Step {
+            name: "safety-budget",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 10),
+        },
+        Step {
+            name: "safety-toast",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 11),
+        },
+        Step {
+            name: "safety-patient",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 12),
+        },
         Step {
             name: "carpark-before",
             wait: 2.0,
@@ -2340,6 +2409,167 @@ fn power_shot(w: &mut World, which: u8) {
         }
         _ => {
             w.resource_mut::<UiState>().window = Some(crate::ui::CityPage::Budget);
+        }
+    }
+}
+
+/// Fire, police and health pictures (`which`, the `safety-*` steps): the stations placed near the middle of the town
+/// if it has none, then a fire near the fire station and a patient near the hospital raised by hand
+/// (`services::raise`) and the town stepped until an engine is on the road (and, for the ambulance, until it drives
+/// back with its patient aboard).
+fn safety_shot(w: &mut World, which: u8) {
+    use citysim_sim::services::{self, IncidentKind};
+    use citysim_sim::{Facility, Service};
+    reset(w);
+    stash_world(w);
+    let f = town_focus(w);
+    let near = |s: &citysim_sim::World, at: [f32; 2], homes: bool| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| !b.is_placed() && !b.uses.is_empty() && (!homes || b.residents() > 0))
+            .map(|(id, b)| (dist(b.center(), at), id))
+            .filter(|x| x.0 > 60.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let station = |s: &citysim_sim::World, fac: Facility| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == fac))
+            .map(|(id, b)| (dist(b.center(), f), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let (fire_st, hospital) = {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(2_000_000);
+        for fac in [
+            Facility::FireStation,
+            Facility::PoliceStation,
+            Facility::Clinic,
+            Facility::Hospital,
+        ] {
+            if station(world, fac).is_none() {
+                let _ = citysim_sim::scenarios::place_near(world, fac, f, 700.0);
+            }
+        }
+        for _ in 0..(services::ROUND_TICKS * 2 + 1) {
+            world.step();
+        }
+        let fire_st = station(world, Facility::FireStation);
+        let hospital = station(world, Facility::Hospital).or_else(|| station(world, Facility::Clinic));
+        if let Some(at) = fire_st.and_then(|b| world.buildings.get(b)).map(|b| b.center())
+            && let Some(b) = near(world, at, false)
+        {
+            let _ = services::incidents::raise(world, IncidentKind::Fire, b);
+        }
+        if let Some(at) = hospital.and_then(|b| world.buildings.get(b)).map(|b| b.center())
+            && let Some(b) = near(world, at, true)
+        {
+            let _ = services::incidents::raise(world, IncidentKind::Illness, b);
+        }
+        // Until a fire engine drives (then a few seconds more), or the ambulance drives back with its patient.
+        let driving = |world: &citysim_sim::World, s: Service, patient: bool| {
+            world
+                .services
+                .civic
+                .runs
+                .values()
+                .any(|r| r.service == s && r.vehicle.is_some() && (!patient || r.patient.is_some()))
+        };
+        let mut extra = 0;
+        for _ in 0..12_000 {
+            world.step();
+            let done = if which == 2 || which == 12 {
+                driving(world, Service::Health, true)
+            } else {
+                driving(world, Service::Fire, false)
+            };
+            if done {
+                extra += 1;
+                if extra > 60 {
+                    break;
+                }
+            }
+        }
+        (fire_st, hospital)
+    };
+    let s = sim(w);
+    let vehicle_of = |sv: Service| {
+        s.services
+            .civic
+            .runs
+            .values()
+            .filter(|r| r.service == sv)
+            .find_map(|r| r.vehicle.filter(|v| s.vehicles.contains_key(*v)))
+    };
+    match which {
+        0 | 3 => {
+            let b = if which == 0 { fire_st } else { hospital };
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 170.0);
+            }
+        }
+        1 | 2 => {
+            let v = vehicle_of(if which == 1 { Service::Fire } else { Service::Health });
+            if let Some(v) = v {
+                w.write_message(UiAction::Vehicle(v));
+                w.write_message(UiAction::Follow);
+                w.resource_mut::<CameraOverride>().0 = None;
+                let at = citysim_sim::drive::vehicle_pose(sim(w), &sim(w).vehicles[v]).0;
+                w.write_message(crate::shared::CameraGoTo {
+                    focus: at,
+                    distance: Some(110.0),
+                });
+            }
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        4 => w.resource_mut::<UiState>().window = Some(CityPage::Safety),
+        5..=7 => {
+            let sv = Service::EMERGENCY[which as usize - 5];
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(sv);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            look(w, f, 900.0);
+        }
+        8 => {
+            let b = building_where(w, |b| b.residents() >= 2 && !b.is_placed());
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 160.0);
+            }
+        }
+        9 => {
+            *w.resource_mut::<ActiveTool>() = ActiveTool::Place(Facility::FireStation);
+            w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = Facility::FireStation.spec().group;
+            w.resource_mut::<Pointer>().target =
+                PointerTarget::Button(UiAction::Tool(ActiveTool::Place(Facility::FireStation)));
+        }
+        10 => w.resource_mut::<UiState>().window = Some(CityPage::Budget),
+        12 => {
+            // The patient aboard the ambulance (or anyone ill).
+            let who = s
+                .services
+                .civic
+                .runs
+                .values()
+                .find_map(|r| r.patient)
+                .or_else(|| s.services.civic.sick.keys().next().copied());
+            if let Some(c) = who {
+                w.write_message(UiAction::Person(c));
+            }
+        }
+        _ => {
+            // A fresh fire: its alarm comes in while the step settles.
+            let b = building_where(w, |b| !b.is_placed() && !b.uses.is_empty());
+            if let Some(b) = b {
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                let _ = services::incidents::raise(&mut w.resource_mut::<SimWorld>().world, IncidentKind::Fire, b);
+                look(w, p, 300.0);
+            }
         }
     }
 }

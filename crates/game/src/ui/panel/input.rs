@@ -31,6 +31,10 @@ pub(super) fn people_input(
         match *a {
             UiAction::Person(c) => view.open(Target::Person(c)),
             UiAction::Place(b) => view.open(Target::Place(b)),
+            UiAction::ShowPlace(b) => {
+                ui.following = false;
+                view.open(Target::Place(b));
+            }
             UiAction::Vehicle(v) => view.open(Target::Vehicle(v)),
             UiAction::Follow => ui.following = !ui.following && view.current().is_some(),
             UiAction::StopFollow => ui.following = false,

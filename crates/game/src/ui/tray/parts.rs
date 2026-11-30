@@ -511,6 +511,13 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     let (h, v) = match mode {
         OverlayMode::Traffic => (t::POSITIVE, t::NEGATIVE),
         OverlayMode::Parking => (t::WARNING, t::POSITIVE),
+        OverlayMode::Service(s) if s.is_emergency() => {
+            let c = |b: crate::shared::CoverBand| {
+                let [r, g, bl] = b.srgb();
+                Color::srgb(r, g, bl)
+            };
+            (c(crate::shared::CoverBand::Covered), c(crate::shared::CoverBand::Near))
+        }
         OverlayMode::Service(s) => (t::service_color(s), t::alpha(t::service_color(s), 0.55)),
         _ => (t::PIC_ASPHALT, t::PIC_ASPHALT),
     };

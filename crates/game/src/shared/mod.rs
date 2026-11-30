@@ -8,7 +8,7 @@
 //! * [`tools`]: tool feedback;
 //! * [`selection`]: what is picked, and where it is drawn;
 //! * [`camera`]: the world camera and requests to it;
-//! * [`display`]: overlay, quality, display settings, performance probe;
+//! * [`display`]: overlay and the maps' scales, quality, display settings, performance probe;
 //! * [`coords`]: sim <-> Bevy coordinates.
 //!
 //! Who writes and who reads each item (dev = `crate::dev` and the dev
@@ -35,8 +35,9 @@
 //! | `WorldCamera` (component) | gfx (spawns it) | ui, dev |
 //! | `CameraOverride` | dev (autoshot, stills, control, UI shots) | gfx (camera) |
 //! | `CameraFollow` | ui (panel, each frame while following) | gfx (camera, vehicles, people), dev |
-//! | `CameraGoTo` (message) | ui (route, shots) | gfx (camera) |
+//! | `CameraGoTo` (message) | ui (route, civic, shots) | gfx (camera) |
 //! | `OverlayMode` (incl. the service maps), `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
+//! | `FieldScale`, `CoverBand` and the traffic bands (constants and functions) | shared | gfx (overlays), ui (legends, cards) |
 //! | `PerfProbe` | ui (`detail`), gfx (`render`) | ui (perf panel) |
 //! | `SettingsFile` | dev (at start-up: `None` for windowless and scripted runs) | ui (settings) |
 

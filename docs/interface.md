@@ -17,8 +17,13 @@ Plain modules (no layout, no Bevy state; all but `planner` have unit tests):
   worker thread that checks plans), `readout` (the cursor card's words, as data), `format` (numbers and money).
 - `fiscal` (a small plugin: the city's fiscal health in words for the top bar and the budget page; state changes
   become toasts).
+- `civic` (a small plugin: fire, police and health. `CivicFigures` keeps `services::civic_view`, which samples the
+  buildings, refreshed twice a second only while the safety page, a fire / police / health map or their drawer
+  shows; the sim's notices become toasts; the words for stations, vehicles, calls and response times).
 - `people/` (people as data: `names.rs` names and portraits from seeds, `words.rs` life stages, activities, trip
-  reasons, moods, clock times and durations, `build.rs` the sheets of a person, a place, a vehicle and the city).
+  reasons, moods, clock times and durations, `build.rs` the sheets of a person, a place, a vehicle and the city,
+  `civic.rs` those of a station, a service vehicle on a call and the town's safety and health, and the safety and
+  sickness lines of a building and a person).
 
 Systems and layout:
 - `tools/`: the tool state machine (below).
@@ -34,7 +39,7 @@ Systems and layout:
 `UiState` holds what only ui cares about:
 - `tray: Option<InfoTray>`: the open info drawer (only `Maps`; a tool's drawer replaces it). `maps_by_key`: the maps
   drawer came up for an overlay key (T / O), so turning the map off puts it away again.
-- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Budget`).
+- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Safety`, `Budget`).
 - `menu_open`, `paused_before_menu`, `settings_open`, `keys_open`, `hint_visible` (the first-run plate).
 - `last_zone`: the zone the Zones slot selects. `before_demolish`: the tool to go back to when the bulldozer goes off.
 - `ui_scale`: index into `settings::UI_SCALES` (85 / 100 / 115 / 130 %). `compact`: the bar's compact form.
@@ -203,7 +208,36 @@ What the tools do:
 - **Service notices**: a service running short, or back for everyone, is a toast (`fiscal::service_toasts`, checked
   at every sharing-out). The maps page has Power, Water and Sewage maps (O cycles them after parking) with their
   legend and figures (supply, demand, buildings going without, bought in or stored). The budget page's running costs
-  have Power, Water & sewage and Car parks lines, and "Other services, per resident"; power sold is an income line.
+  have Power, Water & sewage, Car parks, Fire stations, Police stations and Clinics & hospitals lines
+  (`ServiceLines::of`), and "Other services, per resident"; power sold is an income line.
+- **Fire, police and health** (`civic.rs`, `people/civic.rs`):
+  - A station's panel (`station_overview`, `station_record`, `station_runs`, `station_town`): its vehicles out of
+    all, beds taken (clinics and hospitals), staff, how many junctions it reaches within the cover time, the people
+    it cares for; calls answered today and since it opened, the share in time, the mean response, a warning when
+    traffic slows its runs; its vehicles out, each a link; funding; the service in the town (calls today, the share
+    of those reached that were in time, open calls, the grace).
+  - A fire engine, police car or ambulance on a call (`services::run_of`; `service_vehicle_sheet`): what it is, its
+    station, where it goes and why, a trip bar of the time since the call against the estimate (late in amber),
+    whether it can still be in time, a patient aboard (a link); Station and Patient actions.
+  - Any other building's panel has a foldable "Safety" section, titled with the fire engines' response ("about 55 s"
+    or "no fire station reaches it"): each service's response coloured by the map's band (`shared::cover_band`),
+    crime nearby, doctors within reach, damage by fire. A person's panel says "Ill at home" (until when) or "In
+    hospital" at a link, and when nobody reached them in time.
+  - Notices (`world.services.civic.notices`) become toasts (`civic::notice_toasts`): every fire's alarm, put out in
+    time, damage and burn-out, and calls no station can reach; patients not reached in time gathered over 20 s. A
+    toast about a building that still stands carries "Show" (`UiAction::ShowPlace`: the camera goes there and its
+    panel opens). A new world's notices are not news, unless from its last second.
+  - The city window's "Safety & health" page: cover per service, vehicles out, beds, ill at home, damage and ruins
+    as tiles; the grace ("Neighbouring towns answer the calls your stations can't reach for 2.3 more days") or
+    today's calls in a line; then a column per service (`people::safety_sheet`): stations, out on calls, cover,
+    beds, calls today and yesterday, in time, mean response, open, unanswered, damage, thieves caught, patients.
+  - The maps page's "Safety" item opens the fire map (or keeps the one of the three shown); a Fire / Police / Health
+    switch, the bands of the response by road (`shared::CoverBand`: in time within `services::cover_s`, late up to
+    `shared::COVER_NEAR` times that, too late, not reached), crime on the police map, care on the health map, and the
+    grace or how it is worked out. O cycles Fire, Police and Health after Sewage.
+  - The services drawer has "Fire & police" and "Health" groups: a card's tooltip adds its vehicles, beds, care
+    radius, staff and cover time; the group's figures are its cover, calls open, beds and the ill at home; the grace
+    shows under the cards while it lasts.
 - **Air, noise and land value**: the maps page has Air, Noise and Land value maps (keys H, N, L; O cycles them after
   parking) with their legends from `shared::field_scale` (the air map's also says where the wind comes from) and
   figures (`citysim_sim::inspect::land_summary`: residents in dirty air, in noise, homes' land per m², declining
@@ -254,8 +288,9 @@ What the tools do:
   - the city plate (name, size, the next milestone);
   - the `Alert` ribbon from the top centre (refused commands, debt, rush hour, pause);
   - system buttons top right.
-- `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
-  name and key, a description, a price.
+- `toasts.rs` slides short messages in at the left edge under the city plate (one about a building, `Toast::show`,
+  has a "Show" button and stays 6 s). `tooltip.rs` is one shared tooltip: name and key, a description, figures
+  (`Tooltip::detail`), a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions, services and maps (`pages.rs`; the
   bulldozer has none). The services page has a group switch (power, water and sewage, parking;
   `ToolOptions::service_group`), a card per building of the group with its price (a lock and the residents it waits
@@ -266,7 +301,8 @@ What the tools do:
   centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
-- `city/`, the city window: statistics, people and budget pages in one plate between the top edge and the bar,
+- `city/`, the city window: statistics, people, safety and health, and budget pages in one plate between the top
+  edge and the bar,
   centred, left of the side panel when that is open.
   - `layout.rs` builds it, `place.rs` positions it (`WindowArea`), `tiles.rs` holds the live figures and why people
     are jobless, `charts.rs` the history charts from `economy.history` and `people.history`. `budget.rs` fills the

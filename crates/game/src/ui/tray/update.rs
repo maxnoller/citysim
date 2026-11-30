@@ -72,6 +72,7 @@ pub(super) fn update_figures(
     opts: Res<ToolOptions>,
     sim: Res<SimWorld>,
     kind: Res<RoadChoice>,
+    civic: Res<crate::ui::civic::CivicFigures>,
     mut figs: Query<(&FigText, &mut Text, &mut TextColor), Without<TrayLabel>>,
     mut labels: Query<(&TrayLabel, &mut Text, &mut TextColor), Without<FigText>>,
 ) {
@@ -95,7 +96,8 @@ pub(super) fn update_figures(
         _ => None,
     };
     let zone = matches!(*tool, ActiveTool::Zone(_)).then(|| readout::zone_figures(plan));
-    let services = matches!(*tool, ActiveTool::Place(_)).then(|| service_figures(&sim.world, opts.service_group));
+    let services = matches!(*tool, ActiveTool::Place(_))
+        .then(|| service_figures(&sim.world, opts.service_group, civic.view.as_ref()));
     for (f, mut text, mut color) in &mut figs {
         let set = match f.0 {
             Page::Road => road.as_ref(),
@@ -127,6 +129,11 @@ pub(super) fn update_figures(
                 (word.to_uppercase(), c)
             }
             TrayLabel::ZoneHint => (String::new(), t::TEXT_MUTED),
+            TrayLabel::Grace => {
+                let days = w.services.civic.grace_until.saturating_sub(w.time.tick) as f32
+                    / citysim_sim::balance::TICKS_PER_DAY as f32;
+                (crate::ui::civic::grace_text(days).unwrap_or_default(), t::ACCENT_TEXT)
+            }
             TrayLabel::FacilityPrice(f) => {
                 let spec = f.spec();
                 if w.stats.population < spec.unlock {
@@ -146,11 +153,54 @@ pub(super) fn update_figures(
 
 /// The services drawer's figures for a group: its network's supply against demand and who goes without (parking:
 /// how full the car parks and kerbs are).
-pub fn service_figures(w: &citysim_sim::World, g: citysim_sim::services::Group) -> [Figure; 3] {
+pub fn service_figures(
+    w: &citysim_sim::World,
+    g: citysim_sim::services::Group,
+    civic: Option<&citysim_sim::services::CivicView>,
+) -> [Figure; 3] {
     use citysim_sim::Service;
     use citysim_sim::services::Group;
     let fig = |caption: &'static str, value: String, tone: Tone| Figure { caption, value, tone };
+    let none = || "\u{2014}".to_string();
+    let cover = |i: usize| match civic {
+        Some(v) => (pct(v.covered[i]), crate::ui::civic::cover_tone(v.covered[i])),
+        None => (none(), Tone::Muted),
+    };
     match g {
+        Group::Safety => {
+            let (fire, fire_t) = cover(0);
+            let (police, police_t) = cover(1);
+            let open = civic.map(|v| v.open[0] + v.open[1]);
+            [
+                fig("Fire cover", fire, fire_t),
+                fig("Police cover", police, police_t),
+                fig(
+                    "Calls open",
+                    open.map_or_else(none, |n| format::group(n as u64)),
+                    if open.unwrap_or(0) > 0 {
+                        Tone::Warn
+                    } else {
+                        Tone::Normal
+                    },
+                ),
+            ]
+        }
+        Group::Health => {
+            let (health, health_t) = cover(2);
+            [
+                fig("Ambulance cover", health, health_t),
+                fig(
+                    "Beds taken",
+                    civic.map_or_else(none, |v| format!("{} / {}", v.beds.0, v.beds.1)),
+                    Tone::Normal,
+                ),
+                fig(
+                    "Ill at home",
+                    civic.map_or_else(none, |v| format::group(v.sick as u64)),
+                    Tone::Normal,
+                ),
+            ]
+        }
         Group::Parking => {
             let p = citysim_sim::parking::totals(w);
             let share = |(a, b): (u32, u32)| {
@@ -198,6 +248,45 @@ pub fn service_figures(w: &citysim_sim::World, g: citysim_sim::services::Group) 
     }
 }
 
+/// The figures beside a fire, police or health map's legend.
+fn cover_figures(
+    sv: citysim_sim::Service,
+    v: Option<&citysim_sim::services::CivicView>,
+) -> [(&'static str, String); 4] {
+    use citysim_sim::Service;
+    let Some(v) = v else {
+        return [
+            ("In cover", "\u{2014}".into()),
+            ("", String::new()),
+            ("", String::new()),
+            ("", String::new()),
+        ];
+    };
+    let i = sv.emergency_index().unwrap_or(0);
+    let g = |n: u32| format::group(n as u64);
+    let out = format!("{} of {}", v.out[i], v.vehicles[i]);
+    match sv {
+        Service::Fire => [
+            ("In cover", pct(v.covered[i])),
+            ("Fire stations", g(v.stations[i])),
+            ("Engines out", out),
+            ("Fires today", g(v.today.calls[0] as u32)),
+        ],
+        Service::Police => [
+            ("In cover", pct(v.covered[i])),
+            ("Police stations", g(v.stations[i])),
+            ("Cars out", out),
+            ("Break-ins today", g(v.today.calls[1] as u32)),
+        ],
+        _ => [
+            ("In cover", pct(v.covered[i])),
+            ("Beds taken", format!("{} of {}", v.beds.0, v.beds.1)),
+            ("Ambulances out", out),
+            ("Ill at home", g(v.sick)),
+        ],
+    }
+}
+
 /// Plain reading of a demand value (`-1..=1`).
 pub fn demand_word(v: f32) -> (&'static str, Color) {
     if v >= 0.5 {
@@ -235,7 +324,9 @@ pub(super) fn update_conditions(
             ShowWhen::JunctionHovered => hovered_junction,
             ShowWhen::NoJunctionHovered => !hovered_junction,
             ShowWhen::ServiceGroup(g) => opts.service_group == *g,
-            ShowWhen::ServiceMap => matches!(*overlay, OverlayMode::Service(_)),
+            ShowWhen::ServiceMap => matches!(*overlay, OverlayMode::Service(s) if !s.is_emergency()),
+            ShowWhen::CoverMap(None) => matches!(*overlay, OverlayMode::Service(s) if s.is_emergency()),
+            ShowWhen::CoverMap(Some(m)) => *overlay == OverlayMode::Service(*m),
         };
         let d = if show { Display::Flex } else { Display::None };
         if n.display != d {
@@ -323,7 +414,7 @@ pub(super) fn update_maps(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     overlay: Res<OverlayMode>,
-    sim: Res<SimWorld>,
+    (sim, civic): (Res<SimWorld>, Res<crate::ui::civic::CivicFigures>),
     mut labels: Query<(&TrayLabel, &mut Text)>,
     mut last: Local<Option<MapsKey>>,
     mut smooth: Local<crate::ui::city::Smoothed>,
@@ -346,6 +437,9 @@ pub(super) fn update_maps(
             ^ if overlay.field().is_some() {
                 // (The land figures move slowly: a few times a minute.)
                 sim.world.time.tick / 200
+            } else if matches!(*overlay, OverlayMode::Service(sv) if sv.is_emergency()) {
+                // (The town's cover figures refresh twice a second.)
+                civic.version.wrapping_mul(0x9e37_79b9)
             } else {
                 0
             },
@@ -413,6 +507,7 @@ pub(super) fn update_maps(
                 ],
             }
         }
+        OverlayMode::Service(sv) if sv.is_emergency() => cover_figures(sv, civic.view.as_ref()),
         OverlayMode::Service(sv) => {
             let n = citysim_sim::services::totals(&sim.world, sv);
             [
@@ -454,6 +549,12 @@ pub(super) fn update_maps(
                     w.speed_mps,
                     compass_word(w.toward_rad)
                 )
+            }
+            TrayLabel::CoverNote => {
+                let days = sim.world.services.civic.grace_until.saturating_sub(sim.world.time.tick) as f32
+                    / citysim_sim::balance::TICKS_PER_DAY as f32;
+                crate::ui::civic::grace_text(days)
+                    .unwrap_or_else(|| "By road from the nearest station, slowed by the traffic its runs met.".into())
             }
             TrayLabel::ZoneCount(z) => {
                 let n = match z {

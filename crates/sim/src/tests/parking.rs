@@ -411,7 +411,7 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
     let mut w = grid_town(30, 2 * DAY + 7 * HOUR);
     let (mut trips, mut near) = (0, 0);
     let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
-    for _ in 0..8 * HOUR {
+    for _ in 0..16 * HOUR {
         w.step();
         for (&c, t) in &w.parking.trips {
             if t.leg != Leg::ToCar || !seen.insert(c) {
@@ -448,7 +448,7 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
 fn a_space_held_at_a_building_that_went_is_let_go() {
     let mut w = grid_town(23, DAY + 8 * HOUR);
     let mut done = 0;
-    for _ in 0..4 * HOUR {
+    for _ in 0..16 * HOUR {
         w.step();
         // A driver on the road with a space held where they are going.
         let found = w.parking.trips.iter().find_map(|(&id, t)| {

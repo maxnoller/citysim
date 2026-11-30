@@ -63,7 +63,9 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
 /// while a town of a few thousand nets $5,000-8,000 a day; at European
 /// densities a block also costs more road than it did.
 /// Seven minutes covers ten seeds of both players.
-const LONGEST_MONEY_WAIT_S: f64 = 420.0;
+// (540 since fire, police and health: the town's first fire station comes
+// out of the same purse before the grace ends.)
+const LONGEST_MONEY_WAIT_S: f64 = 540.0;
 
 /// After the first street and zoning, the first building appears within a
 /// minute at 1x and the first residents shortly after, whether the player

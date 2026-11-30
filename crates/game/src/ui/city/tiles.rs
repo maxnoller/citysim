@@ -57,6 +57,21 @@ pub(super) fn subtitle(w: &World, page: CityPage) -> String {
             format::group(w.people.stats.population as u64),
             format::group(w.people.stats.households as u64)
         ),
+        CityPage::Safety => {
+            let c = &w.services.civic;
+            let open = c.incidents.len();
+            let grace = c.grace_until.saturating_sub(w.time.tick) as f32 / citysim_sim::balance::TICKS_PER_DAY as f32;
+            let calls = match open {
+                0 => "no calls open".to_string(),
+                1 => "1 call open".to_string(),
+                n => format!("{n} calls open"),
+            };
+            if grace > 0.0 {
+                format!("{name} · {calls} · neighbours help for {grace:.1} more days")
+            } else {
+                format!("{name} · {calls}")
+            }
+        }
         CityPage::Budget if w.economy.history.is_empty() => format!(
             "{name} · {} in the bank · the first day is booked at midnight",
             format::money(w.economy.money)
@@ -184,6 +199,47 @@ pub(super) fn people_tiles(w: &World) -> [(&'static str, String, Color); PEOPLE_
     ]
 }
 
+/// The safety page's live figures: cover per service, what is out now, beds, patients at home, damage (the calls
+/// open are in the subtitle).
+pub(super) fn safety_tiles(v: &citysim_sim::services::CivicView) -> [(&'static str, String, Color); SAFETY_TILES] {
+    let cover = |i: usize| {
+        (
+            format::percent((v.covered[i] * 100.0).round() / 100.0),
+            t::tone_color(crate::ui::civic::cover_tone(v.covered[i])),
+        )
+    };
+    let (fire, fire_c) = cover(0);
+    let (police, police_c) = cover(1);
+    let (health, health_c) = cover(2);
+    let vehicles: u32 = v.vehicles.iter().sum();
+    let out: u32 = v.out.iter().sum();
+    [
+        ("Fire cover", fire, fire_c),
+        ("Police cover", police, police_c),
+        ("Ambulance cover", health, health_c),
+        ("Vehicles out", format!("{out} of {vehicles}"), t::TEXT),
+        ("Beds taken", format!("{} of {}", v.beds.0, v.beds.1), t::TEXT),
+        ("Ill at home", format::group(v.sick as u64), t::TEXT),
+        (
+            "Damaged · ruins",
+            format!("{} · {}", v.damaged, v.ruins),
+            if v.damaged + v.ruins > 0 { t::WARNING } else { t::TEXT },
+        ),
+    ]
+}
+
+/// The line under the safety tiles: the grace while it lasts, else today's calls by kind.
+pub(super) fn safety_note(v: &citysim_sim::services::CivicView) -> (&'static str, String, Color) {
+    if let Some(g) = crate::ui::civic::grace_text(v.grace_days) {
+        return ("Grace", g, t::ACCENT_TEXT);
+    }
+    let parts: Vec<String> = citysim_sim::services::IncidentKind::ALL
+        .iter()
+        .map(|k| people::kind_count(*k, v.today.calls[k.index()] as u32))
+        .collect();
+    ("Calls today", parts.join(" · "), t::SLOT_INK)
+}
+
 /// Why people are out of work, with the free jobs and the land for work.
 pub(super) fn jobs_note(w: &World) -> (String, Color) {
     use citysim_sim::demand::JoblessReason as R;
@@ -218,12 +274,15 @@ pub(super) fn jobs_note(w: &World) -> (String, Color) {
     (parts.join(" · "), c)
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn update_tiles(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     sim: Res<SimWorld>,
-    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), Without<JobsNote>>,
-    mut note: Query<(&mut Text, &mut TextColor), With<JobsNote>>,
+    civic: Res<crate::ui::civic::CivicFigures>,
+    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>)>,
+    mut note: Query<(&mut Text, &mut TextColor), (With<JobsNote>, Without<SafetyNote>)>,
+    mut safety: Query<(&SafetyNote, &mut Text, &mut TextColor), Without<JobsNote>>,
     mut age: Local<f32>,
     mut smooth: Local<Smoothed>,
 ) {
@@ -246,10 +305,27 @@ pub(super) fn update_tiles(
         color.set_if_neq(TextColor(c));
     }
     let ppl = (page == CityPage::People).then(|| people_tiles(w));
+    let civic_view = civic.view.as_ref().filter(|_| page == CityPage::Safety);
+    let safe = civic_view.map(safety_tiles);
+    if let Some(v) = civic_view {
+        let (cap, text, c) = safety_note(v);
+        for (which, mut shown, mut color) in &mut safety {
+            let (value, col) = if which.0 {
+                (cap.to_uppercase(), t::TEXT_MUTED)
+            } else {
+                (text.clone(), c)
+            };
+            if shown.0 != value {
+                shown.0 = value;
+            }
+            color.set_if_neq(TextColor(col));
+        }
+    }
     for (tile, mut text, mut color) in &mut tiles {
         let row = match tile.0 {
             CityPage::Stats => stats.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::People => ppl.as_ref().and_then(|s| s.get(tile.1)),
+            CityPage::Safety => safe.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Budget => None,
         };
         let Some((c, v, col)) = row else { continue };

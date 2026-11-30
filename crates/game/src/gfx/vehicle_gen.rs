@@ -30,11 +30,15 @@ use super::palette::{self, lin, shade};
 
 /// Number of car body types (`car_model`'s `shape`): 0 saloon, 1 compact
 /// hatchback, 2 people carrier, 3 five-door liftback, 4 estate, 5 compact
-/// crossover, 6 panel van.
+/// crossover, 6 panel van, 7 the police estate (an estate at the patrol
+/// car's length; `service_gen::police_car` adds the livery).
 #[cfg(test)]
-pub const SHAPES: u32 = 7;
+pub const SHAPES: u32 = 8;
 /// The panel van's shape.
 pub const PANEL_VAN: u32 = 6;
+/// The police patrol car's body: the estate's shape at the patrol car's
+/// length (`VehicleClass::PoliceCar`).
+pub const POLICE_ESTATE: u32 = 7;
 
 /// Length and width of a car shape, metres: its class's body
 /// (`VehicleClass::dims`, the size the simulation spaces it by).
@@ -52,6 +56,7 @@ pub fn shape_class(shape: u32) -> citysim_sim::VehicleClass {
         1 => C::Compact,
         2 | 4 => C::Estate,
         PANEL_VAN => C::Van,
+        POLICE_ESTATE => C::PoliceCar,
         _ => C::Car,
     }
 }
@@ -433,6 +438,8 @@ pub(super) fn contact_shadow(m: &mut MeshBuilder, hl: f32, hw: f32) {
 pub fn car_model(body: Color, shape: u32, plate_seed: u32, lod: Lod) -> MeshBuilder {
     let mut m = lod.builder(0.0);
     let (len, wid) = car_size(shape);
+    // The police estate is drawn as an estate (at its own length).
+    let shape = if shape == POLICE_ESTATE { 4 } else { shape };
     let (hl, hw) = (len * 0.5, wid * 0.5);
     let p = profile(shape, hl);
     let van = shape == PANEL_VAN;
@@ -1043,7 +1050,8 @@ pub fn delivery_van(livery: usize, seed: u32, lod: Lod) -> MeshBuilder {
 
 /// Every vehicle model for the model sheet, one row per car body type (a
 /// few paints each), then the vans (delivery vans and removal vans), the
-/// rigid lorries and the articulated lorries: (near, mid, far).
+/// rigid lorries, the articulated lorries and the services' vehicles (fire
+/// engine, police car, ambulance, refuse lorry): (near, mid, far).
 pub fn sheet_models() -> Vec<Vec<[MeshBuilder; 3]>> {
     use super::lorry_gen::{
         LORRY_KINDS, LORRY_LIVERIES, MOVING_LIVERIES, TRUCK_KINDS, lorry_model, moving_van, truck_model,
@@ -1081,6 +1089,11 @@ pub fn sheet_models() -> Vec<Vec<[MeshBuilder; 3]>> {
             })
             .collect(),
     );
+    {
+        use super::service_gen::{ambulance, fire_engine, police_car, refuse_lorry};
+        let services: [fn(Lod) -> MeshBuilder; 4] = [fire_engine, police_car, ambulance, refuse_lorry];
+        rows.push(services.iter().map(|f| Lod::ALL.map(f)).collect());
+    }
     rows
 }
 

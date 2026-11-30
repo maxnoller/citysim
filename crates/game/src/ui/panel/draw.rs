@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Shown {
     pub(super) panel: Option<SheetShape>,
     pub(super) city: Option<SheetShape>,
+    /// The page the city sheet was drawn for (another page's sheet goes into its own body).
+    pub(super) city_page: Option<CityPage>,
     pub(super) age: f32,
 }
 
@@ -38,7 +40,10 @@ pub(super) fn draw_sheets(
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut roots: Query<&mut PanelRoot>,
     bodies: Query<(Entity, &Body)>,
-    city_body: Query<Entity, With<crate::ui::city::CitySheetBody>>,
+    (city_body, civic): (
+        Query<(Entity, &crate::ui::city::CitySheetBody)>,
+        Res<crate::ui::civic::CivicFigures>,
+    ),
     mut texts: TextQuery,
     mut bars: BarQuery,
     mut marks: Query<(&Of, &mut Node), With<TripMark>>,
@@ -53,7 +58,17 @@ pub(super) fn draw_sheets(
     shown.age = 0.0;
     let w = &sim.world;
     let panel = panel_sheet(w, &view, &hl, &mut routes).filter(|_| !ui.menu_open);
-    let city = (ui.window == Some(CityPage::People) && !ui.menu_open).then(|| people::city_sheet(w));
+    let city = match ui.window.filter(|_| !ui.menu_open) {
+        Some(CityPage::People) => Some(people::city_sheet(w)),
+        Some(CityPage::Safety) => civic.view.as_ref().map(people::safety_sheet),
+        _ => None,
+    };
+    let city_page = ui.window.filter(|p| matches!(p, CityPage::People | CityPage::Safety));
+    if city_page != shown.city_page {
+        // Another page: its body is drawn afresh.
+        shown.city = None;
+        shown.city_page = city_page;
+    }
     if let Ok(mut r) = roots.single_mut() {
         r.open = panel.is_some();
     }
@@ -82,14 +97,14 @@ pub(super) fn draw_sheets(
         if shape != *old {
             let target = match root {
                 Root::Panel => bodies.iter().find(|b| b.1.0 == Root::Panel).map(|b| b.0),
-                Root::City => city_body.single().ok(),
+                Root::City => city_body.iter().find(|b| Some(b.1.0) == city_page).map(|b| b.0),
             };
             if let Some(body) = target {
                 commands.entity(body).despawn_children();
                 if let Some(s) = sheet {
                     commands.entity(body).with_children(|p| match root {
                         Root::Panel => spawn_panel_sheet(p, fonts, s, controls, &folds),
-                        Root::City => spawn_city_sheet(p, fonts, s, ui.compact),
+                        Root::City => spawn_city_sheet(p, fonts, s, ui.compact, city_page),
                     });
                 }
             }
@@ -175,5 +190,7 @@ pub(super) fn kind_icon(k: SheetKind) -> char {
         SheetKind::Vehicle => icon::CAR,
         SheetKind::Road => icon::ROAD,
         SheetKind::Junction => icon::WAYPOINTS,
+        SheetKind::Facility(f) => icon::facility(f),
+        SheetKind::ServiceVehicle(s) => icon::service_vehicle(s),
     }
 }

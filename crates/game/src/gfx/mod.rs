@@ -19,6 +19,7 @@ mod city_material;
 mod cursor;
 mod daynight;
 mod dev;
+mod emergency;
 mod fields;
 mod follow;
 mod follow_way;
@@ -47,6 +48,7 @@ mod road_tool;
 mod roads;
 mod route;
 mod scene;
+mod service_gen;
 mod signals;
 mod smoke;
 mod squares;
@@ -103,7 +105,11 @@ impl Plugin for GfxPlugin {
             dev::model_sheet::ModelSheetPlugin,
             people::PeoplePlugin,
         ));
-        app.add_plugins(water::WaterPlugin);
+        app.add_plugins((
+            water::WaterPlugin,
+            emergency::EmergencyPlugin,
+            dev::civic_showcase::CivicShowcasePlugin,
+        ));
     }
 }
 

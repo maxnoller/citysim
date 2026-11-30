@@ -329,7 +329,8 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         ..Default::default()
     };
     // Now and next.
-    let (now, next) = doing(world, id);
+    // (A patient's call or ride comes before their day.)
+    let (now, next) = care_now(world, id).map_or_else(|| doing(world, id), |n| (n, String::new()));
     let mut sec = Section::new("Now");
     sec.line("", now, Tone::Normal);
     if !next.is_empty() {
@@ -355,6 +356,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
     {
         sec.link("At", building_name(world, b), Target::Place(b));
     }
+    sick_lines(world, id, &mut sec);
     s.sections.push(sec);
     // The trip on the map: where to, why, how far and how long.
     if let Some(sec) = route_section(world, id, v.trip.as_ref(), s.trip.as_ref(), routes) {
@@ -495,7 +497,9 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let v = services::facility_view(world, id)?;
     let spec = v.spec;
     let amount = |s: Service, a: f32| crate::ui::readout::amount_text(s, a);
+    let station = spec.provides.map(|p| p.0).filter(|s| s.is_emergency());
     let headline = match spec.provides {
+        _ if let Some(sv) = station => station_headline(world, id, sv),
         _ if v.placed.facility.is_parking() => format!("{} of {} spaces taken", v.spaces.0, v.spaces.1),
         _ if spec.store > 0.0 => format!("Holds {:.0} of {:.0} m³", v.stored, spec.store),
         Some((s, _)) => format!(
@@ -507,7 +511,7 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     };
     let group = spec.group.name();
     let mut s = Sheet {
-        kind: SheetKind::Workplace,
+        kind: SheetKind::Facility(v.placed.facility),
         title: spec.name.to_string(),
         headline,
         subtitle: format!("{group} · built by the town"),
@@ -516,7 +520,9 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         ..Default::default()
     };
     let mut sec = Section::new("Overview");
-    if let Some((sv, _)) = spec.provides {
+    if let Some(sv) = station {
+        station_overview(world, id, &v, sv, &mut sec);
+    } else if let Some((sv, _)) = spec.provides {
         if v.placed.facility.is_parking() {
             sec.bar(
                 "Spaces",
@@ -561,6 +567,10 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         );
     }
     s.sections.push(sec);
+    if let Some(sv) = station {
+        s.sections.push(station_record(world, id, sv));
+        s.sections.push(station_runs(world, id, sv));
+    }
     let mut fund = Section::new("Budget");
     let f = v.placed.funding as f32;
     fund.bar(
@@ -575,7 +585,9 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         fund.link("Fund more", "+10%", Target::Funding(id, 10));
     }
     s.sections.push(fund);
-    if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
+    if let Some(sv) = station {
+        s.sections.push(station_town(world, sv));
+    } else if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
         let n = services::totals(world, sv);
         let mut net = Section::new(format!("{} in the town", sv.name()));
         net.line("Supply", amount(sv, n.supply), Tone::Normal);
@@ -661,6 +673,9 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         );
     }
     lack_lines(world, id, &mut sec);
+    if citysim_sim::services::damaged(world, id).is_some() {
+        sec.line("Fire", "Damaged by fire: being repaired", Tone::Bad);
+    }
     if b.has_homes() {
         let home = inspect::residents(world, id)
             .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))
@@ -698,6 +713,9 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     }
     s.sections.push(sec);
     if let Some(sec) = land_section(world, id) {
+        s.sections.push(sec);
+    }
+    if let Some(sec) = safety_section(world, id) {
         s.sections.push(sec);
     }
     if b.has_homes() {
@@ -839,6 +857,9 @@ fn air_word(air: f32) -> String {
 
 /// A car or truck.
 pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
+    if let Some(r) = citysim_sim::services::run_of(world, id) {
+        return service_vehicle_sheet(world, id, &r);
+    }
     let v = inspect::vehicle(world, id)?;
     let veh = world.vehicles.get(id)?;
     let truck = v.purpose == TripPurpose::Goods;

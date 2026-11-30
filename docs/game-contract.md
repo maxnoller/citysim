@@ -154,8 +154,14 @@ or the car 2.5 m further on), and gfx draws it.
 
 - **`OverlayMode`:** none, zones, traffic, parking (kerb runs by the share of spaces taken, lot spaces; ui's maps
   page shows the legend, gfx's `overlay` draws it) or `Service(Service)`: a networked city service (roads by their
-  network's state, buildings served or going without, providers), or a field map `Air`, `Noise`, `LandValue`
-  (`OverlayMode::field()`: the sim's layer it shows; gfx's `fields` paints it, ui's maps page shows its legend).
+  network's state, buildings served or going without, providers) or fire, police or health (`Service::is_emergency`:
+  roads by their response band, crime on the police map, care on the health map), or a field map `Air`, `Noise`,
+  `LandValue` (`OverlayMode::field()`: the sim's layer it shows; gfx's `fields` paints it, ui's maps page shows its
+  legend).
+  - **`CoverBand`**, `cover_band(service, secs)`, `COVER_NEAR`: the fire, police and health maps' bands of a road's
+    response (`services::segment_response`): in time within `services::cover_s`, late up to `COVER_NEAR` times that,
+    too late, not reached; `CoverBand::srgb` its colour. `CRIME_SRGB` and `CARE_SRGB` colour crime and care. gfx
+    paints the maps with them; ui's legend and a building's safety lines read the same bands, so they agree.
   - **`FieldScale`**, `field_scale(mode)`, `field_color(scale, v)`: a field map's colour scale (values, sRGB colours,
     legend names and words), the one both halves read, so the map and its legend agree.
   - The traffic bands are below `CONGESTION_BUSY` (0.5) free, below `CONGESTION_JAM` busy, and jammed from it on.

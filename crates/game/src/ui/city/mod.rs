@@ -116,9 +116,9 @@ pub struct WindowPlate;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct PageBody(pub CityPage);
 
-/// Where the city's people sheet goes (filled by `panel/`).
-#[derive(Component)]
-pub struct CitySheetBody;
+/// Where a page's sheet goes (filled by `panel/`): the people page's, the safety page's.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct CitySheetBody(pub CityPage);
 
 /// Where the budget's tables go (filled by `budget.rs`).
 #[derive(Component)]
@@ -138,6 +138,10 @@ struct Tile(CityPage, usize, bool);
 /// The line under the statistics tiles: why people are out of work.
 #[derive(Component)]
 struct JobsNote;
+
+/// The line under the safety tiles: its caption (`true`) or its text: the grace while it lasts, else today's calls.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+struct SafetyNote(bool);
 
 /// The page's scrolling body.
 #[derive(Component)]
@@ -172,6 +176,7 @@ const C_LOSS: u32 = 21;
 
 const STATS_TILES: usize = 12;
 const PEOPLE_TILES: usize = 6;
+const SAFETY_TILES: usize = 7;
 
 // ---------------------------------------------------------------- systems
 

@@ -46,6 +46,18 @@ pub enum Glow {
     PersonHair = 11,
     PersonTop = 12,
     PersonBottom = 13,
+    /// A service vehicle's blue (or amber) light: coloured glass by day,
+    /// flashing while the vehicle's `MeshTag` has `TAG_SIREN` (`uv.y`: the
+    /// lamp's phase, 0 or 0.5, so the two sides alternate).
+    Beacon = 14,
+    /// Flames of a fire: always glowing in their own colour, flickering.
+    Flame = 15,
+    /// An amber beacon (refuse lorries, works vehicles): turning while the
+    /// vehicle works (`TAG_SIREN`), like [`Glow::Beacon`].
+    AmberBeacon = 16,
+    /// A street lamp's light pool on the ground (`WorldMaterials::pools`,
+    /// additive): its vertex colour lit by the night, dark in a brown-out.
+    Pool = 17,
     // Surfaces (not lights): a faint procedural pattern in the shader,
     // faded out with distance. Only the detailed models carry them.
     /// Roof tiles: courses along the slope, a little variation per tile.

@@ -19,6 +19,7 @@ mod bar;
 mod budget;
 mod chart;
 mod city;
+mod civic;
 mod context;
 mod controls;
 mod dev;
@@ -67,17 +68,20 @@ pub enum InfoTray {
 pub enum CityPage {
     Stats,
     People,
+    /// Fire, police and health.
+    Safety,
     Budget,
 }
 
 impl CityPage {
     /// In the order of the window's side list.
-    pub const ALL: [CityPage; 3] = [CityPage::Stats, CityPage::People, CityPage::Budget];
+    pub const ALL: [CityPage; 4] = [CityPage::Stats, CityPage::People, CityPage::Safety, CityPage::Budget];
 
     pub fn title(self) -> &'static str {
         match self {
             CityPage::Stats => "Statistics",
             CityPage::People => "People",
+            CityPage::Safety => "Safety & health",
             CityPage::Budget => "Budget",
         }
     }
@@ -190,6 +194,7 @@ impl Plugin for UiPlugin {
             ))
             .add_plugins((
                 fiscal::FiscalPlugin,
+                civic::CivicPlugin,
                 settings::SettingsPlugin,
                 loading::LoadingPlugin,
                 route::RoutePlugin,

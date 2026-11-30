@@ -159,7 +159,12 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
   district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
   `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
-  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), `road-curve`,
+  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), the `safety-*` states (a
+  fire station, police station, clinic and hospital placed near the middle if the town has none, a fire and a patient
+  raised by hand: `safety-station` with its engines out, `safety-engine` and `safety-ambulance` followed with their
+  panels, `safety-hospital`, `safety-page`, `safety-fire-map`, `safety-police-map`, `safety-health-map`,
+  `safety-home` (a home's panel), `safety-drawer` (the fire station's card and tooltip), `safety-budget`,
+  `safety-toast` (a fire's alarm), `safety-patient` (the ambulance's patient)), `road-curve`,
   `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `maps-air`, `maps-noise`, `maps-value`, `land-home` (the panel of the home on the worst land;
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the

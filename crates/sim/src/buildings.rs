@@ -378,12 +378,17 @@ impl From<Building> for BuildingBody {
     fn from(b: Building) -> BuildingBody {
         // The use of its zone (the one an older build expects), else the
         // ground floor's.
-        let first = b
-            .uses
-            .get(body_use(b.zone))
-            .or(b.uses.first())
-            .copied()
-            .unwrap_or_default();
+        // (A placed building is empty in the body: its staff's places travel
+        // in the extension blocks, and a reader without them drops it.)
+        let first = if b.placed.is_some() {
+            UseSlot::default()
+        } else {
+            b.uses
+                .get(body_use(b.zone))
+                .or(b.uses.first())
+                .copied()
+                .unwrap_or_default()
+        };
         BuildingBody {
             kind: b.zone,
             footprint: b.footprint,

@@ -315,11 +315,27 @@ pub mod icon {
     pub const HEART_PULSE: char = '\u{e36e}';
     pub const STETHOSCOPE: char = '\u{e2f1}';
     pub const EXTINGUISHER: char = '\u{e57e}';
+    // (Kept for the services still to come: beds, waste and schools.)
+    #[allow(dead_code)]
     pub const BED: char = '\u{e2c1}';
+    #[allow(dead_code)]
     pub const TRASH: char = '\u{e18e}';
+    #[allow(dead_code)]
     pub const SCHOOL: char = '\u{e3e3}';
+    #[allow(dead_code)]
     pub const GRADUATION: char = '\u{e234}';
+    #[allow(dead_code)]
     pub const BOOK_OPEN: char = '\u{e05f}';
+
+    /// The icon of a fire engine, police car or ambulance.
+    pub fn service_vehicle(s: citysim_sim::Service) -> char {
+        match s {
+            citysim_sim::Service::Fire => EXTINGUISHER,
+            citysim_sim::Service::Police => SHIELD,
+            citysim_sim::Service::Health => AMBULANCE,
+            _ => CAR,
+        }
+    }
 
     /// The icon of a building of the catalogue.
     pub fn facility(f: citysim_sim::Facility) -> char {
