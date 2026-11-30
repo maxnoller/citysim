@@ -866,7 +866,10 @@ for what going without does.
   trapezoid, a block a few degrees off true, an L) gets one grid fitted between its kerbs: columns run kerb to kerb,
   each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
   cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
-  Faces already on whole cells at right angles keep the shared straight lattices; triangles, faces with curved sides
+  Faces on the cell lattice (every corner on a cell centre, sides along the map's axes) keep the shared straight
+  lattices; a block on whole cells anywhere else gets its grid too (each road's own straight lattice starts from its
+  own nodes, and a hand-drawn or turned block would get two or three lattices on top of each other, #136; a face an
+  older build kept so is kept as laid, `faces::kept_by_old_rule`); triangles, faces with curved sides
   and faces wider than 720 m keep per-road lattices. The grids' strips travel in extension block 4 with the other
   lattices, which lattices are face grids and how their bands join in block 18 (older saves find them from the
   blocks, `blocks::derive_faces`). A face's plan is a pure function of the face: it is read from the face's key (its

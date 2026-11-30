@@ -184,7 +184,7 @@ fn where_rows_of_two_roads_meet_the_cell_nearer_its_road_keeps_the_land() {
 }
 
 #[test]
-fn a_rotated_grid_of_whole_cell_blocks_is_one_lattice() {
+fn a_rotated_grid_of_whole_cell_blocks_is_a_grid_a_block() {
     let mut w = world();
     let th = 13f32.to_radians();
     let (u, v) = ([th.cos(), th.sin()], [-th.sin(), th.cos()]);
@@ -196,17 +196,23 @@ fn a_rotated_grid_of_whole_cell_blocks_is_one_lattice() {
     for i in [0.0, 9.0, 18.0, 27.0] {
         build(&mut w, Curve::straight(g(i, 0.0), g(i, 18.0)));
     }
-    let stub = w.roads.nodes[w.roads.entry.unwrap()].segments[0];
-    let lattices: Vec<LatticeId> = w
-        .zoning
-        .blocks
-        .iter()
-        .filter(|b| b.segment != stub)
-        .map(|b| b.lattice)
-        .collect();
-    assert!(lattices.iter().all(|l| *l == lattices[0]), "{lattices:?}");
-    // The 8 cells between two streets are all zoneable (six-row blocks
-    // from both sides meet), nothing contested.
+    // Off the cell lattice, each block is one grid the four streets round
+    // it share (#136: the roads' own lattices would lie on top of each
+    // other wherever the streets were not drawn from one origin). The 8
+    // cells between two streets are all zoneable, nothing contested.
+    for (bi, bj) in [(4.5, 4.5), (13.5, 4.5), (22.5, 13.5)] {
+        let p = g(bi, bj);
+        let mut lats: Vec<LatticeId> = w
+            .zoning
+            .blocks
+            .iter()
+            .filter(|b| w.zoning.block_corners(b).is_some_and(|q| zoning::in_quad(&q, p)))
+            .map(|b| b.lattice)
+            .collect();
+        lats.dedup();
+        assert_eq!(lats.len(), 1, "{lats:?}");
+        assert!(w.zoning.is_block_grid(lats[0]));
+    }
     let all = usable(&w);
     assert!(
         w.zoning
