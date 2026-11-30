@@ -159,8 +159,9 @@ impl Ctx {
             if !mask.touches(lo, hi, m) {
                 continue;
             }
-            let pts = seg.curve.flatten(0.05);
-            let r = seg.kind.reserve_half_width_m();
+            let res = seg.reserve();
+            let pts = res.band(&seg.curve).flatten(0.05);
+            let r = res.half();
             let (lo, hi) = bounds_of(&pts);
             roads.add(polys.len() as u32, [lo[0] - r, lo[1] - r], [hi[0] + r, hi[1] + r]);
             polys.push((pts, r, lo, hi));

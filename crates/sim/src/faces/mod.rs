@@ -26,6 +26,8 @@ use crate::roads::{NodeId, RoadNetwork, SegmentId};
 use crate::zoning::{Side, Strip};
 use crate::{CELL_SIZE, Facing, balance};
 
+mod perimeter;
+
 /// A segment travelled forwards (`a` to `b`, `true`) or backwards; its face
 /// is the land on the right of travel.
 pub(crate) type Half = (SegmentId, bool);
@@ -143,6 +145,9 @@ pub(crate) struct Plan {
     /// Blocks per segment side: segment, side, band, rectangle in the
     /// band's strip.
     pub blocks: Vec<(SegmentId, Side, usize, Rect)>,
+    /// The bands are one grid, each band's last row meeting the next one's
+    /// first (`BandLink`); a perimeter plan's bands, one per side, are not.
+    pub linked: bool,
 }
 
 fn point(p: [f32; 2], d: [f32; 2], t: f32) -> [f32; 2] {
@@ -209,10 +214,31 @@ fn lines_between(kerbs: &[Line], rail0: Line, rail1: Line) -> Option<(Vec<Line>,
     Some((lines, index))
 }
 
-/// The grid of a face and its roads' blocks, or `None` when the face keeps
-/// per-road lattices (see the module docs). `depth`: rows a block may
-/// reach from its road.
+/// The lattices of a face and its roads' blocks: one grid for a face of
+/// straight sides in two directions, rows along every side for any other
+/// (`perimeter`), or `None` when the face keeps per-road lattices (see the
+/// module docs). `depth`: rows a block may reach from its road. A face
+/// with a road of an older save's reserve (`RoadSegment::legacy_reserve`)
+/// is laid out as such a save laid it out: a grid or per-road lattices.
 pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Plan> {
+    let mut shared = false;
+    if let Some(p) = grid(roads, face, depth, &mut shared) {
+        return Some(p);
+    }
+    if shared
+        || face
+            .iter()
+            .any(|h| roads.segments.get(h.0).is_none_or(|s| s.legacy_reserve))
+    {
+        return None;
+    }
+    perimeter::plan(roads, face, depth)
+}
+
+/// The grid of a face of straight sides in two directions (see [`plan`]);
+/// `shared` is set when the face is on whole cells at right angles and keeps
+/// the shared straight lattices.
+fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool) -> Option<Plan> {
     if face.len() < 4 {
         return None;
     }
@@ -271,8 +297,7 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
         }
         let reserve = halves
             .iter()
-            .filter_map(|h| roads.segments.get(h.0))
-            .map(|s| s.kind.reserve_half_width_m())
+            .filter_map(|h| Some(roads.segments.get(h.0)?.reserve().side(h.1)))
             .fold(0.0, f32::max);
         sides.push(FaceSide {
             halves,
@@ -352,6 +377,7 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
         })
     };
     if square && whole(&kerbs[0]) && whole(&kerbs[1]) {
+        *shared = true;
         return None;
     }
     // Column lines across the whole face, between its first and last
@@ -529,7 +555,12 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
             }
         }
     }
-    Some(Plan { bands, rows, blocks })
+    Some(Plan {
+        bands,
+        rows,
+        blocks,
+        linked: true,
+    })
 }
 
 // ------------------------------------------------------------- leftovers ----
@@ -668,7 +699,7 @@ pub fn leftover(world: &crate::World, face_key: (SegmentId, bool), signature: u6
     let mut reserve = 0.0f32;
     for &h in &face {
         if let Some(seg) = roads.segments.get(h.0) {
-            reserve = reserve.max(seg.kind.reserve_half_width_m());
+            reserve = reserve.max(seg.reserve().max());
         }
         for b in world.zoning.blocks_of(h.0).filter(|b| b.side == side_of(h)) {
             if let Some(l) = world.zoning.lattice(b.lattice) {
@@ -798,9 +829,10 @@ mod tests {
     #[test]
     fn a_grid_block_on_whole_cells_keeps_the_shared_lattice() {
         let mut w = World::new(1);
+        // Kerbs 12 m apart less than the centre lines: 84 m apart, 72 m of land.
         loop_of(
             &mut w,
-            &[[404.0, 404.0], [484.0, 404.0], [484.0, 484.0], [404.0, 484.0]],
+            &[[404.0, 404.0], [488.0, 404.0], [488.0, 488.0], [404.0, 488.0]],
         );
         assert!(face_plans(&w).is_empty());
     }
@@ -825,10 +857,16 @@ mod tests {
     }
 
     #[test]
-    fn a_triangle_is_not_planned() {
+    fn a_triangle_is_laid_out_along_its_three_sides() {
         let mut w = World::new(1);
         loop_of(&mut w, &[[400.0, 400.0], [500.0, 400.0], [400.0, 500.0]]);
-        assert!(face_plans(&w).is_empty());
+        let plans = face_plans(&w);
+        assert_eq!(plans.len(), 1, "one face planned");
+        let p = &plans[0];
+        assert!(!p.linked);
+        assert_eq!(p.bands.len(), 3, "a band of rows along each side");
+        let sides: std::collections::BTreeSet<_> = p.blocks.iter().map(|b| (b.0, b.1)).collect();
+        assert_eq!(sides.len(), 3, "{:?}", p.blocks);
     }
 
     #[test]

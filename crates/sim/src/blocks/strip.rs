@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// Distance from the centre line to a curved road's kerb line (where its
-/// first row of cells starts), metres.
-pub(super) const KERB_M: f32 = CELL_SIZE * 0.5;
-
 /// Narrowest and widest a strip cell's edge may be before the rows stop
 /// (the inside of a bend narrows them, the outside widens them), metres.
 pub(super) const STRIP_MIN_W: f32 = 4.5;
@@ -15,12 +11,13 @@ pub(super) const STRIP_MAX_W: f32 = 12.5;
 /// Kerb line frames of one side of a curved segment: columns of about one
 /// cell measured along the middle of the first row, fitted to the length
 /// between `s0` and the end minus `s1` (metres of that middle line; negative
-/// values extend the strip straight on past the end).
-pub(super) fn strip_frames(curve: &Curve, side: Side, s0: f32, s1: f32) -> Vec<([f32; 2], [f32; 2])> {
+/// values extend the strip straight on past the end). `kerb`: centre line to
+/// kerb line (where the first row starts) on this side, metres.
+pub(super) fn strip_frames(curve: &Curve, side: Side, s0: f32, s1: f32, kerb: f32) -> Vec<([f32; 2], [f32; 2])> {
     let sgn = if side == Side::Right { 1.0 } else { -1.0 };
     let table = curve.arc_table();
     let len = curve.length_with(&table);
-    let mid = curve.flatten_offset(sgn * (KERB_M + CELL_SIZE * 0.5), 0.05);
+    let mid = curve.flatten_offset(sgn * (kerb + CELL_SIZE * 0.5), 0.05);
     let mut cum = vec![0.0f32];
     for w in mid.windows(2) {
         let l = cum.last().copied().unwrap_or(0.0) + geom::dist(w[0].1, w[1].1);
@@ -56,7 +53,7 @@ pub(super) fn strip_frames(curve: &Curve, side: Side, s0: f32, s1: f32) -> Vec<(
                 (p.pos, p.dir)
             };
             let n = right_of(dir);
-            let off = sgn * KERB_M;
+            let off = sgn * kerb;
             ([pos[0] + n[0] * off, pos[1] + n[1] * off], n)
         })
         .collect()
@@ -123,7 +120,7 @@ pub(super) fn side_sign(side: Side) -> f32 {
 /// An existing strip whose kerb line is this side's kerb (the curve was
 /// split or rebuilt in place): its lattice, the columns whose middles lie
 /// along the curve, and which way from the kerb its cells lie (+1: `+j`).
-pub(super) fn find_strip(z: &Zoning, curve: &Curve, side: Side) -> Option<(LatticeId, i32, i32, f32)> {
+pub(super) fn find_strip(z: &Zoning, curve: &Curve, side: Side, kerb: f32) -> Option<(LatticeId, i32, i32, f32)> {
     let sgn = side_sign(side);
     let table = curve.arc_table();
     let len = curve.length_with(&table);
@@ -133,7 +130,7 @@ pub(super) fn find_strip(z: &Zoning, curve: &Curve, side: Side) -> Option<(Latti
             let p = curve.pose_at_with(&table, len * f, 0.0);
             let n = right_of(p.dir);
             (
-                [p.pos[0] + n[0] * sgn * KERB_M, p.pos[1] + n[1] * sgn * KERB_M],
+                [p.pos[0] + n[0] * sgn * kerb, p.pos[1] + n[1] * sgn * kerb],
                 [n[0] * sgn, n[1] * sgn],
             )
         })
@@ -141,7 +138,7 @@ pub(super) fn find_strip(z: &Zoning, curve: &Curve, side: Side) -> Option<(Latti
     let (lo, hi) = curve.bounds();
     'lattices: for (id, l) in z.lattices() {
         let Some(st) = &l.strip else { continue };
-        let r = KERB_M + 1.0;
+        let r = kerb + 1.0;
         if st.hi[0] < lo[0] - r || st.lo[0] > hi[0] + r || st.hi[1] < lo[1] - r || st.lo[1] > hi[1] + r {
             continue;
         }
@@ -221,7 +218,8 @@ pub(super) fn place_strip(
 ) -> (LatticeId, Vec<Rect>) {
     let seg = &roads.segments[s];
     let curve = &seg.curve;
-    if let Some((id, c0, c1, out)) = find_strip(z, curve, side) {
+    let kerb = seg.reserve().side(side == Side::Right);
+    if let Some((id, c0, c1, out)) = find_strip(z, curve, side, kerb) {
         let st = z.lattice(id).and_then(|l| l.strip.as_ref()).expect("strip");
         return (id, strip_rects(st, c0, c1, out, depth));
     }
@@ -232,7 +230,7 @@ pub(super) fn place_strip(
     let n1 = right_of(ed);
     let s0 = joint_shift(z, roads, s, seg.a, sd, [n0[0] * sgn, n0[1] * sgn]);
     let s1 = joint_shift(z, roads, s, seg.b, [-ed[0], -ed[1]], [n1[0] * sgn, n1[1] * sgn]);
-    let st = Strip::new(0, strip_frames(curve, side, s0, s1));
+    let st = Strip::new(0, strip_frames(curve, side, s0, s1, kerb));
     let rects = strip_rects(&st, 0, st.columns() - 1, sgn, depth);
     let id = alloc(z, Lattice::bent(st));
     (id, rects)

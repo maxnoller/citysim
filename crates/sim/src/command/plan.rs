@@ -464,8 +464,8 @@ pub(super) fn plan_kind(
     }
     let curve = seg.curve.sub(p.lo, p.hi);
     let mut clears = Vec::new();
-    if kind.reserve_half_width_m() > seg.kind.reserve_half_width_m() {
-        build::clear_way(world, &curve, kind, clear, &mut clears)?;
+    if kind.reserve().wider_than(seg.reserve()) {
+        build::clear_way(world, &curve, kind.reserve(), clear, &mut clears)?;
     }
     let clear_cost = build::demolition_cost(world, &clears);
     let l = p.hi - p.lo;
@@ -719,8 +719,14 @@ pub(crate) fn road_over(roads: &RoadNetwork, near: &[SegmentId], c: Cell) -> boo
     near.iter().any(|&s| {
         roads.segments.get(s).is_some_and(|seg| {
             let (a, b) = seg.curve.bounds();
-            let r = seg.kind.reserve_half_width_m();
-            p[0] >= a[0] - r && p[0] <= b[0] + r && p[1] >= a[1] - r && p[1] <= b[1] + r && seg.nearest(p).1 < r - 0.01
+            let res = seg.reserve();
+            let r = res.max();
+            p[0] >= a[0] - r && p[0] <= b[0] + r && p[1] >= a[1] - r && p[1] <= b[1] + r && {
+                // Signed: the reserve may be wider on one side.
+                let (d, dist, q) = seg.nearest(p);
+                let side = geom::cross(seg.curve.pose_at(d, 0.0).dir, geom::sub(p, q)) > 0.0;
+                dist < res.side(side) - 0.01
+            }
         })
     })
 }

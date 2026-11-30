@@ -108,7 +108,7 @@ pub use junction::{
 pub use people::{CommuteMoves, LifeCounts, People, PeopleDay, PlacePeople, TripTimes};
 pub use restore::{BuildingRecord, RestoreProblem};
 pub use rng::Rng;
-pub use roads::{NodeId, RoadKind, RoadNetwork, RoadNode, RoadSegment, SegmentId};
+pub use roads::{NodeId, Reserve, RoadKind, RoadNetwork, RoadNode, RoadSegment, SegmentId};
 pub use roundabout::{RingProblem, RoundaboutSize};
 pub use save::LoadError;
 pub use services::{Facility, Placed, Service};
