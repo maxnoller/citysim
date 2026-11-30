@@ -501,7 +501,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `day out.mp4 [s]` (a town through a day; `CITYSIM_TOPDOWN_POP` 5,000, `CITYSIM_TOPDOWN_LAYOUT=hierarchy`,
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
   `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
-  and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
+  acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
+  lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
+  `CITYSIM_TOPDOWN_TITLE`), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).

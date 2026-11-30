@@ -11,7 +11,9 @@ pub const ROAD_CLEARANCE: f32 = 0.3;
 
 /// Drawn road edges: polylines (sim metres) and the distance that must
 /// stay clear of each (half the drawn road width incl. sidewalks, or 0 for
-/// a junction's pavement outline).
+/// a junction's pavement outline). Roads keep the land of their drawn width
+/// (`RoadKind::reserve`), so only the roads of older saves, laid out a row
+/// of cells wide (`RoadSegment::legacy_reserve`), are listed.
 #[derive(Resource, Default)]
 pub struct RoadEdges {
     /// Roads key it was built for.
@@ -34,6 +36,13 @@ impl RoadEdges {
     pub fn new(world: &World) -> RoadEdges {
         let mut lines = Vec::new();
         for (sid, seg) in world.roads.segments.iter() {
+            // A road keeps the land it is drawn on (its reserve is its real
+            // width): lots beside it need no fitting. Only a road of an
+            // older save, laid out a row of cells wide, is drawn wider than
+            // its land.
+            if !seg.legacy_reserve {
+                continue;
+            }
             let pts: Vec<Vec2> = seg.curve.flatten(0.25).into_iter().map(Vec2::from).collect();
             let outer = road_geom::style(seg.kind).outer();
             lines.push((pts, outer));
