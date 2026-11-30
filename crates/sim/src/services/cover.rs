@@ -56,6 +56,14 @@ pub(crate) struct Cover {
     /// The stations it was worked out for.
     placed: Vec<(BuildingId, Facility)>,
     pub(crate) stations: BTreeMap<BuildingId, StationReach>,
+    /// Reaches worked out (tests: a road edit redoes only what it touched).
+    computed: u64,
+}
+
+/// How many station reaches were worked out so far (tests).
+#[doc(hidden)]
+pub fn computations(world: &World) -> u64 {
+    world.services.civic.cover.computed
 }
 
 /// Seconds a vehicle takes along `seg` with its lights on (free flow).
@@ -191,6 +199,7 @@ pub(crate) fn ensure(world: &mut World) {
         if !cover.stations.contains_key(&id) || redo.contains(&id) {
             let s = f.emergency().expect("a station");
             cover.stations.insert(id, reach_of(world, id, s));
+            cover.computed += 1;
         }
     }
     cover.built = true;

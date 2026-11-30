@@ -188,12 +188,23 @@ pub struct Sick {
 pub struct Ruin {
     pub footprint: crate::Footprint,
     pub facing: crate::Facing,
-    pub zone: crate::Zone,
+    /// Its zone (`Zone::ALL` index: saves write zones in the body's form).
+    pub zone_index: u8,
     pub form: crate::Form,
     pub level: u8,
     pub seed: u32,
     /// When it burnt out.
     pub tick: u64,
+}
+
+impl Ruin {
+    /// The zone it stood on.
+    pub fn zone(&self) -> crate::Zone {
+        crate::Zone::ALL
+            .get(self.zone_index as usize)
+            .copied()
+            .unwrap_or(crate::Zone::Residential)
+    }
 }
 
 /// A day's calls (and the day before's).

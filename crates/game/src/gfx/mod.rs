@@ -2,6 +2,7 @@
 //! game only through `crate::shared` (never import from `crate::ui`).
 
 mod budget;
+mod building_civic;
 mod building_com;
 mod building_facade;
 mod building_gen;

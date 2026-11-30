@@ -369,7 +369,7 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
             citysim_sim::Service::Power => "No power",
             citysim_sim::Service::Water => "No water",
             citysim_sim::Service::Sewage => "Sewage backing up",
-            citysim_sim::Service::Parking => continue,
+            _ => continue,
         };
         card.rows.insert(0, Row::line(what, Tone::Bad));
     }

@@ -203,6 +203,8 @@ pub(crate) struct ArmDemand {
     /// People wait to cross this arm (`walk`): a through phase that sends
     /// no traffic from it serves them.
     pub walk_call: bool,
+    /// A vehicle with its lights on comes (`drive`): its arm gets the green.
+    pub siren: bool,
 }
 
 pub(super) fn phase_demand(phase: &SignalPhase, demand: &[ArmDemand]) -> bool {
@@ -241,6 +243,22 @@ pub(crate) fn tick_signal(j: &mut JunctionState, demand: &[ArmDemand], now: u64,
         SignalStage::Green => {
             let phase = &plan.phases[s.phase as usize];
             let elapsed = s.ticks;
+            // A vehicle with its lights on: the green for its arm, held while
+            // it comes; another phase ends as soon as it safely may.
+            if let Some(a) = demand.iter().position(|d| d.siren) {
+                let serves = |p: &SignalPhase| !p.left_only && p.arms.contains(&(a as u8));
+                if serves(phase) {
+                    return;
+                }
+                if elapsed >= ticks(phase.min_green_s.min(balance::SIREN_MIN_GREEN_S))
+                    && let Some(next) = (0..np).find(|&p| serves(&plan.phases[p]))
+                {
+                    s.stage = SignalStage::Yellow;
+                    s.ticks = 0;
+                    s.next = next as u8;
+                }
+                return;
+            }
             if elapsed < ticks(phase.min_green_s) {
                 return;
             }

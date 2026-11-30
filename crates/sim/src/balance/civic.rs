@@ -26,6 +26,9 @@ pub const SIREN_SPEED_FACTOR: f32 = 1.2;
 /// Cars ahead in its lane within this many metres move over when the lane
 /// beside them has room; signals within detection give its arm the green.
 pub const SIREN_YIELD_M: f32 = 60.0;
+/// A green that must end for a vehicle with its lights on lasts at least
+/// this long, seconds.
+pub const SIREN_MIN_GREEN_S: f32 = 3.0;
 /// Seconds from the call to the vehicle leaving its station.
 pub const TURNOUT_S: f32 = 8.0;
 

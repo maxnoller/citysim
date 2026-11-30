@@ -223,6 +223,29 @@ fn try_one(world: &mut World, k: IncidentKind) {
     }
 }
 
+/// Raise a call at building `b` by hand (a resident or worker there is the
+/// patient): for tests and the scripted demos of the game's dev tools, not
+/// for the interface. `None` when no such building (or nobody to be ill).
+#[doc(hidden)]
+pub fn raise(world: &mut World, kind: IncidentKind, b: BuildingId) -> Option<u32> {
+    world.buildings.get(b)?;
+    let citizen = match kind {
+        IncidentKind::Illness | IncidentKind::Accident => Some(
+            world
+                .citizens
+                .iter()
+                .find(|(_, c)| {
+                    world.households.get(c.household).is_some_and(|h| h.home == b)
+                        || c.job.is_some_and(|j| j.workplace == b)
+                })
+                .map(|(id, _)| id)?,
+        ),
+        _ => None,
+    };
+    crate::services::cover::ensure(world);
+    Some(start(world, kind, b, citizen))
+}
+
 /// A call comes in.
 pub(crate) fn start(world: &mut World, kind: IncidentKind, b: BuildingId, citizen: Option<CitizenId>) -> u32 {
     let at = world.buildings.get(b).map_or([0.0; 2], super::drive_point);
@@ -456,7 +479,7 @@ pub(crate) fn burn_out(world: &mut World, b: BuildingId) {
     let ruin = Ruin {
         footprint: x.footprint,
         facing: x.facing,
-        zone: x.zone,
+        zone_index: crate::Zone::ALL.iter().position(|&z| z == x.zone).unwrap_or(0) as u8,
         form: x.form,
         level: x.level,
         seed: x.seed,

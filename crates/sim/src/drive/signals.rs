@@ -9,6 +9,7 @@ pub(super) fn tick_signals(
     fronts: &[Front],
     can_go: &[bool],
     near_cars: &[u16],
+    sirens: &[bool],
     boxed: &[(u32, u16, f32, VehicleId)],
     walk_calls: &[(usize, u8)],
     now: u64,
@@ -36,6 +37,11 @@ pub(super) fn tick_signals(
         let mut kk = k;
         while kk < fronts.len() && fronts[kk].node == n {
             let f = &fronts[kk];
+            if sirens[kk]
+                && let Some(d) = per_arm.get_mut(f.arm as usize)
+            {
+                d.siren = true;
+            }
             if f.d_line <= balance::SIGNAL_DETECT_M
                 && can_go[kk]
                 && let Some(d) = per_arm.get_mut(f.arm as usize)

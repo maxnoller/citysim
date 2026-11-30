@@ -230,6 +230,10 @@ fn lane_target(
     // here too it slowed every car on a segment with a queue at its
     // far end).
     let mut target = seg.speed_limit * driver(v.seed);
+    if v.siren {
+        // Lights on: a little over the limit.
+        target = seg.speed_limit * balance::SIREN_SPEED_FACTOR;
+    }
     let hw = headway_of(seg.kind);
     let trip = traffic.trips.get(id);
     let class = v.class;

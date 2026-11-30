@@ -371,6 +371,9 @@ pub fn service_color(s: citysim_sim::Service) -> Color {
         citysim_sim::Service::Water => Color::srgb_u8(0x5a, 0xa9, 0xe6),
         citysim_sim::Service::Sewage => Color::srgb_u8(0x9b, 0x8f, 0x5a),
         citysim_sim::Service::Parking => Color::srgb_u8(0x6f, 0x8f, 0xb3),
+        citysim_sim::Service::Fire => Color::srgb_u8(0xe0, 0x4a, 0x3a),
+        citysim_sim::Service::Police => Color::srgb_u8(0x3f, 0x6f, 0xd8),
+        citysim_sim::Service::Health => Color::srgb_u8(0x4c, 0xb8, 0x8a),
     }
 }
 

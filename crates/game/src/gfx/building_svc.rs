@@ -43,6 +43,8 @@ pub(super) fn model(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, facility: 
         Facility::Outfall => outfall(m, rng, lot),
         Facility::CarPark => car_park(m, rng, lot, drive),
         Facility::Garage => garage(m, rng, lot, drive, spec.storeys),
+        // (Models of their own: `building_civic`.)
+        _ => super::building_civic::model(m, rng, lot, facility, drive, door),
     }
 }
 

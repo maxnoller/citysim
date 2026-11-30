@@ -978,6 +978,14 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             "Water from the river or wells, towers for the peaks, sewage taken away and cleaned.",
                         ),
                         Group::Parking => (icon::PARKING, "Car parks and garages for districts with full kerbs."),
+                        Group::Safety => (
+                            icon::SIREN,
+                            "Fire and police stations: their vehicles answer the calls they reach in time.",
+                        ),
+                        Group::Health => (
+                            icon::HEART_PULSE,
+                            "Clinics and hospitals: ambulances, beds, and care for the people living near.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1050,5 +1058,10 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Outfall => "Outfall",
         F::CarPark => "Car park",
         F::Garage => "Garage",
+        F::FireStation => "Fire",
+        F::FireHq => "Main fire",
+        F::PoliceStation => "Police",
+        F::Clinic => "Clinic",
+        F::Hospital => "Hospital",
     }
 }

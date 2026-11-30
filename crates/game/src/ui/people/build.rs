@@ -605,7 +605,7 @@ fn lack_lines(world: &World, id: BuildingId, sec: &mut Section) {
             Service::Power => "No power: shops shut, lights out",
             Service::Water => "No water from the taps",
             Service::Sewage => "Sewage backing up",
-            Service::Parking => continue,
+            _ => continue,
         };
         sec.line(sv.name(), what, Tone::Bad);
     }

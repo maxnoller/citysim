@@ -99,6 +99,9 @@ pub fn service_color(s: citysim_sim::Service) -> Color {
         citysim_sim::Service::Water => rgb(0x5aa9e6),
         citysim_sim::Service::Sewage => rgb(0x9b8f5a),
         citysim_sim::Service::Parking => rgb(0x6f8fb3),
+        citysim_sim::Service::Fire => rgb(0xe04a3a),
+        citysim_sim::Service::Police => rgb(0x3f6fd8),
+        citysim_sim::Service::Health => rgb(0x4cb88a),
     }
 }
 /// Red plate for refusals and debt.
@@ -305,6 +308,18 @@ pub mod icon {
     pub const CYLINDER: char = '\u{e525}';
     pub const RECYCLE: char = '\u{e2e9}';
     pub const CONTAINER: char = '\u{e4d5}';
+    pub const SIREN: char = '\u{e2ef}';
+    pub const SHIELD: char = '\u{e158}';
+    pub const HOSPITAL: char = '\u{e5d8}';
+    pub const AMBULANCE: char = '\u{e5bb}';
+    pub const HEART_PULSE: char = '\u{e36e}';
+    pub const STETHOSCOPE: char = '\u{e2f1}';
+    pub const EXTINGUISHER: char = '\u{e57e}';
+    pub const BED: char = '\u{e2c1}';
+    pub const TRASH: char = '\u{e18e}';
+    pub const SCHOOL: char = '\u{e3e3}';
+    pub const GRADUATION: char = '\u{e234}';
+    pub const BOOK_OPEN: char = '\u{e05f}';
 
     /// The icon of a building of the catalogue.
     pub fn facility(f: citysim_sim::Facility) -> char {
@@ -321,6 +336,11 @@ pub mod icon {
             F::Outfall => CONTAINER,
             F::CarPark => PARKING,
             F::Garage => PARKING,
+            F::FireStation => EXTINGUISHER,
+            F::FireHq => SIREN,
+            F::PoliceStation => SHIELD,
+            F::Clinic => STETHOSCOPE,
+            F::Hospital => HOSPITAL,
         }
     }
 }

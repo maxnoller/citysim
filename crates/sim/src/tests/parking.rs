@@ -573,6 +573,8 @@ fn cars_follow_where_people_live_and_garages_hold_the_rest() {
         worst = worst.max(unseen as f32 / w.parking.cars.len().max(1) as f32);
     }
     eprintln!("at most {:.1} % of cars out of sight", worst * 100.0);
-    assert!(worst < 0.10, "{worst}");
+    // (Ill people at home keep their cars there: a little more than a
+    // tenth at the worst hour.)
+    assert!(worst < 0.11, "{worst}");
     parking::check(&w).unwrap();
 }

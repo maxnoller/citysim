@@ -41,6 +41,7 @@ pub fn reason_word(r: TripReason) -> &'static str {
         TripReason::NightOut => "for a night out",
         TripReason::HomeFromNightOut => "home from a night out",
         TripReason::Delivery => "with goods",
+        TripReason::ServiceRun => "on a call",
     }
 }
 
@@ -58,6 +59,7 @@ pub fn purpose_title(p: TripPurpose) -> &'static str {
         TripPurpose::Shopping => "Shopping",
         TripPurpose::Goods => "Goods",
         TripPurpose::Leisure => "Leisure",
+        TripPurpose::Service => "City service",
     }
 }
 
@@ -187,6 +189,7 @@ pub fn use_word(u: Use) -> &'static str {
         Use::Shops => "Shop floor",
         Use::Offices => "Offices",
         Use::Industry => "Workshop",
+        Use::Public => "Staff",
     }
 }
 
@@ -202,6 +205,7 @@ pub fn uses_title(u: &Uses) -> String {
             Use::Shops => "shops",
             Use::Offices => "offices",
             Use::Industry => "industry",
+            Use::Public => "staff",
         })
         .collect();
     let text = match parts.as_slice() {
