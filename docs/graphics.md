@@ -399,7 +399,8 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
     `LandShapes`), cached in `FitCache` and grouped by chunk (`cells_by_chunk`) for the zone overlay and lot markers.
 - `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline round each
   zoned area (on the edges where the neighbour's zone differs), with the tool faint outlines on land that can be
-  zoned. Hiding it hides the chunk entities.
+  zoned. Hiding it hides the chunk entities. What changed is meshed `zones::ZONE_MS` (3 ms) a frame, nearest the
+  camera first (its first showing in a big city meshed every chunk in one 40-70 ms frame).
 - `lots`: pegs and string, a faint painted border and small "lot" signs on zoned but empty land, while
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
@@ -444,7 +445,8 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   are blended over everything under them, so their meshes are quads over only the 256 m tiles (`fields::TILE` cells)
   where a texture pass found something to show, and their neighbours; hidden where the air and ground are clean.
   Textures are rewritten `ROWS_PER_FRAME` rows a frame, a whole texture every second (the maps, haze) or four (the
-  ground): a fixed cost per frame whatever the city; a pass that finds other tiles re-meshes a few quads.
+  ground): a fixed cost per frame whatever the city; a pass that finds other tiles re-meshes a few quads. The veil of
+  `overlay` lies under the field maps too.
 
 ## What moves
 

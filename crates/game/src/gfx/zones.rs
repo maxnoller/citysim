@@ -56,7 +56,21 @@ struct ZoneChunks {
     key: Option<ChunkKey>,
     shown: bool,
     chunks: HashMap<IVec2, (u64, Entity, bool)>,
+    /// The cells of the key being drawn, and the chunks still to look at
+    /// (nearest the camera first, `ZONE_MS` a frame).
+    pending: Option<Pending>,
 }
+
+struct Pending {
+    by_chunk: HashMap<IVec2, Vec<CellView>>,
+    zones: HashMap<CellRef, Zone>,
+    todo: Vec<IVec2>,
+}
+
+/// Milliseconds a frame for meshing zone chunks (at least one a frame): the
+/// overlay's first showing in a big city meshed everything in one frame
+/// (40-70 ms); now it fills in over a few frames, nearest the camera first.
+const ZONE_MS: f64 = 3.0;
 
 pub struct ZonesPlugin;
 
@@ -164,6 +178,7 @@ fn rebuild_zones(
     mut vis: Query<&mut Visibility>,
     edges: Res<RoadEdges>,
     mut fits: ResMut<land::FitCache>,
+    cams: Query<&GlobalTransform, With<crate::shared::WorldCamera>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("zones::rebuild_zones");
     let show = full_overlay(*mode, *tool);
@@ -188,61 +203,79 @@ fn rebuild_zones(
         sim.key(sim.world.versions.roads),
         land,
     );
-    if !show || state.key == Some(key) {
+    if !show {
         return;
     }
-    state.key = Some(key);
-    let world = &sim.world;
-    let by_chunk = land::cells_by_chunk(world, &edges, &mut fits, CHUNK_M, |z| {
-        z.zone.is_some() || (land && z.building.is_none())
-    });
-    let zones: HashMap<CellRef, Zone> = by_chunk
-        .values()
-        .flatten()
-        .filter_map(|c| Some((c.cell, c.zone?)))
-        .collect();
-    // Chunks that lost all their zones too.
-    let mut keys: Vec<IVec2> = by_chunk.keys().copied().collect();
-    keys.extend(state.chunks.keys().copied());
-    keys.sort_by_key(|c| (c.x, c.y));
-    keys.dedup();
-    for c in keys {
-        let cells = by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
-        {
-            let hash = chunk_hash(cells, &zones);
-            if state.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
-                continue;
-            }
-            let mesh = chunk_mesh(cells, &zones);
-            match (mesh, state.chunks.get_mut(&c)) {
-                (Some(mesh), Some((h, e, has_mesh))) => {
-                    *h = hash;
-                    *has_mesh = true;
-                    commands
-                        .entity(*e)
-                        .insert((Mesh3d(meshes.add(mesh)), Visibility::Inherited));
-                }
-                (Some(mesh), None) => {
-                    let e = commands
-                        .spawn((
-                            Name::new("Zones"),
-                            Mesh3d(meshes.add(mesh)),
-                            MeshMaterial3d(mat.0.clone()),
-                            Transform::default(),
-                            Visibility::Inherited,
-                            NotShadowCaster,
-                        ))
-                        .id();
-                    state.chunks.insert(c, (hash, e, true));
-                }
-                (None, Some((h, e, has_mesh))) => {
-                    *h = hash;
-                    *has_mesh = false;
-                    // Hide, never remove Mesh3d (see cursor.rs).
-                    commands.entity(*e).insert(Visibility::Hidden);
-                }
-                (None, None) => {}
-            }
+    if state.key != Some(key) {
+        state.key = Some(key);
+        let world = &sim.world;
+        let by_chunk = land::cells_by_chunk(world, &edges, &mut fits, CHUNK_M, |z| {
+            z.zone.is_some() || (land && z.building.is_none())
+        });
+        let zones: HashMap<CellRef, Zone> = by_chunk
+            .values()
+            .flatten()
+            .filter_map(|c| Some((c.cell, c.zone?)))
+            .collect();
+        // Chunks that lost all their zones too.
+        let mut todo: Vec<IVec2> = by_chunk.keys().copied().collect();
+        todo.extend(state.chunks.keys().copied());
+        todo.sort_by_key(|c| (c.x, c.y));
+        todo.dedup();
+        // Nearest last (taken from the end).
+        let eye = cams
+            .single()
+            .map_or(Vec2::ZERO, |t| Vec2::new(t.translation().x, t.translation().z));
+        let d = |c: &IVec2| ((c.as_vec2() + 0.5) * CHUNK_M).distance_squared(eye);
+        todo.sort_by(|a, b| d(b).total_cmp(&d(a)));
+        state.pending = Some(Pending { by_chunk, zones, todo });
+    }
+    let budget = super::budget::FrameBudget::start(ZONE_MS);
+    let Some(mut p) = state.pending.take() else { return };
+    let mut done = 0;
+    while let Some(c) = p.todo.pop() {
+        if done > 0 && budget.spent() {
+            p.todo.push(c);
+            break;
         }
+        done += 1;
+        let cells = p.by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
+        let hash = chunk_hash(cells, &p.zones);
+        if state.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
+            continue;
+        }
+        let mesh = chunk_mesh(cells, &p.zones);
+        match (mesh, state.chunks.get_mut(&c)) {
+            (Some(mesh), Some((h, e, has_mesh))) => {
+                *h = hash;
+                *has_mesh = true;
+                commands
+                    .entity(*e)
+                    .insert((Mesh3d(meshes.add(mesh)), Visibility::Inherited));
+            }
+            (Some(mesh), None) => {
+                let e = commands
+                    .spawn((
+                        Name::new("Zones"),
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(mat.0.clone()),
+                        Transform::default(),
+                        Visibility::Inherited,
+                        NotShadowCaster,
+                    ))
+                    .id();
+                state.chunks.insert(c, (hash, e, true));
+            }
+            (None, Some((h, e, has_mesh))) => {
+                *h = hash;
+                *has_mesh = false;
+                // Hide, never remove Mesh3d (see cursor.rs).
+                commands.entity(*e).insert(Visibility::Hidden);
+            }
+            (None, None) => {}
+        }
+    }
+    if !p.todo.is_empty() {
+        state.pending = Some(p);
     }
 }
