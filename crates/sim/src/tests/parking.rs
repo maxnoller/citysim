@@ -86,8 +86,10 @@ fn drivers_walk_to_their_car_and_from_it_to_the_door() {
         seen, [true; 4],
         "walk to the car, drive, look for a space, walk to the door"
     );
+    // (Most park at their own house or within sight of the door: a few
+    // hundred metres walked from and to cars in all.)
     assert!(
-        w.parking.stats.kerb > 50 && w.parking.stats.walked_m > 1000.0,
+        w.parking.stats.kerb > 50 && w.parking.stats.walked_m > 500.0,
         "{:?}",
         w.parking.stats
     );

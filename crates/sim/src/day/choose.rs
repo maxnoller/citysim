@@ -120,9 +120,59 @@ pub(crate) fn on_a_plaza(world: &World, b: &Building) -> bool {
             .is_some_and(|s| s.kind.pedestrian())
 }
 
+/// [`on_a_plaza`] for every shop floor, kept while the zones and the roads
+/// stay as they are and the building does (`Derived::plazas`: shoppers and
+/// people going out weigh a few shops each, tick after tick).
+fn ensure_plazas(world: &mut World) {
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    world.cache.ensure_places(&world.buildings, world.versions.buildings);
+    let key = (world.zoning.zones_version, world.versions.roads);
+    let bv = world.versions.buildings;
+    let mut c = std::mem::take(&mut world.cache.plazas);
+    if c.key == Some((key, bv)) {
+        world.cache.plazas = c;
+        return;
+    }
+    if c.key.is_none_or(|k| k.0 != key) {
+        c.table = Default::default();
+    }
+    c.table.retain_keys(|b| world.buildings.contains_key(b));
+    for &id in &world.cache.shops {
+        let Some(b) = world.buildings.get(id) else { continue };
+        let sig = plaza_sig(b);
+        if c.table.get(id).is_none_or(|e| e.0 != sig) {
+            c.table.insert(id, (sig, on_a_plaza(world, b)));
+        }
+    }
+    c.key = Some((key, bv));
+    world.cache.plazas = c;
+}
+
+/// What [`on_a_plaza`] reads of the building itself.
+fn plaza_sig(b: &Building) -> [u32; 5] {
+    let c = b.center();
+    let (w, d) = b.size();
+    [
+        c[0].to_bits(),
+        c[1].to_bits(),
+        b.rotation().to_bits(),
+        w as u32,
+        d as u32,
+    ]
+}
+
+/// [`on_a_plaza`], from `Derived::plazas` when it is there ([`ensure_plazas`]).
+fn plaza_of(world: &World, id: BuildingId, b: &Building) -> bool {
+    match world.cache.plazas.table.get(id) {
+        Some(e) if e.0 == plaza_sig(b) => e.1,
+        _ => on_a_plaza(world, b),
+    }
+}
+
 /// Nearest of a few open shops with goods, preferring one that has all
 /// that is wanted (and one on a square or a pedestrian street).
 pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<BuildingId> {
+    ensure_plazas(world);
     destination(world, Pool::Shops, balance::SHOP_SAMPLES, None, f32::MIN, |w, b, bb| {
         let p = w.people.places.get(b)?;
         if p.staff_present == 0 || p.stock < 1.0 {
@@ -133,7 +183,7 @@ pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<
         } else {
             0.0
         };
-        let plaza = if on_a_plaza(w, bb) { balance::PLAZA_SHOP_M } else { 0.0 };
+        let plaza = if plaza_of(w, b, bb) { balance::PLAZA_SHOP_M } else { 0.0 };
         Some(geom::dist(from, rect_center(bb.footprint)) + short - plaza)
     })
 }
@@ -151,6 +201,7 @@ pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId
     } else {
         balance::LEISURE_DIST_SCALE_M
     };
+    ensure_plazas(world);
     destination(
         world,
         Pool::Shops,
@@ -162,7 +213,7 @@ pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId
                 return None;
             }
             let d = geom::dist(from, rect_center(bb.footprint));
-            let plaza = if on_a_plaza(w, bb) {
+            let plaza = if plaza_of(w, b, bb) {
                 balance::PLAZA_VENUE_FACTOR
             } else {
                 1.0

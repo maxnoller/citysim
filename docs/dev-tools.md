@@ -481,7 +481,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
   `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
-  the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5).
+  the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5);
+  the rush hours (07:00-09:00 and 16:00-18:00: mean, p99, worst, steps of 4 ms or more) beside the day's average.
   `CITYSIM_BENCH_CITY=file` reuses the grown city (written on the first run);
   `CITYSIM_BENCH_TIMES=file` writes every step time (µs).
 - `planbench [pop] [nu] [nv]`: the cost of checking a street grid (default 8 x 13 blocks of 40 m) beside the

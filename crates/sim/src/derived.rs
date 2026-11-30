@@ -105,6 +105,8 @@ pub(crate) struct Derived {
     /// The buildings' counts and capacities (`stats::update`), and the
     /// buildings version they were counted at.
     pub(crate) building_sums: Option<(u64, crate::stats::BuildingSums)>,
+    /// Road access of places (`traffic::resolve_cached`) at a roads version.
+    pub(crate) access_memo: (u64, std::collections::HashMap<(u32, u32), Option<Access>>),
     /// Cells let go by buildings so far (`lots::claim`; counted here, not
     /// saved: only compared with itself).
     pub(crate) cells_freed: u64,
@@ -170,6 +172,11 @@ pub(crate) struct Derived {
     /// mark per vehicle slot while it is built.
     pub car_order: Vec<crate::VehicleId>,
     pub car_marks: Vec<bool>,
+    /// The driving step's per-lane tables, kept from tick to tick.
+    pub(crate) lane_tables: crate::drive::LaneTables,
+    /// Shops on a square or a pedestrian street (`day::choose`): per shop its
+    /// shape and the answer, for the zones, roads and buildings versions.
+    pub(crate) plazas: Plazas,
     /// Debug counters: front cars at the stop line refused entry, by reason
     /// `[conflict in box, no room beyond, signal, yielding]`.
     pub denials: [u64; 4],
@@ -684,4 +691,11 @@ pub fn rect_center(f: crate::Footprint) -> [f32; 2] {
 pub fn access_pos(roads: &RoadNetwork, a: Access) -> Option<[f32; 2]> {
     let seg = roads.segments.get(a.segment)?;
     Some(seg.pose(a.from_a.clamp(0.0, seg.length), 0.0).pos)
+}
+
+/// `Derived::plazas`.
+#[derive(Clone, Default)]
+pub(crate) struct Plazas {
+    pub(crate) key: Option<((u64, u64), u64)>,
+    pub(crate) table: crate::side::SideTable<crate::BuildingId, ([u32; 5], bool)>,
 }

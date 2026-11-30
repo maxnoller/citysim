@@ -47,10 +47,11 @@ pub const ACCESS_BAD_M: f32 = 1800.0;
 /// A small (level-1) venue counts as this much farther for leisure access.
 pub const ACCESS_SMALL_VENUE_M: f32 = 250.0;
 
-/// City statistics (`people.stats`) are recomputed this often (ticks),
-/// gathered over the first [`PEOPLE_STATS_CHUNKS`] ticks of each interval.
-pub const PEOPLE_STATS_INTERVAL_TICKS: u64 = 100;
-pub const PEOPLE_STATS_CHUNKS: u64 = 20;
+/// City statistics (`people.stats`) are recomputed this often (ticks; 20
+/// real seconds at 1x), gathered over the first [`PEOPLE_STATS_CHUNKS`]
+/// ticks of each interval (a slice of the citizens each).
+pub const PEOPLE_STATS_INTERVAL_TICKS: u64 = 400;
+pub const PEOPLE_STATS_CHUNKS: u64 = 80;
 /// The nightly household review is spread over this many ticks after
 /// midnight (~3.6 in-game minutes, 2.4 real seconds at 1x).
 pub const NIGHT_CHUNKS: u32 = 48;

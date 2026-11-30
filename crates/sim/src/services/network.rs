@@ -45,7 +45,8 @@ pub(crate) struct Net {
     /// Component of each node, by slot.
     pub(crate) node_comp: Vec<u32>,
     entry_comp: u32,
-    pub(crate) links: BTreeMap<BuildingId, Link>,
+    /// Road connection of each building (by slot).
+    pub(crate) links: crate::side::SideTable<BuildingId, Link>,
     /// Per networked service: road distance of each node (by slot) from the
     /// nearest provider.
     pub(crate) dist: [Vec<f32>; 3],
@@ -59,7 +60,7 @@ impl Net {
     /// Is `b`'s road connection on a network that has a provider of `s` (or
     /// the highway connection)?
     pub(crate) fn reaches(&self, b: BuildingId, s: Service) -> bool {
-        let Some(l) = self.links.get(&b) else {
+        let Some(l) = self.links.get(b) else {
             return false;
         };
         let k = s.index();
@@ -74,7 +75,7 @@ impl Net {
 
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
-        self.links.contains_key(&b)
+        self.links.get(b).is_some()
     }
 }
 
@@ -208,19 +209,19 @@ pub(crate) fn ensure(world: &mut World) {
             .entry
             .and_then(|e| net.node_comp.get(key_index(e)).copied())
             .unwrap_or(NONE);
-        net.links.clear();
+        net.links = Default::default();
     }
     // Road connections of new buildings; gone ones dropped. (Those it
     // touches take their place in the consumer order again below.)
     let mut touched: Vec<BuildingId> = Vec::new();
-    net.links.retain(|&b, _| world.buildings.contains_key(b));
+    net.links.retain_keys(|b| world.buildings.contains_key(b));
     for (id, b) in world.buildings.iter() {
         let p = super::drive_point(b);
-        if net.links.get(&id).is_some_and(|l| l.at == p) {
+        if net.links.get(id).is_some_and(|l| l.at == p) {
             continue;
         }
         touched.push(id);
-        net.links.remove(&id);
+        net.links.remove(id);
         if let Some(a) = world.cache.access_near(&world.roads, p)
             && let Some(seg) = world.roads.segments.get(a.segment)
         {
@@ -245,7 +246,7 @@ pub(crate) fn ensure(world: &mut World) {
             net.providers[k].clear();
             for &(id, f) in &placed {
                 if f.spec().provides.is_some_and(|p| p.0 == s)
-                    && let Some(l) = net.links.get(&id)
+                    && let Some(l) = net.links.get(id)
                 {
                     net.providers[k].push((id, l.comp));
                     sources.extend(ends(world, l.segment, l.from_a).into_iter().flatten());
@@ -272,7 +273,7 @@ pub(crate) fn ensure(world: &mut World) {
             if !effects::consumes(b, s) {
                 return None;
             }
-            Some(match net.links.get(&id) {
+            Some(match net.links.get(id) {
                 Some(l) => {
                     let d = ends(world, l.segment, l.from_a)
                         .into_iter()
