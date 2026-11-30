@@ -507,7 +507,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
   `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
   and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
-  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
+  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
+  HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
+  file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
 - `clearprobe SAVE [N]` (debug build is fine): roads through grown buildings in a saved city and what each takes
