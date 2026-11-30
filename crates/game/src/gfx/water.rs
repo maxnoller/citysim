@@ -353,9 +353,12 @@ pub fn quays(m: &mut MeshBuilder, spans: &[(f32, f32)]) {
 }
 
 /// The stretches of `z` (merged) where a road on the map runs within `QUAY_REACH` of its west edge.
-pub fn quay_spans(layout: &road_geom::RoadLayout) -> Vec<(f32, f32)> {
+pub fn quay_spans<'a>(
+    segs: impl Iterator<Item = &'a road_geom::SegLayout>,
+    nodes: impl Iterator<Item = &'a road_geom::NodeLayout>,
+) -> Vec<(f32, f32)> {
     let mut spans: Vec<(f32, f32)> = Vec::new();
-    for s in layout.segs.iter().filter(|s| s.id.is_some() && !s.style.highway) {
+    for s in segs.filter(|s| s.id.is_some() && !s.style.highway) {
         let (t0, t1) = s.span();
         let mut t = t0;
         while t <= t1 {
@@ -367,12 +370,7 @@ pub fn quay_spans(layout: &road_geom::RoadLayout) -> Vec<(f32, f32)> {
         }
     }
     // Keep clear of the highway's bridge.
-    let bridges: Vec<f32> = layout
-        .nodes
-        .iter()
-        .filter(|n| n.kind == NodeKind::Entry)
-        .map(|n| n.pos.y)
-        .collect();
+    let bridges: Vec<f32> = nodes.filter(|n| n.kind == NodeKind::Entry).map(|n| n.pos.y).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f32, f32)> = Vec::new();
     for (a, b) in spans {
@@ -408,6 +406,8 @@ struct Quays;
 #[derive(Default)]
 struct WaterState {
     key: Option<(u64, u64)>,
+    /// The layout update the quays were last looked at for.
+    serial: Option<u64>,
 }
 
 pub struct WaterPlugin;
@@ -451,11 +451,21 @@ fn update_quays(
         return;
     }
     state.key = Some(key);
+    // Only an edit along the west edge (or at the highway's entry) moves
+    // the quays or the bridge.
+    let near_edge = match shared.change_since(state.serial) {
+        Some(ch) => ch.boxes.iter().any(|(lo, _)| lo.x < QUAY_REACH + 40.0),
+        None => true,
+    };
+    state.serial = Some(shared.serial);
+    if !near_edge {
+        return;
+    }
     let Ok(e) = entity.single() else { return };
-    let layout = &shared.layout;
+    let layout = &shared.live;
     let mut m = MeshBuilder::new();
-    quays(&mut m, &quay_spans(layout));
-    for n in layout.nodes.iter().filter(|n| n.kind == NodeKind::Entry) {
+    quays(&mut m, &quay_spans(layout.segs(), layout.nodes()));
+    for n in layout.nodes().filter(|n| n.kind == NodeKind::Entry) {
         let Some(arm) = n.arms.first() else { continue };
         let st = arm.style;
         let edge = st.h + road_geom::surface::SHOULDER;
@@ -510,7 +520,7 @@ mod tests {
         })
         .expect("road");
         let l = road_geom::layout(&w);
-        let spans = quay_spans(&l);
+        let spans = quay_spans(l.segs.iter(), l.nodes.iter());
         assert!(!spans.is_empty());
         let entry = l.nodes.iter().find(|n| n.kind == NodeKind::Entry).expect("entry").pos.y;
         for (a, b) in &spans {

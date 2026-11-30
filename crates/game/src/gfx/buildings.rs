@@ -352,12 +352,143 @@ pub(super) struct BuildingVisual;
 #[derive(Resource, Default)]
 pub struct BuildingEntities(pub HashMap<BuildingId, (Entity, ModelKey, Transform)>);
 
+/// The world's buildings by the `BCHUNK_M` square their lot's centre is in,
+/// kept by `sync_buildings` as it looks at the buildings near each change
+/// (all of them for a new world): caches that draw something per building
+/// find a chunk's buildings here instead of looking at every one. An entry
+/// can outlive its building (or follow an id given to a new one): readers
+/// look the building up and check where it is.
+#[derive(Resource, Default)]
+pub struct BuildingChunks {
+    by_chunk: HashMap<IVec2, std::collections::BTreeSet<BuildingId>>,
+    at: HashMap<BuildingId, IVec2>,
+}
+
+impl BuildingChunks {
+    /// The buildings whose lot's centre is in the box `lo..hi` grown to whole
+    /// squares, in id (slot) order.
+    pub fn within(&self, lo: Vec2, hi: Vec2) -> Vec<BuildingId> {
+        let (b0, b1) = (chunk_of(lo, BCHUNK_M), chunk_of(hi, BCHUNK_M));
+        let mut v: Vec<BuildingId> = (b0.y..=b1.y)
+            .flat_map(|y| (b0.x..=b1.x).map(move |x| IVec2::new(x, y)))
+            .flat_map(|c| self.by_chunk.get(&c).into_iter().flatten().copied())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn place(&mut self, id: BuildingId, c: IVec2) {
+        match self.at.insert(id, c) {
+            Some(old) if old == c => return,
+            Some(old) => self.unfile(id, old),
+            None => {}
+        }
+        self.by_chunk.entry(c).or_default().insert(id);
+    }
+
+    fn forget(&mut self, id: BuildingId) {
+        if let Some(c) = self.at.remove(&id) {
+            self.unfile(id, c);
+        }
+    }
+
+    fn unfile(&mut self, id: BuildingId, c: IVec2) {
+        if let Some(s) = self.by_chunk.get_mut(&c) {
+            s.remove(&id);
+            if s.is_empty() {
+                self.by_chunk.remove(&c);
+            }
+        }
+    }
+}
+
 /// Where driveways meet the road side (sim metres): street furniture keeps
 /// clear of them. `version` changes whenever the set changes.
 #[derive(Resource, Default)]
 pub struct DrivewayMouths {
     pub version: u64,
-    pub points: Vec<Vec2>,
+    /// The points by `MOUTH_BUCKET_M` square (each point as often as it is a
+    /// mouth).
+    buckets: HashMap<IVec2, Vec<Vec2>>,
+    /// Points added or taken away, with the version they changed in (the
+    /// last `MOUTH_LOG`); `log_from`: the first version the log covers.
+    log: std::collections::VecDeque<(u64, Vec2)>,
+    log_from: u64,
+}
+
+/// Bucket side of [`DrivewayMouths`], metres.
+const MOUTH_BUCKET_M: f32 = 32.0;
+/// Changed points kept for readers a few frames behind.
+const MOUTH_LOG: usize = 65_536;
+
+impl DrivewayMouths {
+    /// Every mouth within the box `lo..hi` (as often as it is one, in no
+    /// particular order).
+    pub fn within(&self, lo: Vec2, hi: Vec2) -> impl Iterator<Item = Vec2> + '_ {
+        let (b0, b1) = (chunk_of(lo, MOUTH_BUCKET_M), chunk_of(hi, MOUTH_BUCKET_M));
+        (b0.y..=b1.y)
+            .flat_map(move |y| (b0.x..=b1.x).map(move |x| IVec2::new(x, y)))
+            .flat_map(|b| self.buckets.get(&b).into_iter().flatten().copied())
+            .filter(move |p| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y)
+    }
+
+    /// The points added or taken away since version `v` (`None`: the log
+    /// cannot say, everything may have changed).
+    pub fn changed_since(&self, v: u64) -> Option<Vec<Vec2>> {
+        if v == self.version {
+            return Some(Vec::new());
+        }
+        if v < self.log_from || v > self.version {
+            return None;
+        }
+        Some(self.log.iter().filter(|e| e.0 > v).map(|e| e.1).collect())
+    }
+
+    fn add(&mut self, p: Vec2) {
+        self.buckets.entry(chunk_of(p, MOUTH_BUCKET_M)).or_default().push(p);
+        self.log.push_back((self.version + 1, p));
+    }
+
+    fn remove(&mut self, p: Vec2) {
+        let b = chunk_of(p, MOUTH_BUCKET_M);
+        if let Some(v) = self.buckets.get_mut(&b)
+            && let Some(i) = v.iter().position(|q| *q == p)
+        {
+            v.swap_remove(i);
+            if v.is_empty() {
+                self.buckets.remove(&b);
+            }
+        }
+        self.log.push_back((self.version + 1, p));
+    }
+
+    /// Start again from nothing (readers redo everything).
+    fn reset(&mut self) {
+        self.buckets.clear();
+        self.log.clear();
+        self.version += 1;
+        self.log_from = self.version;
+    }
+
+    /// Done with a round of changes: the version moves if anything changed.
+    fn publish(&mut self) {
+        if self.log.back().is_some_and(|e| e.0 > self.version) {
+            self.version += 1;
+        }
+        while self.log.len() > MOUTH_LOG {
+            if let Some((v, _)) = self.log.pop_front() {
+                self.log_from = self.log_from.max(v);
+            }
+        }
+    }
+
+    /// Every mouth (tests), sorted.
+    #[cfg(test)]
+    pub fn points(&self) -> Vec<Vec2> {
+        let mut v: Vec<Vec2> = self.buckets.values().flatten().copied().collect();
+        v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        v
+    }
 }
 
 /// Where each finished building's front doors are (sim metres, on the
@@ -521,6 +652,7 @@ impl Plugin for BuildingsPlugin {
         app.init_resource::<BuildingModels>()
             .init_resource::<BuildingEntities>()
             .init_resource::<DrivewayMouths>()
+            .init_resource::<BuildingChunks>()
             .init_resource::<BuildingDoors>()
             .add_systems(
                 Update,
@@ -688,6 +820,7 @@ fn sync_buildings(
     edges: Res<RoadEdges>,
     mut mouths: ResMut<DrivewayMouths>,
     mut doors: ResMut<BuildingDoors>,
+    mut by_chunk: ResMut<BuildingChunks>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
     changes: Res<WorldChanges>,
 ) {
@@ -784,10 +917,23 @@ fn sync_buildings(
     }
     sp.rebuilt
         .retain(|id, t| buildings.contains_key(*id) && tick.saturating_sub(*t) < SITE_TICKS && !reloaded);
-    let mut missing: Vec<(BuildingId, &Building)> = buildings
-        .iter()
-        .filter(|(id, b)| near(b) && !sp.entities.contains_key(id))
-        .collect();
+    // (The chunk index of every building near a change follows here.)
+    if full {
+        *by_chunk = BuildingChunks::default();
+    }
+    for &id in &gone {
+        by_chunk.forget(id);
+    }
+    let mut missing: Vec<(BuildingId, &Building)> = Vec::new();
+    for (id, b) in buildings.iter() {
+        if !near(b) {
+            continue;
+        }
+        by_chunk.place(id, chunk(b));
+        if !sp.entities.contains_key(&id) {
+            missing.push((id, b));
+        }
+    }
     if fresh {
         let eye = cams
             .single()
@@ -865,14 +1011,23 @@ fn sync_buildings(
     // again for the buildings looked at (all of them for a new world).
     let ids: Vec<BuildingId> = if full {
         sp.marks.clear();
+        mouths.reset();
+        doors.doors.clear();
+        doors.version += 1;
         sp.entities.keys().copied().collect()
     } else {
         touched
     };
-    let mut marks_changed = full;
+    // Only the marks that changed move in the published sets.
+    let mut doors_changed = false;
     for id in ids {
         let Some(((_, key, _, inset), b)) = sp.entities.get(&id).zip(buildings.get(id)) else {
-            marks_changed |= sp.marks.remove(&id).is_some();
+            if let Some((d, m)) = sp.marks.remove(&id) {
+                for p in m {
+                    mouths.remove(p);
+                }
+                doors_changed |= !d.is_empty() && doors.doors.remove(&id).is_some();
+            }
             continue;
         };
         let lot = lot_of(b);
@@ -897,28 +1052,30 @@ fn sync_buildings(
                 ))
             })
             .collect();
-        if sp.marks.get(&id) != Some(&(ds.clone(), ms.clone())) {
-            sp.marks.insert(id, (ds, ms));
-            marks_changed = true;
+        let old = sp.marks.get(&id);
+        if old.is_some_and(|o| o.0 == ds && o.1 == ms) {
+            continue;
         }
+        if old.is_none_or(|o| o.1 != ms) {
+            for &p in old.map(|o| o.1.as_slice()).unwrap_or(&[]) {
+                mouths.remove(p);
+            }
+            for &p in &ms {
+                mouths.add(p);
+            }
+        }
+        if old.is_none_or(|o| o.0 != ds) {
+            doors_changed = true;
+            if ds.is_empty() {
+                doors.doors.remove(&id);
+            } else {
+                doors.doors.insert(id, ds.clone());
+            }
+        }
+        sp.marks.insert(id, (ds, ms));
     }
-    if !marks_changed {
-        return;
-    }
-    let mut points: Vec<Vec2> = sp.marks.values().flat_map(|(_, m)| m.iter().copied()).collect();
-    let door_map: HashMap<BuildingId, Vec<Vec2>> = sp
-        .marks
-        .iter()
-        .filter(|(_, (d, _))| !d.is_empty())
-        .map(|(id, (d, _))| (*id, d.clone()))
-        .collect();
-    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    if points != mouths.points {
-        mouths.points = points;
-        mouths.version += 1;
-    }
-    if door_map != doors.doors {
-        doors.doors = door_map;
+    mouths.publish();
+    if doors_changed {
         doors.version += 1;
     }
 }

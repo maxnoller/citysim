@@ -9,14 +9,29 @@ pub(super) const BUCKET: f32 = 64.0;
 /// Clearance kept between a lot and a road's sidewalk edge, m.
 pub const ROAD_CLEARANCE: f32 = 0.3;
 
+/// Which piece of road a line of [`RoadEdges`] belongs to. Ordered as a
+/// fresh index lists them: segments in slot order (ids order by slot), each
+/// its centre line then its kerb bays, then nodes in slot order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum LineKey {
+    Seg(citysim_sim::SegmentId, u16),
+    Node(citysim_sim::NodeId),
+}
+
 /// Drawn road edges: polylines (sim metres) and the distance that must
 /// stay clear of each (half the drawn road width incl. sidewalks, or 0 for
-/// a junction's pavement outline).
+/// a junction's pavement outline). After a road edit only the lines of the
+/// segments and nodes the road layout redid are made again
+/// (`roads::SharedLayout`), with the hashes of the buckets they touch.
 #[derive(Resource, Default)]
 pub struct RoadEdges {
     /// Roads key it was built for.
     pub key: Option<(u64, u64)>,
-    pub(super) lines: Vec<(Vec<Vec2>, f32)>,
+    /// Lines by storage slot (`None`: free), with their piece and hash.
+    pub(super) lines: Vec<Option<(Vec<Vec2>, f32, LineKey, u64)>>,
+    free: Vec<u32>,
+    /// Storage slots of each piece's lines.
+    of: HashMap<LineKey, Vec<u32>>,
     pub(super) buckets: HashMap<IVec2, Vec<u32>>,
     /// Per bucket, a hash of the lines in it.
     pub(super) hashes: HashMap<IVec2, u64>,
@@ -24,91 +39,201 @@ pub struct RoadEdges {
     /// them, the first index or a new world), so what was fitted against the
     /// old index elsewhere can stay.
     pub(super) changed: Option<std::collections::HashSet<IVec2>>,
+    /// The road layout update it follows.
+    serial: Option<u64>,
 }
 
 pub(super) fn bucket(p: Vec2) -> IVec2 {
     IVec2::new((p.x / BUCKET).floor() as i32, (p.y / BUCKET).floor() as i32)
 }
 
+fn line_buckets(pts: &[Vec2], keep: f32) -> impl Iterator<Item = IVec2> {
+    let pad = Vec2::splat(keep + ROAD_CLEARANCE);
+    let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p)) - pad;
+    let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p)) + pad;
+    let (b0, b1) = (bucket(lo), bucket(hi));
+    (b0.y..=b1.y).flat_map(move |y| (b0.x..=b1.x).map(move |x| IVec2::new(x, y)))
+}
+
+fn line_hash(pts: &[Vec2], keep: f32) -> u64 {
+    let mut h = DefaultHasher::new();
+    keep.to_bits().hash(&mut h);
+    for p in pts {
+        p.x.to_bits().hash(&mut h);
+        p.y.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+/// A segment's lines: its centre line with the road's half width, and
+/// its kerb bays (the pavement stands further out along them).
+fn seg_lines(world: &World, sid: citysim_sim::SegmentId) -> Vec<(Vec<Vec2>, f32)> {
+    let Some(seg) = world.roads.segments.get(sid) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let pts: Vec<Vec2> = seg.curve.flatten(0.25).into_iter().map(Vec2::from).collect();
+    let outer = road_geom::style(seg.kind).outer();
+    lines.push((pts, outer));
+    let bays = citysim_sim::parking::kerb_bays(world, sid);
+    for &(a, b) in bays[0].iter().chain(bays[1].iter().filter(|r| !bays[0].contains(r))) {
+        let pts: Vec<Vec2> = seg.curve.sub(a, b).flatten(0.25).into_iter().map(Vec2::from).collect();
+        lines.push((pts, outer + citysim_sim::balance::KERB_BAY_W_M));
+    }
+    lines
+}
+
+/// A node's line: a junction's pavement outline, or a dead end's cap (a
+/// point with the road's half width).
+fn node_lines(world: &World, n: citysim_sim::NodeId) -> Vec<(Vec<Vec2>, f32)> {
+    let Some(node) = world.roads.nodes.get(n) else {
+        return Vec::new();
+    };
+    let walk = node
+        .segments
+        .iter()
+        .filter_map(|&s| world.roads.segments.get(s))
+        .map(|s| road_geom::style(s.kind).side())
+        .fold(0.0, f32::max);
+    if let Some(shape) = citysim_sim::junction::junction_shape(world, n, walk) {
+        let mut pts: Vec<Vec2> = shape.outline.iter().map(|p| Vec2::from(*p)).collect();
+        if let Some(&first) = pts.first() {
+            pts.push(first);
+        }
+        vec![(pts, 0.0)]
+    } else if node.segments.len() == 1
+        && let Some(s) = node.segments.first().and_then(|&s| world.roads.segments.get(s))
+    {
+        vec![(vec![Vec2::from(node.pos)], road_geom::style(s.kind).outer())]
+    } else {
+        Vec::new()
+    }
+}
+
 impl RoadEdges {
+    /// The index of every road of `world`.
     pub fn new(world: &World) -> RoadEdges {
-        let mut lines = Vec::new();
-        for (sid, seg) in world.roads.segments.iter() {
-            let pts: Vec<Vec2> = seg.curve.flatten(0.25).into_iter().map(Vec2::from).collect();
-            let outer = road_geom::style(seg.kind).outer();
-            lines.push((pts, outer));
-            // Kerb bays: the pavement stands further out along them.
-            let bays = citysim_sim::parking::kerb_bays(world, sid);
-            for &(a, b) in bays[0].iter().chain(bays[1].iter().filter(|r| !bays[0].contains(r))) {
-                let pts: Vec<Vec2> = seg.curve.sub(a, b).flatten(0.25).into_iter().map(Vec2::from).collect();
-                lines.push((pts, outer + citysim_sim::balance::KERB_BAY_W_M));
-            }
+        let mut e = RoadEdges::default();
+        let mut touched = std::collections::HashSet::new();
+        for sid in world.roads.segments.keys() {
+            e.set(LineKey::Seg(sid, 0), seg_lines(world, sid), &mut touched);
         }
-        for (n, node) in world.roads.nodes.iter() {
-            let walk = node
-                .segments
-                .iter()
-                .filter_map(|&s| world.roads.segments.get(s))
-                .map(|s| road_geom::style(s.kind).side())
-                .fold(0.0, f32::max);
-            if let Some(shape) = citysim_sim::junction::junction_shape(world, n, walk) {
-                let mut pts: Vec<Vec2> = shape.outline.iter().map(|p| Vec2::from(*p)).collect();
-                if let Some(&first) = pts.first() {
-                    pts.push(first);
-                }
-                lines.push((pts, 0.0));
-            } else if node.segments.len() == 1 {
-                // Dead-end cap: a point with the road's half width.
-                if let Some(s) = node.segments.first().and_then(|&s| world.roads.segments.get(s)) {
-                    lines.push((vec![Vec2::from(node.pos)], road_geom::style(s.kind).outer()));
+        for n in world.roads.nodes.keys() {
+            e.set(LineKey::Node(n), node_lines(world, n), &mut touched);
+        }
+        for b in touched {
+            e.rehash(b);
+        }
+        e
+    }
+
+    /// An index of these lines alone (tests).
+    #[cfg(test)]
+    pub(super) fn of_lines(lines: Vec<(Vec<Vec2>, f32)>) -> RoadEdges {
+        let mut e = RoadEdges::default();
+        let mut touched = std::collections::HashSet::new();
+        for (k, l) in lines.into_iter().enumerate() {
+            let n: citysim_sim::NodeId = slotmap::KeyData::from_ffi((1u64 << 32) | k as u64).into();
+            e.set(LineKey::Node(n), vec![l], &mut touched);
+        }
+        for b in touched {
+            e.rehash(b);
+        }
+        e
+    }
+
+    /// Make the lines of a piece (`LineKey::Seg(s, 0)` for all of segment
+    /// `s`'s) these; note the buckets they leave or enter.
+    fn set(&mut self, key: LineKey, lines: Vec<(Vec<Vec2>, f32)>, touched: &mut std::collections::HashSet<IVec2>) {
+        for i in self.of.remove(&key).unwrap_or_default() {
+            if let Some((pts, keep, _, _)) = self.lines[i as usize].take() {
+                for b in line_buckets(&pts, keep) {
+                    if let Some(v) = self.buckets.get_mut(&b) {
+                        v.retain(|&k| k != i);
+                        if v.is_empty() {
+                            self.buckets.remove(&b);
+                        }
+                    }
+                    touched.insert(b);
                 }
             }
+            self.free.push(i);
         }
-        let mut buckets: HashMap<IVec2, Vec<u32>> = HashMap::new();
-        for (i, (pts, keep)) in lines.iter().enumerate() {
-            let pad = Vec2::splat(keep + ROAD_CLEARANCE);
-            let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p)) - pad;
-            let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p)) + pad;
-            let (b0, b1) = (bucket(lo), bucket(hi));
-            for y in b0.y..=b1.y {
-                for x in b0.x..=b1.x {
-                    buckets.entry(IVec2::new(x, y)).or_default().push(i as u32);
+        if lines.is_empty() {
+            return;
+        }
+        let mut ids = Vec::with_capacity(lines.len());
+        for (k, (pts, keep)) in lines.into_iter().enumerate() {
+            let lk = match key {
+                LineKey::Seg(s, _) => LineKey::Seg(s, k as u16),
+                n => n,
+            };
+            let h = line_hash(&pts, keep);
+            let i = match self.free.pop() {
+                Some(i) => i,
+                None => {
+                    self.lines.push(None);
+                    (self.lines.len() - 1) as u32
                 }
+            };
+            for b in line_buckets(&pts, keep) {
+                self.buckets.entry(b).or_default().push(i);
+                touched.insert(b);
             }
+            self.lines[i as usize] = Some((pts, keep, lk, h));
+            ids.push(i);
         }
-        let line_hash: Vec<u64> = lines
-            .iter()
-            .map(|(pts, keep)| {
-                let mut h = DefaultHasher::new();
-                keep.to_bits().hash(&mut h);
-                for p in pts {
-                    p.x.to_bits().hash(&mut h);
-                    p.y.to_bits().hash(&mut h);
-                }
-                h.finish()
-            })
-            .collect();
-        let hashes = buckets
-            .iter()
-            .map(|(b, ids)| {
-                let mut v: Vec<u64> = ids.iter().map(|&i| line_hash[i as usize]).collect();
+        self.of.insert(key, ids);
+    }
+
+    /// A bucket's hash: of the multiset of its lines' hashes.
+    fn rehash(&mut self, b: IVec2) {
+        match self.buckets.get(&b) {
+            Some(ids) => {
+                let mut v: Vec<u64> = ids
+                    .iter()
+                    .filter_map(|&i| self.lines[i as usize].as_ref().map(|l| l.3))
+                    .collect();
                 v.sort_unstable();
                 let mut h = DefaultHasher::new();
                 v.hash(&mut h);
-                (*b, h.finish())
-            })
-            .collect();
-        RoadEdges {
-            key: None,
-            lines,
-            buckets,
-            hashes,
-            changed: None,
+                self.hashes.insert(b, h.finish());
+            }
+            None => {
+                self.hashes.remove(&b);
+            }
         }
     }
 
+    /// Bring the index up to date after a road layout update: the lines of
+    /// the segments and nodes it redid; `changed` holds the buckets whose
+    /// hash moved.
+    pub(super) fn follow(&mut self, world: &World, change: &road_geom::LayoutChange) {
+        let mut touched = std::collections::HashSet::new();
+        for &s in &change.segs {
+            self.set(LineKey::Seg(s, 0), seg_lines(world, s), &mut touched);
+        }
+        for &n in &change.nodes {
+            self.set(LineKey::Node(n), node_lines(world, n), &mut touched);
+        }
+        let mut changed = std::collections::HashSet::new();
+        for b in touched {
+            let old = self.hashes.get(&b).copied();
+            self.rehash(b);
+            if self.hashes.get(&b).copied() != old {
+                changed.insert(b);
+            }
+        }
+        self.changed = Some(changed);
+    }
+
     /// Mark the buckets that differ from `old` (same world).
+    #[cfg(test)]
     pub(super) fn diff(&mut self, old: &RoadEdges) {
+        self.diff_from(old);
+    }
+
+    fn diff_from(&mut self, old: &RoadEdges) {
         let mut changed = std::collections::HashSet::new();
         for (b, h) in &self.hashes {
             if old.hashes.get(b) != Some(h) {
@@ -131,27 +256,37 @@ impl RoadEdges {
         (b0.y..=b1.y).all(|y| (b0.x..=b1.x).all(|x| !changed.contains(&IVec2::new(x, y))))
     }
 
-    /// Indices of the lines whose padded bounds touch `lo..hi`.
+    /// Storage slots of the lines whose padded bounds touch `lo..hi`, in
+    /// the order a fresh index lists them.
     pub(super) fn near(&self, lo: Vec2, hi: Vec2) -> Vec<u32> {
         let (b0, b1) = (bucket(lo), bucket(hi));
-        let mut out: Vec<u32> = Vec::new();
+        let mut out: Vec<(LineKey, u32)> = Vec::new();
         for y in b0.y..=b1.y {
             for x in b0.x..=b1.x {
                 if let Some(v) = self.buckets.get(&IVec2::new(x, y)) {
-                    out.extend(v);
+                    out.extend(v.iter().filter_map(|&i| Some((self.lines[i as usize].as_ref()?.2, i))));
                 }
             }
         }
         out.sort_unstable();
         out.dedup();
-        out
+        out.into_iter().map(|(_, i)| i).collect()
+    }
+
+    fn line(&self, i: u32) -> (&[Vec2], f32) {
+        self.lines[i as usize]
+            .as_ref()
+            .map_or((&[][..], 0.0), |l| (l.0.as_slice(), l.1))
     }
 
     /// How far `p` is outside every drawn road (negative inside one).
     pub fn clearance(&self, p: Vec2) -> f32 {
         let mut best = f32::MAX;
         for i in self.near(p, p) {
-            let (pts, keep) = &self.lines[i as usize];
+            let (pts, keep) = self.line(i);
+            if pts.is_empty() {
+                continue;
+            }
             let d = if pts.len() == 1 {
                 p.distance(pts[0])
             } else {
@@ -170,26 +305,45 @@ impl RoadEdges {
         self.near(lot.c - r, lot.c + r)
             .into_iter()
             .map(|i| {
-                let (pts, keep) = &self.lines[i as usize];
-                (pts.iter().map(|p| lot.local(*p)).collect(), *keep)
+                let (pts, keep) = self.line(i);
+                (pts.iter().map(|p| lot.local(*p)).collect(), keep)
             })
             .collect()
     }
 }
 
-/// Keep `RoadEdges` in step with the roads.
-pub(super) fn update_edges(sim: Res<SimWorld>, mut edges: ResMut<RoadEdges>) {
+/// Keep `RoadEdges` in step with the roads: the pieces the road layout
+/// redid (everything for a new world or a missed update).
+pub(super) fn update_edges(
+    sim: Res<SimWorld>,
+    mut edges: ResMut<RoadEdges>,
+    layout: Option<Res<crate::gfx::roads::SharedLayout>>,
+) {
     let _t = crate::gfx::dev::systimes::time("edges::update_edges");
     let key = sim.key(sim.world.versions.roads);
-    if edges.key != Some(key) {
-        let mut new = RoadEdges::new(&sim.world);
-        // Same world (not a load or a new game): note what changed.
-        if edges.key.is_some_and(|(g, _)| g == key.0) {
-            new.diff(&edges);
-        }
-        new.key = Some(key);
-        *edges = new;
+    if edges.key == Some(key) {
+        return;
     }
+    let same_world = edges.key.is_some_and(|(g, _)| g == key.0);
+    let layout = layout.filter(|l| l.key == Some(key));
+    match layout
+        .as_ref()
+        .and_then(|l| l.change_since(edges.serial))
+        .filter(|_| same_world)
+    {
+        Some(ch) => edges.follow(&sim.world, ch),
+        None => {
+            // A new world (or no road layout to follow): from nothing,
+            // noting what changed when it is the same world.
+            let mut new = RoadEdges::new(&sim.world);
+            if same_world {
+                new.diff_from(&edges);
+            }
+            *edges = new;
+        }
+    }
+    edges.key = Some(key);
+    edges.serial = layout.map(|l| l.serial);
 }
 
 /// Distance from point `p` to segment `a..b`.

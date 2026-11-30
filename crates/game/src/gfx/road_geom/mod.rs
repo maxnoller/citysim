@@ -30,12 +30,14 @@ use super::palette::{self, lin, shade};
 mod furniture;
 mod junction_mesh;
 mod layout;
+mod live;
 mod segment_mesh;
 pub mod signs;
 pub mod surface;
 pub use furniture::*;
 pub use junction_mesh::*;
 pub use layout::*;
+pub use live::*;
 pub use segment_mesh::*;
 
 /// Top of the asphalt.

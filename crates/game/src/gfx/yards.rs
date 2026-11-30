@@ -181,12 +181,31 @@ fn clear_of_roads(quad: [Vec2; 4], edges: &RoadEdges) -> Option<[Vec2; 4]> {
 #[derive(Default)]
 struct YardChunks {
     /// Chunks the world's changes reached, still to redo, and those of
-    /// them a road change reached.
+    /// them to draw again even with the same yards (a road change reached
+    /// them, or the log could not say what changed).
     dirty: DirtyChunks,
     roads: DirtyChunks,
     chunks: HashMap<IVec2, (u64, [Entity; 2])>,
     lorry: Option<MeshBuilder>,
+    /// A chunk being drawn over several frames.
+    job: Option<YardJob>,
 }
+
+/// A chunk's yards being drawn, as far as `next` (the meshes are swapped in
+/// when all are drawn, so a frame never shows a half-drawn chunk).
+struct YardJob {
+    c: IVec2,
+    hash: u64,
+    yards: Vec<Yard>,
+    next: usize,
+    near: MeshBuilder,
+    far: MeshBuilder,
+    lines: HashSet<[i32; 4]>,
+}
+
+/// How far a yard's centre can be from its building's lot centre, metres
+/// (a chunk's yards are looked for this far beyond it).
+const YARD_FROM_LOT_M: f32 = 96.0;
 
 pub struct YardsPlugin;
 
@@ -216,6 +235,7 @@ fn yard_hash(yards: &[Yard]) -> u64 {
     h.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rebuild_yards(
     mut commands: Commands,
     sim: Res<SimWorld>,
@@ -224,6 +244,7 @@ fn rebuild_yards(
     mut meshes: ResMut<Assets<Mesh>>,
     edges: Res<RoadEdges>,
     (changes, budget): (Res<WorldChanges>, Res<RebuildBudget>),
+    drawn: Option<Res<super::buildings::BuildingChunks>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("yards::rebuild_yards");
     let world = &sim.world;
@@ -232,67 +253,105 @@ fn rebuild_yards(
         .dirty
         .mark(&changes, &[Kind::Buildings, Kind::Grid, Kind::Roads], CHUNK_M, REACH_M);
     state.roads.mark(&changes, &[Kind::Roads], CHUNK_M, REACH_M);
+    // A chunk changed again while it was being drawn: start it again.
+    if changes.new_world || state.dirty.all || state.job.as_ref().is_some_and(|j| state.dirty.contains(j.c)) {
+        if let Some(j) = state.job.take() {
+            state.dirty.insert(j.c);
+        }
+    }
     // Yards fit round the drawn roads: wait until their edges follow.
-    if state.dirty.is_empty() || edges.key != Some(sim.key(world.versions.roads)) {
+    if (state.dirty.is_empty() && state.job.is_none()) || edges.key != Some(sim.key(world.versions.roads)) {
         return;
     }
     let share = budget.share();
-    let all = state.dirty.all;
-    // The yards of the chunks to redo: those of buildings near them (a
-    // yard's centre is within a few metres of its building's).
-    let near = |p: Vec2, d: &DirtyChunks| {
-        let c = chunk_of(p, CHUNK_M);
-        (-1..=1).any(|dy| (-1..=1).any(|dx| d.contains(c + IVec2::new(dx, dy))))
-    };
-    let mut by_chunk: HashMap<IVec2, Vec<Yard>> = HashMap::new();
-    for (id, b) in world.buildings.iter() {
-        if !all && !near(Vec2::from(b.footprint.center), &state.dirty) {
-            continue;
-        }
-        if let Some(y) = yard_of(world, id, b) {
-            let c = chunk_of(y.centre(), CHUNK_M);
-            if state.dirty.contains(c) {
-                by_chunk.entry(c).or_default().push(y);
-            }
-        }
-    }
-    let mut keys: Vec<IVec2> = if all {
-        by_chunk.keys().chain(state.chunks.keys()).copied().collect()
-    } else {
-        state.dirty.chunks().collect()
-    };
-    keys.sort_by_key(|c| (c.y, c.x));
-    keys.dedup();
-    if all {
+    if state.dirty.all {
+        // Every chunk that has yards or had them, drawn again whatever
+        // their hash (all at once for a new world).
+        let mut keys: Vec<IVec2> = world
+            .buildings
+            .iter()
+            .filter_map(|(id, b)| yard_of(world, id, b))
+            .map(|y| chunk_of(y.centre(), CHUNK_M))
+            .chain(state.chunks.keys().copied())
+            .collect();
+        keys.sort_by_key(|c| (c.y, c.x));
+        keys.dedup();
         state.dirty.clear_all();
         state.roads.clear_all();
-        for &c in &keys {
+        for c in keys {
             state.dirty.insert(c);
+            state.roads.insert(c);
         }
     }
     let st = &mut *state;
-    for (done, c) in keys.into_iter().enumerate() {
+    let mut done = 0;
+    loop {
         // As the frame's budget allows (the frame's first piece always).
         if !share.may_start(done) {
             break;
         }
-        st.dirty.clear(c);
-        let yards = by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
-        let hash = yard_hash(yards);
-        // The same yards and no road change near (they are fitted to the
-        // road edges beside them, which the hash does not see): nothing to
-        // redo.
-        let roads_near = st.roads.contains(c);
-        st.roads.clear(c);
-        if !all && !roads_near && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
+        if st.job.is_none() {
+            let Some(c) = st.dirty.chunks().min_by_key(|c| (c.y, c.x)) else {
+                break;
+            };
+            st.dirty.clear(c);
+            // The chunk's yards: those of the buildings near it whose yard
+            // is in it, in slot order.
+            let lo = c.as_vec2() * CHUNK_M - YARD_FROM_LOT_M;
+            let hi = (c + IVec2::ONE).as_vec2() * CHUNK_M + YARD_FROM_LOT_M;
+            // (Without the buildings' index, a test app: every building.)
+            let ids: Vec<BuildingId> = match &drawn {
+                Some(d) => d.within(lo, hi),
+                None => world.buildings.keys().collect(),
+            };
+            let yards: Vec<Yard> = ids
+                .into_iter()
+                .filter_map(|id| yard_of(world, id, world.buildings.get(id)?))
+                .filter(|y| chunk_of(y.centre(), CHUNK_M) == c)
+                .collect();
+            done += 1;
+            let hash = yard_hash(&yards);
+            // The same yards and no road change near (they are fitted to the
+            // road edges beside them, which the hash does not see): nothing to
+            // redo.
+            let force = st.roads.contains(c);
+            st.roads.clear(c);
+            if !force && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
+                continue;
+            }
+            st.job = Some(YardJob {
+                c,
+                hash,
+                yards,
+                next: 0,
+                near: MeshBuilder::new(),
+                far: MeshBuilder { lod: true, ..default() },
+                lines: HashSet::new(),
+            });
             continue;
         }
-        let mut near = MeshBuilder::new();
-        let mut far = MeshBuilder { lod: true, ..default() };
-        let mut lines: HashSet<[i32; 4]> = HashSet::new();
-        for y in yards {
-            draw_yard(&mut near, &mut far, &mut lines, y, &edges, &mut st.lorry);
+        let Some(job) = st.job.as_mut() else { break };
+        // A yard at a time while the budget lasts (at least one a frame).
+        while job.next < job.yards.len() {
+            if done > 0 && share.spent() {
+                break;
+            }
+            draw_yard(
+                &mut job.near,
+                &mut job.far,
+                &mut job.lines,
+                &job.yards[job.next],
+                &edges,
+                &mut st.lorry,
+            );
+            job.next += 1;
+            done += 1;
         }
+        if job.next < job.yards.len() {
+            break;
+        }
+        let Some(job) = st.job.take() else { break };
+        let c = job.c;
         // Meshes local to the chunk centre (the LOD fade is measured from
         // the entity origin).
         let centre = Vec3::new((c.x as f32 + 0.5) * CHUNK_M, 0.0, (c.y as f32 + 0.5) * CHUNK_M);
@@ -314,7 +373,7 @@ fn rebuild_yards(
                     .id()
             }),
         };
-        for (e, mut mb) in ents.into_iter().zip([near, far]) {
+        for (e, mut mb) in ents.into_iter().zip([job.near, job.far]) {
             mb.translate(-centre);
             if mb.is_empty() {
                 // Never remove Mesh3d: see cursor.rs.
@@ -325,7 +384,7 @@ fn rebuild_yards(
                     .insert((Mesh3d(meshes.add(mb.build())), Visibility::Inherited));
             }
         }
-        st.chunks.insert(c, (hash, ents));
+        st.chunks.insert(c, (job.hash, ents));
     }
 }
 
