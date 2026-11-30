@@ -2,15 +2,18 @@
 //! (`OverlayMode::Air`, `Noise`, `LandValue`), haze over polluted districts
 //! and spoilt ground under the works.
 //!
-//! Each is one textured quad over the map whose texture holds one pixel per
-//! field cell (`citysim_sim::fields::FIELD_M`, 16 m), filtered smoothly: a
-//! map is coloured by the scale in `shared::field_scale` (the legend's), the
-//! haze is three thin layers at roof height and above whose opacity follows
-//! the live air (so it drifts with the wind), the spoilt ground a dull brown
-//! wash where the ground is polluted. Textures are rewritten a band of rows
-//! a frame ([`ROWS_PER_FRAME`]), a whole texture every second or two: the
-//! cost per frame is fixed, whatever the size of the city, and nothing is
-//! re-meshed.
+//! Each is a textured layer whose texture holds one pixel per field cell
+//! (`citysim_sim::fields::FIELD_M`, 16 m), filtered smoothly: a map is one
+//! quad over the map coloured by the scale in `shared::field_scale` (the
+//! legend's); the haze is one layer at roof height whose opacity follows the
+//! live air (so it drifts with the wind), the spoilt ground a dull brown wash
+//! where the ground is polluted. Those two are blended over everything under
+//! them, so they cover only the tiles (`TILE` cells square) where there is
+//! something to show, and nothing (hidden) where the air and ground are
+//! clean. Textures are rewritten a band of rows a frame
+//! ([`ROWS_PER_FRAME`]), a whole texture every second or four: the cost per
+//! frame is fixed, whatever the size of the city, and re-meshing is a few
+//! quads when a pass finds other tiles to show.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageSampler, ImageSamplerDescriptor};
@@ -26,7 +29,9 @@ use crate::shared::{GameSet, GraphicsQuality, OverlayMode, SimWorld, field_color
 const ROWS_PER_FRAME: usize = 32;
 /// Heights of the map, the haze layers and the spoilt ground (m).
 const MAP_Y: f32 = 0.26;
-const HAZE_Y: [f32; 3] = [21.0, 31.0, 44.0];
+/// (One layer at the middle height of the three it replaced, as thick as
+/// the three together: a third of the blended pixels.)
+const HAZE_Y: [f32; 1] = [31.0];
 const STAIN_Y: f32 = 0.055;
 /// The haze's colour, and how thick it gets (per layer) in bad air.
 const HAZE_RGB: [f32; 3] = [0.66, 0.61, 0.53];
@@ -43,6 +48,82 @@ struct Painted {
     row: usize,
     /// Seconds since the last full pass began.
     since: f32,
+    /// Tiles (`TILE` pixels square) with anything to show, found in the
+    /// pass under way, and those of the last full pass (what is drawn).
+    seen: Vec<bool>,
+    shown: Vec<bool>,
+}
+
+impl Painted {
+    fn new(image: Handle<Image>, n: usize) -> Self {
+        let t = tiles(n);
+        Painted {
+            image,
+            row: 0,
+            since: 0.0,
+            seen: vec![false; t * t],
+            shown: vec![false; t * t],
+        }
+    }
+}
+
+/// Pixels (field cells) per side of a tile of the haze and spoilt ground:
+/// they are drawn only over tiles with something to show (and those next to
+/// them, for the smooth filtering), not as quads over the whole map.
+const TILE: usize = 16;
+
+fn tiles(n: usize) -> usize {
+    n.div_ceil(TILE)
+}
+
+/// Quads at height `y` over the shown tiles (each grown by a pixel on every
+/// side, so the filtered edge fades out inside it), UVs over the whole
+/// texture: a mesh with nothing in it when nothing is shown.
+fn tile_mesh(n: usize, shown: &[bool], y: f32) -> Mesh {
+    let t = tiles(n);
+    let (mut p, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for ty in 0..t {
+        for tx in 0..t {
+            if !shown[ty * t + tx] {
+                continue;
+            }
+            let x0 = (tx * TILE) as f32;
+            let y0 = (ty * TILE) as f32;
+            let x1 = ((tx + 1) * TILE).min(n) as f32;
+            let y1 = ((ty + 1) * TILE).min(n) as f32;
+            let i = p.len() as u32;
+            for (x, z) in [(x0, y0), (x0, y1), (x1, y1), (x1, y0)] {
+                p.push([x * FIELD_M, y, z * FIELD_M]);
+                uv.push([x / n as f32, z / n as f32]);
+            }
+            idx.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+        }
+    }
+    let k = p.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; k])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// The tiles to draw: those seen with something in them, and their
+/// neighbours (the filtered edge of a tile's pixels reaches into them).
+fn grow(seen: &[bool], t: usize) -> Vec<bool> {
+    let mut out = vec![false; t * t];
+    for y in 0..t {
+        for x in 0..t {
+            if !seen[y * t + x] {
+                continue;
+            }
+            for yy in y.saturating_sub(1)..=(y + 1).min(t - 1) {
+                for xx in x.saturating_sub(1)..=(x + 1).min(t - 1) {
+                    out[yy * t + xx] = true;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Resource)]
@@ -108,11 +189,7 @@ fn setup(
     // (One pixel per field cell: as many as the map has 16 m.)
     let n = (citysim_sim::MAP_SIZE_M / FIELD_M).ceil() as usize;
     let size = n as f32 * FIELD_M;
-    let painted = |images: &mut Assets<Image>| Painted {
-        image: images.add(image(n)),
-        row: 0,
-        since: 0.0,
-    };
+    let painted = |images: &mut Assets<Image>| Painted::new(images.add(image(n)), n);
     let tex = FieldTextures {
         n,
         map: painted(&mut images),
@@ -151,7 +228,7 @@ fn setup(
             Mesh3d(meshes.add(quad(size, y))),
             MeshMaterial3d(haze_mat.clone()),
             Transform::default(),
-            Visibility::Inherited,
+            Visibility::Hidden,
             NotShadowCaster,
             NotShadowReceiver,
         ));
@@ -170,7 +247,7 @@ fn setup(
         Mesh3d(meshes.add(quad(size, STAIN_Y))),
         MeshMaterial3d(stain_mat),
         Transform::default(),
-        Visibility::Inherited,
+        Visibility::Hidden,
         NotShadowCaster,
     ));
     commands.insert_resource(tex);
@@ -201,7 +278,8 @@ fn map_px(f: &Fields, mode: OverlayMode, x: i32, y: i32) -> [u8; 4] {
 
 fn haze_px(f: &Fields, x: i32, y: i32) -> [u8; 4] {
     let a = ((f.get(Layer::Air, x, y) - HAZE_AIR[0]) / (HAZE_AIR[1] - HAZE_AIR[0])).clamp(0.0, 1.0);
-    px(HAZE_RGB, a * HAZE_MAX_ALPHA)
+    // Three layers of `HAZE_MAX_ALPHA` each, seen through together.
+    px(HAZE_RGB, 1.0 - (1.0 - a * HAZE_MAX_ALPHA).powi(3))
 }
 
 fn stain_px(f: &Fields, x: i32, y: i32) -> [u8; 4] {
@@ -211,7 +289,7 @@ fn stain_px(f: &Fields, x: i32, y: i32) -> [u8; 4] {
 }
 
 /// Paint the next band of rows of `p` with `pixel`, starting a new pass
-/// every `every` seconds.
+/// every `every` seconds. True when a pass ended with other tiles to show.
 fn band(
     images: &mut Assets<Image>,
     p: &mut Painted,
@@ -219,28 +297,43 @@ fn band(
     dt: f32,
     every: f32,
     pixel: impl Fn(i32, i32) -> [u8; 4],
-) {
+) -> bool {
     p.since += dt;
     if p.row >= n {
         if p.since < every {
-            return;
+            return false;
         }
         p.row = 0;
         p.since = 0.0;
+        p.seen.iter_mut().for_each(|s| *s = false);
     }
-    let Some(mut im) = images.get_mut(&p.image) else { return };
-    let Some(data) = im.data.as_mut() else { return };
+    let Some(mut im) = images.get_mut(&p.image) else {
+        return false;
+    };
+    let Some(data) = im.data.as_mut() else { return false };
+    let t = tiles(n);
     let end = (p.row + ROWS_PER_FRAME).min(n);
     for y in p.row..end {
         for x in 0..n {
             let i = (y * n + x) * 4;
-            data[i..i + 4].copy_from_slice(&pixel(x as i32, y as i32));
+            let px = pixel(x as i32, y as i32);
+            if px[3] > 0 {
+                p.seen[(y / TILE) * t + x / TILE] = true;
+            }
+            data[i..i + 4].copy_from_slice(&px);
         }
     }
     p.row = end;
+    if p.row < n {
+        return false;
+    }
+    let shown = grow(&p.seen, t);
+    let changed = shown != p.shown;
+    p.shown = shown;
+    changed
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn paint(
     time: Res<Time<Real>>,
     mode: Res<OverlayMode>,
@@ -248,8 +341,10 @@ fn paint(
     sim: Res<SimWorld>,
     mut tex: ResMut<FieldTextures>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut map: Query<&mut Visibility, (With<FieldMap>, Without<Haze>)>,
-    mut haze: Query<&mut Visibility, (With<Haze>, Without<FieldMap>)>,
+    mut haze: Query<(&mut Visibility, &Mesh3d), (With<Haze>, Without<FieldMap>)>,
+    mut stain: Query<(&mut Visibility, &Mesh3d), (With<Stain>, Without<Haze>, Without<FieldMap>)>,
     mut last_mode: Local<Option<OverlayMode>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("fields::paint");
@@ -261,10 +356,12 @@ fn paint(
     for mut v in &mut map {
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
-    // Haze is off on Low quality and while a map is shown.
+    // Haze is off on Low quality, while a map is shown and where the air is
+    // clean.
     let hazy = *quality != GraphicsQuality::Low && *mode == OverlayMode::None;
-    for mut v in &mut haze {
-        v.set_if_neq(if hazy {
+    let shown = hazy && tex.haze.shown.contains(&true);
+    for (mut v, _) in &mut haze {
+        v.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -280,8 +377,27 @@ fn paint(
         band(&mut images, &mut tex.map, n, dt, 1.0, |x, y| map_px(f, m, x, y));
     }
     *last_mode = Some(*mode);
-    if hazy {
-        band(&mut images, &mut tex.haze, n, dt, 1.0, |x, y| haze_px(f, x, y));
+    // The layers' meshes cover the tiles with something to show (re-meshed
+    // when that changes: a few quads).
+    if hazy && band(&mut images, &mut tex.haze, n, dt, 1.0, |x, y| haze_px(f, x, y)) {
+        for ((_, m), y) in haze.iter().zip(HAZE_Y) {
+            if tex.haze.shown.contains(&true)
+                && let Some(mut mesh) = meshes.get_mut(&m.0)
+            {
+                *mesh = tile_mesh(n, &tex.haze.shown, y);
+            }
+        }
     }
-    band(&mut images, &mut tex.stain, n, dt, 4.0, |x, y| stain_px(f, x, y));
+    if band(&mut images, &mut tex.stain, n, dt, 4.0, |x, y| stain_px(f, x, y))
+        && tex.stain.shown.contains(&true)
+        && let Ok((_, m)) = stain.single()
+        && let Some(mut mesh) = meshes.get_mut(&m.0)
+    {
+        *mesh = tile_mesh(n, &tex.stain.shown, STAIN_Y);
+    }
+    // (An empty layer is hidden, not given a mesh without vertices.)
+    let any = tex.stain.shown.contains(&true);
+    if let Ok((mut v, _)) = stain.single_mut() {
+        v.set_if_neq(if any { Visibility::Inherited } else { Visibility::Hidden });
+    }
 }

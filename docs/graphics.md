@@ -436,13 +436,15 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - `smoke`: a fixed pool of puffs shared by the stacks nearest the camera, so its cost never grows; none on Low. A
   stack smokes only while its works has workers on shift, thicker the busier it is, and the puffs drift with the
   simulation's wind (`citysim_sim::fields::wind`, the wind that carries the air pollution).
-- `fields`: the simulation's fields drawn, each as one textured quad over the map with a pixel per 16 m field cell
-  (linear filtering): the air, noise and land value maps (`OverlayMode::field()`, coloured by `shared::field_scale`;
-  land value fades out where no work is within reach), haze (three thin layers at 21-44 m whose opacity follows the
-  live air: it drifts with the wind; off on Low and while a map is shown) and spoilt ground (a dull brown wash where
-  the ground pollution is). Textures are rewritten `ROWS_PER_FRAME` rows a frame, a whole texture every second (the
-  maps, haze) or four (the ground): a fixed cost per frame whatever the city, nothing re-meshed. The veil of
-  `overlay` lies under the field maps too.
+- `fields`: the simulation's fields drawn, each as a textured layer with a pixel per 16 m field cell (linear
+  filtering): the air, noise and land value maps (one quad over the map, `OverlayMode::field()`, coloured by
+  `shared::field_scale`; land value fades out where no work is within reach), haze (one layer at 31 m, as thick as
+  the three at 21-44 m it replaced together; its opacity follows the live air: it drifts with the wind; off on Low and
+  while a map is shown) and spoilt ground (a dull brown wash where the ground pollution is). Haze and spoilt ground
+  are blended over everything under them, so their meshes are quads over only the 256 m tiles (`fields::TILE` cells)
+  where a texture pass found something to show, and their neighbours; hidden where the air and ground are clean.
+  Textures are rewritten `ROWS_PER_FRAME` rows a frame, a whole texture every second (the maps, haze) or four (the
+  ground): a fixed cost per frame whatever the city; a pass that finds other tiles re-meshes a few quads.
 
 ## What moves
 
