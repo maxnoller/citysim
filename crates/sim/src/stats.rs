@@ -118,9 +118,12 @@ pub(crate) fn update(world: &mut World) {
         waiting_departures: world.traffic.pending.len() as u32,
         ..Stats::default()
     };
+    // The city's own staff (placed buildings): jobs, neither trade.
+    let mut public = 0;
     for b in world.buildings.values() {
         if b.is_placed() {
             s.buildings_placed += 1;
+            public += b.uses.jobs();
             continue;
         }
         match b.zone {
@@ -136,7 +139,7 @@ pub(crate) fn update(world: &mut World) {
             }
         }
     }
-    s.jobs = s.commercial_jobs + s.industrial_jobs;
+    s.jobs = s.commercial_jobs + s.industrial_jobs + public;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);
     s.vacant_jobs = s.jobs.saturating_sub(s.employed);

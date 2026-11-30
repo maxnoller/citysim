@@ -47,17 +47,21 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
         Facility::WaterPump => outfalls.iter().all(|&o| y < o - 2.0 * crate::CELL_SIZE),
         _ => true,
     };
+    // Land set apart first: free land the player left unzoned (beside the
+    // highway stub, along the avenues), town land only when none is left
+    // within reach (counted as zoned: `PLACED_ON_TOWN_LAND`).
     let mut cells: Vec<(f32, crate::CellRef)> = w
         .zoning
         .cells()
         .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
         .filter(|&(c, _)| w.zoning.cell_center(c).is_some_and(|p| river_ok(p[1])))
-        .filter_map(|(c, _)| {
-            w.zoning
-                .cell_center(c)
-                .map(|p| (crate::geom::dist(p, end) - toward * (p[1] - end[1]), c))
+        .filter_map(|(c, x)| {
+            w.zoning.cell_center(c).map(|p| {
+                let town = if x.zone.is_some() { TOWN_LAND_PENALTY_M } else { 0.0 };
+                (crate::geom::dist(p, end) - toward * (p[1] - end[1]) + town, c)
+            })
         })
-        .filter(|(d, _)| *d < 900.0 + toward.abs() * 900.0)
+        .filter(|(d, _)| *d < 900.0 + toward.abs() * 900.0 + TOWN_LAND_PENALTY_M)
         .collect();
     cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut tried = std::collections::BTreeSet::new();
@@ -86,6 +90,157 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
         }
     }
     Ok(false)
+}
+
+/// How much farther (metres) the player looks on land set apart (unzoned)
+/// before it takes town land (zoned cells) for a facility.
+const TOWN_LAND_PENALTY_M: f32 = 600.0;
+
+/// Place `f` on the free road land nearest `at` that takes it: land set
+/// apart (unzoned) within `reach` metres first, town land only when there
+/// is none. `Ok(true)` when placed.
+pub fn place_near(w: &mut World, f: Facility, at: [f32; 2], reach: f32) -> Result<bool, CommandError> {
+    let mut cells: Vec<(f32, crate::CellRef)> = w
+        .zoning
+        .cells()
+        .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
+        .filter_map(|(c, x)| {
+            let p = w.zoning.cell_center(c)?;
+            let d = crate::geom::dist(p, at);
+            if d > reach {
+                return None;
+            }
+            let town = if x.zone.is_some() { reach } else { 0.0 };
+            Some((d + town, c))
+        })
+        .collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut tried = std::collections::BTreeSet::new();
+    for (_, c) in cells.into_iter().take(400) {
+        let Some(p) = w.zoning.cell_center(c) else { continue };
+        for turn in 0..2 {
+            let Some((cell, facing)) = services::snap(w, f, p, turn) else {
+                continue;
+            };
+            if !tried.insert((cell, facing as u8)) || services::plot(w, f, cell, facing).is_err() {
+                continue;
+            }
+            return match w.apply(crate::Command::Place {
+                facility: f,
+                cell,
+                facing,
+            }) {
+                Ok(_) => Ok(true),
+                Err(e @ CommandError::InsufficientFunds { .. }) => Err(e),
+                Err(_) => continue,
+            };
+        }
+    }
+    Ok(false)
+}
+
+/// Residents per station beyond the first (fire, police, health) the
+/// scripted player runs at most.
+const CIVIC_RESIDENTS_PER_STATION: [usize; 3] = [5_000, 8_000, 8_000];
+
+/// Buildings sampled for where the town lacks cover (`keep_civic`).
+const CIVIC_SAMPLES: usize = 500;
+
+/// Every in-game hour (from `keep_services`): a fire station, police
+/// station, clinic or hospital where the town has outgrown the cover of
+/// those it has, or where their vehicles cannot keep up with the calls, as
+/// long as `reserve` dollars stay. At most one of each a turn. Returns how
+/// many were placed.
+pub fn keep_civic(w: &mut World, reserve: i64) -> u32 {
+    let pop = w.stats.population;
+    if pop < 150 {
+        return 0;
+    }
+    // A spread sample of the town's buildings: which lack each cover.
+    let n = w.buildings.slot_count();
+    let step = (n / CIVIC_SAMPLES).max(1);
+    let mut seen = 0u32;
+    let mut lacking: [Vec<[f32; 2]>; 3] = Default::default();
+    let mut all: Vec<[f32; 2]> = Vec::new();
+    let mut k = 0;
+    while k < n {
+        if let Some(id) = w.buildings.key_at(k)
+            && w.buildings[id].placed.is_none()
+            && !w.buildings[id].uses.is_empty()
+        {
+            seen += 1;
+            let p = w.buildings[id].center();
+            all.push(p);
+            for (i, s) in Service::EMERGENCY.into_iter().enumerate() {
+                if !services::covered(w, s, id) {
+                    lacking[i].push(p);
+                }
+            }
+        }
+        k += step;
+    }
+    if seen < 12 {
+        return 0;
+    }
+    let mean = |v: &[[f32; 2]]| {
+        let s = v.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0], a[1] + p[1]]);
+        [s[0] / v.len().max(1) as f32, s[1] / v.len().max(1) as f32]
+    };
+    let count = |w: &World, f: Facility| {
+        w.buildings
+            .values()
+            .filter(|b| b.placed.is_some_and(|p| p.facility == f))
+            .count()
+    };
+    let waiting = |w: &World, s: Service| {
+        w.services
+            .civic
+            .incidents
+            .values()
+            .filter(|i| i.kind.service() == s && i.state == services::CallState::Waiting)
+            .count()
+    };
+    let mut placed = 0;
+    for (i, s) in Service::EMERGENCY.into_iter().enumerate() {
+        let share = lacking[i].len() as f32 / seen as f32;
+        let (small, big) = match s {
+            Service::Fire => (Facility::FireStation, Facility::FireHq),
+            Service::Police => (Facility::PoliceStation, Facility::PoliceStation),
+            _ => (Facility::Clinic, Facility::Hospital),
+        };
+        let have = count(w, small) + if big != small { count(w, big) } else { 0 };
+        // As many as a sensible player runs for a town this size.
+        let most = 1 + pop as usize / CIVIC_RESIDENTS_PER_STATION[i];
+        if have >= most {
+            continue;
+        }
+        let busy = waiting(w, s) >= 2;
+        let want_big = big != small && count(w, big) == 0 && pop >= big.spec().unlock && (busy || have >= 2);
+        let f = if want_big { big } else { small };
+        if pop < f.spec().unlock {
+            continue;
+        }
+        let gap = share > 0.12 || (have == 0 && !lacking[i].is_empty());
+        if !(gap || busy || want_big) {
+            continue;
+        }
+        // (While the grace lasts, only with money to spare: blocks first.)
+        let grace_ends =
+            w.services.civic.grace_until.saturating_sub(w.time.tick) < crate::balance::TICKS_PER_DAY as u64 / 2;
+        let keep = if grace_ends && !busy { reserve } else { 3 * reserve };
+        if w.economy.money < f.spec().price + keep {
+            continue;
+        }
+        let at = if gap && !lacking[i].is_empty() {
+            mean(&lacking[i])
+        } else {
+            mean(&all)
+        };
+        if matches!(place_near(w, f, at, 260.0), Ok(true)) {
+            placed += 1;
+        }
+    }
+    placed
 }
 
 /// What the player keeps back when a service is needed today rather than planned.
@@ -261,7 +416,7 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
             _ => break,
         }
     }
-    placed + keep_water(w, reserve)
+    placed + keep_water(w, reserve) + keep_civic(w, reserve)
 }
 
 /// After a static layout is built (inside `prebuilt`): enough power stations for its zoned land once it is

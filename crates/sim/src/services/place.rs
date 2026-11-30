@@ -271,7 +271,7 @@ pub(crate) fn place(world: &mut World, plot: &Plot) -> BuildingId {
         zone: Zone::Square,
         footprint: plot.footprint,
         level: 1,
-        uses: crate::Uses::default(),
+        uses: super::staff_uses(Placed::new(plot.facility)),
         facing: plot.facing,
         seed,
         created_tick: world.time.tick,

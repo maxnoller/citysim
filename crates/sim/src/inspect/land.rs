@@ -100,6 +100,14 @@ pub fn land(world: &World, id: BuildingId) -> Option<LandView> {
     if p.works > 0.3 && !b.uses.has(Use::Industry) {
         add("Industry next door".into(), false, balance::VALUE_WORKS * p.works);
     }
+    if p.hooks.crime > 0.15 {
+        let text = if p.hooks.crime > 0.6 {
+            "Break-ins all around"
+        } else {
+            "Break-ins nearby"
+        };
+        add(text.into(), false, balance::VALUE_CRIME * p.hooks.crime);
+    }
     // What is near.
     let on_plaza = crate::day::on_a_plaza(world, b);
     if p.green > 0.35 {

@@ -25,10 +25,18 @@ pub enum VehicleClass {
     LongLorry,
     /// A bus (no trips use it yet).
     Bus,
+    /// A fire engine (`services::fleet`).
+    FireEngine,
+    /// A police patrol car.
+    PoliceCar,
+    /// An ambulance.
+    Ambulance,
+    /// A refuse collection lorry.
+    RefuseLorry,
 }
 
 impl VehicleClass {
-    pub const ALL: [VehicleClass; 7] = [
+    pub const ALL: [VehicleClass; 11] = [
         VehicleClass::Compact,
         VehicleClass::Car,
         VehicleClass::Estate,
@@ -36,7 +44,14 @@ impl VehicleClass {
         VehicleClass::Lorry,
         VehicleClass::LongLorry,
         VehicleClass::Bus,
+        VehicleClass::FireEngine,
+        VehicleClass::PoliceCar,
+        VehicleClass::Ambulance,
+        VehicleClass::RefuseLorry,
     ];
+    /// The classes older saves know (block 14 writes the others as one of
+    /// these: [`VehicleClass::in_old_saves`]).
+    pub const OLD: usize = 7;
 
     fn index(self) -> usize {
         self as usize
@@ -57,6 +72,24 @@ impl VehicleClass {
         balance::VEHICLE_TURN_SPEED[self.index()]
     }
 
+    /// A city service's vehicle (`services::fleet`).
+    pub fn is_service(self) -> bool {
+        matches!(
+            self,
+            VehicleClass::FireEngine | VehicleClass::PoliceCar | VehicleClass::Ambulance | VehicleClass::RefuseLorry
+        )
+    }
+
+    /// The class an older build reads in its place (a save's block 14).
+    pub fn in_old_saves(self) -> VehicleClass {
+        match self {
+            VehicleClass::FireEngine | VehicleClass::RefuseLorry => VehicleClass::Lorry,
+            VehicleClass::PoliceCar => VehicleClass::Estate,
+            VehicleClass::Ambulance => VehicleClass::Van,
+            c => c,
+        }
+    }
+
     /// A goods vehicle (lorries, and vans on deliveries are told by the
     /// trip).
     pub fn is_lorry(self) -> bool {
@@ -73,6 +106,10 @@ impl VehicleClass {
             VehicleClass::Lorry => "lorry",
             VehicleClass::LongLorry => "long lorry",
             VehicleClass::Bus => "bus",
+            VehicleClass::FireEngine => "fire engine",
+            VehicleClass::PoliceCar => "police car",
+            VehicleClass::Ambulance => "ambulance",
+            VehicleClass::RefuseLorry => "refuse lorry",
         }
     }
 }

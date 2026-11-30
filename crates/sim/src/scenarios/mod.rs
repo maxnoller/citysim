@@ -8,7 +8,8 @@ mod rings;
 mod utilities;
 pub use rings::rings;
 pub use utilities::{
-    keep_services, place_near_highway, place_toward, power_wanted, saving_for_services, supply_for_layout,
+    keep_civic, keep_services, place_near, place_near_highway, place_toward, power_wanted, saving_for_services,
+    supply_for_layout,
 };
 
 use crate::{Cell, Command, RoadKind, World, Zone};

@@ -126,6 +126,9 @@ impl World {
         traffic::sync_junctions(&mut world);
         stats::update(&mut world);
         demand::refresh(&mut world);
+        // A new town's first days: neighbours answer what it cannot yet.
+        world.services.civic.grace_until =
+            world.time.tick + balance::CIVIC_GRACE_DAYS as u64 * balance::TICKS_PER_DAY as u64;
         world
     }
 
@@ -262,11 +265,16 @@ impl World {
             command::plan(self, &cmd)?
         };
         self.cache.ring_resizes.clear();
+        let buildings_before = self.versions.buildings;
         let mut outcome = {
             let _p = crate::prof::span("edit.execute");
             command::execute(self, plan)
         };
         self.after_edit();
+        if self.versions.buildings != buildings_before {
+            // Placed buildings change only by commands (and loads).
+            crate::services::refresh_carers(self);
+        }
         if !matches!(cmd, Command::SetRoundabout { .. }) {
             outcome.rings = std::mem::take(&mut self.cache.ring_resizes);
         }
@@ -288,6 +296,9 @@ impl World {
             self.sync_blocks();
         }
         let new_day = self.time.advance();
+        // Stations' reach for these roads and stations (growth and the
+        // calls read it).
+        crate::services::ensure_cover(self);
         {
             let _p = span("step.demand");
             demand::tick(self);
@@ -307,6 +318,7 @@ impl World {
             // `services::ROUND_TICKS`).
             let _p = span("step.services");
             crate::services::tick(self);
+            crate::services::civic_tick(self);
         }
         {
             // Parking spaces and occupancy for these roads and buildings

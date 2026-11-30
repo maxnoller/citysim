@@ -53,6 +53,8 @@ pub enum TripReason {
     HomeFromNightOut,
     /// A truck bringing goods to a shop or taking them out of the city.
     Delivery,
+    /// A city service's vehicle on a run.
+    ServiceRun,
 }
 
 impl TripReason {
@@ -73,6 +75,7 @@ impl TripReason {
             TripReason::NightOut => "A night out",
             TripReason::HomeFromNightOut => "Home from a night out",
             TripReason::Delivery => "Delivering goods",
+            TripReason::ServiceRun => "On a call",
         }
     }
 }
@@ -99,6 +102,7 @@ pub(super) fn reason_of(
         TripPurpose::MoveIn => TripReason::MovingIn,
         TripPurpose::MoveOut => TripReason::MovingOut,
         TripPurpose::Goods => TripReason::Delivery,
+        TripPurpose::Service => TripReason::ServiceRun,
         TripPurpose::Shopping if to_home => TripReason::HomeFromShopping,
         TripPurpose::Shopping if at_work(from) => TripReason::ShoppingAfterWork,
         TripPurpose::Shopping => TripReason::Groceries,

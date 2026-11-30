@@ -995,7 +995,7 @@ fn draw_cars_by_purpose(c: &mut Canvas, w: &World, v: &View) {
                 corner(-len / 2.0, wid / 2.0),
                 corner(-len / 2.0, -wid / 2.0),
             ],
-            PURPOSE_RGB[t.purpose.index()],
+            PURPOSE_RGB[t.purpose.index().min(PURPOSE_RGB.len() - 1)],
             1.0,
         );
     }

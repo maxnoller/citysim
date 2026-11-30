@@ -92,6 +92,9 @@ pub(crate) fn remove_vehicle(world: &mut World, id: VehicleId, end: TripEnd, end
             to: trip.to,
             to_building: trip.to_building,
             at,
+            vehicle: Some(id),
+            from_building: trip.from_building,
+            requested_tick: trip.requested_tick,
         });
     }
 }

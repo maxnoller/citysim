@@ -600,6 +600,70 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
     Ok(())
 }
 
+/// Fire, police and health of extension block 18: references to buildings
+/// and citizens that exist (calls at buildings gone since are dropped by
+/// the step; runs' stations and targets are looked up), numbers in range,
+/// no more records than the town could hold.
+pub(crate) fn civic(w: &World, c: &crate::services::civic::CivicSave, part: SavePart) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Services, d));
+    let nb = w.buildings.slot_count() + 1;
+    let nc = w.citizens.slot_count() + 1;
+    if c.incidents.len() > 4 * nb || c.runs.len() > 64 * nb || c.sick.len() > nc || c.damaged.len() > nb {
+        return bad("more fire, police and health records than the town holds".into());
+    }
+    if c.ruins.len() > 4 * nb || c.crime.len() > 1_000_000 || c.stations.len() > nb {
+        return bad("more ruins or crime than the town holds".into());
+    }
+    let ok = |x: f32| x.is_finite() && (0.0..1.0e7).contains(&x);
+    let now = w.time.tick;
+    for (_, i) in &c.incidents {
+        if !w.buildings.contains_key(i.building) || !i.at.iter().all(|v| v.is_finite()) || i.started > now {
+            return bad(format!("a call at {:?} out of range", i.building));
+        }
+    }
+    for (_, r) in &c.runs {
+        if !ok(r.estimate_s) || !ok(r.free_s) || r.dispatched > now || r.requested > now {
+            return bad("a run's figures out of range".into());
+        }
+        if !r.service.is_emergency() {
+            return bad(format!("a run of {:?}", r.service));
+        }
+        let far = now + 400 * crate::balance::TICKS_PER_DAY as u64;
+        if let crate::services::RunStage::Working { until } | crate::services::RunStage::Away { until, .. } = r.stage
+            && until > far
+        {
+            return bad("a run that never ends".into());
+        }
+        if let Some(v) = r.vehicle
+            && !w.vehicles.contains_key(v)
+        {
+            return bad(format!("a run's vehicle {v:?} is missing"));
+        }
+    }
+    for (_, l) in &c.stations {
+        let [lo, hi] = crate::balance::COVER_SLOWDOWN_RANGE;
+        if !ok(l.response_s) || !(lo..=hi).contains(&l.slowdown) || l.in_time > l.calls {
+            return bad("a station's record out of range".into());
+        }
+    }
+    if c.crime.iter().any(|(_, v)| !ok(*v))
+        || c.owed.iter().any(|v| !(0.0..=64.0).contains(v))
+        || c.today
+            .response_s
+            .iter()
+            .chain(&c.yesterday.response_s)
+            .any(|&v| !ok(v))
+    {
+        return bad("crime or a day's figures out of range".into());
+    }
+    for r in &c.ruins {
+        if !r.footprint.center.iter().all(|v| v.is_finite()) || r.footprint.size.contains(&0) {
+            return bad("a ruin out of range".into());
+        }
+    }
+    Ok(())
+}
+
 /// The walkers of extension block 6 (or 7).
 pub(crate) fn walkers(
     w: &World,

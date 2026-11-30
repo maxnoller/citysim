@@ -66,8 +66,10 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// version 14 plus the city services (placed buildings, who lacks what,
 /// water in towers, the day's bill). (15 is not written by this build.)
 /// 17: version 16 plus the fields (air, noise, ground, land value) and the
-/// happiness parts that come from them.
-pub const EXTENSION_VERSION: u32 = 17;
+/// happiness parts that come from them. 18: version 17 plus fire, police
+/// and health (calls, runs, patients, damage, ruins, crime, the stations'
+/// records) and their budget lines.
+pub const EXTENSION_VERSION: u32 = 18;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -769,6 +771,40 @@ impl ExtensionV17 {
     }
 }
 
+/// Extension block, version 18: version 17 plus fire, police and health
+/// (`services::civic::CivicSave`: open calls, runs, patients, damaged
+/// buildings, ruins, crime, the stations' records, the grace period), the
+/// budget lines of the services that came later (`ServiceLines::civic`) of
+/// yesterday and of every booked day. Saves without it are towns with no
+/// stations, in a grace period of `CIVIC_GRACE_DAYS` from their load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV18 {
+    v17: ExtensionV17,
+    civic: crate::services::civic::CivicSave,
+    last_day_lines: [i64; 5],
+    day_lines: Vec<[i64; 5]>,
+}
+
+impl ExtensionV18 {
+    pub(crate) fn of(w: &World) -> ExtensionV18 {
+        ExtensionV18 {
+            v17: ExtensionV17::of(w),
+            civic: crate::services::civic::CivicSave::of(w),
+            last_day_lines: w.economy.last_day_costs.lines.civic,
+            day_lines: w.economy.history.iter().map(|d| d.lines.civic).collect(),
+        }
+    }
+
+    /// Its own part (the rest is block 17's).
+    fn restore_own(self, w: &mut World) {
+        self.civic.restore(w);
+        w.economy.last_day_costs.lines.civic = self.last_day_lines;
+        for (d, l) in w.economy.history.iter_mut().zip(self.day_lines) {
+            d.lines.civic = l;
+        }
+    }
+}
+
 /// Everything of a block of version 16 (returns the walkers' block).
 fn restore_v16(e: ExtensionV16, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
     let ExtensionV16 {
@@ -883,7 +919,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV18::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -914,7 +950,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
         14 | 15 => postcard::to_stdvec(&(14u32, ExtensionV14::of(w))).ok(),
         16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(w))).ok(),
+        17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV18::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -963,6 +1000,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     let mut classes = false;
     let mut had_services = false;
+    let mut had_civic = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -1050,12 +1088,28 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 classes = true;
                 had_services = true;
             }
+            18 => {
+                let mut e = postcard::from_bytes::<ExtensionV18>(rest).map_err(bad)?;
+                let mut v17 = std::mem::take(&mut e.v17);
+                let v16 = std::mem::take(&mut v17.v16);
+                walking = Some(restore_v16(v16, &mut world, &mut walk_redo));
+                v17.restore_own(&mut world);
+                e.restore_own(&mut world);
+                classes = true;
+                had_services = true;
+                had_civic = true;
+            }
             _ => {}
         }
     }
     if !classes {
         restore_classes(&mut world);
     }
+    // A town saved before fire, police and health: a grace period from now.
+    if !had_civic {
+        world.services.civic.grace_until = world.time.tick + balance_grace_ticks();
+    }
+    crate::services::refresh_carers(&mut world);
     // A newer build's placed buildings read through an older block: empty
     // buildings no zone grows. The town is one without placed buildings.
     // (Formats 3 and 4: once their people are adopted, below.)
@@ -1166,6 +1220,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     Ok(world)
 }
 
+/// The grace period of a town without fire, police and health, ticks.
+fn balance_grace_ticks() -> u64 {
+    crate::balance::CIVIC_GRACE_DAYS as u64 * crate::balance::TICKS_PER_DAY as u64
+}
+
 /// Pending growth events of a zone kept in a block: a small count (a
 /// non-finite one would stall the zone's growth for good).
 fn growth_ok(acc: f32, part: SavePart) -> Result<(), Corruption> {
@@ -1220,9 +1279,15 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16 | 17 => {
-            let e = if version == 17 {
-                let e = postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?;
+        16..=18 => {
+            let e = if version >= 17 {
+                let e = if version == 18 {
+                    let e = postcard::from_bytes::<ExtensionV18>(bytes).map_err(read)?;
+                    check::civic(w, &e.civic, part)?;
+                    e.v17
+                } else {
+                    postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?
+                };
                 check::fields(w, &e.fields, part)?;
                 e.v16
             } else {
@@ -1503,7 +1568,7 @@ mod tests {
                 e.fields.side += 1;
             }
             let mut bytes = body_only(&w);
-            bytes.extend_from_slice(&postcard::to_stdvec(&(EXTENSION_VERSION, e)).unwrap());
+            bytes.extend_from_slice(&postcard::to_stdvec(&(17u32, e)).unwrap());
             match load(&bytes) {
                 Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Fields, "{c}"),
                 other => panic!("{:?}", other.map(|_| ())),

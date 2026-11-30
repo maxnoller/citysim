@@ -47,10 +47,16 @@ pub fn target(world: &World) -> (Demand, f32) {
     let mut pop = 0f32;
     let mut res_cap = 0f32;
     let (mut c_jobs, mut c_filled, mut i_jobs, mut i_filled) = (0f32, 0f32, 0f32, 0f32);
+    // The city's own staff (placed buildings): jobs to fill, neither trade.
+    let mut p_free = 0f32;
     // Every use of every building counts: homes above a shop are housing,
     // the shop below is commercial work.
     for b in world.buildings.values() {
         for u in b.uses.iter() {
+            if u.kind == crate::Use::Public {
+                p_free += u.capacity.saturating_sub(u.occupied) as f32;
+                continue;
+            }
             match u.kind.business() {
                 None => {
                     pop += u.occupied as f32;
@@ -91,7 +97,7 @@ pub fn target(world: &World) -> (Demand, f32) {
     let res_fiscal = -balance::SERVICE_DEMAND_WEIGHT * service_gap - debt - shortage;
     let job_fiscal = -0.5 * balance::SERVICE_DEMAND_WEIGHT * service_gap - debt - shortage;
 
-    let free_jobs = (c_jobs + i_jobs - c_filled - i_filled).max(0.0);
+    let free_jobs = (c_jobs + i_jobs - c_filled - i_filled).max(0.0) + p_free;
     // Damped for tiny towns: one empty new house is not a housing glut.
     let res_vacancy = (res_cap - pop).max(0.0) / (res_cap + 2.0 * small);
     let commute = world.traffic.avg_commute_s;
