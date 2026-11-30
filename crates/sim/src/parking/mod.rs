@@ -515,7 +515,6 @@ struct Touched {
     lots: std::collections::BTreeSet<BuildingId>,
 }
 
-
 /// How far from a lot's front (`lot_front`) a road edit can change the street its spaces look for
 /// (`Derived::access_near` searches `ACCESS_SEARCH_CELLS` cells round its cell), with room to spare.
 const LOT_REACH_M: f32 = (balance::ACCESS_SEARCH_CELLS as f32 + 2.0) * crate::CELL_SIZE * 1.5;

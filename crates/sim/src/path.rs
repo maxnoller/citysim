@@ -178,11 +178,7 @@ impl Speeds {
 
     /// [`Bound::of`] these roads (the same arithmetic in the same order).
     pub(crate) fn bound(&self, roads: &RoadNetwork) -> Bound {
-        let city = self
-            .city
-            .keys()
-            .map(|&b| f32::from_bits(b))
-            .fold(0.0f32, f32::max);
+        let city = self.city.keys().map(|&b| f32::from_bits(b)).fold(0.0f32, f32::max);
         if city <= 0.0 {
             return Bound::SAFE;
         }

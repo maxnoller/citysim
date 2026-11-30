@@ -48,7 +48,11 @@ pub(crate) fn build_route_delays(
 }
 
 /// The expected waits of segment `s`, `[travelling a -> b, b -> a]`.
-fn route_delay_of(roads: &RoadNetwork, states: &crate::side::SideTable<NodeId, JunctionState>, s: SegmentId) -> [f32; 2] {
+fn route_delay_of(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, JunctionState>,
+    s: SegmentId,
+) -> [f32; 2] {
     let Some(seg) = roads.segments.get(s) else {
         return [0.0; 2];
     };
