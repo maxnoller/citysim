@@ -426,6 +426,80 @@ fn gateway_ring(w: &mut World, built: bool) {
     });
 }
 
+/// A new town east of the highway's end: the highway built on 640 m, an
+/// avenue on from it into a grid of streets, a ramp off the highway 260 m
+/// on down to the grid's first street. `grown`: zoned, grown to its second
+/// morning rush and the ramp in use; else the road tool drawing the ramp.
+fn ramp_town(w: &mut World, grown: bool) {
+    reset(w);
+    stash_world(w);
+    let mut fresh = citysim_sim::World::new(4);
+    fresh.economy.money = 2_000_000;
+    let end = citysim_sim::World::highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    let at = |dx: f32, dy: f32| [end[0] + dx, end[1] + dy];
+    let road = |w: &mut citysim_sim::World, a: [f32; 2], b: [f32; 2], kind: RoadKind| {
+        let _ = w.apply(Command::BuildCurve {
+            curve: Curve::straight(a, b),
+            kind,
+        });
+    };
+    road(&mut fresh, end, at(640.0, 0.0), RoadKind::Highway);
+    road(&mut fresh, at(640.0, 0.0), at(1040.0, 0.0), RoadKind::Avenue);
+    // The grid south of the highway: streets 80 m apart.
+    for k in 0..5 {
+        let y = 64.0 + 80.0 * k as f32;
+        road(&mut fresh, at(460.0, y), at(1040.0, y), RoadKind::Street);
+    }
+    for k in 0..8 {
+        let x = 480.0 + 80.0 * k as f32;
+        road(
+            &mut fresh,
+            at(x, if k >= 2 { 0.0 } else { 64.0 }),
+            at(x, 384.0),
+            RoadKind::Street,
+        );
+    }
+    let ramp = (at(260.0, 0.0), at(480.0, 64.0));
+    if grown {
+        road(&mut fresh, ramp.0, ramp.1, RoadKind::Ramp);
+        let zone = |w: &mut citysim_sim::World, x0: f32, y0: f32, x1: f32, y1: f32, z: Zone| {
+            let _ = w.apply(Command::ZoneArea {
+                quad: [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)],
+                zone: Some(z),
+            });
+        };
+        zone(&mut fresh, 470.0, 70.0, 1040.0, 300.0, Zone::Residential);
+        zone(&mut fresh, 470.0, 300.0, 1040.0, 390.0, Zone::Houses);
+        zone(&mut fresh, 640.0, -60.0, 1040.0, -6.0, Zone::Industrial);
+        zone(&mut fresh, 640.0, 6.0, 1040.0, 60.0, Zone::Mixed);
+        let until = citysim_sim::balance::TICKS_PER_DAY as u64 * 5 + 8 * citysim_sim::balance::TICKS_PER_HOUR as u64;
+        while fresh.time.tick < until - citysim_sim::balance::START_TICK_OF_DAY as u64 {
+            fresh.step();
+        }
+    }
+    w.resource_mut::<SimWorld>().replace(fresh);
+    if grown {
+        w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+            focus: sim_to_world(at(420.0, 60.0), 0.0),
+            yaw: 0.0,
+            pitch: 1.1,
+            distance: 300.0,
+        });
+        return;
+    }
+    *w.resource_mut::<RoadChoice>() = RoadChoice::Ramp;
+    drawing(w, RoadMode::Straight, Shape::Straight, &[ramp.0], &[]);
+    point(w, Some(ramp.1));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(at(360.0, 30.0), 0.0),
+        yaw: 0.35,
+        pitch: 0.95,
+        distance: 260.0,
+    });
+}
+
 /// A 3 x 3 grid of `kind` at 45 degrees on open land, 100 m apart, and the
 /// zone tool (rectangle) over its middle (`zone-grid-*`).
 fn zone_grid(w: &mut World, kind: RoadKind) {
@@ -1074,6 +1148,18 @@ fn steps() -> Vec<Step> {
                 point(w, Some(joint));
                 look_close(w, joint, 120.0);
             },
+        },
+        // #115: a town on a highway built on from the stub, a ramp off it to
+        // the town's streets: the ramp being drawn, then the morning rush.
+        Step {
+            name: "ramp-tool",
+            wait: 2.5,
+            setup: |w| ramp_town(w, false),
+        },
+        Step {
+            name: "ramp-traffic",
+            wait: 3.0,
+            setup: |w| ramp_town(w, true),
         },
         Step {
             name: "junction-tool",

@@ -41,7 +41,8 @@ modules are directories with submodules, re-exported at the old paths.
 - Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
   are `atan2(dy, dx)` in sim axes.
 - A new world has a highway stub entering at the middle of the west edge, cells `(0, 128)..=(11, 128)`
-  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
+  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt; the highway can
+  be built on from it (#115).
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
@@ -129,6 +130,17 @@ half): always re-check ids held across frames.
   avenue costs the price difference; downgrading is free (no refund). `rank()`: street 0, avenue 1, highway 2 (higher
   wins priority). Variants are only ever appended (saves store the index).
 
+- The highway and ramps (#115). `RoadKind::Highway` is buildable (`HIGHWAY_COST_PER_CELL` 140): the player builds it
+  on from the stub. Only the stub (the highway piece at `roads.entry`, `RoadNetwork::is_stub`) can never be removed,
+  bulldozed or changed; highway built on can. `RoadKind::Ramp` (appended; written as `Street` in the body, block 12
+  keeps it as kind 5): a 3.5 m lane each way and a shoulder, 60 km/h, `RAMP_COST_PER_CELL` 90, priority rank 1,
+  nothing grows beside it, no pavements. A ramp may meet another road at `RAMP_MIN_ANGLE_DEG` (12°) where other kinds
+  need `MIN_ARM_ANGLE_DEG`. Where a ramp meets the highway (`junction::build_geometry`): no U-turns and no ramp into
+  another; a highway direction with the ramp on its right leaves onto it from its kerb lane only (diverge), and the
+  ramp's traffic joins that direction into its kerb lane (merge), giving way as a minor road; with no bridges, ramp
+  traffic may also cross to the far carriageway and the far carriageway turn onto the ramp, giving way. The highway
+  arms are the major road. Nothing assumes one stub: the stub's end is an ordinary node (a two-road joint takes a
+  grand ring, #135; three roads or more any control).
 - European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
   - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
     1.1 m), 30 km/h, 1.75 m pavements, $32 a cell, upkeep $3, tightest radius 10 m;

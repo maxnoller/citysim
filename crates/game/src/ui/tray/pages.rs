@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
     page(p, Page::Road, |pg| {
-        title_block(pg, fonts, "Roads", "5 types", true);
+        title_block(pg, fonts, "Roads", "6 types", true);
         pg.spawn(layout(Node {
             column_gap: px(8),
             ..default()
@@ -55,21 +55,35 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                     |pc| road_pic(pc, lanes),
                 );
             }
-            // Not for building yet: left out of the compact drawer, which has no room for it.
-            let highway = item(
-                items,
-                fonts,
-                UiAction::None,
-                "Highway",
-                Tooltip::new(
-                    "Highway",
-                    "Three lanes each way. Only the highway into town exists; you can't build more yet.",
+            // The highway and its ramps (#115): left out of the compact drawer, which has no room for them.
+            let _ = hatch;
+            for (kind, lanes, desc) in [
+                (
+                    RoadChoice::Highway,
+                    6,
+                    "Two lanes each way at 100 km/h, no pavements: build it on from where it enters the map. Nothing \
+                     grows beside it but noise.",
                 ),
-                Some(hatch),
-                Text::new(""),
-                |pc| road_pic(pc, 6),
-            );
-            items.commands().entity(highway).insert(TrayWide);
+                (
+                    RoadChoice::Ramp,
+                    2,
+                    "Joins the highway along its length at a shallow angle: traffic leaves it from the kerb lane on \
+                     its right and joins it giving way. Spreads the town's traffic over several entries.",
+                ),
+            ] {
+                let name = crate::ui::context::road_kind_name(kind);
+                let e = item(
+                    items,
+                    fonts,
+                    UiAction::RoadKind(kind),
+                    name,
+                    Tooltip::new(name, desc).price(format!("{} per 8 m", format::money(road_price(kind)))),
+                    None,
+                    (figure(fonts, "", 15.0, t::POSITIVE), TrayLabel::RoadPrice(kind)),
+                    |pc| road_pic(pc, lanes),
+                );
+                items.commands().entity(e).insert(TrayWide);
+            }
         });
         tray_rule(pg);
         options(pg, |o| {

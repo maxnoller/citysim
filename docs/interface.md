@@ -71,6 +71,8 @@ What the tools do:
   - R switches street / avenue while drawing.
 - **Upgrade**: click a road for the stretch between junctions, or drag along it for a part. It becomes the chosen
   kind.
+- The road cards: narrow street, street, avenue, car-free; in the wide drawer also the highway (built on from its
+  stub) and the ramp (#115; `RoadChoice::Highway`, `RoadChoice::Ramp`).
 - **Junctions** (J, a mode of the Roads tab: there is no Junctions tab, #135): a click switches a junction's control
   (the drawer's "Control" row), or builds a roundabout with its "Ring" size (`ToolOptions::ring_brush`,
   `UiAction::RingBrush`: mini, small, compact, medium, large, grand), also where two roads join (a bend, a straight

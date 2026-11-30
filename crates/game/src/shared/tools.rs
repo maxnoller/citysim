@@ -89,6 +89,10 @@ pub enum RoadChoice {
     Narrow,
     /// A pedestrian street: people on foot, deliveries only.
     Pedestrian,
+    /// The highway, built on from its stub (#115).
+    Highway,
+    /// A ramp joining the highway along its length (#115).
+    Ramp,
 }
 
 /// What the road tool draws (sub-mode of `ActiveTool::Road`). Every

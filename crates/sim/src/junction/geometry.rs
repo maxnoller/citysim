@@ -419,25 +419,19 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
             let dout = b.dir;
             let turn = if i == j { Turn::UTurn } else { classify(din, dout) };
             // Where a ramp meets the highway (#115): off the highway onto a
-            // ramp on its right (diverge), from a ramp into the direction
-            // that has it on the right (merge), straight on along the
-            // highway; nothing crosses the highway, nothing turns back.
+            // ramp on its right (diverge, from the kerb lane), from a ramp
+            // into the direction that has it on the right (merge, into the
+            // kerb lane), straight on along the highway. With no bridges, a
+            // ramp's traffic may also cross to the far carriageway and the
+            // far carriageway turn onto it, giving way like any minor road;
+            // nothing turns back and no ramp leads into another.
             let ramp = |k: &Arm| k.kind.is_ramp();
             let hw = |k: &Arm| k.kind == RoadKind::Highway;
-            if on_highway {
-                let ok = match (hw(a), hw(b)) {
-                    _ if i == j => false,
-                    (true, true) => true,
-                    (true, false) => ramp(b) && geom::cross(din, b.dir) > 0.0,
-                    (false, true) => ramp(a) && geom::cross(dout, a.dir) > 0.0,
-                    (false, false) => !(ramp(a) && ramp(b)),
-                };
-                if !ok {
-                    continue;
-                }
+            if on_highway && (i == j || (ramp(a) && ramp(b))) {
+                continue;
             }
-            let merge = on_highway && ramp(a) && hw(b);
-            let diverge = on_highway && hw(a) && ramp(b);
+            let merge = on_highway && ramp(a) && hw(b) && geom::cross(dout, a.dir) > 0.0;
+            let diverge = on_highway && hw(a) && ramp(b) && geom::cross(din, b.dir) > 0.0;
             let (ni, no) = (a.lanes_in, b.lanes_out);
             // (from lane, to lane, preferred)
             // Turning lanes keep their order (a double turn: kerb lane to

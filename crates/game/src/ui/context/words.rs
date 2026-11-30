@@ -163,6 +163,8 @@ pub fn road_kind_name(kind: RoadChoice) -> &'static str {
         RoadChoice::Avenue => "Avenue",
         RoadChoice::Narrow => "Narrow street",
         RoadChoice::Pedestrian => "Pedestrian",
+        RoadChoice::Highway => "Highway",
+        RoadChoice::Ramp => "Ramp",
     }
 }
 

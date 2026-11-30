@@ -60,11 +60,11 @@ fn avenues_upgrade_and_downgrade_in_place() {
     // Segments are merged per kind: street | avenue | street | avenue.
     let kinds: Vec<RoadKind> = w.roads.segments.values().map(|s| s.kind).collect();
     assert_eq!(kinds.iter().filter(|&&k| k == RoadKind::Avenue).count(), 2);
-    // The highway is not buildable and never changes kind.
-    assert!(matches!(
-        build(&mut w, (2, 128), (6, 128), RoadKind::Highway),
-        Err(CommandError::InvalidRoadKind(RoadKind::Highway))
-    ));
+    // The highway can be built on from its stub (#115), but drawing it
+    // along the stub changes nothing, and the stub never changes kind.
+    let before = w.roads.segments.len();
+    let _ = build(&mut w, (2, 128), (6, 128), RoadKind::Highway);
+    assert_eq!(w.roads.segments.len(), before);
     let o = build(&mut w, (2, 128), (14, 128), RoadKind::Avenue).unwrap();
     assert_eq!(o.upgraded, 3, "only the street part of the line upgrades");
     let hw = w
