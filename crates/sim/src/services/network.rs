@@ -72,6 +72,15 @@ impl Net {
         self.node_comp.get(key_index(seg.a)).copied().filter(|&c| c != NONE)
     }
 
+    /// `b`'s road connection, when worked out for these roads and where
+    /// its drive is now (else `None`: find it).
+    pub(crate) fn fresh_link(&self, roads_version: u64, b: BuildingId, at: [f32; 2]) -> Option<(SegmentId, f32)> {
+        if !self.built || self.roads_version != roads_version {
+            return None;
+        }
+        self.links.get(&b).filter(|l| l.at == at).map(|l| (l.segment, l.from_a))
+    }
+
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
         self.links.contains_key(&b)

@@ -31,6 +31,9 @@ pub(crate) struct StationReach {
     pub(crate) link: Option<(SegmentId, f32)>,
     /// Free-flow seconds to each junction reached, sorted by node.
     pub(crate) nodes: Vec<(NodeId, f32)>,
+    /// The same by node slot (infinite where not reached): the lookup the
+    /// rules make for every building they ask about.
+    pub(crate) by_slot: Vec<f32>,
     /// The box of everything reached (a road edit outside it cannot change
     /// the reach).
     pub(crate) lo: [f32; 2],
@@ -39,10 +42,9 @@ pub(crate) struct StationReach {
 
 impl StationReach {
     fn secs_to_node(&self, n: NodeId) -> Option<f32> {
-        self.nodes
-            .binary_search_by(|x| x.0.cmp(&n))
-            .ok()
-            .map(|i| self.nodes[i].1)
+        // (A slot reused by a new node since is never reached: the edit
+        // that took the old one away touched the reach and redid it.)
+        self.by_slot.get(key_index(n)).copied().filter(|t| t.is_finite())
     }
 }
 
@@ -145,6 +147,10 @@ fn reach_of(world: &World, id: BuildingId, service: Service) -> StationReach {
         }
     }
     r.nodes = best.into_iter().collect();
+    r.by_slot = vec![f32::INFINITY; world.roads.nodes.slot_count()];
+    for &(n, t) in &r.nodes {
+        r.by_slot[key_index(n)] = t;
+    }
     r
 }
 
@@ -230,7 +236,13 @@ fn secs_to(world: &World, r: &StationReach, to: (SegmentId, f32)) -> Option<f32>
 /// The road point vehicles stop at for building `b`.
 pub(crate) fn target_point(world: &World, b: BuildingId) -> Option<(SegmentId, f32)> {
     let bb = world.buildings.get(b)?;
-    let a = world.cache.access_near(&world.roads, super::drive_point(bb))?;
+    let at = super::drive_point(bb);
+    // (The networks' road connections, when they are worked out for these
+    // roads: the same answer as the search, without it.)
+    if let Some(l) = world.services.net.fresh_link(world.versions.roads, b, at) {
+        return Some(l);
+    }
+    let a = world.cache.access_near(&world.roads, at)?;
     Some((a.segment, a.from_a))
 }
 

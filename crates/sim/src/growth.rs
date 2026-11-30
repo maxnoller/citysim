@@ -372,7 +372,6 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
                     >= b.uses.iter().map(|u| u.capacity).sum::<u32>() as f32 * balance::UPGRADE_MIN_FULL
                 && now.saturating_sub(b.created_tick) >= balance::UPGRADE_MIN_AGE_TICKS
         })
-        .filter(|&(id, _)| crate::services::can_upgrade(world, id))
         .map(|(id, _)| id)
         .collect();
     if eligible.is_empty() {
@@ -384,6 +383,8 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
         .into_iter()
         .map(|id| (id, crate::land::building_desirability(world, id)))
         .filter(|&(id, d)| crate::land::level_allowed(z, world.buildings[id].level + 1, d))
+        // (Services last: it reads the stations' reach.)
+        .filter(|&(id, _)| crate::services::can_upgrade(world, id))
         .collect();
     if eligible.is_empty() {
         return false;

@@ -74,7 +74,7 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
             if !tried.insert((cell, facing as u8)) {
                 continue;
             }
-            if services::plot(w, f, cell, facing).is_err() {
+            if !services::plot(w, f, cell, facing).is_ok_and(|p| clear_of_plans(&p.footprint)) {
                 continue;
             }
             let cmd = crate::Command::Place {
@@ -90,6 +90,37 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
         }
     }
     Ok(false)
+}
+
+thread_local! {
+    /// The roads the scripted player still means to build (`GridPlayer`:
+    /// its grid lines), as boxes `(lo, hi)` in metres: its facilities stand
+    /// clear of them. Empty for the static towns (their roads are all laid).
+    static PLANNED: std::cell::RefCell<Vec<([f32; 2], [f32; 2])>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// While `f` runs, facilities are kept clear of `plans` (boxes in metres).
+pub(crate) fn with_plans<T>(plans: Vec<([f32; 2], [f32; 2])>, f: impl FnOnce() -> T) -> T {
+    PLANNED.with(|p| *p.borrow_mut() = plans);
+    let out = f();
+    PLANNED.with(|p| p.borrow_mut().clear());
+    out
+}
+
+/// Does footprint `fp` stand clear of the roads the player still plans?
+fn clear_of_plans(fp: &crate::Footprint) -> bool {
+    let c = fp.corners();
+    let lo = c
+        .iter()
+        .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+    let hi = c
+        .iter()
+        .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+    PLANNED.with(|p| {
+        p.borrow()
+            .iter()
+            .all(|(a, b)| hi[0] <= a[0] || lo[0] >= b[0] || hi[1] <= a[1] || lo[1] >= b[1])
+    })
 }
 
 /// How much farther (metres) the player looks on land set apart (unzoned)
@@ -122,7 +153,9 @@ pub fn place_near(w: &mut World, f: Facility, at: [f32; 2], reach: f32) -> Resul
             let Some((cell, facing)) = services::snap(w, f, p, turn) else {
                 continue;
             };
-            if !tried.insert((cell, facing as u8)) || services::plot(w, f, cell, facing).is_err() {
+            if !tried.insert((cell, facing as u8))
+                || !services::plot(w, f, cell, facing).is_ok_and(|p| clear_of_plans(&p.footprint))
+            {
                 continue;
             }
             return match w.apply(crate::Command::Place {

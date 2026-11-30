@@ -276,8 +276,12 @@ pub struct Civic {
     /// Buildings a fire damaged, and when.
     pub damaged: BTreeMap<BuildingId, u64>,
     pub ruins: Vec<Ruin>,
-    /// Crime per cell of `CRIME_CELL_M` (fading by the day).
+    /// Crime per cell of `CRIME_CELL_M` (fading by the day). Changed only
+    /// through `incidents` and the night (the grid below follows it).
     pub crime: BTreeMap<(i16, i16), f32>,
+    /// What `crime_at` reads: each cell's crime with its neighbours', over
+    /// `CRIME_BAD` (derived from `crime`, never saved).
+    pub(crate) crime_grid: Vec<f32>,
     /// Draws owed per kind (`incidents::draw`).
     pub(crate) owed: [f32; 4],
     /// Until this tick nothing is punished for want of cover.
@@ -368,6 +372,7 @@ pub(crate) fn day_ended(world: &mut World) {
         *v *= balance::CRIME_DAY_KEEP;
     }
     c.crime.retain(|_, v| *v > 0.02);
+    refresh_crime(c);
     let now = world.time.tick;
     let day = balance::TICKS_PER_DAY as u64;
     let before = c.damaged.len() + c.ruins.len();
@@ -420,25 +425,49 @@ pub(crate) fn died(world: &mut World, c: CitizenId) {
     }
 }
 
-/// Crime near `pos` (0 none .. 1 at `CRIME_BAD` and more): the land-value
-/// hook.
-pub fn crime_at(world: &World, pos: [f32; 2]) -> f32 {
-    let c = &world.services.civic.crime;
-    if c.is_empty() {
-        return 0.0;
+/// Cells per side of the crime grid (the map, and a cell beyond it).
+fn crime_side() -> i32 {
+    libm::ceilf(crate::MAP_SIZE_M / balance::CRIME_CELL_M) as i32 + 2
+}
+
+/// The crime grid again from the crime per cell.
+pub(crate) fn refresh_crime(c: &mut Civic) {
+    let n = crime_side();
+    c.crime_grid.clear();
+    if c.crime.is_empty() {
+        return;
     }
-    let k = |v: f32| libm::floorf(v / balance::CRIME_CELL_M) as i32;
-    let (i, j) = (k(pos[0]), k(pos[1]));
-    let mut sum = 0.0;
-    for di in -1..=1 {
-        for dj in -1..=1 {
-            let w = if di == 0 && dj == 0 { 1.0 } else { 0.35 };
-            if let Some(v) = c.get(&((i + di) as i16, (j + dj) as i16)) {
-                sum += w * v;
+    c.crime_grid.resize((n * n) as usize, 0.0);
+    for (&(i, j), &v) in &c.crime {
+        for di in -1..=1 {
+            for dj in -1..=1 {
+                let (x, y) = (i as i32 + di + 1, j as i32 + dj + 1);
+                if (0..n).contains(&x) && (0..n).contains(&y) {
+                    let w = if di == 0 && dj == 0 { 1.0 } else { 0.35 };
+                    c.crime_grid[(y * n + x) as usize] += w * v;
+                }
             }
         }
     }
-    (sum / balance::CRIME_BAD).clamp(0.0, 1.0)
+    for v in &mut c.crime_grid {
+        *v = (*v / balance::CRIME_BAD).clamp(0.0, 1.0);
+    }
+}
+
+/// Crime near `pos` (0 none .. 1 at `CRIME_BAD` and more): the land-value
+/// hook.
+pub fn crime_at(world: &World, pos: [f32; 2]) -> f32 {
+    let g = &world.services.civic.crime_grid;
+    if g.is_empty() {
+        return 0.0;
+    }
+    let n = crime_side();
+    let k = |v: f32| libm::floorf(v / balance::CRIME_CELL_M) as i32 + 1;
+    let (x, y) = (k(pos[0]), k(pos[1]));
+    if !(0..n).contains(&x) || !(0..n).contains(&y) {
+        return 0.0;
+    }
+    g[(y * n + x) as usize]
 }
 
 /// Everyday care within reach of `pos` (0..1): clinics and hospitals by
@@ -754,6 +783,7 @@ impl CivicSave {
         c.damaged = self.damaged.into_iter().collect();
         c.ruins = self.ruins;
         c.crime = self.crime.into_iter().collect();
+        refresh_crime(c);
         c.owed = self.owed;
         c.grace_until = self.grace_until;
         c.today = self.today;

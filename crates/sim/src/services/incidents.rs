@@ -500,6 +500,7 @@ fn add_crime(world: &mut World, at: [f32; 2], caught: bool) {
     let k = |v: f32| libm::floorf(v / balance::CRIME_CELL_M) as i16;
     let w = balance::CRIME_WEIGHT[if caught { 0 } else { 1 }];
     *world.services.civic.crime.entry((k(at[0]), k(at[1]))).or_insert(0.0) += w;
+    super::civic::refresh_crime(&mut world.services.civic);
 }
 
 /// A patient nobody took in in time.
