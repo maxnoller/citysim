@@ -410,9 +410,9 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         if v.lane > 8 || (!replans && v.route.iter().any(|&s| !w.roads.segments.contains_key(s))) {
             return bad(format!("{id:?} has a bad lane or route"));
         }
-        if !replans && v.destination.is_some_and(|n| !w.roads.nodes.contains_key(n)) {
-            return bad(format!("{id:?} heads for a missing node"));
-        }
+        // (`Vehicle::destination` is not checked: a road edit that keeps a
+        // car's route whole may still take away the node it names, and no
+        // rule reads it.)
         if let Some(m) = &v.junction {
             let state = w.traffic.junction_states.get(m.node);
             let fits = state.is_some_and(|j| (m.movement as usize) < j.movements.len());
@@ -497,6 +497,38 @@ fn traffic(w: &World) -> Result<(), Corruption> {
 /// The strips of extension block 4 (`(lattice, strip)`), before they are
 /// put in: each needs at least one column, finite frames on the map with
 /// unit normals, and a lattice to belong to.
+/// Block grids of extension block 18: lattices that exist and have a strip
+/// in the same block; band links between such lattices, with a sane count
+/// of rows.
+pub(crate) fn grids(
+    w: &World,
+    strips: &[(u16, crate::zoning::Strip)],
+    faces: &[u16],
+    links: &[(u16, crate::zoning::BandLink)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Zoning, d));
+    if faces.len() > w.zoning.lattices.len() || links.len() > faces.len() {
+        return bad("more block grids than lattices".into());
+    }
+    let has_strip = |id: u16| strips.iter().any(|(k, _)| *k == id);
+    for &id in faces {
+        if id == 0 || w.zoning.lattices.get(id as usize).is_none_or(|l| l.is_none()) || !has_strip(id) {
+            return bad(format!("block grid {id} is no bent lattice"));
+        }
+    }
+    for (id, l) in links {
+        let grid = |x: u16| faces.contains(&x);
+        if !grid(*id) || l.prev.is_some_and(|p| !grid(p.0)) || l.next.is_some_and(|n| !grid(n.0)) {
+            return bad(format!("band link of {id} joins what is no block grid"));
+        }
+        if !(1..=CELL_LIMIT).contains(&l.rows) {
+            return bad(format!("band link of {id} has {} rows", l.rows));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: SavePart) -> Result<(), Corruption> {
     for (id, st) in strips {
         let bad = |d: &str| {
@@ -600,7 +632,7 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
     Ok(())
 }
 
-/// Fire, police and health of extension block 18: references to buildings
+/// Fire, police and health of extension block 19: references to buildings
 /// and citizens that exist (calls at buildings gone since are dropped by
 /// the step; runs' stations and targets are looked up), numbers in range,
 /// no more records than the town could hold.

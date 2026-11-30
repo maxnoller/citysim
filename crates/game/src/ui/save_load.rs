@@ -86,20 +86,26 @@ impl std::fmt::Display for LoadFailure {
     }
 }
 
-fn read_save() -> Result<World, LoadFailure> {
+/// The loaded world, and what the load did to fit a save of an older
+/// version to today's rules, in a sentence (`None` for a save of this one).
+type Loaded = (World, Option<String>);
+
+fn read_save() -> Result<Loaded, LoadFailure> {
     let path = save_path();
     let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => LoadFailure::NoSave,
         _ => LoadFailure::Error(format!("Couldn't read the save: {e}")),
     })?;
-    World::load(&bytes).map_err(|e| LoadFailure::Error(format!("Couldn't load: {e}")))
+    World::load_with_report(&bytes)
+        .map(|(w, report)| (w, report.summary()))
+        .map_err(|e| LoadFailure::Error(format!("Couldn't load: {e}")))
 }
 
 /// Save and load work under way on background tasks.
 #[derive(Resource, Default)]
 pub(super) struct Pending {
     save: Option<Task<std::io::Result<PathBuf>>>,
-    load: Option<Task<Result<World, LoadFailure>>>,
+    load: Option<Task<Result<Loaded, LoadFailure>>>,
     /// A load waits for the save before it.
     load_wanted: bool,
 }
@@ -146,11 +152,15 @@ pub(super) fn save_load(
     }
     if let Some(res) = loaded {
         match res {
-            Ok(world) => {
+            Ok((world, fitted)) => {
                 let day = world.time.day;
                 sim.replace(world);
                 info!("loaded {}", save_path().display());
                 toasts.write(Toast::new(ToastKind::Success, format!("City loaded · day {day}")));
+                if let Some(what) = fitted {
+                    info!("{what}");
+                    toasts.write(Toast::new(ToastKind::Info, what));
+                }
                 // Back to the game, paused, so the player can look first.
                 if ui.menu_open {
                     ui.menu_open = false;

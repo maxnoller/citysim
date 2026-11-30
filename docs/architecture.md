@@ -142,12 +142,13 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((17, ExtensionV17)) optional; older readers ignore trailing bytes
+                                   | postcard((18, ExtensionV18)) optional; older readers ignore trailing bytes
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
 ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
 ExtensionV16 { v14: ExtensionV14 { .. }, services, service lines }   (15 is not written)
 ExtensionV17 { v16: ExtensionV16 { .. }, fields, happiness (surroundings, health), statistics' extra parts }
+ExtensionV18 { v17: ExtensionV17 { .. }, face_lattices, band_links }
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
@@ -157,12 +158,17 @@ ExtensionV17 { v16: ExtensionV16 { .. }, fields, happiness (surroundings, health
   block 13 household cars, where they stand, car trips   block 14 vehicle classes, the zebras' cars
   block 16 city services: placed buildings, supply, towers, the day's bill, service budget lines
   block 17 the fields (air, noise, ground, land value), residents' surroundings and health
+  block 18 which lattices are block grids and how their bands join
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
 - **Version 5** is refused.
 - **Version 6** decodes as the current body; its zoning is made again.
 - **Version 7** is current.
+- **The load rule:** for every world W the game can reach, `load(save(W))` is W, and the two stay one world when both
+  are stepped (`docs/simulation.md`, "Saves"; held by `tests/load_rule.rs`). A load re-derives only what is a pure
+  function of the saved state; what a running world builds up step by step is saved. An older save is fitted to
+  today's rules on load, and `World::load_with_report` says what was done (the game shows it in a toast).
 - **Compatibility rule:** a field added to the state goes into a new extension block, never into the body. That keeps saves loadable both ways.
 - **`World::load` checks what it trusts** (`save/check.rs`: references, sizes, ranges and numbers before anything is built
   from them, the world's own invariants once it is made) and returns a typed `LoadError` instead of panicking

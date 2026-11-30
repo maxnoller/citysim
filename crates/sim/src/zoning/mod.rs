@@ -430,10 +430,11 @@ pub struct Zoning {
     /// and go): growth's candidate lists follow it.
     pub(crate) zones_version: u64,
     /// Strips that grid a whole block of land enclosed by straight roads
-    /// (see `faces`; derived, not saved: recomputed on load).
+    /// (see `faces`; saved in extension block 18, found from the blocks
+    /// when loading an older save).
     #[serde(skip)]
     pub(crate) face_lattices: BTreeSet<LatticeId>,
-    /// How the bands of one block's grid join (derived like
+    /// How the bands of one block's grid join (saved like
     /// `face_lattices`).
     #[serde(skip)]
     pub(crate) band_links: BTreeMap<LatticeId, BandLink>,
@@ -519,6 +520,48 @@ impl Zoning {
             let id = LatticeId(k as u16);
             self.lattice(id).map(|l| (id, l))
         }))
+    }
+
+    /// Which parts of two zonings differ (for tests' failure messages).
+    #[doc(hidden)]
+    pub fn differences(&self, o: &Zoning) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.lattices.len() != o.lattices.len() {
+            out.push(format!("lattice slots {} / {}", self.lattices.len(), o.lattices.len()));
+        }
+        for (k, (a, b)) in self.lattices.iter().zip(&o.lattices).enumerate() {
+            if a != b {
+                let cell = match (a, b) {
+                    (Some(a), Some(b)) => a
+                        .cells
+                        .iter()
+                        .find(|(ij, x)| b.cells.get(ij) != Some(x))
+                        .map(|(ij, x)| format!("{ij:?} {x:?} / {:?}", b.cells.get(ij))),
+                    _ => None,
+                };
+                out.push(format!("lattice {k}: {cell:?}"));
+            }
+        }
+        if self.blocks != o.blocks {
+            out.push("blocks".into());
+        }
+        if self.built_for != o.built_for {
+            out.push("built_for".into());
+        }
+        if (self.roads_version, self.zones_version) != (o.roads_version, o.zones_version) {
+            out.push("versions".into());
+        }
+        if self.face_lattices != o.face_lattices {
+            out.push(format!(
+                "face lattices {:?} / {:?}",
+                self.face_lattices, o.face_lattices
+            ));
+        }
+        if self.band_links != o.band_links {
+            out.push(format!("band links {:?} / {:?}", self.band_links, o.band_links));
+        }
+        out.truncate(8);
+        out
     }
 
     /// Live lattices with their ids.
