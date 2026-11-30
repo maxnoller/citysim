@@ -112,7 +112,8 @@ pub(super) fn populate(world: &mut World, hid: HouseholdId) {
         ids.push(add_member(world, c));
     }
     let adults = ids.iter().filter(|&&id| world.citizens[id].drives()).count();
-    world.households[hid].cars = cars_for(world, seed, adults);
+    // (Every household of the old saves drove: at least one car.)
+    world.households[hid].cars = cars_for(world, seed, adults, home).max(u8::from(adults > 0));
     // The old job goes to the first adult.
     let worker = ids
         .iter()

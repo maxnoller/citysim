@@ -21,6 +21,27 @@ pub const LOT_BAY_W_M: f32 = 2.6;
 pub const LOT_ROW_M: f32 = 5.0;
 pub const LOT_AISLE_M: f32 = 6.0;
 pub const WORK_YARD_ROWS: f32 = 3.0;
+/// The courtyard of a row or corner of a perimeter block (level 3) and of a
+/// town-centre building from level 2: one row of bays in its yard.
+pub const COURTYARD_ROWS: f32 = 1.0;
+/// Spaces in the underground garage that comes with a building, per built
+/// cell by level 1, 2, 3: rows and corners of a perimeter block, the town
+/// centre, shops and offices, works (their staff car park, drawn only where
+/// the yard has room: `WORKS_YARD_ROWS`), houses (the garage or carport
+/// beside the house, besides any drive its model draws); terraces none (their
+/// cars stand at the kerb, and people walk to them). A placed car park or
+/// multi-storey garage adds its spaces through the same door
+/// (`parking::garage_spaces`). Out of sight, but parked: a car there is
+/// reached at the building's door.
+pub const GARAGE_PER_CELL: [[f32; 3]; 5] = [
+    [0.0, 0.0, 1.5],
+    [0.0, 0.5, 1.5],
+    [0.0, 1.0, 2.0],
+    [0.5, 1.0, 1.0],
+    [1.0, 1.0, 1.0],
+];
+/// Rows of a works' yard that are its staff car park (the rest is storage).
+pub const WORKS_YARD_ROWS: f32 = 2.0;
 /// A driver takes the nearest free space within this walk of the door
 /// (straight line, metres) ...
 pub const PARK_WALK_OK_M: f32 = 40.0;
@@ -57,5 +78,12 @@ pub const CAR_WALK_FULL_POP: u32 = 5_000;
 pub const CAR_WALK_LARGE_POP: u32 = 20_000;
 pub const CAR_WALK_SHARE_LARGE: f32 = 0.3;
 /// Cars are looked after (new households' cars parked, cars of households
-/// gone taken away) every this many ticks.
+/// gone taken away, cars left out of sight brought back to a free space near
+/// home) every this many ticks.
 pub const CAR_SWEEP_TICKS: u64 = 400;
+/// ... a part of the households at a time (by slot), so no one step looks
+/// after all of them.
+pub const CAR_SWEEP_PARTS: usize = 16;
+/// At most this many cars left out of sight a part looks for a space near
+/// home for (a city full of them does not stall the step).
+pub const CAR_SWEEP_REPARK: usize = 64;

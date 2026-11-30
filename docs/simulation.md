@@ -102,7 +102,7 @@ half): always re-check ids held across frames.
 | Lane centres, m right of the centre line (`lane_offset_m`) | 1.4 | 5.125 (kerb), 2.375; pocket 0.0 | 4.35, 1.55 |
 | Half carriageway width (`half_width_m`) | 2.75 | 6.5 (2 m median, ±1 m) | 6.0 (2.8 m lanes: two lorries side by side) |
 | Speed limit | 11.1 m/s (40 km/h) | 16.7 m/s (60 km/h) | 27.8 m/s (100 km/h) |
-| Build, $ per cell (8 m) | 65 (`ROAD_COST_PER_CELL`) | 75 (`AVENUE_COST_PER_CELL`) | - |
+| Build, $ per cell (8 m) | 45 (`ROAD_COST_PER_CELL`) | 52 (`AVENUE_COST_PER_CELL`) | - |
 | Upkeep, $ per cell per day | 4 | 6 | 4 |
 | Tightest centre-line radius (`min_radius_m`) | 12 m | 24 m | 24 m |
 | Pavement each side (`walk::pavement_m`) | 1.25 m | 1.5 m | none |
@@ -119,9 +119,9 @@ half): always re-check ids held across frames.
 
 - European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
   - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
-    1.1 m), 30 km/h, 1.75 m pavements, $45 a cell, upkeep $3, tightest radius 10 m;
+    1.1 m), 30 km/h, 1.75 m pavements, $32 a cell, upkeep $3, tightest radius 10 m;
   - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
-    2 m pavements, $80 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
+    2 m pavements, $55 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
     (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
   - Both keep the 4 m half reserve (carriageway and pavement fill it). Priority rank 0, like a street.
   - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
@@ -498,7 +498,7 @@ half): always re-check ids held across frames.
 
 - Car following: allowed speed `(bumpers - BUMPER_GAP_M) / headway` (`drive::follow_speed`; the room between the
   rear of the car ahead and its own front, both at their real lengths; `BUMPER_GAP_M` 1 m standing), headway
-  `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the highway, `STREET_FOLLOW_HEADWAY_S` (2.2 s) on streets. Acceleration by
+  `FOLLOW_HEADWAY_S` (1.1 s) on avenues and the highway, `STREET_FOLLOW_HEADWAY_S` (2.7 s) on streets. Acceleration by
   class, comfortable braking 4 m/s², turns at `JUNCTION_SPEED` 9 m/s times the class's turn factor, U-turns 3 m/s,
   each driver ±8 % of the allowed speed (from its seed). Lorries do not use turn pockets: they turn left from the inner
   lane.
@@ -676,7 +676,18 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   model has (a house's driveway, the marked bays of a supermarket or a block of flats: `walk::model_spots`, written
   from the game's generators like the doors), then a car park in the yard of a shop or office (rows of
   `LOT_BAY_W_M` bays `LOT_ROW_M` deep, an aisle between two rows, up to `WORK_YARD_ROWS` rows) or of a works (its first
-  yard row). Used by trips to that building (residents, staff, customers).
+  yard row; `WORKS_YARD_ROWS` 2), or a courtyard row (`COURTYARD_ROWS` 1) behind a level-3 row or corner of a
+  perimeter block and a town-centre building from level 2. Used by trips to that building (residents, staff,
+  customers).
+- **Garages** (#107): spaces out of sight that come with a building, `parking::garage_spaces(b)`
+  (`GARAGE_PER_CELL` per built cell by level): rows and corners of a perimeter block [0, 0, 1.5] (underground), the
+  town centre [0, 0.5, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
+  garage or carport beside the house); terraces none (their cars stand at the kerb). They are lot spaces after those one can
+  see (`SpotKey::Lot { building, k }`, `k` from `lot_spots(..).len()`; `parking::in_garage(world, space)`), stand at
+  the building's door (a car there is reached at once) and are not drawn (`parking::parked` leaves them out).
+  `ParkingTotals::garage` counts them (they are part of `lot`). Car parks and garages the player places are public
+  spaces of their own (#110, below); a placed building has no garage of this kind. An older build reads a car
+  in a garage as standing on a space that is gone and parks it again near the building.
 - **Choosing a space** (`parking::choose`): a free space on the destination's lot, else the nearest free kerb space
   within `PARK_WALK_OK_M` (40 m) of the door (one across the street counts `PARK_ACROSS_M` 30 m further: people
   park on their own side), else within `PARK_WALK_MAX_M` (80 m: "further away when full"), else none: the car goes
@@ -695,7 +706,20 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
   stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
   draw, if the way is within how far they ever walk (`parking::car_walk`). A household's cars are made, parked near home,
-  as it gets them, and go with it (every `CAR_SWEEP_TICKS`).
+  as it gets them, and go with it (every `CAR_SWEEP_TICKS`, a `CAR_SWEEP_PARTS` part of the households at a time,
+  by slot, never on the hour); a car left out of sight while nobody has it out comes
+  back to a free space near home at the next sweep. How many cars a household owns follows where it lives
+  (`CAR_SHARES`, "Citizens and households"): about 0.6 a household in the town centre, 0.75 in flats, 1.1-1.4 in
+  houses. In the scripted cities at 20,000-22,000 residents about 5 % of cars stand out of sight at the busiest hour
+  (55-75 % before), most of them at work.
+- **What a full district costs**: drivers park further away (up to `PARK_WALK_MAX_M`) and walk; the walk is part of
+  the door-to-door commute (happiness, lateness, the hours a business is paid for); a car that finds nothing is out
+  of sight (`ParkingStats::gave_up`), which the parking map's "Cars out of sight" shows. The answer is denser
+  building with garages (perimeter blocks, the town centre), and, when it comes, car parks and public transport.
+  Money: the time a driver spends on the way to the space held for them and the 3 s kerb stop count as traffic loss
+  like any time on the road beyond `TRAFFIC_FREE_FACTOR` times free flow (a business loses the output whatever kept
+  its staff on the road, and the budget page then shows a jammed or full district as lost tax); the walks between car
+  and door do not (they are part of the free-flow estimate, `CarTrip::walk_s`: walking is not lost in traffic).
 - **Read**: `parking::stage(world, citizen) -> Option<CarStage::{WalkingToCar, Driving, LookingForParking,
   WalkingFromCar}>` (looking for parking over the last `PARK_SEARCH_M` 120 m to the door), `parked(world)` (every
   parked car: key, centre, heading, looks seed; re-read when `world.parking.version` changes),
@@ -727,7 +751,7 @@ for what going without does.
   | `WaterPump` | 2 × 2 | $5,000 / $260 | 180 m³/h | 0.4 MW | river |
   | `Well` | 1 × 1 | $2,400 / $70 | 24 m³/h | 0.05 MW | road |
   | `WaterTower` | 1 × 1 | $4,500 / $60 | stores 400 m³ | | road, 800 |
-  | `TreatmentWorks` | 4 × 3 | $12,000 / $380 | 200 m³/h of sewage cleaned | 0.6 MW | river, 1,500 |
+  | `TreatmentWorks` | 4 × 3 | $12,000 / $380 | 200 m³/h of sewage cleaned | 0.6 MW | river, 1,000 |
   | `Outfall` | 1 × 1 | $1,500 / $30 | sewage into the river untreated | | river |
   | `CarPark` | 3 × 3 | $3,200 / $40 | 24 spaces | | road |
   | `Garage` | 3 × 3 | $12,000 / $160 | 96 spaces on 4 decks | 0.05 MW | road, 3,000 |
@@ -783,7 +807,8 @@ for what going without does.
     now. The hook for the pollution and land-value fields (#43, #44), which are not on `main` yet: nothing reads it.
   - Derived, never saved: networks, road connections and distances are worked out again only when the roads or the
     placed buildings change, the consumers' order when the buildings change (version counters). Supply is shared out
-    every `ROUND_TICKS` (200 ticks, a quarter of an in-game hour): `services::tick` after the hourly money.
+    every `ROUND_TICKS` (200 ticks, a quarter of an in-game hour), half a round off the hour (so never on the step at
+    midnight): `services::tick` after the hourly money.
 - **What going without does** (`services::effects`, the one place): a building that lacks anything does not level up
   (`can_upgrade`); a shop floor without power has no customers (`open_for_customers`, in `day::destination`); a home
   without power, water or sewers, or with dirty water, loses housing happiness (`LACK_COMFORT` [0.6, 0.7, 0.5],
@@ -912,7 +937,8 @@ for what going without does.
   cells and never moves a building. A building always fronts a road connected to the highway (its front cells are front-row cells of that road's
   block). A lot is one or two cells wide and as deep as the free zoned rows behind it allow, up to the block depth,
   never into rows nearer another road. Corner cells pick a facing (preferring a deep lot, then a random rotation).
-  Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %).
+  Commercial and industrial lots try a 2 × 2 start (`BIG_FOOTPRINT_PERCENT` 35 / 60 %), houses a lot two cells wide
+  (50 %: a detached house in its garden).
 - Squares (`Zone::Square`): painted with the zone tools on block land; nothing grows on them; drawn paved with trees
   and benches. A building facing a square or standing on a pedestrian street (`inspect::faces_a_plaza`, `day::on_a_plaza`:
   square land across the road in front or beside the lot, or a pedestrian street as its access) counts as
@@ -929,29 +955,42 @@ for what going without does.
 - Forms (`Building::form: Form::{Detached, Semi, Terrace, Row, Corner}`, `growth::form_for`): chosen within the
   zone's density from the lot and the neighbours, as above; town centre and shops stand in rows (a corner building on
   a corner lot, its front cell fronting two roads); industry is free-standing. Housing capacity follows the form
-  (`HOMES_PER_CELL` per built cell by level: detached [3, 4, 5], semi-detached [4, 5, 6], terraces [5, 9, 12], rows and
-  corners [5, 9, 18]). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
+  (`HOMES_PER_CELL` per built cell by level, rounded to whole residents, `growth::homes_on`: detached and
+  semi-detached [0.75, 1.0, 1.25], terraces [1.0, 1.25, 2.0], rows [1.0, 1.25, 4.5], corners [1.0, 1.25, 3.0]; see
+  "Densities" below). Joined forms (`Form::joined`) keep their one-cell frontage (never widened) and are drawn at the
   front of the lot, joined to their neighbours, the garden or courtyard behind. `Form::default_for(zone, level)` is
   the form of a building from an older save.
-- Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [3, 4, 4] jobs
+- Town centre (`Zone::Mixed`, `growth::uses_for`): a building of a shop floor (`MIXED_SHOPS_PER_CELL` [2, 2, 2] jobs
   per built cell by level), or for `MIXED_OFFICE_GROUND_PERCENT` (20 %, by its seed) offices instead, offices above
-  it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 5]), flats on top (`MIXED_HOMES_PER_CELL` [5, 10, 16] residents).
+  it at level 3 (`MIXED_OFFICES_PER_CELL` [0, 0, 2]), flats on top (`MIXED_HOMES_PER_CELL` [1.0, 2.0, 3.5] residents:
+  one floor at level 1, two at 2, three or four at 3).
   Every use counts where its kind counts: the flats as housing (rent, services, residential demand), the shop floor as
   commercial jobs, customers, a venue, goods and commercial tax. Its demand is `Demand::of(Mixed)` =
   `MIXED_DEMAND_WEIGHTS` [0.7, 0.3] of residential and commercial demand (houses and town housing both follow
-  residential demand); it grows at 16 an hour at demand 1, up to
+  residential demand); it grows at 48 an hour at demand 1, up to
   level 3, a quarter of its lots trying 2 × 2. A town with no town centre zoned or built draws nothing for it.
-- Growth: every `GROWTH_INTERVAL_TICKS` each zone accumulates `demand × GROWTH_PER_HOUR` ([20, 10.8, 11.2] an in-game
-  hour at demand 1); each event builds on a free zoned cell with road access (of `GROWTH_CHOICES` (2) drawn at random,
-  the second when its land is clearly (`GROWTH_CLEARLY_BETTER` 0.1) more desirable: `land::desirability`; the next if no
-  lot fits), or (`UPGRADE_SHARE` 0.2, or when no land is left) upgrades a full building (its uses together at least 90 %
-  full, an eighth of a day old, and its land allowing the next level: `land::level_allowed`) one level,
+- Growth: every `GROWTH_INTERVAL_TICKS` (half an interval off the hour) each zone accumulates `demand ×
+  GROWTH_PER_HOUR` ([60, 22, 22] an in-game hour at demand 1: as many residents and jobs an hour as when buildings held
+  two to three times as many); each event builds on a free zoned cell with road access (of `GROWTH_CHOICES` (2) drawn
+  at random, the second when its land is clearly (`GROWTH_CLEARLY_BETTER` 0.1) more desirable: `land::desirability`;
+  the next if no lot fits), or (`UPGRADE_SHARE` 0.2, or when no land is left) upgrades a full building (its uses
+  together at least 90 % full, an eighth of a day old, and its land allowing the next level: `land::level_allowed`) one
+  level,
   each use growing to the new level's capacity and never shrinking; levels up to
-  `MAX_LEVEL` [3, 3, 2]. Capacity per cell `CAPACITY_PER_CELL`: residents [4, 9, 18], shop jobs [4, 8, 13], industry
-  jobs [5, 10, 10] by level. Candidate lists change only with zoning or roads.
+  `MAX_LEVEL` [3, 3, 2]. Jobs per built cell `CAPACITY_PER_CELL`: shops and offices [2, 4, 8] (a shop floor of one or
+  two storeys, offices of four), industry [3, 5, 5] by level (its residents row [2, 2, 5] is only the town-housing
+  default of `uses_for`). Candidate lists change only with zoning or roads.
+- Densities (#101): each housing form on the lot it grows on is as dense as its Western European counterpart, net
+  (residents per hectare of lot), measured in the avenue city (`--example density`): rows of a perimeter block
+  (level-3 town housing, 4-5 storeys, a lot three or four rows deep with its courtyard) about 530, corner buildings
+  470 (300-600 in European towns); terraces 120-165 (80-150); houses 90-130 on the scripted grid's lots of three or four
+  rows, 40-60 on a garden lot two cells wide and five or six deep (30-60); the town centre's flats over the shop about
+  560. Per hectare of zoned housing land (empty and leftover cells included) the avenue city holds about 300 (1,088
+  before), and a town of 10,000 stands on 38 ha of housing lots (11 ha before). A building keeps the capacity it was
+  built with: the homes of an older save keep their residents.
 - Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
-  checked every in-game hour, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS` (2)
-  consecutive midnights is removed; the zoning stays. Reconnecting in time resets the clock.
+  checked every in-game hour at half past, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS`
+  (2) consecutive daily counts (at 00:30) is removed; the zoning stays. Reconnecting in time resets the clock.
 - Helpers: `lots::front_cells(&Footprint, Facing)`, `has_frontage(world, &Footprint, Facing)`, `place_cells(world,
   id)` (marks a hand-inserted building's cells; also re-exported from `growth`). `derived::rect_center(footprint)` is the footprint's centre.
 
@@ -1021,7 +1060,9 @@ for what going without does.
   departed_tick, arrive_tick, due_tick }`. People in a car stay in it from departure to arrival however long the
   drive takes (`arrive_tick: None`); off-screen trips have `arrive_tick: Some`. `due_tick` is the expected arrival for
   display.
-- Households: members, money, rent, goods, one or two cars (`TWO_CAR_SHARE` 0.3), a ledger. Arrival mix by type
+- Households: members, money, rent, goods, no car, one or two by where they live (`CAR_SHARES` `[no car, two cars]`:
+  town centre [0.4, 0.05], flats [0.35, 0.1], terraces [0.15, 0.2], houses [0.05, 0.45]; `households::car_district`),
+  a ledger. Arrival mix by type
   `ARRIVAL_WEIGHTS` [single 30, couple 24, family 38, seniors 8] before the city's pull; newcomers arrive between
   06:00 and 21:00 (`MOVE_IN_DAY_H`), at `MOVE_IN_NIGHT_SHARE` (0.2) of the mean rate at night, while attractiveness is
   above `MOVE_IN_MIN_DEMAND`. They drive in from the highway (a car at the car share, else off screen).
@@ -1070,19 +1111,22 @@ for what going without does.
 
 ### Life, happiness and leaving (`life`, `households`)
 
-- Midnight: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
+- The night: wages (`WAGE_BY_TIER` [92, 112, 132], part-time 36) and pensions (60) are paid, the residential tax is
   taken from wages, rent is paid (`RENT_PER_PLACE` [12, 14.4, 16.8] by level, rising with residential demand and with
-  the land's value: `land::rent_factor`), goods
-  are used up, everyone ages, stages change, people over 70 may die, couples may have a child if there is room, money
-  and city services allow (poor health makes old age shorter: `DEATH_HEALTH_FACTOR`), grown-up children move out when
-  a home is free, singles may pair up. The nightly review is
-  spread over `NIGHT_CHUNKS` ticks after midnight.
+  the land's value: `land::rent_factor`), goods are used up, everyone ages, stages change, people over 70 may die,
+  couples may have a child if there is room, money and city services allow (poor health makes old age shorter:
+  `DEATH_HEALTH_FACTOR`), grown-up children move out when a home is free, singles may pair up. The nightly review,
+  payday first (`life::payday_of`), is spread over `NIGHT_CHUNKS` ticks after midnight (#29: the step at midnight only
+  books the city's budget (growth, abandonment, the services' rounds and the parking sweep keep off it; tonight's
+  households are gathered at the first tick after it), whose residential tax is the tax rate times the wages of
+  everyone employed then plus the property tax on rents, `people::residential_tax`; each household's own tax, rounded
+  on its wages, can differ by a few dollars).
 - Happiness parts `[employment, commute, affordability, access, taxes, finances, housing, surroundings, health]`,
   weights `HAPPINESS_WEIGHTS` [0.22, 0.30, 0.16, 0.12, 0.08, 0.08, 0.04, 0.10, 0.06]: the total is the weighted mean of
   the first seven less what the last two take off (`HappinessPart::penalty_only`: weight times how far each falls
   short; clean air and quiet leave it as it was). Surroundings and health come from the land at home (`land::
   surroundings`, `land::health`; below). Commute happiness is the worse of its length
-  (`COMMUTE_OK_S` 130 s .. `HOPELESS_COMMUTE_S` 300 s) and the worker's own last commute over its free-flow estimate
+  (`COMMUTE_OK_S` 170 s .. `HOPELESS_COMMUTE_S` 360 s) and the worker's own last commute over its free-flow estimate
   plus `COMMUTE_RATIO_SLACK_S` (15 s): full up to `COMMUTE_RATIO_OK` (1.3), none at `COMMUTE_RATIO_BAD` (3.0)
   (`life::commute_ratio`). Below `UNHAPPY_BELOW` (0.65) a citizen counts as unhappy.
 - Leaving: a household below `UNHAPPY_LEAVE_BELOW` (0.45) for 2 midnights, after `HOPELESS_COMMUTES_TO_LEAVE` (3)
@@ -1158,7 +1202,7 @@ for what going without does.
 
 ## Money (`economy`)
 
-- Start: `STARTING_MONEY` $30,000, `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
+- Start: `STARTING_MONEY` $45,000 (about 1,000 cells of street), `DEFAULT_TAX_RATE` 0.09 (`Command::SetTaxRate`, 0..=0.30). Construction is the
   big expense (roads by the metre, roundabouts by size); signals cost nothing to build.
 - `Budget { residential_tax, commercial_tax, industrial_tax, road_upkeep, services }` with `income()`, `expenses()`
   (upkeep + services), `net()`. `economy.last_day` is yesterday's, `economy::budget_now(world)` today so far,
@@ -1180,7 +1224,7 @@ for what going without does.
   connection brought in today. `Budget::services` is all of them; power sold at the highway is income
   (`Budget::services_income`, part of `income()`; `taxes()` is the three taxes). `DaySummary::lines` keeps each day's.
 - Traffic losses: every commute's time beyond `TRAFFIC_FREE_FACTOR` (2.0) times its free-flow estimate is business
-  output lost at `TRAFFIC_OUTPUT_PER_S` ($0.9 a vehicle second); the tax on it is not paid, up to
+  output lost at `TRAFFIC_OUTPUT_PER_S` ($1.6 a vehicle second); the tax on it is not paid, up to
   `TRAFFIC_LOSS_MAX_SHARE` (70 %) of the day's business tax. The commercial and industrial tax lines are already net
   of it. `TrafficLoss { commutes, lost_s, business_tax }`, `per_commute_s()`; `economy.traffic_today`,
   `last_day_traffic`, `economy::traffic_loss_now(world)`, per booked day `DaySummary::traffic` (`None` for days booked
@@ -1196,7 +1240,9 @@ for what going without does.
   sensible layout stays solvent however it is built (a small deficit only on the first, empty day); money stays a
   constraint all game ($20-40k for the block-by-block player before 5,000 residents, tens of thousands at 10,000, the
   longest wait for money a few real minutes); traffic decides who comes out ahead (a road hierarchy earns back its cost;
-  the same blocks on streets only run into a deficit past 12,000 residents); a network far bigger than its town (the
+  its net keeps rising past 18,000 residents; the same blocks on streets only lose seven times its business tax to
+  traffic at 10,000 and net half as much a resident; one spine for everything stalls with traffic losses as large as
+  its net); a network far bigger than its town (the
   `overbuilt` mesh) loses money every day; zero tax is no growth button. A new town's first building appears within
   30 real seconds of its first street and zoning, residents within 45 s.
 
@@ -1333,8 +1379,11 @@ for what going without does.
   stations for the zoned land grown to about level 3, pumping stations upstream and an outfall downstream for the
   same town, so a town that is only stepped is never short.
 - Scripted cities, built only through commands (`scenarios`): `GridPlayer` (`new(zones)`, `hierarchy()`,
-  `single_artery()`, `act`, `build_ahead`; keeps $5,000 beyond the price of its next block; every block hangs off the
-  `x = 20` spine), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
+  `single_artery()`, `dense_map()`, `act`, `build_ahead`; town blocks of 10 x 8 cells in the five rows on each side of
+  the trunk, blocks of houses 10 x 12 beyond, 22 columns, `row_depth`, `hierarchy_row`; handed out nearest the gateway
+  first; up to two blocks a zone an hour while fewer than 40 front-row cells of it are free; keeps $5,000 beyond the
+  price of its next block; every block hangs off the `x = 20` spine; `dense_map` keeps the yardstick's 10 x 5 blocks,
+  all town housing), `Layout`, `two_districts(w, grid)` (grid = false: every commuter through the junction at (20, 128)),
   `short_of_industry` / `add_industry_land`, `add_connections`, `upgrade_to_hierarchy`, `add_gateway_bypass`,
   `add_roundabouts`, `overbuilt`, `organic` (the free-form town), `town_centre(w, mixed)` (a compact grid town zoned as a town centre or
   apart, the pair that measures living above the shop), `european` (that grid with a town centre in the middle,

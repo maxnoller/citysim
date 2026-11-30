@@ -23,11 +23,12 @@ fn main() {
         None => World::new(7),
     };
     let mut p = GridPlayer::hierarchy();
-    // Lay out every block at once, then grow the city with demand held
-    // high (a benchmark shortcut: written to public fields, not played).
+    // Lay out a district at once, then grow the city with demand held high
+    // and the player building blocks as land runs short (a benchmark
+    // shortcut: written to public fields, not played).
     if w.time.tick == 0 {
         scenarios::prebuilt(&mut w, |w| {
-            p.build_ahead(w, [100, 100, 100]);
+            p.build_ahead(w, [20, 8, 12]);
         });
     }
     let t0 = Instant::now();
@@ -39,6 +40,7 @@ fn main() {
         };
         w.growth.attractiveness = 1.0;
         w.economy.money = w.economy.money.max(100_000);
+        p.act(&mut w);
         w.step();
     }
     println!(
@@ -68,6 +70,8 @@ fn main() {
         .map(|b| derived::rect_center(b.footprint))
         .collect();
     let mut r = Rng::new(9);
+    // The step that books the day: the world before it, and its time.
+    let mut midnight: Option<(u128, World)> = None;
     for _ in 0..balance::TICKS_PER_DAY {
         // Top up the rush (06:30-10:00 and 16:00-19:30) towards `cars`.
         let h = w.time.hour();
@@ -100,6 +104,11 @@ fn main() {
             );
         }
         times.push(dt);
+        if w.time.tick_of_day == 0
+            && let Some(b) = &before
+        {
+            midnight = Some((dt, b.clone()));
+        }
         if let Some(before) = before
             && (worst.len() < 5 || dt > worst.last().unwrap().0)
         {
@@ -133,6 +142,21 @@ fn main() {
         times[n * 99 / 100] as f64 / 1e3,
         times[n - 1] as f64 / 1e6
     );
+    if let Some((dt, before)) = midnight {
+        let mut best = u128::MAX;
+        for _ in 0..5 {
+            let mut c = before.clone();
+            let t = Instant::now();
+            c.step();
+            best = best.min(t.elapsed().as_nanos());
+        }
+        println!(
+            "midnight step: {:.2} ms, re-timed best of 5: {:.2} ms, {:.2} times the mean step",
+            dt as f64 / 1e6,
+            best as f64 / 1e6,
+            best as f64 / mean
+        );
+    }
     for (dt, before) in worst {
         let mut best = u128::MAX;
         for _ in 0..5 {

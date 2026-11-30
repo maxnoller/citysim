@@ -55,6 +55,16 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
     s
 }
 
+/// The longest a scripted player waits for money (real seconds at 2.5x),
+/// in every test that plays one. The longest wait is the stretch where it
+/// saves for the power station, pump or treatment works its peaks need
+/// (up to a treatment works' $12,000 and a reserve, building no block
+/// meanwhile: `scenarios::saving_for_services`) on its second or third day,
+/// while a town of a few thousand nets $5,000-8,000 a day; at European
+/// densities a block also costs more road than it did.
+/// Seven minutes covers ten seeds of both players.
+const LONGEST_MONEY_WAIT_S: f64 = 420.0;
+
 /// After the first street and zoning, the first building appears within a
 /// minute at 1x and the first residents shortly after, whether the player
 /// zones at once or after looking around for a few minutes.
@@ -160,7 +170,12 @@ fn cutting_a_road_just_before_midnight_and_rebuilding_it_abandons_nothing() {
 fn buildings_cut_off_for_good_are_abandoned_after_the_grace_period() {
     for hour in [24, 9] {
         let mut w = small_town(42, hour);
-        let ids = cut(&mut w);
+        // (Buildings nobody lives or works in yet may go first the usual
+        // way, empty at two midnights.)
+        let ids: Vec<BuildingId> = cut(&mut w)
+            .into_iter()
+            .filter(|&id| w.buildings[id].uses.occupants() > 0)
+            .collect();
         let n = ids.len();
         let grace = balance::ABANDON_UNREACHABLE_GRACE_TICKS;
         for _ in 0..grace - HOUR {
@@ -309,9 +324,10 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // same purse, $6,000 kept.)
     assert!(lowest >= hundred_cells * 8 / 10, "lowest cash ${lowest}");
     // Money is a constraint: the longest wait is a few real minutes at most
-    // (five: it also saves for its power station and waterworks).
+    // (`LONGEST_MONEY_WAIT_S`).
     let waited = real_s(p.longest_money_wait_ticks);
-    assert!(waited <= 300.0, "waited {waited:.0} s for money");
+    eprintln!("waited at most {waited:.0} s for money");
+    assert!(waited <= LONGEST_MONEY_WAIT_S, "waited {waited:.0} s for money");
     // 100 road cells are a few real minutes of net income at 5,000
     // residents (a sixth to over half of a 16-minute day: shops and works
     // pay on the hours their workers actually get in).
@@ -330,7 +346,7 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
 fn building_a_district_up_front_is_viable() {
     let mut w = World::new(7);
     let mut p = GridPlayer::new(&Zone::APART);
-    assert_eq!(p.build_ahead(&mut w, [8, 3, 3]), 14);
+    assert_eq!(p.build_ahead(&mut w, [14, 5, 5]), 24);
     assert!(w.economy.money < balance::STARTING_MONEY / 2, "${}", w.economy.money);
     let (most, lowest, reached) = play(&mut w, &mut p);
     // (Its district fills more slowly than the block-by-block town grows:
@@ -342,11 +358,10 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
-    // (Up to five minutes: it saves for its first power station and
-    // waterworks from the little its district left, and builds no block
-    // meanwhile; 240 s on seed 7.)
-    eprintln!("longest wait for money {:.0} s", real_s(p.longest_money_wait_ticks));
-    assert!(real_s(p.longest_money_wait_ticks) <= 300.0);
+    // (It spent most of its money on the district: the same bound.)
+    let waited = real_s(p.longest_money_wait_ticks);
+    eprintln!("waited at most {waited:.0} s for money");
+    assert!(waited <= LONGEST_MONEY_WAIT_S, "waited {waited:.0} s");
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on

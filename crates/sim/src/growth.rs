@@ -90,15 +90,15 @@ fn acc_mut(g: &mut GrowthState, z: Zone) -> &mut f32 {
 }
 
 pub(crate) fn tick(world: &mut World) {
-    if world.time.tick_of_day == 0
-        || world
-            .time
-            .tick
-            .is_multiple_of(balance::REACHABILITY_CHECK_INTERVAL_TICKS)
-    {
+    // Every hour at half past (the day's count at 00:30: the step at
+    // midnight only books the day, #29).
+    let every = balance::REACHABILITY_CHECK_INTERVAL_TICKS;
+    if world.time.tick % every == every / 2 {
         abandon(world);
     }
-    if !world.time.tick.is_multiple_of(balance::GROWTH_INTERVAL_TICKS) {
+    // (Half an interval off the hour: the step at midnight only books the
+    // day.)
+    if world.time.tick % balance::GROWTH_INTERVAL_TICKS != balance::GROWTH_INTERVAL_TICKS / 2 {
         return;
     }
     world.cache.ensure_roads(&world.roads, world.versions.roads);
@@ -166,7 +166,7 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
         Zone::Residential => Uses::of(&[one(Use::Homes, z)]),
         Zone::Houses => Uses::of(&[UseSlot::new(
             Use::Homes,
-            balance::HOMES_PER_CELL[Form::Detached.index()][l] * area,
+            homes_on(balance::HOMES_PER_CELL[Form::Detached.index()][l], area),
         )]),
         Zone::Commercial => Uses::of(&[one(Use::Shops, z)]),
         Zone::Industrial => Uses::of(&[one(Use::Industry, z)]),
@@ -175,7 +175,7 @@ pub fn uses_for(z: Zone, level: u8, area: u32, seed: u32) -> Uses {
             let offices_below = seed % 100 < balance::MIXED_OFFICE_GROUND_PERCENT;
             let shops = UseSlot::new(Use::Shops, balance::MIXED_SHOPS_PER_CELL[l] * area);
             let offices = UseSlot::new(Use::Offices, balance::MIXED_OFFICES_PER_CELL[l] * area);
-            let homes = UseSlot::new(Use::Homes, balance::MIXED_HOMES_PER_CELL[l] * area);
+            let homes = UseSlot::new(Use::Homes, homes_on(balance::MIXED_HOMES_PER_CELL[l], area));
             let mut v = Vec::with_capacity(3);
             if offices_below {
                 v.push(UseSlot::new(Use::Offices, (shops.capacity + offices.capacity).max(1)));
@@ -269,7 +269,13 @@ pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Us
         return uses_for(z, level, area, seed);
     }
     let l = (level.clamp(1, 3) - 1) as usize;
-    Uses::one(Use::Homes, balance::HOMES_PER_CELL[form.index()][l] * area)
+    Uses::one(Use::Homes, homes_on(balance::HOMES_PER_CELL[form.index()][l], area))
+}
+
+/// Residents of homes at `per_cell` on `area` built cells: rounded to whole
+/// residents, at least one.
+pub fn homes_on(per_cell: f32, area: u32) -> u32 {
+    (libm::roundf(per_cell * area as f32) as u32).max(1)
 }
 
 /// A free cell of zone `z`.
@@ -429,13 +435,13 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
 }
 
 /// Every hour: track road access and abandon buildings cut off for longer
-/// than the grace period. At midnight also count empty / unreachable days
-/// and abandon buildings that stayed empty too long.
+/// than the grace period. At half past midnight also count empty /
+/// unreachable days and abandon buildings that stayed empty too long.
 fn abandon(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let now = world.time.tick;
-    let midnight = world.time.tick_of_day == 0;
+    let midnight = world.time.tick_of_day as u64 == balance::REACHABILITY_CHECK_INTERVAL_TICKS / 2;
     let mut doomed = Vec::new();
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     for id in ids {

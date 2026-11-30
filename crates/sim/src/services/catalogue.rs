@@ -327,7 +327,7 @@ pub const CATALOGUE: [Spec; 11] = [
         fuel_per_unit: 0.0,
         pollution: 0.0,
         site: Site::River,
-        unlock: 1_500,
+        unlock: 1_000,
         storeys: 1,
     },
     Spec {

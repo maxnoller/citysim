@@ -24,7 +24,7 @@ the same land holds about 183,000 residents; the figures below are from before t
 | at 356,000 residents | `main` before the scale work | after `scale-1-sim` |
 |---|---|---|
 | a tick, 06:00-08:00 (mean) | 2.5-3.4 ms; 15.3 M instructions | 2.0-3.0 ms; 14.1 M instructions (-8 %) |
-| the step at midnight | 42 ms | 20-25 ms (payday is 13-16 ms of it) |
+| the step at midnight | 42 ms | 20-25 ms (payday is 13-16 ms of it); since #29 about 5 ms, as long as a step |
 | one road edit (apply and next step's extra) | 36-46 ms | 10-11 ms |
 | previewing a 100-cell street | 0.9 ms | 0.08 ms |
 | loading | 180 ms (quadratic checks) | 175 ms, linear (decoding is 110 ms) |
@@ -53,8 +53,12 @@ European towns:
 | semi-detached houses, net | 30-60 |
 | whole cities: Paris 210, Munich 47, Berlin 41 (their whole area, forests included) | |
 
-The game's housing is two to four times as dense as the European forms it should look like (an 8 m cell of level-3
-housing holds 18 residents: 2,800 per hectare of building). The owner's look (perimeter blocks in town, terraces and
+The game's housing was two to four times as dense as the European forms it should look like (an 8 m cell of level-3
+housing held 18 residents: 2,800 per hectare of building). Since stage 8 (#101) each form is inside its European
+range on the lot it grows on: rows of a perimeter block about 530 residents per hectare net, terraces 120-165, houses
+90-130 on the scripted grid's shallow lots and 40-60 on garden lots; the avenue city holds about 300 per hectare of
+zoned housing land, and a town of 10,000 stands on 38 ha of housing lots instead of 11 (`docs/simulation.md`,
+"Densities"). The owner's look (perimeter blocks in town, terraces and
 semis at the edge, a share of slabs in green space) gives, for a million residents:
 
 | form | share of residents | net density | residential land |

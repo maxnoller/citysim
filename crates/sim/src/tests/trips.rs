@@ -347,23 +347,24 @@ fn services_cost_more_per_resident_in_a_bigger_denser_city() {
     let small = economy::running_costs(&w);
     let pop: u32 = w.buildings.values().map(|b| b.residents()).sum();
     assert!(pop > 0);
-    // The same homes five times as full, one level denser.
+    // The same homes fifteen times as full (a town of some 10,000), one
+    // level denser.
     let mut big = w.clone();
     for b in big.buildings.values_mut() {
         if let Some(h) = b.slot_mut(crate::Use::Homes) {
-            h.occupied *= 5;
+            h.occupied *= 15;
             b.level = (b.level + 1).min(3);
         }
     }
     let large = economy::running_costs(&big);
     // (The services the player runs are their own lines.)
     let per = |c: &economy::RunningCosts, n: u32| c.services_per_resident() as f64 / n as f64;
-    assert!(per(&large, pop * 5) > per(&small, pop) * 1.1, "{small:?} {large:?}");
-    assert!(large.services_city_size > small.services_city_size * 5);
+    assert!(per(&large, pop * 15) > per(&small, pop) * 1.1, "{small:?} {large:?}");
+    assert!(large.services_city_size > small.services_city_size * 15);
     assert!(large.services_density > small.services_density);
     // The base cost per resident is the same.
     let base = |c: &economy::RunningCosts, n: u32| c.services_base as f64 / n as f64;
-    assert!((base(&large, pop * 5) - base(&small, pop)).abs() < 0.01);
+    assert!((base(&large, pop * 15) - base(&small, pop)).abs() < 0.01);
     // Traffic lights cost upkeep: more lights, more upkeep.
     assert_eq!(
         small.signals,

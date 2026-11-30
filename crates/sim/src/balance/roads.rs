@@ -68,7 +68,7 @@ pub const NARROW_HALF_WIDTH_M: f32 = 2.25;
 pub const NARROW_LANE_OFFSET_M: f32 = 1.1;
 pub const NARROW_PAVEMENT_M: f32 = 1.75;
 pub const NARROW_MIN_RADIUS_M: f32 = 10.0;
-pub const NARROW_COST_PER_CELL: i64 = 45;
+pub const NARROW_COST_PER_CELL: i64 = 32;
 pub const NARROW_UPKEEP_PER_CELL_PER_DAY: i64 = 3;
 /// The pedestrian street (`RoadKind::Pedestrian`): paved wall to wall, people
 /// on foot everywhere; a car only to reach a building on it (deliveries,
@@ -80,6 +80,6 @@ pub const PEDESTRIAN_HALF_WIDTH_M: f32 = 2.0;
 pub const PEDESTRIAN_LANE_OFFSET_M: f32 = 1.0;
 pub const PEDESTRIAN_PAVEMENT_M: f32 = 2.0;
 pub const PEDESTRIAN_MIN_RADIUS_M: f32 = 8.0;
-pub const PEDESTRIAN_COST_PER_CELL: i64 = 80;
+pub const PEDESTRIAN_COST_PER_CELL: i64 = 55;
 pub const PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY: i64 = 4;
 pub const PEDESTRIAN_THROUGH_S: f32 = 240.0;

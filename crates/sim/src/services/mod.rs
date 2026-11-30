@@ -252,7 +252,9 @@ impl Services {
 
 /// Every sharing-out (`ROUND_TICKS`): networks up to date, supply shared.
 pub(crate) fn tick(world: &mut World) {
-    if !world.time.tick.is_multiple_of(ROUND_TICKS) {
+    // (Half a round off the hour, so the sharing-out never falls on the
+    // step that books the day.)
+    if world.time.tick % ROUND_TICKS != ROUND_TICKS / 2 {
         return;
     }
     network::round(world);

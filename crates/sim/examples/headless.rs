@@ -28,9 +28,9 @@ use std::time::Instant;
 use citysim_sim::scenarios::{self, GridPlayer};
 use citysim_sim::{TICKS_PER_SECOND, TripPurpose, World, Zone, balance};
 
-/// Blocks `[R, C, I]` the "upfront" player lays out on day one (~290 road
-/// cells, ~60 % of the start money).
-const UPFRONT_BLOCKS: [usize; 3] = [8, 3, 3];
+/// Blocks `[R, C, I]` the "upfront" player lays out on day one (~60 % of
+/// the start money).
+const UPFRONT_BLOCKS: [usize; 3] = [14, 5, 5];
 
 /// Average game speed assumed when converting ticks to real minutes.
 const ASSUMED_SPEED: f64 = 2.5;
@@ -44,8 +44,8 @@ struct Scenario {
 const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "hierarchy",
-        about: "avenues as arterials, streets inside the blocks, grows to 10,000",
-        days: 15,
+        about: "avenues as arterials, streets inside the blocks, grows to about 18,000",
+        days: 22,
     },
     Scenario {
         name: "hierarchy_unserved",
@@ -74,8 +74,8 @@ const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "streets",
-        about: "the same blocks with streets only, grows to 10,000",
-        days: 15,
+        about: "the same blocks with streets only",
+        days: 22,
     },
     Scenario {
         name: "rescue",
@@ -230,6 +230,32 @@ struct DayExtra {
     other: u32,
     /// Citizens' trips today by mode: driving, passenger, without a car, on foot.
     modes: [u32; 4],
+    /// Parkings today: on a lot, at the kerb, at the kerb far away, given up (the car left out of sight).
+    parked: [u32; 4],
+    /// Household cars, and the hourly mean and peak share of them out of sight for want of a space (not on a trip
+    /// off the map).
+    cars: u32,
+    unseen_mean: f32,
+    unseen_peak: f32,
+    /// Lot land (hectares) of buildings with homes, and of all buildings.
+    housing_ha: f32,
+    lots_ha: f32,
+}
+
+/// Household cars, and those out of sight for want of a space (away, their holder not travelling).
+fn unseen_cars(w: &World) -> (u32, u32) {
+    use citysim_sim::parking::CarAt;
+    let mut unseen = 0;
+    for c in w.parking.cars.values() {
+        if c.at == CarAt::Away
+            && c.holder
+                .and_then(|h| w.citizens.get(h))
+                .is_none_or(|x| x.location.journey().is_none())
+        {
+            unseen += 1;
+        }
+    }
+    (w.parking.cars.len() as u32, unseen)
 }
 
 /// Per-hour vehicle measurements.
@@ -372,6 +398,8 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let mut extra: Vec<DayExtra> = Vec::new();
     let (mut given_up_before, mut day_ns_before) = (0u32, 0u128);
     let mut ring_spend = 0i64;
+    let mut parked_before = [0u32; 4];
+    let mut unseen_acc = (0.0f32, 0u32, 0.0f32);
     let mut worst_short = 0u32;
     while w.time.tick < total {
         if let Some(p) = player.as_mut() {
@@ -401,9 +429,35 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
             costs.push(w.economy.last_day_costs);
             losses.push(w.economy.last_day_traffic);
         }
+        if w.time.tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) {
+            let (cars, unseen) = unseen_cars(&w);
+            let share = unseen as f32 / cars.max(1) as f32;
+            unseen_acc = (unseen_acc.0 + share, unseen_acc.1 + 1, unseen_acc.2.max(share));
+        }
         if w.time.tick_of_day == balance::TICKS_PER_DAY - 1 {
             // Just before midnight: the day's trips and give-ups.
+            let ps = w.parking.stats;
+            let now = [ps.lot, ps.kerb, ps.far, ps.gave_up];
+            let parked = std::array::from_fn(|i| now[i] - parked_before[i]);
+            parked_before = now;
+            let (cars, _) = unseen_cars(&w);
+            let (unseen_mean, unseen_peak) = (unseen_acc.0 / unseen_acc.1.max(1) as f32, unseen_acc.2);
+            unseen_acc = (0.0, 0, 0.0);
+            let cell_ha = citysim_sim::CELL_SIZE * citysim_sim::CELL_SIZE / 10_000.0;
+            let housing_ha = w
+                .buildings
+                .values()
+                .filter(|b| b.has_homes())
+                .map(|b| b.footprint.area() as f32 * cell_ha)
+                .sum();
+            let lots_ha = w.buildings.values().map(|b| b.footprint.area() as f32 * cell_ha).sum();
             extra.push(DayExtra {
+                housing_ha,
+                lots_ha,
+                parked,
+                cars,
+                unseen_mean,
+                unseen_peak,
                 rings: citysim_sim::junction::junction_nodes(&w)
                     .filter(|&n| citysim_sim::roundabout::roundabout(&w, n).is_some())
                     .count() as u32,
@@ -453,7 +507,8 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
          streets,avenues,highway,signals,signal_count,services_base,services_city_size,services_density,\
          given_up,trips,happiness,avg_commute_s,step_mean_us,delay_factor,worked_share,\
          journeys,journey_mean_h,journey_over3h,journey_over4h,journey_over8h,journey_max_h,journey_max_purpose,journey_max_offscreen,commute_over4h,\
-         unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells,by_car,as_passenger,no_car,on_foot\n",
+         unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells,by_car,as_passenger,no_car,on_foot,\
+         parked_lot,parked_kerb,parked_far,parked_gave_up,cars,unseen_mean,unseen_peak,housing_ha,lots_ha\n",
     );
     for (i, h) in w.economy.history.iter().enumerate() {
         let b = h.budget;
@@ -514,7 +569,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         let l = losses.get(i).copied().unwrap_or_default();
         let _ = writeln!(
             daily,
-            ",{},{:.1},{},{},{},{},{},{},{},{},{}",
+            ",{},{:.1},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{:.4},{:.2},{:.2}",
             l.business_tax,
             l.per_commute_s(),
             e.walked,
@@ -525,7 +580,16 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
             e.modes[0],
             e.modes[1],
             e.modes[2],
-            e.modes[3]
+            e.modes[3],
+            e.parked[0],
+            e.parked[1],
+            e.parked[2],
+            e.parked[3],
+            e.cars,
+            e.unseen_mean,
+            e.unseen_peak,
+            e.housing_ha,
+            e.lots_ha
         );
     }
     std::fs::write(format!("{out_dir}/{}_seed{seed}_days.csv", sc.name), daily).expect("write csv");

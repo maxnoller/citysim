@@ -24,11 +24,13 @@ pub const MIN_GAP_M: f32 = super::CAR_BODY_M[0] + BUMPER_GAP_M;
 /// (a queue discharges at about 0.6 cars/s per lane, an empty lane carries
 /// about 0.7 at speed); on streets `STREET_FOLLOW_HEADWAY_S`.
 pub const FOLLOW_HEADWAY_S: f32 = 1.1;
-/// ... on streets: 2.75 m lanes lined with driveways and kerbside activity
-/// are driven with more distance (about 0.5 cars/s, 1,350 an hour, per lane
-/// from a queue). 2.6 s made a small town of streets give up trips at its
-/// T junctions (queues backed up across them); 2.2 s keeps it as it was.
-pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.2;
+/// ... on streets: 2.75 m lanes lined with parked cars, driveways and
+/// kerbside activity are driven with more distance (about 0.4 cars/s, 1,450
+/// an hour, per lane from a queue: a street is a poor through road). A town
+/// of streets only runs at 2.4-2.8 times free flow from 4,000 to 8,000
+/// residents, twice the avenue city (#19); 2.2 s left it at 2.5 at 6,000
+/// once households owned fewer cars.
+pub const STREET_FOLLOW_HEADWAY_S: f32 = 2.7;
 /// Acceleration of a car, m/s² (each class: `VEHICLE_ACCELERATION`).
 pub const ACCELERATION: f32 = 3.5;
 /// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s²

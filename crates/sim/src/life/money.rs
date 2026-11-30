@@ -55,41 +55,51 @@ pub(super) fn goods_per_day(world: &World, hid: HouseholdId) -> f32 {
         .sum()
 }
 
-/// Pay wages and pensions, take tax and rent. Returns the residential tax
-/// collected (the budget's `residential_tax`: the tax on wages and the
-/// property tax on homes, `property_tax`). Called by
-/// `economy::end_of_day`.
-pub(crate) fn payday(world: &mut World) -> i64 {
+/// Pay every household at once (see [`payday_of`]); returns the
+/// residential tax taken. For tests and tools: the simulation pays each
+/// household at the start of its night review, spread over the first ticks
+/// of the day.
+pub fn payday(world: &mut World) -> i64 {
+    let ids: Vec<HouseholdId> = world.households.keys().collect();
+    ids.into_iter().map(|h| payday_of(world, h)).sum()
+}
+
+/// Payday of one household: wages and pensions in, the residential tax
+/// (`tax rate * wages`) and rent out, the day's ledger rolled over. Returns
+/// the tax. Each household is paid at the start of its night review
+/// (`night::review`), so the work is spread over the ticks after midnight
+/// (#29); the city books the day's residential tax at midnight from the
+/// wages of everyone employed (`people::residential_tax`).
+pub(crate) fn payday_of(world: &mut World, hid: HouseholdId) -> i64 {
     let rate = world.economy.tax_rate;
-    let mut total_tax = property_tax(world);
     let citizens = &world.citizens;
-    for h in world.households.values_mut() {
-        let (mut wages, mut pensions, mut tax) = (0i64, 0i64, 0i64);
-        for &m in &h.citizens {
-            let Some(c) = citizens.get(m) else { continue };
-            if let Some(j) = c.job {
-                wages += j.wage as i64;
-            } else if c.retired {
-                pensions += balance::PENSION_PER_DAY;
-            }
-        }
-        tax += people::tax_on(wages as u32, rate);
-        if h.citizens.is_empty() {
-            continue;
-        }
-        let rent = h.rent;
-        h.money += wages + pensions - tax - rent;
-        for l in [&mut h.ledger, &mut h.today] {
-            l.wages += wages;
-            l.pensions += pensions;
-            l.tax += tax;
-            l.rent += rent;
-        }
-        h.yesterday = h.today;
-        h.today = Default::default();
-        total_tax += tax;
+    let Some(h) = world.households.get_mut(hid) else {
+        return 0;
+    };
+    if h.citizens.is_empty() {
+        return 0;
     }
-    total_tax
+    let (mut wages, mut pensions) = (0i64, 0i64);
+    for &m in &h.citizens {
+        let Some(c) = citizens.get(m) else { continue };
+        if let Some(j) = c.job {
+            wages += j.wage as i64;
+        } else if c.retired {
+            pensions += balance::PENSION_PER_DAY;
+        }
+    }
+    let tax = people::tax_on(wages as u32, rate);
+    let rent = h.rent;
+    h.money += wages + pensions - tax - rent;
+    for l in [&mut h.ledger, &mut h.today] {
+        l.wages += wages;
+        l.pensions += pensions;
+        l.tax += tax;
+        l.rent += rent;
+    }
+    h.yesterday = h.today;
+    h.today = Default::default();
+    tax
 }
 
 /// Move one citizen into another household (keeping their job).

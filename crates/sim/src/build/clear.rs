@@ -247,4 +247,8 @@ pub(crate) fn shorten(world: &mut World, id: BuildingId, fp: crate::Footprint) {
     crate::lots::refresh_around(world, &[old]);
     world.versions.buildings += 1;
     world.versions.grid += 1;
+    // The old lot holds the new one: what changed lies inside it.
+    let area = crate::changes::footprint_area(&old);
+    crate::changes::note(world, crate::changes::Kind::Buildings, area);
+    crate::changes::note(world, crate::changes::Kind::Grid, area);
 }

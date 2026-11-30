@@ -27,7 +27,6 @@ pub(crate) fn night(world: &mut World) {
             pl.sold_yesterday = pl.sold_today;
             pl.sold_today = 0.0;
         }
-        world.people.night = world.households.keys().collect();
         let s = &world.people.stats;
         let day = crate::people::PeopleDay {
             day: world.time.day.saturating_sub(1),
@@ -41,9 +40,14 @@ pub(crate) fn night(world: &mut World) {
         };
         world.people.history.push(day);
     }
-    // The review runs in the ticks after midnight (midnight itself is busy:
-    // payday, budget, abandonment checks).
+    // The review, payday included, runs in the ticks after midnight
+    // (midnight itself books the budget and checks abandonment).
     let chunks = balance::NIGHT_CHUNKS;
+    if tod == 1 {
+        // Tonight's households (gathered after midnight's step, which only
+        // books the day).
+        world.people.night = world.households.keys().collect();
+    }
     if tod == 0 || tod > chunks || world.people.night.is_empty() {
         return;
     }
@@ -78,6 +82,8 @@ pub(super) fn review(world: &mut World, hid: HouseholdId) {
     if !world.households.contains_key(hid) || world.households[hid].citizens.is_empty() {
         return;
     }
+    // Payday first: yesterday's wages and pensions in, tax and rent out.
+    payday_of(world, hid);
     age_household(world, hid);
     if !world.households.contains_key(hid) {
         return;
@@ -389,7 +395,7 @@ pub(crate) fn events(world: &mut World, hid: HouseholdId) {
         };
         let seed = world.rng.next_u64() as u32;
         let mut nh = households::Household::empty(new_home, seed, 0, day);
-        nh.cars = 1;
+        nh.cars = households::cars_for(world, seed, 1, new_home);
         nh.goods = balance::ARRIVAL_GOODS_DAYS;
         let nid = households::insert(world, nh);
         transfer(world, m, nid);
