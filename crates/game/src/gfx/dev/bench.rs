@@ -921,7 +921,7 @@ fn report(
          \"entities\": {},\n  \"mesh_entities\": {},\n  \"visible_mesh_entities\": {{ \"avg\": {:.0}, \"max\": {:.0} }},\n  \"visible_triangles_k\": {:.0},\n  \"camera_triangles_k\": {:.0},\n  \
          \"mesh_assets\": {},\n  \"mesh_mb\": {:.1},\n  \"mesh_triangles_k\": {:.0},\n  \"materials\": {},\n  \"lights\": {},\n  \
          \"draw_calls\": {{ \"main_avg\": {:.0}, \"main_max\": {:.0}, \"shadow_avg\": {:.0}, \"shadow_max\": {:.0}, \
-         \"shadow_views\": {:.0} }},\n{}}}\n",
+         \"shadow_views\": {:.0} }},\n{}{}}}\n",
         bench.quality,
         bench.ui,
         bench.paused,
@@ -962,6 +962,14 @@ fn report(
         bench.sums.shadow_draws / frames,
         bench.max.shadow_draws,
         bench.max.shadow_views,
+        budget(
+            bench,
+            w.stats.population,
+            queries.0.iter().count(),
+            queries.1.iter().count(),
+            assets.0.len(),
+            mesh_bytes
+        ),
         hitches(bench),
     )
 }
@@ -1550,6 +1558,35 @@ fn json_str(s: &str) -> String {
 
 /// Worst frames, frames over 33 / 50 ms, and the script's per-action or
 /// per-switch figures, as JSON members (each line ends with ",\n" but the last).
+/// The figures a change can be held to without a graphics card
+/// (`docs/performance.md`, "The frame budget"; `scripts/frame-budget.sh`):
+/// per 1,000 residents, entities, entities with a mesh, mesh assets and mesh
+/// memory; the main thread's average time a frame and its parts.
+fn budget(bench: &Bench, residents: u32, entities: usize, mesh_entities: usize, assets: usize, bytes: usize) -> String {
+    let k = (residents.max(1) as f64) / 1000.0;
+    let n = bench.recs.len().max(1) as f64;
+    let main = bench.recs.iter().map(|r| r.main_ms).sum::<f64>() / n;
+    let parts: Vec<String> = MAIN_PARTS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            format!(
+                "\"{name}\": {:.3}",
+                bench.recs.iter().map(|r| r.main_parts[i]).sum::<f64>() / n
+            )
+        })
+        .collect();
+    format!(
+        "  \"budget\": {{ \"residents\": {residents}, \"entities_per_1k\": {:.1}, \"mesh_entities_per_1k\": {:.1}, \
+         \"mesh_assets_per_1k\": {:.1}, \"mesh_mb_per_1k\": {:.2}, \"main_ms\": {main:.3}, \"main_parts\": {{ {} }} }},\n",
+        entities as f64 / k,
+        mesh_entities as f64 / k,
+        assets as f64 / k,
+        bytes as f64 / 1e6 / k,
+        parts.join(", ")
+    )
+}
+
 fn hitches(bench: &Bench) -> String {
     let recs = &bench.recs;
     let mut order: Vec<usize> = (0..recs.len()).collect();

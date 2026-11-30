@@ -72,6 +72,24 @@ impl Painted {
 /// them, for the smooth filtering), not as quads over the whole map.
 const TILE: usize = 16;
 
+/// Dev aid (`CITYSIM_GFX_SHOW_BLEND=tiles|full`): the haze and spoilt
+/// ground in flat magenta, to see what the transparent pass covers; `full`
+/// draws them as before they were tiled (three haze layers and the ground,
+/// each over the whole map, always shown).
+fn show_blend() -> Option<&'static str> {
+    static V: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match std::env::var("CITYSIM_GFX_SHOW_BLEND").as_deref() {
+        Ok("tiles") => Some("tiles"),
+        Ok("full") => Some("full"),
+        _ => None,
+    })
+}
+
+/// A tile is drawn when a pixel of it is at least this opaque (of 255): the
+/// faintest wash (under 1.6 %) cannot be seen, and drew whole tiles over a
+/// town with a little traffic.
+const SHOW_ALPHA: u8 = 4;
+
 fn tiles(n: usize) -> usize {
     n.div_ceil(TILE)
 }
@@ -221,7 +239,24 @@ fn setup(
         cull_mode: None,
         ..default()
     });
-    for (k, y) in HAZE_Y.into_iter().enumerate() {
+    let shown = |materials: &mut Assets<StandardMaterial>, m: Handle<StandardMaterial>| match show_blend() {
+        Some(_) => materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.0, 0.8, 0.22),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }),
+        None => m,
+    };
+    let haze_mat = shown(&mut materials, haze_mat);
+    let heights: &[f32] = if show_blend() == Some("full") {
+        &[21.0, 31.0, 44.0]
+    } else {
+        &HAZE_Y
+    };
+    for (k, &y) in heights.iter().enumerate() {
         commands.spawn((
             Name::new(format!("Haze {k}")),
             Haze,
@@ -241,6 +276,7 @@ fn setup(
         depth_bias: 2.0,
         ..default()
     });
+    let stain_mat = shown(&mut materials, stain_mat);
     commands.spawn((
         Name::new("Spoilt ground"),
         Stain,
@@ -317,7 +353,7 @@ fn band(
         for x in 0..n {
             let i = (y * n + x) * 4;
             let px = pixel(x as i32, y as i32);
-            if px[3] > 0 {
+            if px[3] >= SHOW_ALPHA {
                 p.seen[(y / TILE) * t + x / TILE] = true;
             }
             data[i..i + 4].copy_from_slice(&px);
@@ -359,7 +395,8 @@ fn paint(
     // Haze is off on Low quality, while a map is shown and where the air is
     // clean.
     let hazy = *quality != GraphicsQuality::Low && *mode == OverlayMode::None;
-    let shown = hazy && tex.haze.shown.contains(&true);
+    let full = show_blend() == Some("full");
+    let shown = hazy && (full || tex.haze.shown.contains(&true));
     for (mut v, _) in &mut haze {
         v.set_if_neq(if shown {
             Visibility::Inherited
@@ -379,7 +416,7 @@ fn paint(
     *last_mode = Some(*mode);
     // The layers' meshes cover the tiles with something to show (re-meshed
     // when that changes: a few quads).
-    if hazy && band(&mut images, &mut tex.haze, n, dt, 1.0, |x, y| haze_px(f, x, y)) {
+    if hazy && band(&mut images, &mut tex.haze, n, dt, 1.0, |x, y| haze_px(f, x, y)) && !full {
         for ((_, m), y) in haze.iter().zip(HAZE_Y) {
             if tex.haze.shown.contains(&true)
                 && let Some(mut mesh) = meshes.get_mut(&m.0)
@@ -389,6 +426,7 @@ fn paint(
         }
     }
     if band(&mut images, &mut tex.stain, n, dt, 4.0, |x, y| stain_px(f, x, y))
+        && !full
         && tex.stain.shown.contains(&true)
         && let Ok((_, m)) = stain.single()
         && let Some(mut mesh) = meshes.get_mut(&m.0)
@@ -396,7 +434,7 @@ fn paint(
         *mesh = tile_mesh(n, &tex.stain.shown, STAIN_Y);
     }
     // (An empty layer is hidden, not given a mesh without vertices.)
-    let any = tex.stain.shown.contains(&true);
+    let any = full || tex.stain.shown.contains(&true);
     if let Ok((mut v, _)) = stain.single_mut() {
         v.set_if_neq(if any { Visibility::Inherited } else { Visibility::Hidden });
     }

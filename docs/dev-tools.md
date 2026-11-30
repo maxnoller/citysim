@@ -30,6 +30,7 @@ Where the code lives:
 | Every generated model side by side | `CITYSIM_DEMO=models` + stills | none |
 | Interface states with hover or tools | `CITYSIM_UI_SHOTS` | Xvfb |
 | Frame times, hitches, tool cost | `CITYSIM_BENCH`, `scripts/perf-check.sh` | none |
+| Entities, meshes, memory and main-thread time per resident against a budget | `scripts/frame-budget.sh` | none |
 | Video, follow-camera measurements | `CITYSIM_RECORD`, `scripts/follow-check.sh` | none |
 | Play with real OS input | `CITYSIM_CONTROL` + `scripts/play.py` | Xvfb |
 | Balance numbers, traffic, renders without Bevy | `cargo run -p citysim_sim --release --example NAME` | none |
@@ -271,6 +272,17 @@ Targets: quality switch <= 50 ms; any action <= 33 ms (information only at 20,00
 run builds the demo cities (about a minute for 10,000, a few for 20,000). `PERF_CHECK_ONLY=quality,actions10k` picks
 runs, `PERF_CHECK_SIZE` and `PERF_CHECK_QUALITY` override. Results go to `dir` (default
 `/tmp/citysim-perf-<time>`).
+
+### `scripts/frame-budget.sh [BASE [HEAD]]`
+
+The figures a change is held to without a graphics card (`performance.md`, "The frame budget"): the release game
+windowless on `hierarchy` seed 3 at 20,000 residents, High, the simulation paused, 320x180, 250 frames, for this
+checkout against `origin/main` (or `BASE`, or `BASE` against `HEAD`; another commit builds in a worktree of its own
+under `~/.cache/citysim/frame-budget`, its target directory seeded from this checkout's release build). Every
+`CITYSIM_BENCH` report has the `budget` section it reads: per 1,000 residents entities, entities with a mesh, mesh
+assets and mesh memory, and the main thread's average ms a frame with its parts. `scripts/frame-budget.py DIR`
+prints the table and exits 1 over budget. `FRAME_BUDGET_ONLY=1` runs this checkout alone; `FRAME_BUDGET_POP`,
+`FRAME_BUDGET_FRAMES`, `FRAME_BUDGET_OUT` override. About 6 minutes a run on a software renderer.
 
 ## Video recording: `CITYSIM_RECORD`
 

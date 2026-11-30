@@ -15,6 +15,29 @@ stay ready for a much larger map. These are the rules that keep it there. The me
 | the average frame at 20,000 residents | 60 fps |
 | the simulation at 12x against 1x | < 2 ms more a frame |
 
+## The frame budget (checked by `scripts/frame-budget.sh`, no graphics card needed)
+
+A frame's cost on the main thread follows the number of entities and meshes Bevy walks every frame (visibility,
+visibility ranges, extraction, batching), and the card's memory follows the meshes. Those can be measured on any
+machine, software renderer included, so a change is held to them before the owner's card sees it.
+`scripts/frame-budget.sh [BASE [HEAD]]` builds both commits (each in a worktree of its own), runs the release game
+windowless on the avenue city of 20,000 residents (`hierarchy`, seed 3) on High with the simulation paused, a small
+image, 250 frames, and `scripts/frame-budget.py` prints the table from the benchmark's `budget` section
+(`CITYSIM_BENCH` writes it in every report):
+
+| figure, per 1,000 residents | budget | before #86 (7a66954) | `main` before this budget (b4bc77f) | with it |
+|---|---|---|---|---|
+| entities | <= 750 | 715 | 1,930 | 470 |
+| entities with a mesh | <= 450 | 375 | 1,290 | 230 |
+| mesh assets | <= 250 | 110 | 330 | 190 |
+| mesh memory (MB) | <= 27.5 | 22.2 | 39.4 | 22.6 |
+| main thread a frame | the base's x 1.05 + 0.15 ms | | | |
+
+The script exits 1 when the head is over any of them. The main thread's figure is the average of the frames (its
+parts as the benchmark names them: `pre`, `input`, `tools`, `sim_cmds`, `render_set`, `post`) against the base run in
+the same session; on a shared machine run it twice. Change a budget here and in `frame-budget.py` together, with the
+measurement that justifies it in the commit.
+
 Frame times only mean something on a quiet machine with a real GPU. A software renderer, as on the cloud sandboxes,
 can measure CPU times of the game's own systems and the simulation, and the deterministic counts:
 `camera_triangles_k`, entities, meshes, draw calls.
