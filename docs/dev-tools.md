@@ -170,7 +170,9 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
-  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-grid-avenues`,
+  `zone-grid-streets` (a 3 x 3 grid built on open land and the zone tool over it; `CITYSIM_SHOT_GRID=spacing,degrees`,
+  100 and 45; `CITYSIM_SHOT_ZONE_FIRST=1` builds the first road and zones beside it before the rest), `zone-fill-new-world`
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.
