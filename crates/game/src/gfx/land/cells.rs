@@ -255,15 +255,62 @@ pub fn cells_by_chunk(
     chunk: f32,
     keep: impl Fn(&ZoneCell) -> bool,
 ) -> HashMap<IVec2, Vec<CellView>> {
+    let all = world
+        .zoning
+        .lattices()
+        .flat_map(|(id, l)| l.cells.keys().map(move |&(i, j)| CellRef::new(id, i, j)));
+    views_by_chunk(world, edges, cache, chunk, keep, all)
+}
+
+/// How far beyond a chunk the cells drawn beside its cells are looked at
+/// (their neighbours across an edge), metres.
+const NEIGHBOUR_M: f32 = 24.0;
+
+/// [`cells_by_chunk`] for the chunks `only`: the same cells and views for
+/// those chunks, found through the zoning's spatial index, so redoing the
+/// chunks an edit reached costs what they hold, not the whole map. The
+/// cells within [`NEIGHBOUR_M`] around them are made too (they are the
+/// neighbours across their edges): other chunks' lists hold only those.
+pub fn cells_by_chunk_in(
+    world: &World,
+    edges: &RoadEdges,
+    cache: &mut FitCache,
+    chunk: f32,
+    keep: impl Fn(&ZoneCell) -> bool,
+    only: &[IVec2],
+) -> HashMap<IVec2, Vec<CellView>> {
+    let mut cand: Vec<CellRef> = Vec::new();
+    for c in only {
+        let lo = c.as_vec2() * chunk - NEIGHBOUR_M;
+        let hi = (c.as_vec2() + 1.0) * chunk + NEIGHBOUR_M;
+        cand.extend(citysim_sim::zoning::cells_in_box(world, lo.into(), hi.into()));
+    }
+    cand.sort_by_key(|c| (c.lattice, c.i, c.j));
+    cand.dedup();
+    views_by_chunk(world, edges, cache, chunk, keep, cand.into_iter())
+}
+
+fn views_by_chunk(
+    world: &World,
+    edges: &RoadEdges,
+    cache: &mut FitCache,
+    chunk: f32,
+    keep: impl Fn(&ZoneCell) -> bool,
+    cells: impl Iterator<Item = CellRef>,
+) -> HashMap<IVec2, Vec<CellView>> {
     let mut out: HashMap<IVec2, Vec<CellView>> = HashMap::new();
     let mut shaped: Vec<(IVec2, usize)> = Vec::new();
-    for (id, l) in world.zoning.lattices() {
-        for (&(i, j), zc) in &l.cells {
+    for cell in cells {
+        let Some(l) = world.zoning.lattice(cell.lattice) else {
+            continue;
+        };
+        let (i, j) = (cell.i, cell.j);
+        {
+            let Some(zc) = l.cells.get(&(i, j)) else { continue };
             if !zc.usable() || !keep(zc) {
                 continue;
             }
             let lot = cell_lot(l, i, j);
-            let cell = CellRef::new(id, i, j);
             // Cells a road runs through, or that only a sliver of is left
             // of, are not drawn as land.
             let Some(quad) = cache.quad(l, cell, edges) else {

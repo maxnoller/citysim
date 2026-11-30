@@ -135,6 +135,51 @@ mod tests {
         }
     }
 
+    /// The cells of a few chunks made alone are those of a whole-map pass
+    /// (the zone overlay and the lot markers redo only the chunks an edit
+    /// reached).
+    #[test]
+    fn cells_of_some_chunks_are_those_of_the_whole_map() {
+        use citysim_sim::{Command, Curve, RoadKind};
+        for build in [
+            citysim_sim::scenarios::european as fn(&mut World) -> _,
+            citysim_sim::scenarios::organic,
+        ] {
+            let mut w = World::new(5);
+            w.economy.money = i64::MAX / 4;
+            build(&mut w);
+            let _ = w.apply(Command::Clearing(Box::new(Command::BuildCurve {
+                curve: Curve::new([900.0, 950.0], [960.0, 940.0], [1020.0, 1000.0], [1040.0, 1080.0]),
+                kind: RoadKind::Street,
+            })));
+            for _ in 0..citysim_sim::balance::TICKS_PER_DAY {
+                w.step();
+            }
+            let e = RoadEdges::new(&w);
+            for (chunk, keep) in [
+                (256.0f32, (|z: &citysim_sim::zoning::ZoneCell| z.zone.is_some()) as fn(&_) -> bool),
+                (128.0, |z| z.zone.is_some() && z.building.is_none()),
+            ] {
+                let mut fits = FitCache::default();
+                let all = cells_by_chunk(&w, &e, &mut fits, chunk, keep);
+                assert!(!all.is_empty());
+                let mut keys: Vec<IVec2> = all.keys().copied().collect();
+                keys.sort_by_key(|c| (c.x, c.y));
+                for pick in [keys.clone(), keys.iter().step_by(3).copied().collect()] {
+                    let mut fits = FitCache::default();
+                    let some = cells_by_chunk_in(&w, &e, &mut fits, chunk, keep, &pick);
+                    for c in &pick {
+                        let (a, b) = (&all[c], &some[c]);
+                        assert_eq!(a.len(), b.len(), "chunk {c}: cells");
+                        for (x, y) in a.iter().zip(b) {
+                            assert_eq!(x, y, "chunk {c}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_lot_clear_of_roads_is_left_alone() {
         let e = edges(vec![(vec![Vec2::new(-50.0, 30.0), Vec2::new(50.0, 30.0)], 4.0)]);

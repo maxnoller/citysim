@@ -56,7 +56,17 @@ struct ZoneChunks {
     key: Option<ChunkKey>,
     shown: bool,
     chunks: HashMap<IVec2, (u64, Entity, bool)>,
+    /// Chunks the world's changes reached since they were last made (kept
+    /// while the overlay is hidden), and the world and land setting the
+    /// rest were made for.
+    dirty: crate::gfx::follow::DirtyChunks,
+    made_for: Option<(u64, bool)>,
 }
+
+/// How far from a change of the zoning or the roads a chunk's drawing can
+/// change (the cells' fit, their land shapes, the neighbours across their
+/// edges), metres.
+const CHANGE_REACH_M: f32 = 24.0;
 
 pub struct ZonesPlugin;
 
@@ -164,8 +174,15 @@ fn rebuild_zones(
     mut vis: Query<&mut Visibility>,
     edges: Res<RoadEdges>,
     mut fits: ResMut<land::FitCache>,
+    changes: Option<Res<crate::gfx::follow::WorldChanges>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("zones::rebuild_zones");
+    use citysim_sim::changes::Kind;
+    if let Some(ch) = &changes {
+        state
+            .dirty
+            .mark(ch, &[Kind::Grid, Kind::Roads], CHUNK_M, CHANGE_REACH_M);
+    }
     let show = full_overlay(*mode, *tool);
     if show != state.shown {
         state.shown = show;
@@ -193,17 +210,32 @@ fn rebuild_zones(
     }
     state.key = Some(key);
     let world = &sim.world;
-    let by_chunk = land::cells_by_chunk(world, &edges, &mut fits, CHUNK_M, |z| {
-        z.zone.is_some() || (land && z.building.is_none())
-    });
+    let keep = |z: &citysim_sim::zoning::ZoneCell| z.zone.is_some() || (land && z.building.is_none());
+    // Only the chunks the changes reached (every chunk for another world,
+    // another land setting, a change the log could not place, or without
+    // the log).
+    let made_for = (sim.generation, land);
+    let full = changes.is_none() || state.made_for != Some(made_for) || state.dirty.all;
+    state.made_for = Some(made_for);
+    let (by_chunk, mut keys) = if full {
+        let by_chunk = land::cells_by_chunk(world, &edges, &mut fits, CHUNK_M, keep);
+        // Chunks that lost all their zones too.
+        let mut keys: Vec<IVec2> = by_chunk.keys().copied().collect();
+        keys.extend(state.chunks.keys().copied());
+        (by_chunk, keys)
+    } else {
+        let only: Vec<IVec2> = state.dirty.chunks().collect();
+        (
+            land::cells_by_chunk_in(world, &edges, &mut fits, CHUNK_M, keep, &only),
+            only,
+        )
+    };
+    state.dirty.clear_all();
     let zones: HashMap<CellRef, Zone> = by_chunk
         .values()
         .flatten()
         .filter_map(|c| Some((c.cell, c.zone?)))
         .collect();
-    // Chunks that lost all their zones too.
-    let mut keys: Vec<IVec2> = by_chunk.keys().copied().collect();
-    keys.extend(state.chunks.keys().copied());
     keys.sort_by_key(|c| (c.x, c.y));
     keys.dedup();
     for c in keys {
