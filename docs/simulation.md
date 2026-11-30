@@ -766,9 +766,9 @@ extension block 20.
 - **Scripted player** (`scenarios::transit::TransitPlayer`): a depot near the highway, then lines across the town
   through its centre (`radial_layouts`, stops every `STOP_GAP_M` on long legs: `densify`), laid out again (routes
   anew, buses kept) when the town has grown by half; a bus more on lines that ran full, one less on nearly empty
-  ones. With `trams`, once it has `TRAM_MONEY` the first line across the centre is a tram line instead
-  (`make_tram_line`: track along `tram_corridor`, the straight run of avenues nearest the centre carried on straight
-  at both ends, stops about `TRAM_STOP_GAP_M` apart; a tram depot near an end, joined by track). The `headless`
+  ones. With `trams`, once it has `TRAM_MONEY` beyond its reserve, also a tram line (tried once a day until one runs:
+  `make_tram_line`: track along `tram_corridor`, the straightest long road run nearest the centre, stops about
+  `TRAM_STOP_GAP_M` apart; a tram depot near an end, joined by track). The `headless`
   example runs it in `hierarchy` and `european` (from 2,500 residents, with trams); `*_no_transit` are the same towns
   without.
 

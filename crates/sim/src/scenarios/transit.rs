@@ -1,8 +1,9 @@
 //! The scripted cities' public transport player: a depot near the highway, then lines laid over the town as a
 //! sensible player would (stops about every `STOP_SPACING_M` on the streets and avenues, lines across the town
 //! through its centre, so they cross and people can change), vehicles added where they run full and taken off where
-//! they run empty. Once it can afford it, the busiest of those lines becomes a tram line: track along it (a
-//! reserved strip on avenues, in the street elsewhere), a tram depot near the highway with track to the line.
+//! they run empty. Once it can afford it, a tram line across the centre too: track along the straightest long road
+//! through the middle (a reserved strip on avenues, in the street elsewhere), a tram depot near an end with track
+//! to the line.
 //! Every change goes through commands.
 
 use crate::transit::{Fleet, LineId, PointRef, StopRef, TrackKind, TransitCommand};
@@ -16,8 +17,9 @@ pub const STOP_GAP_M: f32 = 230.0;
 pub const BAND_M: f32 = 420.0;
 /// A tram line stops about this often, metres.
 pub const TRAM_STOP_GAP_M: f32 = 320.0;
-/// The player lays a tram line once it has this much money (track, a depot, trams).
-pub const TRAM_MONEY: i64 = 260_000;
+/// The player lays a tram line once it has this much money beyond its reserve (track, a depot, trams: about
+/// $120,000 for a 1.5 km line).
+pub const TRAM_MONEY: i64 = 150_000;
 
 /// Places for stops on the roads: the middle of every street and avenue long enough for one, then about one every
 /// `spacing` metres of those (the first found in position order).
@@ -360,8 +362,10 @@ pub struct TransitPlayer {
     laid_at: u32,
     /// Day the vehicles were last looked at.
     tuned_day: u32,
-    /// Trams too: the first line across the centre becomes a tram line once there is money for it.
+    /// Trams too: a tram line across the centre once there is money for it (`TRAM_MONEY` beyond the reserve).
     pub trams: bool,
+    /// Day a tram line was last tried.
+    tram_day: u32,
 }
 
 impl TransitPlayer {
@@ -378,6 +382,19 @@ impl TransitPlayer {
         if grown && w.economy.money > reserve + 30_000 && ensure_depot(w) {
             opened = self.lay_out(w);
             self.laid_at = pop;
+        }
+        // A tram line, tried once a day until one runs.
+        if self.trams
+            && self.laid_at > 0
+            && w.time.day != self.tram_day
+            && w.economy.money > reserve + TRAM_MONEY
+            && !w.transit.lines.values().any(|l| l.fleet.is_tram())
+        {
+            self.tram_day = w.time.day;
+            let way = tram_corridor(w, town_centre(w), TRAM_STOP_GAP_M);
+            if make_tram_line(w, &way).is_some() {
+                opened += 1;
+            }
         }
         if w.time.day != self.tuned_day && w.time.hour() > 1.0 {
             self.tuned_day = w.time.day;
@@ -399,23 +416,11 @@ impl TransitPlayer {
             .map(|(id, _)| id)
             .collect();
         old.reverse();
-        let mut tram = w.transit.lines.values().any(|l| l.fleet.is_tram()) || !self.trams;
         let stops = stop_places(w, STOP_SPACING_M);
         let pool = stop_places(w, 60.0);
         let mut n = 0;
         let centre = town_centre(w);
-        let mut layouts = radial_layouts(&stops, centre);
-        // The longest first: the tram's, once there is money for track along it.
-        layouts.sort_by(|a, b| b.len().cmp(&a.len()));
-        for layout in layouts {
-            if !tram && w.economy.money > TRAM_MONEY {
-                tram = true;
-                let way = tram_corridor(w, centre, TRAM_STOP_GAP_M);
-                if make_tram_line(w, &way).is_some() {
-                    n += 1;
-                    continue;
-                }
-            }
+        for layout in radial_layouts(&stops, centre) {
             let layout = densify(&layout, &pool, STOP_GAP_M);
             let line = old.pop();
             if draw_line_as(w, line, &layout).is_some() {
