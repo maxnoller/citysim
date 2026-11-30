@@ -441,17 +441,17 @@ fn dump_roads(app: &mut App, path: &std::path::Path) {
             continue;
         }
         let Some(m) = meshes.get(&mesh.0) else { continue };
-        let (
-            Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)),
-            Some(bevy::mesh::VertexAttributeValues::Float32x4(cs)),
-            Some(bevy::mesh::Indices::U32(idx)),
-        ) = (
-            m.attribute(Mesh::ATTRIBUTE_POSITION),
-            m.attribute(Mesh::ATTRIBUTE_COLOR),
-            m.indices(),
-        )
+        let (Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)), Some(idx)) =
+            (m.attribute(Mesh::ATTRIBUTE_POSITION), m.indices())
         else {
             continue;
+        };
+        let bevy::mesh::Indices::U32(idx) = idx else { continue };
+        // (Colours are half floats in most meshes: `mesh_util::ATTRIBUTE_COLOR_HALF`.)
+        let cs: Vec<[f32; 4]> = match m.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) => c.clone(),
+            Some(bevy::mesh::VertexAttributeValues::Float16x4(c)) => c.iter().map(|c| c.map(f32::from)).collect(),
+            _ => continue,
         };
         for t in idx.chunks(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| ps[i as usize]);

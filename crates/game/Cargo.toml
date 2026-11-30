@@ -16,6 +16,9 @@ ui = ["dep:sysinfo"]
 citysim_sim.workspace = true
 bevy.workspace = true
 slotmap.workspace = true
+# Half floats for the vertex colours (`gfx::mesh_util`): the version Bevy's
+# meshes use.
+half = "2.7"
 # The performance panel's process CPU and memory figures (ui); the same
 # version and features Bevy's own system-information diagnostics use.
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"], optional = true }

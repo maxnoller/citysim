@@ -6,7 +6,7 @@
 //! thousands of objects batch together.
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues, VertexFormat};
 use bevy::prelude::*;
 
 use super::palette::lin;
@@ -498,13 +498,43 @@ impl MeshBuilder {
     }
 
     fn build_with(self, usage: RenderAssetUsages) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, usage)
+        let normals: Vec<[i8; 4]> = self.nrm.iter().map(|n| pack_normal(*n)).collect();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
+            .with_inserted_attribute(ATTRIBUTE_NORMAL_PACKED, VertexAttributeValues::Snorm8x4(normals))
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-            .with_inserted_indices(Indices::U32(self.idx))
+            .with_inserted_indices(Indices::U32(self.idx));
+        // Half floats where the alpha (a surface's second coordinate) keeps
+        // its precision; a mesh with large ones (squares' setts carry world
+        // metres) keeps full floats.
+        if self.col.iter().all(|c| c.iter().all(|v| v.abs() <= HALF_COLOUR_MAX)) {
+            let half: Vec<[half::f16; 4]> = self.col.iter().map(|c| c.map(half::f16::from_f32)).collect();
+            mesh.with_inserted_attribute(ATTRIBUTE_COLOR_HALF, VertexAttributeValues::Float16x4(half))
+        } else {
+            mesh.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
+        }
     }
+}
+
+/// The city's vertices are 32 bytes, not 48: a mesh's memory and the
+/// vertices every pass (the shadow cascades too) reads are two thirds.
+/// Normals in 8 bits a component (flat faces: within half a degree; the
+/// shader takes the first three of the four as its `vec3`); colours as half
+/// floats where every value is within `HALF_COLOUR_MAX` (the alpha's
+/// coordinates then keep a hundredth of a metre and better). Positions and
+/// the glow tag (`uv`: metres along a road) stay full floats. The same
+/// attribute ids as Bevy's own (1, 5; `tests`), so the mesh pipeline finds
+/// them.
+pub const ATTRIBUTE_NORMAL_PACKED: MeshVertexAttribute =
+    MeshVertexAttribute::new("Vertex_Normal", 1, VertexFormat::Snorm8x4);
+pub const ATTRIBUTE_COLOR_HALF: MeshVertexAttribute =
+    MeshVertexAttribute::new("Vertex_Color", 5, VertexFormat::Float16x4);
+const HALF_COLOUR_MAX: f32 = 32.0;
+
+/// A unit normal in 8 bits a component (`Snorm8x4`, w = 0).
+pub fn pack_normal(n: [f32; 3]) -> [i8; 4] {
+    let q = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+    [q(n[0]), q(n[1]), q(n[2]), 0]
 }
 
 /// Triangles and bytes of each GPU-only mesh, noted when it was added.
@@ -559,7 +589,35 @@ pub fn signed_area(p: &[Vec2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn packed_attributes_take_the_places_of_bevys_own() {
+        assert_eq!(ATTRIBUTE_NORMAL_PACKED.id, Mesh::ATTRIBUTE_NORMAL.id);
+        assert_eq!(ATTRIBUTE_COLOR_HALF.id, Mesh::ATTRIBUTE_COLOR.id);
+        // A city mesh: half colours, packed normals; one with world metres
+        // in its alpha keeps full floats.
+        let mut m = MeshBuilder::new();
+        m.quad_up(
+            [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, 1.0), Vec3::Z],
+            [0.5, 0.25, 0.125, 3.5],
+        );
+        let mesh = m.clone().build();
+        assert!(matches!(
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+            Some(VertexAttributeValues::Float16x4(_))
+        ));
+        assert!(matches!(
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+            Some(VertexAttributeValues::Snorm8x4(n)) if n[0] == [0, 127, 0, 0]
+        ));
+        for c in &mut m.col {
+            c[3] = 1234.5;
+        }
+        assert!(matches!(
+            m.build().attribute(Mesh::ATTRIBUTE_COLOR),
+            Some(VertexAttributeValues::Float32x4(_))
+        ));
+    }
 
     fn positions(mesh: &Mesh) -> Vec<[f32; 3]> {
         let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
