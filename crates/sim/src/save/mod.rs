@@ -1160,6 +1160,9 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         crate::drive::ensure_tables(&mut world);
         // (The buildings' index: edits keep it from here.)
         crate::spatial::largest_lot(&world);
+        // Every junction's tables for every pair of vehicle sizes, as the
+        // driving step would ask for them, worked out now and side by side.
+        crate::junction::warm_tables(&world.traffic.junction_states);
     }
     {
         let _p = crate::prof::span("load.check_settled");

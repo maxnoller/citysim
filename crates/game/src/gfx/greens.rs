@@ -54,6 +54,9 @@ struct GreenState {
     serial: Option<u64>,
     /// Each face's leftover and green.
     book: FaceBook<(Option<Leftover>, Option<Entity>)>,
+    /// Faces found that are still to be made (their leftover and green), a
+    /// few a frame within the shared rebuild budget, in order.
+    pending: std::collections::BTreeSet<FaceKey>,
 }
 
 /// The faces of the road graph a renderer keeps, each with a value, and the
@@ -83,7 +86,7 @@ impl<V> FaceBook<V> {
         &mut self,
         world: &citysim_sim::World,
         segs: Option<Vec<citysim_sim::SegmentId>>,
-    ) -> (Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>, Vec<V>) {
+    ) -> (Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>, Vec<(FaceKey, V)>) {
         let (faces_now, mut old) = match segs {
             Some(segs) => {
                 // The faces round those segments go (kept aside: one found
@@ -118,7 +121,7 @@ impl<V> FaceBook<V> {
             }
         }
         self.by_seg.retain(|_, f| !f.is_empty());
-        (new, old.into_values().map(|(v, _)| v).collect())
+        (new, old.into_iter().map(|(k, (v, _))| (k, v)).collect())
     }
 
     fn insert(&mut self, k: FaceKey, v: V, segs: Vec<citysim_sim::SegmentId>) {
@@ -160,7 +163,14 @@ pub struct GreensPlugin;
 impl Plugin for GreensPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Greens>()
-            .configure_sets(Update, GreensUpdate.in_set(GameSet::Render))
+            // (Its parks share the rebuild budget; the trees read them.)
+            .configure_sets(
+                Update,
+                GreensUpdate
+                    .in_set(GameSet::Render)
+                    .after(super::follow::Rebuild::Yards)
+                    .before(super::follow::Rebuild::Trees),
+            )
             .add_systems(Update, update_greens.in_set(GreensUpdate));
     }
 }
@@ -175,27 +185,27 @@ fn update_greens(
     mut meshes: ResMut<Assets<Mesh>>,
     layout: Option<Res<super::roads::SharedLayout>>,
     changes: Option<Res<super::follow::WorldChanges>>,
+    rebuild: Option<Res<super::follow::RebuildBudget>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("greens::update_greens");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
-    if state.key == Some(key) {
+    if state.key == Some(key) && state.pending.is_empty() {
         return;
     }
-    let same_world = state.key.is_some_and(|k| k.0 == key.0);
-    state.key = Some(key);
-    // The faces to look at again (see `touched_segments`).
-    let layout = layout.filter(|l| l.key == Some(key));
-    let local = match (&layout, &changes) {
-        (Some(l), Some(c)) if same_world && !c.new_world => {
-            touched_segments(l, state.serial, &c.dirty[citysim_sim::changes::Kind::Grid as usize])
-        }
-        _ => None,
-    };
-    state.serial = layout.as_ref().map(|l| l.serial);
-    let (new, gone) = state.book.refresh(world, local);
+    let share = rebuild.as_deref().map(|r| r.share());
     let mut changed = false;
-    for (k, segs) in new {
+    if state.key != Some(key) {
+        changed |= follow_roads(&mut state, &sim, key, layout.as_deref(), changes.as_deref(), &mut commands);
+    }
+    // The parks of new faces, as many as the budget allows (at least one).
+    let mut n = 0;
+    while let Some(&k) = state.pending.first() {
+        if share.as_ref().is_some_and(|s| !s.may_start(n)) {
+            break;
+        }
+        n += 1;
+        state.pending.remove(&k);
         let left = faces::leftover(world, k.0, k.1);
         changed |= left.is_some();
         let entity = left.as_ref().and_then(|l| {
@@ -212,13 +222,8 @@ fn update_greens(
                     .id(),
             )
         });
-        state.book.insert(k, (left, entity), segs);
-    }
-    // Faces that are gone.
-    for (left, e) in gone {
-        changed |= left.is_some();
-        if let Some(e) = e {
-            commands.entity(e).despawn();
+        if let Some(v) = state.book.by_face.get_mut(&k) {
+            v.0 = (left, entity);
         }
     }
     if changed {
@@ -232,6 +237,48 @@ fn update_greens(
         greens.areas = areas;
         greens.version += 1;
     }
+}
+
+/// The book follows a road edit: the faces round what it touched walked
+/// again, new ones queued, gone ones taken down. Whether a green went.
+fn follow_roads(
+    state: &mut GreenState,
+    sim: &SimWorld,
+    key: (u64, u64),
+    layout: Option<&super::roads::SharedLayout>,
+    changes: Option<&super::follow::WorldChanges>,
+    commands: &mut Commands,
+) -> bool {
+    let world = &sim.world;
+    let same_world = state.key.is_some_and(|k| k.0 == key.0);
+    state.key = Some(key);
+    // The faces to look at again (see `touched_segments`).
+    let layout = layout.filter(|l| l.key == Some(key));
+    let local = match (&layout, &changes) {
+        (Some(l), Some(c)) if same_world && !c.new_world => {
+            touched_segments(l, state.serial, &c.dirty[citysim_sim::changes::Kind::Grid as usize])
+        }
+        _ => None,
+    };
+    state.serial = layout.as_ref().map(|l| l.serial);
+    let (new, gone) = state.book.refresh(world, local);
+    if !same_world {
+        state.pending.clear();
+    }
+    for (k, segs) in new {
+        state.book.insert(k, (None, None), segs);
+        state.pending.insert(k);
+    }
+    // Faces that are gone.
+    let mut changed = false;
+    for (k, (left, e)) in gone {
+        state.pending.remove(&k);
+        changed |= left.is_some();
+        if let Some(e) = e {
+            commands.entity(e).despawn();
+        }
+    }
+    changed
 }
 
 /// Distance (metres) of every inside sample to the nearest outside one

@@ -292,6 +292,31 @@ pub struct ClearTable {
     pub(crate) hold_at: Vec<f32>,
 }
 
+/// Work out every junction's tables now ([`Pairs::get`] of each), on as many
+/// threads as the machine has (each table is a function of its junction's
+/// movements alone, so which thread works it out changes nothing).
+pub(crate) fn warm_tables(states: &crate::side::SideTable<NodeId, JunctionState>) {
+    let all: Vec<&JunctionState> = states.values().filter(|j| !j.clear_after.pairs.is_empty()).collect();
+    let warm = |js: &[&JunctionState]| {
+        for j in js {
+            for k in 0..9 {
+                let _ = j.clear_after.pairs.get(&j.movements, k);
+            }
+        }
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
+    if threads <= 1 || all.len() < 32 {
+        warm(&all);
+        return;
+    }
+    let per = all.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        for part in all.chunks(per) {
+            s.spawn(move || warm(part));
+        }
+    });
+}
+
 /// [`ClearTable::pairs`]: the nine tables of [`build_tables`], each worked
 /// out the first time it is asked for (`tier_tables`: a pair of tiers and
 /// its mirror together). Absent until [`Pairs::due`]: then the readers fall

@@ -589,6 +589,8 @@ struct Spawned {
 /// Chunks of the buildings' change tracking, metres, and how far from a
 /// change a building can change (its fit follows the road edges near it).
 const BCHUNK_M: f32 = 64.0;
+/// Chunks of buildings redone in one frame after an edit, at most.
+const MAX_CHUNKS_PER_FRAME: usize = 12;
 const BREACH_M: f32 = 48.0;
 
 /// Buildings spawned per frame while a loaded world fills in (spawning all
@@ -873,10 +875,15 @@ fn sync_buildings(
                 .then((a.x, a.y).cmp(&(b.x, b.y)))
         });
         let room = (super::follow::REBUILD_MS - rebuild.used_ms()).max(0.0);
+        // (A first estimate errs on the slow side; a frame takes at most a
+        // few chunks whatever the estimate says.)
+        let per = if sp.ms_per_chunk > 0.0 { sp.ms_per_chunk } else { 1.0 };
         let n = if rebuild.unlimited() {
             usize::MAX
         } else {
-            ((room / sp.ms_per_chunk.max(0.01)) as usize).max(usize::from(share.may_start(0)))
+            ((room / per.max(0.05)) as usize)
+                .min(MAX_CHUNKS_PER_FRAME)
+                .max(usize::from(share.may_start(0)))
         };
         for c in order.into_iter().take(n) {
             sp.dirty.clear(c);
@@ -986,7 +993,24 @@ fn sync_buildings(
         by_chunk.forget(id);
     }
     let mut missing: Vec<(BuildingId, &Building)> = Vec::new();
-    for (id, b) in buildings.iter() {
+    // The buildings of this frame's chunks (every building for a new world):
+    // through the simulation's spatial index, in id order.
+    let candidates: Vec<BuildingId> = if full {
+        buildings.keys().collect()
+    } else {
+        let mut v: Vec<BuildingId> = dirty
+            .chunks()
+            .flat_map(|c| {
+                let lo = c.as_vec2() * BCHUNK_M;
+                citysim_sim::zoning::buildings_in_box(world, lo.into(), (lo + BCHUNK_M).into())
+            })
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    for id in candidates {
+        let Some(b) = buildings.get(id) else { continue };
         if !near(b) {
             continue;
         }

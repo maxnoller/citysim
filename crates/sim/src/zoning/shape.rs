@@ -96,3 +96,16 @@ pub fn cells_in_box(world: &World, lo: [f32; 2], hi: [f32; 2]) -> Vec<CellRef> {
     }
     out
 }
+
+/// The buildings whose footprint's box may touch the box `lo..hi` (sim
+/// metres), in id (slot) order, found through the buildings' spatial index
+/// (renderers redoing the area an edit reached; filter by position for an
+/// exact answer).
+pub fn buildings_in_box(world: &World, lo: [f32; 2], hi: [f32; 2]) -> Vec<BuildingId> {
+    let mut slots = Vec::new();
+    crate::spatial::buildings_near(world, lo, hi, &mut slots);
+    slots
+        .into_iter()
+        .filter_map(|k| world.buildings.key_at(k as usize))
+        .collect()
+}
