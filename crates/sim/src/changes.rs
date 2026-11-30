@@ -133,3 +133,103 @@ impl World {
         out
     }
 }
+
+// ------------------------------------------------------ what roads touched ----
+
+/// What road edits touched, for the simulation's own derived state that is
+/// kept up to date where an edit changed it instead of being made again
+/// (kerb spaces, the walking network, the zoning indices): per edit, the
+/// segments made, changed or removed, and the nodes whose junction was built
+/// afresh (its arms, set-backs or ring may differ). A reader keeps a
+/// [`TouchCursor`]; [`touched_since`] gives what was touched since, or
+/// `None` when the record cannot say (a fresh reader, one that fell more
+/// than the record's length behind, a world just loaded or copied for
+/// commands, roads changed without an edit being recorded): then it makes
+/// everything again. Not saved; it only says where to look, never what to
+/// find there.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TouchLog {
+    next: u64,
+    entries: VecDeque<(u64, Touch)>,
+    /// `versions.roads` the entries account for.
+    noted: u64,
+    /// Nodes `traffic::sync_junctions` built afresh since the last edit was
+    /// recorded.
+    pub(crate) pending_nodes: Vec<crate::roads::NodeId>,
+}
+
+/// One thing a road edit touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Touch {
+    Segment(crate::roads::SegmentId),
+    Node(crate::roads::NodeId),
+}
+
+/// Where a reader of the [`TouchLog`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TouchCursor {
+    seq: u64,
+    /// `versions.roads` when it last read (0: never).
+    roads: u64,
+}
+
+/// Entries kept; a reader further behind makes everything again.
+const TOUCH_KEEP: usize = 65_536;
+
+/// Record what the road edit that brought `versions.roads` to its value
+/// touched (call once its junctions are built: `World::after_edit`).
+pub(crate) fn record_touched(world: &mut World, segments: impl IntoIterator<Item = crate::roads::SegmentId>) {
+    let v = world.versions.roads;
+    let log = &mut world.cache.touched;
+    let nodes = std::mem::take(&mut log.pending_nodes);
+    for t in segments
+        .into_iter()
+        .map(Touch::Segment)
+        .chain(nodes.into_iter().map(Touch::Node))
+    {
+        log.entries.push_back((log.next, t));
+        log.next += 1;
+    }
+    while log.entries.len() > TOUCH_KEEP {
+        log.entries.pop_front();
+    }
+    log.noted = v;
+}
+
+/// The segments and nodes road edits touched since `cursor` (each once, in
+/// id order), and moves the cursor to now; `None`: unknown, make
+/// everything again. Empty when the roads did not change.
+pub(crate) fn touched_since(
+    world: &World,
+    cursor: &mut TouchCursor,
+) -> Option<(Vec<crate::roads::SegmentId>, Vec<crate::roads::NodeId>)> {
+    let log = &world.cache.touched;
+    let v = world.versions.roads;
+    let first = log.entries.front().map_or(log.next, |e| e.0);
+    let known = cursor.roads != 0 && log.noted == v && cursor.seq >= first && cursor.seq <= log.next;
+    let unchanged = cursor.roads == v;
+    let out = if unchanged {
+        Some((Vec::new(), Vec::new()))
+    } else if known {
+        let mut segs = Vec::new();
+        let mut nodes = Vec::new();
+        for &(_, t) in log.entries.iter().filter(|e| e.0 >= cursor.seq) {
+            match t {
+                Touch::Segment(s) => segs.push(s),
+                Touch::Node(n) => nodes.push(n),
+            }
+        }
+        segs.sort_unstable();
+        segs.dedup();
+        nodes.sort_unstable();
+        nodes.dedup();
+        Some((segs, nodes))
+    } else {
+        None
+    };
+    *cursor = TouchCursor {
+        seq: log.next,
+        roads: v,
+    };
+    out
+}

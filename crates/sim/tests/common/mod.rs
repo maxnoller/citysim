@@ -79,6 +79,9 @@ pub fn check_consistency(w: &World, after_step: bool) {
     if let Err(e) = w.check_sim_invariants() {
         panic!("sim invariants at tick {}: {e}", w.time.tick);
     }
+    if after_step && let Err(e) = w.check_derived() {
+        panic!("derived state at tick {}: {e}", w.time.tick);
+    }
     let tick = w.time.tick;
     // Every vehicle has a trip, its pose matches its segment and progress.
     for (vid, v) in w.vehicles.iter() {

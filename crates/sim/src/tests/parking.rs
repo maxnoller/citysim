@@ -219,8 +219,7 @@ fn a_full_street_sends_drivers_further_and_then_out_of_sight() {
     let band = |w: &World, p: [f32; 2], lo: f32, hi: f32| {
         w.parking
             .index
-            .spots
-            .iter()
+            .spots()
             .any(|k| (lo..=hi).contains(&geom::dist(k.pos, p)) && !parking::taken(w, k.key))
     };
     let b = w
@@ -245,8 +244,7 @@ fn a_full_street_sends_drivers_further_and_then_out_of_sight() {
     let close: Vec<SpotKey> = w
         .parking
         .index
-        .spots
-        .iter()
+        .spots()
         .filter(|k| geom::dist(k.pos, door) <= balance::PARK_WALK_OK_M)
         .map(|k| k.key)
         .collect();
@@ -266,8 +264,7 @@ fn a_full_street_sends_drivers_further_and_then_out_of_sight() {
     let all: Vec<SpotKey> = w
         .parking
         .index
-        .spots
-        .iter()
+        .spots()
         .filter(|k| geom::dist(k.pos, door) <= balance::PARK_WALK_MAX_M + 40.0)
         .map(|k| k.key)
         .collect();

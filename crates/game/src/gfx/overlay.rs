@@ -273,7 +273,7 @@ fn parking_patches(world: &citysim_sim::World) -> MeshBuilder {
     let ix = &world.parking.index;
     // Kerb: each run of a street side, coloured by its share taken.
     let mut runs: std::collections::BTreeMap<(citysim_sim::SegmentId, u8), (u32, u32)> = Default::default();
-    for s in &ix.spots {
+    for s in ix.spots() {
         if let SpotKey::Kerb { segment, side, .. } = s.key {
             let e = runs.entry((segment, side)).or_default();
             e.1 += 1;

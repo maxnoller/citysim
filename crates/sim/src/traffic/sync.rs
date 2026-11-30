@@ -119,6 +119,10 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
         .road_change
         .take()
         .filter(|c| c.version == world.versions.roads);
+    // What the edit touched, for the state kept up to date where it did.
+    if let Some(ch) = &change {
+        crate::changes::record_touched(world, ch.segments.iter().copied());
+    }
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     // Cars of a changed box: put back on the lane they came from, or kept
     // in it just past the line.
@@ -402,6 +406,7 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
         let old = states.remove(n);
         let fresh = junction::build_state(roads, states, n, old.as_ref());
+        world.cache.touched.pending_nodes.push(n);
         if old
             .as_ref()
             .is_none_or(|o| o.arms != fresh.arms || o.movements != fresh.movements)

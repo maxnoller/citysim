@@ -110,6 +110,9 @@ pub(crate) struct Derived {
     pub(crate) ring_changes: Vec<(NodeId, Box2)>,
     /// What changed where, for renderers (`changes`).
     pub(crate) changes: crate::changes::ChangeLog,
+    /// What road edits touched, for state kept up to date where they did
+    /// (`changes::touched_since`).
+    pub(crate) touched: crate::changes::TouchLog,
     /// The fields' squares (for `zoning.zones_version`) and and
     /// pedestrian streets (for the roads and blocks): `fields::sources`.
     pub(crate) land_squares: Option<(u64, Statics)>,
