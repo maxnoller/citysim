@@ -1,55 +1,68 @@
-//! Low-poly vehicles: cars of six body types (saloon, hatchback, van,
-//! pickup, estate, SUV), delivery trucks of three (box, tipper, flatbed),
-//! long-distance lorries of five (box, tipper, flatbed, curtain-side,
-//! tanker) and moving vans. Local frame: the vehicle points along +x,
-//! centred on the origin, wheels on `y = 0`.
+//! Low-poly cars of a Western European street, lofted from a side profile:
+//! the compact hatchback, the saloon, the five-door liftback, the compact
+//! crossover, the estate, the people carrier and the panel van; vans with a
+//! box body, rigid lorries and articulated lorries are in `lorry_gen`.
+//! Local frame: the vehicle points along +x, centred on the origin, wheels
+//! on `y = 0`.
 //!
-//! A car is lofted from a side profile: the lower body between the sill
-//! (cut by round wheel arches with dark liners, the wheels set inside) and
-//! the belt line (bonnet, waist, boot, with chamfered top edges), and a
-//! glasshouse whose sides lean in (tumblehome) with glass between the
-//! pillars. Bumpers, grille, head and tail lights (night glow tags; the
-//! tail lights brighten with the `MeshTag` brake bit), and near the
-//! camera mirrors, door seams, handles and number plates.
+//! A car is the lower body between the sill (cut by round wheel arches
+//! with dark liners, the wheels set inside) and the belt line (bonnet,
+//! waist, boot, with chamfered top edges), and a glasshouse whose sides
+//! lean in (tumblehome) with glass between the pillars. Bumpers, grille,
+//! head and tail lights (night glow tags; the tail lights brighten with the
+//! `MeshTag` brake bit), number plates of the invented country (white, a
+//! teal band at the left, characters by the model's plate seed), and near
+//! the camera mirrors, door seams and handles.
 //!
-//! Three levels of detail ([`Lod`]): near (everything), mid (no small
-//! parts, simpler wheels) and far (a body and lights).
+//! Three levels of detail ([`Lod`]): near (everything, the plates'
+//! characters), mid (no small parts, simpler wheels, plain plates) and far
+//! (a body and lights). The models draw no random numbers: what varies
+//! comes from their arguments, the same at every level.
 
 use bevy::prelude::*;
 
 use super::building_gen::Lod;
+use super::glyphs;
 use super::mesh_util::{Glow, MeshBuilder};
-use super::palette::{self, lin, mix, shade};
+use super::names;
+use super::noise::hash;
+use super::palette::{self, lin, shade};
 
-/// Number of car body types.
-pub const SHAPES: u32 = 6;
-/// Number of truck body types.
-pub const TRUCK_KINDS: u32 = 3;
+/// Number of car body types (`car_model`'s `shape`): 0 saloon, 1 compact
+/// hatchback, 2 people carrier, 3 five-door liftback, 4 estate, 5 compact
+/// crossover, 6 panel van.
+#[cfg(test)]
+pub const SHAPES: u32 = 7;
+/// The panel van's shape.
+pub const PANEL_VAN: u32 = 6;
 
 /// Length and width of a car shape, metres: its class's body
-/// (`VehicleClass::dims`, the size the simulation spaces it by). Hatchbacks
-/// are compacts; saloons and SUVs cars; vans, pickups and estates estates.
+/// (`VehicleClass::dims`, the size the simulation spaces it by).
 pub fn car_size(shape: u32) -> (f32, f32) {
     let [l, w] = shape_class(shape).dims();
     (l, w)
 }
 
-/// The vehicle class a car shape is drawn for.
+/// The vehicle class a car shape is drawn for: the hatchback is a compact;
+/// saloons, liftbacks and crossovers are cars; estates and people carriers
+/// estates; the panel van a van.
 pub fn shape_class(shape: u32) -> citysim_sim::VehicleClass {
     use citysim_sim::VehicleClass as C;
     match shape {
         1 => C::Compact,
-        2..=4 => C::Estate,
+        2 | 4 => C::Estate,
+        PANEL_VAN => C::Van,
         _ => C::Car,
     }
 }
 
-/// Car paints with believable frequencies (whites, blacks, greys and
-/// silvers make two thirds of a real car park): index into
-/// `palette::CAR_BODIES` for a hash.
+/// Car paints with the shares of a European street (silver, grey, white,
+/// black and dark blue are the bulk; dark red and green some; muted
+/// colours a few; bright ones rare): index into `palette::CAR_BODIES` for a
+/// hash.
 pub fn paint(h: u32) -> usize {
     // Weights in per mille, in `CAR_BODIES` order.
-    const W: [u32; 12] = [200, 140, 150, 170, 80, 85, 25, 30, 15, 35, 45, 25];
+    const W: [u32; 12] = [170, 190, 165, 165, 95, 55, 40, 40, 25, 20, 22, 13];
     let total: u32 = W.iter().sum();
     let mut r = h % total;
     for (i, w) in W.iter().enumerate() {
@@ -60,13 +73,6 @@ pub fn paint(h: u32) -> usize {
     }
     0
 }
-
-/// Width of the delivery lorry, metres (`VehicleClass::Lorry`).
-pub const TRUCK_WIDTH: f32 = citysim_sim::balance::VEHICLE_BODY_M[4][1];
-
-/// Length of the delivery lorry, metres (`VehicleClass::Lorry`, the body the
-/// simulation spaces it by).
-pub const TRUCK_LEN: f32 = citysim_sim::balance::VEHICLE_BODY_M[4][0];
 
 /// Side profile of a body type: (x, y) points of the belt line from the
 /// front bumper to the back, the glasshouse (windscreen base, roof front,
@@ -81,6 +87,11 @@ struct Profile {
     /// Glasshouse outline (convex), counter-clockwise seen from +z:
     /// base front, roof front, roof back, base back (more allowed).
     cabin: Vec<Vec2>,
+    /// Which edges of the glasshouse (from `cabin[i]` to `cabin[i + 1]`)
+    /// are glass; empty: the steep ones that are not the roof.
+    glass: Vec<bool>,
+    /// Side glass only below this height (a van's high roof is panel).
+    glass_top: f32,
     /// Glasshouse sides lean in by this much at the roof.
     lean: f32,
     /// Front and rear faces: the nose and tail lean back by this at the top.
@@ -89,129 +100,134 @@ struct Profile {
 }
 
 fn profile(shape: u32, hl: f32) -> Profile {
+    let v = Vec2::new;
+    let p = |sill, wheel, base, belt, cabin, (lean, nose, tail)| Profile {
+        sill,
+        wheel,
+        base,
+        belt,
+        cabin,
+        glass: Vec::new(),
+        glass_top: f32::MAX,
+        lean,
+        nose,
+        tail,
+    };
     match shape {
-        // Hatchback: short bonnet, roof to the back, steep hatch.
-        1 => Profile {
-            sill: 0.27,
-            wheel: 0.31,
-            base: hl - 0.62,
-            belt: vec![
-                Vec2::new(hl, 0.7),
-                Vec2::new(hl - 0.75, 0.88),
-                Vec2::new(-hl + 0.2, 0.92),
-                Vec2::new(-hl, 0.9),
+        // Compact hatchback: short bonnet, the roof to the back, a steep
+        // tailgate.
+        1 => p(
+            0.27,
+            0.31,
+            hl - 0.6,
+            vec![v(hl, 0.7), v(hl - 0.72, 0.88), v(-hl + 0.15, 0.93), v(-hl, 0.9)],
+            vec![
+                v(hl - 0.78, 0.88),
+                v(hl - 1.5, 1.43),
+                v(-hl + 0.3, 1.44),
+                v(-hl + 0.05, 0.93),
             ],
-            cabin: vec![
-                Vec2::new(hl - 0.8, 0.88),
-                Vec2::new(hl - 1.55, 1.42),
-                Vec2::new(-hl + 0.38, 1.44),
-                Vec2::new(-hl + 0.06, 0.92),
+            (0.13, 0.12, 0.05),
+        ),
+        // People carrier: a short bonnet running into a long raked
+        // windscreen, a tall roof to an upright tailgate.
+        2 => p(
+            0.29,
+            0.33,
+            hl - 0.75,
+            vec![v(hl, 0.74), v(hl - 0.55, 0.96), v(-hl + 0.08, 1.0), v(-hl, 0.98)],
+            vec![
+                v(hl - 0.6, 0.96),
+                v(hl - 1.6, 1.68),
+                v(-hl + 0.12, 1.7),
+                v(-hl + 0.03, 1.0),
             ],
-            lean: 0.13,
-            nose: 0.12,
-            tail: 0.08,
-        },
-        // Van / people carrier: short bonnet, tall long cabin.
-        2 => Profile {
-            sill: 0.3,
-            wheel: 0.34,
-            base: hl - 0.72,
-            belt: vec![
-                Vec2::new(hl, 0.78),
-                Vec2::new(hl - 0.6, 1.0),
-                Vec2::new(-hl + 0.1, 1.02),
-                Vec2::new(-hl, 1.0),
+            (0.1, 0.16, 0.03),
+        ),
+        // Five-door liftback: a saloon's bonnet, the roof falling in one
+        // line to a short tail.
+        3 => p(
+            0.27,
+            0.32,
+            hl - 0.76,
+            vec![v(hl, 0.68), v(hl - 1.0, 0.87), v(-hl + 0.12, 0.95), v(-hl, 0.9)],
+            vec![
+                v(hl - 1.05, 0.87),
+                v(hl - 1.8, 1.41),
+                v(-hl + 1.3, 1.4),
+                v(-hl + 0.14, 0.95),
             ],
-            cabin: vec![
-                Vec2::new(hl - 0.62, 1.0),
-                Vec2::new(hl - 1.35, 1.92),
-                Vec2::new(-hl + 0.06, 1.95),
-                Vec2::new(-hl + 0.02, 1.02),
-            ],
-            lean: 0.08,
-            nose: 0.14,
-            tail: 0.02,
-        },
-        // Pickup: crew cab, the bed behind it.
-        3 => Profile {
-            sill: 0.36,
-            wheel: 0.37,
-            base: hl - 0.78,
-            belt: vec![Vec2::new(hl, 0.88), Vec2::new(hl - 1.0, 1.04), Vec2::new(-hl, 1.04)],
-            cabin: vec![
-                Vec2::new(hl - 1.05, 1.04),
-                Vec2::new(hl - 1.65, 1.68),
-                Vec2::new(-0.35, 1.7),
-                Vec2::new(-0.3, 1.04),
-            ],
-            lean: 0.1,
-            nose: 0.08,
-            tail: 0.0,
-        },
+            (0.14, 0.13, 0.06),
+        ),
         // Estate: long roof, near-vertical tailgate.
-        4 => Profile {
-            sill: 0.27,
-            wheel: 0.32,
-            base: hl - 0.78,
-            belt: vec![
-                Vec2::new(hl, 0.68),
-                Vec2::new(hl - 1.05, 0.88),
-                Vec2::new(-hl + 0.15, 0.94),
-                Vec2::new(-hl, 0.9),
+        4 => p(
+            0.27,
+            0.32,
+            hl - 0.78,
+            vec![v(hl, 0.68), v(hl - 1.05, 0.88), v(-hl + 0.15, 0.94), v(-hl, 0.9)],
+            vec![
+                v(hl - 1.1, 0.88),
+                v(hl - 1.85, 1.4),
+                v(-hl + 0.22, 1.42),
+                v(-hl + 0.05, 0.94),
             ],
-            cabin: vec![
-                Vec2::new(hl - 1.1, 0.88),
-                Vec2::new(hl - 1.85, 1.4),
-                Vec2::new(-hl + 0.22, 1.42),
-                Vec2::new(-hl + 0.05, 0.94),
+            (0.13, 0.12, 0.05),
+        ),
+        // Compact crossover: a hatchback raised a little, upright.
+        5 => p(
+            0.34,
+            0.35,
+            hl - 0.74,
+            vec![v(hl, 0.84), v(hl - 0.9, 1.02), v(-hl + 0.12, 1.06), v(-hl, 1.02)],
+            vec![
+                v(hl - 0.95, 1.02),
+                v(hl - 1.68, 1.56),
+                v(-hl + 0.32, 1.55),
+                v(-hl + 0.08, 1.06),
             ],
-            lean: 0.13,
-            nose: 0.12,
-            tail: 0.05,
-        },
-        // SUV: tall, upright, big wheels.
-        5 => Profile {
-            sill: 0.38,
-            wheel: 0.37,
-            base: hl - 0.75,
-            belt: vec![
-                Vec2::new(hl, 0.9),
-                Vec2::new(hl - 0.95, 1.06),
-                Vec2::new(-hl + 0.12, 1.1),
-                Vec2::new(-hl, 1.06),
-            ],
-            cabin: vec![
-                Vec2::new(hl - 1.0, 1.06),
-                Vec2::new(hl - 1.7, 1.66),
-                Vec2::new(-hl + 0.22, 1.68),
-                Vec2::new(-hl + 0.08, 1.1),
-            ],
-            lean: 0.1,
-            nose: 0.08,
-            tail: 0.04,
+            (0.11, 0.1, 0.06),
+        ),
+        // Panel van: a short sloping bonnet, a raked windscreen, the high
+        // roof of the load space, upright sides and back doors; glass only
+        // in the cab.
+        PANEL_VAN => Profile {
+            glass: vec![true, false, false, false, false],
+            glass_top: 1.95,
+            ..p(
+                0.38,
+                0.35,
+                hl - 0.85,
+                vec![v(hl, 0.82), v(hl - 0.72, 1.12), v(-hl + 0.04, 1.18), v(-hl, 1.17)],
+                vec![
+                    v(hl - 0.78, 1.12),
+                    v(hl - 1.42, 1.96),
+                    v(hl - 1.9, 2.44),
+                    v(-hl + 0.03, 2.46),
+                    v(-hl + 0.01, 1.18),
+                ],
+                (0.03, 0.12, 0.02),
+            )
         },
         // Saloon: bonnet, cabin, boot.
-        _ => Profile {
-            sill: 0.27,
-            wheel: 0.32,
-            base: hl - 0.75,
-            belt: vec![
-                Vec2::new(hl, 0.66),
-                Vec2::new(hl - 1.05, 0.86),
-                Vec2::new(-hl + 0.95, 0.92),
-                Vec2::new(-hl + 0.1, 0.92),
-                Vec2::new(-hl, 0.86),
+        _ => p(
+            0.27,
+            0.32,
+            hl - 0.75,
+            vec![
+                v(hl, 0.66),
+                v(hl - 1.05, 0.86),
+                v(-hl + 0.95, 0.92),
+                v(-hl + 0.1, 0.93),
+                v(-hl, 0.87),
             ],
-            cabin: vec![
-                Vec2::new(hl - 1.1, 0.86),
-                Vec2::new(hl - 1.85, 1.38),
-                Vec2::new(-hl + 1.4, 1.4),
-                Vec2::new(-hl + 0.85, 0.92),
+            vec![
+                v(hl - 1.1, 0.86),
+                v(hl - 1.85, 1.38),
+                v(-hl + 1.4, 1.4),
+                v(-hl + 0.88, 0.92),
             ],
-            lean: 0.14,
-            nose: 0.14,
-            tail: 0.1,
-        },
+            (0.14, 0.14, 0.1),
+        ),
     }
 }
 
@@ -245,7 +261,7 @@ fn sill_at(p: &Profile, x: f32) -> f32 {
 }
 
 /// Wheel: tyre with a tread and sidewall, a rim and hub on the outer side.
-fn wheel(m: &mut MeshBuilder, c: Vec3, r: f32, w: f32, outer: f32, lod: Lod) {
+pub(super) fn wheel(m: &mut MeshBuilder, c: Vec3, r: f32, w: f32, outer: f32, lod: Lod) {
     let n = if lod == Lod::Near { 10 } else { 6 };
     let p = |i: usize, rad: f32, z: f32| {
         let a = (i as f32 + 0.5) / n as f32 * std::f32::consts::TAU;
@@ -318,14 +334,110 @@ fn across(m: &mut MeshBuilder, a: Vec2, b: Vec2, wa: f32, wb: f32, out: Vec3, co
     );
 }
 
-/// Car model of body type `shape` in its local frame.
-pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
+/// Head and tail lamp colours (the shader lights them by their glow tag).
+pub(super) const HEAD: Color = Color::srgb(0.98, 0.96, 0.85);
+pub(super) const TAIL: Color = Color::srgb(0.75, 0.12, 0.1);
+/// Dark plastic and rubber: bumpers, grilles, mirrors, steps.
+pub(super) const TRIM: Color = Color::srgb(0.169, 0.18, 0.2);
+/// Amber of indicators and side marker lamps.
+pub(super) const AMBER: Color = Color::srgb(0.95, 0.64, 0.24);
+
+/// District codes on the plates of the invented country.
+const DISTRICTS: [&str; 16] = [
+    "LH", "BR", "KW", "OS", "HV", "RD", "WT", "NM", "AL", "GS", "HL", "SB", "FW", "MK", "EL", "TB",
+];
+
+/// The characters on a number plate for a seed, in the invented format:
+/// a district of two letters, a hyphen, one or two letters, a space, one
+/// to three figures (`LH-K 482`, `RD-AW 17`).
+pub fn plate_text(seed: u32) -> String {
+    let h = hash(seed ^ 0x6b43_a9b5);
+    let district = DISTRICTS[(h % DISTRICTS.len() as u32) as usize];
+    // No I, O or Q: they read as figures.
+    const LETTERS: &[u8] = b"ABCDEFGHJKLMNPRSTUVWXYZ";
+    let letter = |k: u32| LETTERS[(k % LETTERS.len() as u32) as usize] as char;
+    let g = hash(h);
+    let letters = if g & 3 == 0 {
+        letter(g >> 2).to_string()
+    } else {
+        format!("{}{}", letter(g >> 2), letter(g >> 9))
+    };
+    let number = 1 + (g >> 16) % 999;
+    format!("{district}-{letters} {number}")
+}
+
+/// Size of a number plate, metres.
+pub(super) const PLATE_SIZE: (f32, f32) = (0.52, 0.11);
+
+/// A number plate centred on `c`, on a face looking along `n` (`+x` at the
+/// front, `-x` at the back): in the near model the white plate, the
+/// country's band at its left with a small emblem, and the characters of
+/// `plate_text(seed)`; in the middle model the plain plate; none far.
+pub(super) fn plate(m: &mut MeshBuilder, c: Vec3, n: Vec3, seed: u32) {
+    let (w, h) = PLATE_SIZE;
+    // Seen from in front of the face: right, up.
+    let right = Vec3::Y.cross(n).normalize();
+    let up = Vec3::Y;
+    let rect = |m: &mut MeshBuilder, c: Vec3, w: f32, h: f32, col: Color| {
+        let (r, u) = (right * (w * 0.5), up * (h * 0.5));
+        m.quad(c - r - u, c + r - u, c + r + u, c - r + u, col);
+    };
+    m.detail_only(|m| rect(m, c, w, h, palette::PLATE));
+    m.fine_only(|m| {
+        let f = c + n * 0.003;
+        let band = 0.055;
+        rect(
+            m,
+            f - right * (w * 0.5 - band * 0.5 - 0.004),
+            band,
+            h - 0.012,
+            palette::PLATE_BAND,
+        );
+        // The emblem: a small white diamond high in the band.
+        let e = f + n * 0.001 - right * (w * 0.5 - band * 0.5 - 0.004) + up * 0.022;
+        let (r, u) = (right * 0.014, up * 0.017);
+        m.quad(e - u, e + r, e + u, e - r, palette::PLATE);
+        let text = plate_text(seed);
+        let centre = f + right * (band * 0.5 + 0.002);
+        glyphs::draw_centred(
+            m,
+            centre,
+            right,
+            up,
+            0.072,
+            w - band - 0.04,
+            &text,
+            palette::PLATE_INK,
+            None,
+        );
+    });
+}
+
+/// A soft contact shadow under a body `hl` x `hw` (a dark quad just above
+/// the road).
+pub(super) fn contact_shadow(m: &mut MeshBuilder, hl: f32, hw: f32) {
+    let sh = lin(Color::srgba(0.0, 0.0, 0.0, 1.0));
+    m.quad_up(
+        [
+            Vec3::new(-hl + 0.1, 0.012, -hw + 0.05),
+            Vec3::new(hl - 0.1, 0.012, -hw + 0.05),
+            Vec3::new(hl - 0.1, 0.012, hw - 0.05),
+            Vec3::new(-hl + 0.1, 0.012, hw - 0.05),
+        ],
+        [sh[0] + 0.02, sh[1] + 0.02, sh[2] + 0.02, 1.0],
+    );
+}
+
+/// Car model of body type `shape` in its local frame, its plates reading
+/// `plate_text(plate)`.
+pub fn car_model(body: Color, shape: u32, plate_seed: u32, lod: Lod) -> MeshBuilder {
     let mut m = lod.builder(0.0);
     let (len, wid) = car_size(shape);
     let (hl, hw) = (len * 0.5, wid * 0.5);
     let p = profile(shape, hl);
+    let van = shape == PANEL_VAN;
     let dark = shade(body, 0.7);
-    let trim = Color::srgb_u32(0x2B2E33);
+    let trim = TRIM;
     let glass = palette::CAR_GLASS;
     let near = lod == Lod::Near;
     let far = lod == Lod::Far;
@@ -450,7 +562,7 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
         if is_bottom {
             continue;
         }
-        let glass_edge = !is_roof && (a.y - b.y).abs() > 0.2;
+        let glass_edge = p.glass.get(i).copied().unwrap_or(!is_roof && (a.y - b.y).abs() > 0.2);
         if glass_edge && !far {
             across(&mut m, a, b, half(a.y), half(b.y), nrm, body);
             // Glass inset from the frame.
@@ -479,19 +591,39 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
             );
         }
     }
+    // Pillars: the B pillar halfway along the roof (a little forward), the
+    // C pillar of long glasshouses, a van's cab back.
+    let xb = if van {
+        hl - 1.95
+    } else if shape == 2 {
+        p.cabin[1].x - 0.55
+    } else {
+        (p.cabin[1].x + p.cabin[2].x) * 0.5 + 0.1
+    };
+    let xc = match shape {
+        2 => Some(-hl + 1.05),
+        4 => Some(-hl + 0.95),
+        _ => None,
+    };
     // Cabin sides: the pillars in body colour, glass panes over them.
-    let vans = shape == 2;
     for s in [1.0f32, -1.0] {
         let ring: Vec<Vec3> = p.cabin.iter().map(|v| Vec3::new(v.x, v.y, s * half(v.y))).collect();
         let nrm = (Vec3::Z * s + Vec3::Y * (p.lean / (roof_y - belt_y))).normalize();
         for i in 1..ring.len() - 1 {
-            m.tri_facing(ring[0], ring[i], ring[i + 1], nrm, if far { glass } else { body });
+            let side_glass = far && !van;
+            m.tri_facing(
+                ring[0],
+                ring[i],
+                ring[i + 1],
+                nrm,
+                if side_glass { glass } else { body },
+            );
         }
         if far {
             continue;
         }
         // Glass: the outline shrunk towards its centre, lifted off the side;
-        // split by a B pillar (and a C pillar on long cabins).
+        // split by the pillars.
         let c = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
         let shrink = |v: Vec3, k: f32| c + (v - c) * k + nrm * 0.008;
         let inner: Vec<Vec3> = ring
@@ -505,20 +637,19 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
                 q
             })
             .collect();
-        let xb = if vans {
-            p.cabin[1].x - 0.55
-        } else {
-            (p.cabin[1].x + p.cabin[2].x) * 0.5 + 0.1
-        };
         let pillar = if near { 0.09 } else { 0.07 };
-        // Clip the glass polygon to x ranges: front pane and back pane.
-        let panes: Vec<(f32, f32)> = if vans {
-            vec![(xb + pillar, f32::MAX), (-hl + 0.6, xb - pillar)]
-        } else {
-            vec![(xb + pillar, f32::MAX), (f32::MIN, xb - pillar)]
+        // Clip the glass polygon to x ranges: one pane between pillars.
+        let panes: Vec<(f32, f32)> = match xc {
+            _ if van => vec![(xb + pillar, f32::MAX)],
+            Some(xc) => vec![
+                (xb + pillar, f32::MAX),
+                (xc + pillar, xb - pillar),
+                (f32::MIN, xc - pillar),
+            ],
+            None => vec![(xb + pillar, f32::MAX), (f32::MIN, xb - pillar)],
         };
         for (lo, hi) in panes {
-            let poly = clip_x(&inner, lo, hi);
+            let poly = clip(&clip(&inner, 0, lo, hi), 1, f32::MIN, p.glass_top);
             if poly.len() >= 3 {
                 for i in 1..poly.len() - 1 {
                     m.tri_facing(poly[0], poly[i], poly[i + 1], nrm, glass);
@@ -526,49 +657,9 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
             }
         }
     }
-    // Pickup bed: walls and floor behind the cab.
-    if shape == 3 {
-        let (x0, x1) = (-hl + 0.05, -0.35);
-        let yb = top(x0);
-        let bed = shade(body, 0.55);
-        m.quad_up(
-            [
-                Vec3::new(x0, yb - 0.35, -hw + 0.1),
-                Vec3::new(x1, yb - 0.35, -hw + 0.1),
-                Vec3::new(x1, yb - 0.35, hw - 0.1),
-                Vec3::new(x0, yb - 0.35, hw - 0.1),
-            ],
-            lin(bed),
-        );
-        // The bed's inner walls (the outer ones are the body sides).
-        for s in [1.0f32, -1.0] {
-            m.quad_facing(
-                [
-                    Vec3::new(x0, yb - 0.35, s * (hw - 0.1)),
-                    Vec3::new(x1, yb - 0.35, s * (hw - 0.1)),
-                    Vec3::new(x1, yb + 0.03, s * (hw - 0.1)),
-                    Vec3::new(x0, yb + 0.03, s * (hw - 0.1)),
-                ],
-                -Vec3::Z * s,
-                dark,
-            );
-        }
-        m.quad_facing(
-            [
-                Vec3::new(x0 + 0.08, yb - 0.35, -hw),
-                Vec3::new(x0 + 0.08, yb - 0.35, hw),
-                Vec3::new(x0 + 0.08, yb + 0.03, hw),
-                Vec3::new(x0 + 0.08, yb + 0.03, -hw),
-            ],
-            Vec3::X,
-            dark,
-        );
-    }
     // Lights: headlights at the front corners, tail lights at the back.
-    let head = Color::srgb(0.98, 0.96, 0.85);
-    let tail = Color::srgb(0.75, 0.12, 0.1);
     let yh = top(hl) - 0.16;
-    let yt = top(-hl) - 0.14;
+    let yt = if van { top(-hl) - 0.3 } else { top(-hl) - 0.14 };
     let (xh, xt) = (lean_x(hl, yh) + 0.006, lean_x(-hl, yt) - 0.006);
     for s in [-1.0f32, 1.0] {
         let z0 = s * (hw - 0.08);
@@ -582,19 +673,25 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
                     Vec3::new(xh - 0.02, yh + 0.06, z0),
                 ],
                 Vec3::X,
-                head,
+                HEAD,
             )
         });
+        // A van's tail lamps stand upright at the corners.
+        let (zt1, ty0, ty1) = if van {
+            (s * (hw - 0.2), yt - 0.35, yt + 0.12)
+        } else {
+            (z1, yt - 0.1, yt + 0.06)
+        };
         m.glow(Glow::TailLight, 0.0, |m| {
             m.quad_facing(
                 [
-                    Vec3::new(xt, yt - 0.1, z0),
-                    Vec3::new(xt, yt - 0.1, z1),
-                    Vec3::new(xt + 0.01, yt + 0.06, z1),
-                    Vec3::new(xt + 0.01, yt + 0.06, z0),
+                    Vec3::new(xt, ty0, z0),
+                    Vec3::new(xt, ty0, zt1),
+                    Vec3::new(xt + 0.01, ty1, zt1),
+                    Vec3::new(xt + 0.01, ty1, z0),
                 ],
                 -Vec3::X,
-                tail,
+                TAIL,
             )
         });
         // Wrap-round of the lamps onto the sides (mid).
@@ -603,13 +700,13 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
             m.glow(Glow::TailLight, 0.0, |m| {
                 m.quad_facing(
                     [
-                        Vec3::new(-hl + 0.02, yt - 0.1, zs),
-                        Vec3::new(-hl + 0.2, yt - 0.1, zs),
-                        Vec3::new(-hl + 0.2, yt + 0.06, zs),
-                        Vec3::new(-hl + 0.02, yt + 0.06, zs),
+                        Vec3::new(-hl + 0.02, ty0, zs),
+                        Vec3::new(-hl + 0.2, ty0, zs),
+                        Vec3::new(-hl + 0.2, ty1, zs),
+                        Vec3::new(-hl + 0.02, ty1, zs),
                     ],
                     Vec3::Z * s,
-                    tail,
+                    TAIL,
                 )
             });
         }
@@ -617,14 +714,10 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
     if far {
         return m;
     }
-    // Bumpers (dark plastic or body colour), the grille between the lamps.
-    let bumper = if shape == 5 || shape == 3 {
-        trim
-    } else {
-        shade(body, 0.85)
-    };
-    for (x, sgn, lean) in [(hl, 1.0f32, p.nose), (-hl, -1.0, p.tail)] {
-        let _ = lean;
+    // Bumpers (dark plastic on crossovers and vans, else body colour), the
+    // grille between the lamps.
+    let bumper = if shape == 5 || van { trim } else { shade(body, 0.85) };
+    for (x, sgn) in [(hl, 1.0f32), (-hl, -1.0)] {
         let y0 = p.sill - 0.02;
         let y1 = p.sill + 0.2;
         m.cuboid2(
@@ -646,6 +739,10 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
         Vec3::X,
         trim,
     );
+    // Number plates on the bumpers.
+    let py = p.sill + 0.09;
+    plate(&mut m, Vec3::new(hl + 0.006, py, 0.0), Vec3::X, plate_seed);
+    plate(&mut m, Vec3::new(-hl - 0.006, py, 0.0), -Vec3::X, plate_seed);
     // Wheels inside the arches, dark liners behind them.
     let wz = hw - 0.14;
     for xw in [p.base, -p.base] {
@@ -681,38 +778,55 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
                         -Vec3::Y,
                         liner,
                     );
+                    // A crossover's arches have dark cladding round them.
+                    if shape == 5 {
+                        let out = |q: Vec2| {
+                            let d = (q - Vec2::new(xw, p.wheel)).normalize_or(Vec2::Y) * 0.06;
+                            Vec3::new(q.x + d.x, q.y + d.y, s * (hw + 0.004))
+                        };
+                        m.quad_facing(
+                            [
+                                Vec3::new(w[0].x, w[0].y, s * (hw + 0.004)),
+                                Vec3::new(w[1].x, w[1].y, s * (hw + 0.004)),
+                                out(w[1]),
+                                out(w[0]),
+                            ],
+                            Vec3::Z * s,
+                            trim,
+                        );
+                    }
                 }
             }
         }
     }
     if near {
-        // Mirrors at the base of the A pillars.
+        // Mirrors at the base of the A pillars (a van's bigger, on arms).
         let a = p.cabin[0];
+        let (mh, mx) = if van { (0.14, 0.1) } else { (0.07, 0.22) };
         for s in [1.0f32, -1.0] {
-            let c = Vec3::new(a.x - 0.22, a.y + 0.08, s * (hw + 0.03));
+            let c = Vec3::new(a.x - mx, a.y + if van { 0.3 } else { 0.08 }, s * (hw + 0.04));
             m.cuboid2(
-                c - Vec3::new(0.06, 0.06, 0.07),
-                c + Vec3::new(0.06, 0.07, 0.07),
-                body,
-                body,
+                c - Vec3::new(0.06, mh, 0.07),
+                c + Vec3::new(0.06, mh, 0.07),
+                if van { trim } else { body },
+                if van { trim } else { body },
             );
             m.quad_facing(
                 [
-                    c + Vec3::new(-0.065, -0.05, -0.08),
-                    c + Vec3::new(-0.065, -0.05, 0.08),
-                    c + Vec3::new(-0.065, 0.06, 0.08),
-                    c + Vec3::new(-0.065, 0.06, -0.08),
+                    c + Vec3::new(-0.065, -mh * 0.8, -0.08),
+                    c + Vec3::new(-0.065, -mh * 0.8, 0.08),
+                    c + Vec3::new(-0.065, mh * 0.8, 0.08),
+                    c + Vec3::new(-0.065, mh * 0.8, -0.08),
                 ],
                 -Vec3::X,
                 glass,
             );
         }
         // Door seams and handles on both sides.
-        let xb = (p.cabin[1].x + p.cabin[2].x) * 0.5 + 0.1;
         let seams: Vec<f32> = match shape {
             1 => vec![p.cabin[0].x - 0.05, xb],
             2 => vec![p.cabin[0].x - 0.05, xb, -hl + 1.0],
-            3 => vec![p.cabin[0].x - 0.05, xb],
+            PANEL_VAN => vec![p.cabin[0].x - 0.05, xb, xb - 1.3],
             _ => vec![p.cabin[0].x - 0.05, xb, p.cabin[3].x + 0.1],
         };
         for s in [1.0f32, -1.0] {
@@ -759,36 +873,60 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
                 Vec3::Z * s,
                 trim,
             );
+            if van {
+                // The panel side: the cab door and the sliding door's seams
+                // carried up the high side, the sliding door's rail.
+                let zs = s * (half(1.6) + 0.004);
+                for x in [xb, xb - 1.3] {
+                    m.quad_facing(
+                        [
+                            Vec3::new(x - 0.012, belt_y, zs),
+                            Vec3::new(x + 0.012, belt_y, zs),
+                            Vec3::new(x + 0.012, 2.25, zs),
+                            Vec3::new(x - 0.012, 2.25, zs),
+                        ],
+                        Vec3::Z * s,
+                        dark,
+                    );
+                }
+                m.quad_facing(
+                    [
+                        Vec3::new(-hl + 0.3, 1.5, zs),
+                        Vec3::new(xb - 1.3, 1.5, zs),
+                        Vec3::new(xb - 1.3, 1.54, zs),
+                        Vec3::new(-hl + 0.3, 1.54, zs),
+                    ],
+                    Vec3::Z * s,
+                    trim,
+                );
+            }
         }
-        // Number plates.
-        let plate = Color::srgb_u32(0xEDEBE3);
-        let rear_plate = Color::srgb_u32(0xE8C25A);
-        for (x, sgn, col) in [(hl + 0.006, 1.0f32, plate), (-hl - 0.006, -1.0, rear_plate)] {
-            let y = p.sill + 0.24;
+        if van {
+            // Back doors: the seam between them, handles.
+            let x = -hl + 0.01 - 0.004;
             m.quad_facing(
                 [
-                    Vec3::new(x, y, -0.25),
-                    Vec3::new(x, y, 0.25),
-                    Vec3::new(x, y + 0.12, 0.25),
-                    Vec3::new(x, y + 0.12, -0.25),
+                    Vec3::new(x, p.sill + 0.25, -0.012),
+                    Vec3::new(x, p.sill + 0.25, 0.012),
+                    Vec3::new(x, 2.38, 0.012),
+                    Vec3::new(x, 2.38, -0.012),
                 ],
-                Vec3::X * sgn,
-                col,
+                -Vec3::X,
+                dark,
             );
-            // The EU band at the left end of the plate.
             m.quad_facing(
                 [
-                    Vec3::new(x + sgn * 0.002, y + 0.01, -0.25 * sgn),
-                    Vec3::new(x + sgn * 0.002, y + 0.01, -0.19 * sgn),
-                    Vec3::new(x + sgn * 0.002, y + 0.11, -0.19 * sgn),
-                    Vec3::new(x + sgn * 0.002, y + 0.11, -0.25 * sgn),
+                    Vec3::new(x - 0.002, 1.2, 0.04),
+                    Vec3::new(x - 0.002, 1.2, 0.2),
+                    Vec3::new(x - 0.002, 1.24, 0.2),
+                    Vec3::new(x - 0.002, 1.24, 0.04),
                 ],
-                Vec3::X * sgn,
-                Color::srgb_u32(0x2D4FA0),
+                -Vec3::X,
+                trim,
             );
         }
-        // Roof rails on SUVs and estates.
-        if shape == 5 || shape == 4 {
+        // Roof rails on estates, crossovers and people carriers.
+        if matches!(shape, 2 | 4 | 5) {
             let (r0, r1) = (p.cabin[2], p.cabin[1]);
             for s in [1.0f32, -1.0] {
                 let z = s * (half(roof_y) - 0.06);
@@ -800,32 +938,83 @@ pub fn car_model(body: Color, shape: u32, lod: Lod) -> MeshBuilder {
             }
         }
     }
-    // Soft contact shadow under the car (a dark quad just above the road).
-    let sh = lin(Color::srgba(0.0, 0.0, 0.0, 1.0));
-    m.quad_up(
-        [
-            Vec3::new(-hl + 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, hw - 0.05),
-            Vec3::new(-hl + 0.1, 0.012, hw - 0.05),
-        ],
-        [sh[0] + 0.02, sh[1] + 0.02, sh[2] + 0.02, 1.0],
-    );
+    contact_shadow(&mut m, hl, hw);
     m
 }
 
-/// Clip a convex polygon to `lo <= x <= hi`.
-fn clip_x(poly: &[Vec3], lo: f32, hi: f32) -> Vec<Vec3> {
+/// A panel van in a firm's colours: the van body in `body`, a band in
+/// `band` along the load space and, near the camera, the firm's name
+/// above it; plates reading `plate_text(seed)`.
+pub fn panel_van(body: Color, band: Color, name: &str, seed: u32, lod: Lod) -> MeshBuilder {
+    let mut m = car_model(body, PANEL_VAN, seed, lod);
+    if lod == Lod::Far {
+        return m;
+    }
+    let (len, wid) = car_size(PANEL_VAN);
+    let (hl, hw) = (len * 0.5, wid * 0.5);
+    let p = profile(PANEL_VAN, hl);
+    // The load space's side (the glasshouse's, leaning in a little): its
+    // distance from the middle at a height, a few millimetres out.
+    let belt_y = p.cabin.iter().map(|v| v.y).fold(f32::MAX, f32::min);
+    let roof_y = p.cabin.iter().map(|v| v.y).fold(f32::MIN, f32::max);
+    let side = |y: f32| hw - 0.1 - p.lean * ((y - belt_y) / (roof_y - belt_y)).clamp(0.0, 1.0) + 0.006;
+    let (x0, x1) = (-hl + 0.12, hl - 2.05);
+    let ink = if is_light(body) {
+        shade(band, 0.9)
+    } else {
+        palette::PLATE
+    };
+    for s in [1.0f32, -1.0] {
+        let n = Vec3::Z * s;
+        let (y0, y1) = (1.3, 1.42);
+        m.quad_facing(
+            [
+                Vec3::new(x0, y0, s * side(y0)),
+                Vec3::new(x1, y0, s * side(y0)),
+                Vec3::new(x1, y1, s * side(y1)),
+                Vec3::new(x0, y1, s * side(y1)),
+            ],
+            n,
+            band,
+        );
+        m.fine_only(|m| {
+            // Read from outside: `right` as a passer-by on that side sees it.
+            let right = Vec3::Y.cross(n);
+            let up = Vec3::new(0.0, 1.0, -s * p.lean / (roof_y - belt_y)).normalize();
+            glyphs::draw_centred(
+                m,
+                Vec3::new((x0 + x1) * 0.5, 1.82, s * (side(1.82) + 0.002)),
+                right,
+                up,
+                0.26,
+                x1 - x0 - 0.3,
+                name,
+                ink,
+                None,
+            );
+        });
+    }
+    m
+}
+
+/// A light colour (dark lettering reads on it).
+pub(super) fn is_light(c: Color) -> bool {
+    let c = c.to_srgba();
+    0.3 * c.red + 0.55 * c.green + 0.15 * c.blue > 0.5
+}
+
+/// Clip a convex polygon to `lo <= p[axis] <= hi`.
+fn clip(poly: &[Vec3], axis: usize, lo: f32, hi: f32) -> Vec<Vec3> {
     let clip = |pts: Vec<Vec3>, keep: &dyn Fn(f32) -> bool, edge: f32| -> Vec<Vec3> {
         let mut out = Vec::new();
         for i in 0..pts.len() {
             let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-            let (ka, kb) = (keep(a.x), keep(b.x));
+            let (ka, kb) = (keep(a[axis]), keep(b[axis]));
             if ka {
                 out.push(a);
             }
             if ka != kb {
-                let t = (edge - a.x) / (b.x - a.x);
+                let t = (edge - a[axis]) / (b[axis] - a[axis]);
                 out.push(a + (b - a) * t);
             }
         }
@@ -838,931 +1027,42 @@ fn clip_x(poly: &[Vec3], lo: f32, hi: f32) -> Vec<Vec3> {
     clip(p, &|x| x <= hi, hi)
 }
 
-/// Delivery truck in its local frame: a cab with a raked windscreen and
-/// a body of `kind` (0 a tall cargo box with a livery stripe, 1 a tipper
-/// with a load of earth or gravel, 2 a flatbed with a load).
-pub fn truck_model(cab: Color, cargo: Color, stripe: Color, kind: u32, lod: Lod) -> MeshBuilder {
-    truck_body(
-        TRUCK_LEN,
-        TRUCK_WIDTH,
-        false,
-        cab,
-        cargo,
-        stripe,
-        kind % TRUCK_KINDS,
-        lod,
-    )
+/// A delivery van (or a hired van for a move) in a firm's livery
+/// (`palette::TRUCK_LIVERIES`): the panel van in the cab colour, the band,
+/// a shop's or works' name by the seed, plates by the seed.
+pub fn delivery_van(livery: usize, seed: u32, lod: Lod) -> MeshBuilder {
+    let (body, _, band) = palette::TRUCK_LIVERIES[livery % palette::TRUCK_LIVERIES.len()];
+    let h = hash(seed ^ 0x3c6e_f372);
+    let name = if h & 1 == 0 {
+        names::shop_name(h >> 4, seed)
+    } else {
+        names::works_name(seed)
+    };
+    panel_van(body, band, &name, seed, lod)
 }
 
-/// Long-distance lorry (imports and exports between the highway and the
-/// town): longer and wider, a sleeper cab with a wind deflector, and a body
-/// of `kind` (0 box, 1 tipper, 2 flatbed, 3 curtain-side, 4 tanker).
-pub fn lorry_model(cab: Color, cargo: Color, stripe: Color, kind: u32, lod: Lod) -> MeshBuilder {
-    truck_body(
-        LORRY_LEN,
-        LORRY_WIDTH,
-        true,
-        cab,
-        cargo,
-        stripe,
-        kind % LORRY_KINDS,
-        lod,
-    )
-}
-
-/// Length and width of the long-distance lorry, metres
-/// (`VehicleClass::LongLorry`).
-pub const LORRY_LEN: f32 = citysim_sim::balance::VEHICLE_BODY_M[5][0];
-pub const LORRY_WIDTH: f32 = citysim_sim::balance::VEHICLE_BODY_M[5][1];
-/// Number of lorry body types.
-pub const LORRY_KINDS: u32 = 5;
-
-/// A truck `len` x `width`: cab (a sleeper cab when `sleeper`) and body.
-#[allow(clippy::too_many_arguments)]
-fn truck_body(
-    len: f32,
-    width: f32,
-    sleeper: bool,
-    cab: Color,
-    cargo: Color,
-    stripe: Color,
-    kind: u32,
-    lod: Lod,
-) -> MeshBuilder {
-    let mut m = lod.builder(0.0);
-    let (hl, hw) = (len * 0.5, width * 0.5);
-    let wr = 0.38;
-    let far = lod == Lod::Far;
-    let near = lod == Lod::Near;
-    let frame = shade(palette::TYRE, 1.4);
-    // Chassis rail and bumpers.
-    m.cuboid(
-        Vec3::new(-hl + 0.05, 0.32, -hw + 0.12),
-        Vec3::new(hl - 0.05, 0.62, hw - 0.12),
-        frame,
-    );
-    // Cab: short bonnet, raked windscreen, roof; glass sides.
-    let cab_back = hl - if sleeper { 1.6 } else { 1.45 };
-    let cab_top = if sleeper { 2.5 } else { 2.12 };
-    let prof = [
-        Vec2::new(cab_back, 0.42),
-        Vec2::new(hl, 0.42),
-        Vec2::new(hl, 1.2),
-        Vec2::new(hl - 0.3, 2.05),
-        Vec2::new(hl - 0.5, cab_top),
-        Vec2::new(cab_back, cab_top),
-    ];
-    let cw = hw - 0.04;
-    extrude(&mut m, &prof, -cw, cw, cab, &|i| match i {
-        0 => shade(cab, 0.4),
-        1 => shade(cab, 0.85),
-        2 => palette::CAR_GLASS,
-        3 | 4 => shade(cab, 1.08),
-        _ => shade(cab, 0.8),
-    });
-    if !far {
-        side_windows(&mut m, hl - 0.38, cab_back + 0.15, 1.3, 1.95, cw);
-        if sleeper {
-            // Livery band on the cab and a light bar on the roof.
-            for z in [cw + 0.012, -cw - 0.012] {
-                m.quad_facing(
-                    [
-                        Vec3::new(cab_back + 0.05, 2.08, z),
-                        Vec3::new(hl - 0.45, 2.08, z),
-                        Vec3::new(hl - 0.45, 2.3, z),
-                        Vec3::new(cab_back + 0.05, 2.3, z),
-                    ],
-                    Vec3::Z * z.signum(),
-                    stripe,
-                );
-            }
-        }
-        // Grille, bumper and a sun visor.
-        m.quad(
-            Vec3::new(hl + 0.005, 0.55, -0.6),
-            Vec3::new(hl + 0.005, 0.55, 0.6),
-            Vec3::new(hl + 0.005, 1.0, 0.6),
-            Vec3::new(hl + 0.005, 1.0, -0.6),
-            shade(cab, 0.45),
-        );
-        m.cuboid2(
-            Vec3::new(hl - 0.05, 0.3, -hw),
-            Vec3::new(hl + 0.08, 0.5, hw),
-            Color::srgb_u32(0x2B2E33),
-            Color::srgb_u32(0x3B3E43),
-        );
-    }
-    if near {
-        m.cuboid(
-            Vec3::new(hl - 0.42, 2.0, -cw + 0.05),
-            Vec3::new(hl - 0.22, 2.06, cw - 0.05),
-            shade(cab, 0.7),
-        );
-        // Mirrors on arms.
-        for s in [1.0f32, -1.0] {
-            let c = Vec3::new(hl - 0.3, 1.6, s * (hw + 0.14));
-            m.cuboid(
-                c - Vec3::new(0.04, 0.22, 0.04),
-                c + Vec3::new(0.04, 0.22, 0.04),
-                Color::srgb_u32(0x2B2E33),
-            );
-            m.cuboid(
-                Vec3::new(hl - 0.3, 1.6, s * hw) - Vec3::new(0.02, 0.02, 0.0).with_z(if s > 0.0 { 0.0 } else { 0.14 }),
-                Vec3::new(hl - 0.28, 1.62, s * hw) + Vec3::new(0.0, 0.0, if s > 0.0 { 0.14 } else { 0.0 }),
-                Color::srgb_u32(0x2B2E33),
-            );
-        }
-        // Step under the door.
-        for s in [1.0f32, -1.0] {
-            m.cuboid(
-                Vec3::new(hl - 1.0, 0.45, s * hw - 0.08),
-                Vec3::new(hl - 0.5, 0.52, s * hw + 0.08),
-                Color::srgb_u32(0x2B2E33),
-            );
-        }
-    }
-    let (bx0, bx1) = (-hl, cab_back - 0.08);
-    let xb = bx0 - 0.01;
-    if sleeper && !far {
-        // Wind deflector from the cab roof up to the body.
-        let top = if matches!(kind, 0 | 3) { 2.75 } else { cab_top + 0.15 };
-        m.quad_facing(
-            [
-                Vec3::new(hl - 0.5, cab_top, -cw + 0.05),
-                Vec3::new(hl - 0.5, cab_top, cw - 0.05),
-                Vec3::new(cab_back + 0.1, top, cw - 0.05),
-                Vec3::new(cab_back + 0.1, top, -cw + 0.05),
-            ],
-            Vec3::new(0.5, 1.0, 0.0).normalize(),
-            shade(cab, 1.05),
-        );
-    }
-    let box_top = if sleeper { 2.8 } else { 2.6 };
-    match kind {
-        // Curtain-sider: a box whose sides are taut curtains in the livery.
-        3 => {
-            let (by0, by1) = (0.66, box_top);
-            m.cuboid2(
-                Vec3::new(bx0, by0, -hw),
-                Vec3::new(bx1, by1, hw),
-                cargo,
-                shade(palette::GUARDRAIL, 1.05),
-            );
-            for z in [hw + 0.01, -hw - 0.01] {
-                let (a, b) = if z > 0.0 { (bx0, bx1) } else { (bx1, bx0) };
-                m.quad(
-                    Vec3::new(a, by0 + 0.1, z),
-                    Vec3::new(b, by0 + 0.1, z),
-                    Vec3::new(b, by0 + 0.55, z),
-                    Vec3::new(a, by0 + 0.55, z),
-                    stripe,
-                );
-                if !far {
-                    // Rails at the top and bottom, folds / buckles.
-                    let n = if near { 14 } else { 5 };
-                    for k in 0..=n {
-                        let x = bx0 + (bx1 - bx0) * k as f32 / n as f32;
-                        m.quad_facing(
-                            [
-                                Vec3::new(x - 0.02, by0 + 0.05, z + z.signum() * 0.004),
-                                Vec3::new(x + 0.02, by0 + 0.05, z + z.signum() * 0.004),
-                                Vec3::new(x + 0.02, by1 - 0.05, z + z.signum() * 0.004),
-                                Vec3::new(x - 0.02, by1 - 0.05, z + z.signum() * 0.004),
-                            ],
-                            Vec3::Z * z.signum(),
-                            shade(cargo, 0.82),
-                        );
-                    }
-                    m.cuboid(
-                        Vec3::new(bx0, by1 - 0.08, z.signum() * hw - 0.02),
-                        Vec3::new(bx1, by1, z.signum() * hw + 0.02),
-                        palette::GUARDRAIL,
-                    );
-                }
-            }
-        }
-        // Tanker: a polished barrel on the chassis, walkway and ladder.
-        4 => {
-            let r = hw - 0.12;
-            let cy = 0.66 + r + 0.08;
-            let sides = if far {
-                6
-            } else if near {
-                12
-            } else {
-                8
-            };
-            let tank = mix(palette::GUARDRAIL, Color::WHITE, 0.25);
-            prism_x(&mut m, cy, 0.0, r, bx0 + 0.05, bx1 - 0.05, sides, tank, true);
-            if !far {
-                for x in [bx0 + 0.6, (bx0 + bx1) * 0.5, bx1 - 0.6] {
-                    prism_x(
-                        &mut m,
-                        cy,
-                        0.0,
-                        r + 0.02,
-                        x - 0.05,
-                        x + 0.05,
-                        sides,
-                        shade(tank, 0.8),
-                        false,
-                    );
-                }
-                // Band in the livery.
-                prism_x(&mut m, cy, 0.0, r + 0.012, bx0 + 0.3, bx1 - 0.3, sides, tank, false);
-                m.cuboid(
-                    Vec3::new(bx0 + 0.3, cy - 0.15, -r - 0.03),
-                    Vec3::new(bx1 - 0.3, cy + 0.15, r + 0.03),
-                    stripe,
-                );
-            }
-            if near {
-                m.cuboid(
-                    Vec3::new(bx0 + 0.3, cy + r, -0.25),
-                    Vec3::new(bx1 - 0.3, cy + r + 0.05, 0.25),
-                    palette::METAL_DARK,
-                );
-                m.cuboid(
-                    Vec3::new(bx0, 0.7, -0.2),
-                    Vec3::new(bx0 + 0.05, cy + r, 0.2),
-                    palette::METAL_DARK,
-                );
-            }
-        }
-        // Tipper: an open steel bin, tapered, with a load.
-        1 => {
-            let (by0, by1) = (0.66, 1.75);
-            let steel = cargo;
-            m.cuboid2(
-                Vec3::new(bx0, by0, -hw),
-                Vec3::new(bx1, by0 + 0.12, hw),
-                shade(steel, 0.7),
-                shade(steel, 0.8),
-            );
-            // Walls (sloped sides).
-            for s in [1.0f32, -1.0] {
-                m.quad_facing(
-                    [
-                        Vec3::new(bx0, by0, s * (hw - 0.1)),
-                        Vec3::new(bx1, by0, s * (hw - 0.1)),
-                        Vec3::new(bx1, by1, s * hw),
-                        Vec3::new(bx0, by1, s * hw),
-                    ],
-                    Vec3::Z * s,
-                    steel,
-                );
-                m.quad_facing(
-                    [
-                        Vec3::new(bx0, by0, s * (hw - 0.14)),
-                        Vec3::new(bx1, by0, s * (hw - 0.14)),
-                        Vec3::new(bx1, by1, s * (hw - 0.04)),
-                        Vec3::new(bx0, by1, s * (hw - 0.04)),
-                    ],
-                    -Vec3::Z * s,
-                    shade(steel, 0.6),
-                );
-                // Top rim.
-                m.quad_up(
-                    [
-                        Vec3::new(bx0, by1, s * (hw - 0.04)),
-                        Vec3::new(bx1, by1, s * (hw - 0.04)),
-                        Vec3::new(bx1, by1, s * hw),
-                        Vec3::new(bx0, by1, s * hw),
-                    ],
-                    lin(shade(steel, 1.1)),
-                );
-            }
-            for (x, n) in [(bx0, -Vec3::X), (bx1, Vec3::X)] {
-                m.quad_facing(
-                    [
-                        Vec3::new(x, by0, -hw),
-                        Vec3::new(x, by0, hw),
-                        Vec3::new(x, by1 + if x == bx1 { 0.25 } else { 0.0 }, hw),
-                        Vec3::new(x, by1 + if x == bx1 { 0.25 } else { 0.0 }, -hw),
-                    ],
-                    n,
-                    shade(steel, if x == bx1 { 0.9 } else { 0.85 }),
-                );
-            }
-            // Load heaped in the bin.
-            let load = mix(palette::EARTH, Color::srgb_u32(0x8A7558), 0.5);
-            let c = Vec3::new((bx0 + bx1) * 0.5, by1 - 0.25, 0.0);
-            m.quad_up(
-                [
-                    Vec3::new(bx0 + 0.05, by1 - 0.2, -hw + 0.08),
-                    Vec3::new(bx1 - 0.05, by1 - 0.2, -hw + 0.08),
-                    Vec3::new(bx1 - 0.05, by1 - 0.2, hw - 0.08),
-                    Vec3::new(bx0 + 0.05, by1 - 0.2, hw - 0.08),
-                ],
-                lin(load),
-            );
-            if !far {
-                m.cone(c, ((bx1 - bx0) * 0.38).min(hw - 0.15), 0.45, 6, load, 0.1);
-            }
-            // Stripe along the cab instead.
-            for z in [hw - 0.03, -hw + 0.03] {
-                m.quad_facing(
-                    [
-                        Vec3::new(cab_back + 0.05, 0.75, z * 1.0 + z.signum() * 0.02),
-                        Vec3::new(hl - 0.05, 0.75, z + z.signum() * 0.02),
-                        Vec3::new(hl - 0.05, 0.9, z + z.signum() * 0.02),
-                        Vec3::new(cab_back + 0.05, 0.9, z + z.signum() * 0.02),
-                    ],
-                    Vec3::Z * z.signum(),
-                    stripe,
-                );
-            }
-        }
-        // Flatbed with a load: pallets with wrapped goods, or pipes.
-        2 => {
-            let by0 = 0.66;
-            m.cuboid2(
-                Vec3::new(bx0, by0, -hw),
-                Vec3::new(bx1, by0 + 0.14, hw),
-                shade(cargo, 0.6),
-                Color::srgb_u32(0x9C7650),
-            );
-            let y = by0 + 0.14;
-            if !far {
-                // Headboard behind the cab.
-                m.cuboid(
-                    Vec3::new(bx1 - 0.08, y, -hw + 0.05),
-                    Vec3::new(bx1, y + 0.9, hw - 0.05),
-                    shade(stripe, 0.9),
-                );
-            }
-            let pipes = ((cab.to_srgba().red * 10.0) as u32).is_multiple_of(2);
-            if pipes {
-                let pc = Color::srgb_u32(0x6E7378);
-                for (k, z) in [-0.55f32, 0.0, 0.55].into_iter().enumerate() {
-                    for yy in [0.0, 0.42] {
-                        if yy > 0.0 && k == 1 {
-                            continue;
-                        }
-                        let zz = if yy > 0.0 { z * 0.5 } else { z };
-                        let c = Vec3::new(bx0 + 0.1, y + 0.21 + yy, zz);
-                        // A pipe along x: an 6-sided prism.
-                        let sides = if far { 4 } else { 6 };
-                        let ring: Vec<Vec2> = (0..sides)
-                            .map(|i| {
-                                let a = i as f32 / sides as f32 * std::f32::consts::TAU;
-                                Vec2::new(c.y + 0.2 * a.cos(), c.z + 0.2 * a.sin())
-                            })
-                            .collect();
-                        for i in 0..sides {
-                            let (a, b) = (ring[i], ring[(i + 1) % sides]);
-                            let mid = (a + b) * 0.5 - Vec2::new(c.y, c.z);
-                            m.quad_facing(
-                                [
-                                    Vec3::new(c.x, a.x, a.y),
-                                    Vec3::new(bx1 - 0.15, a.x, a.y),
-                                    Vec3::new(bx1 - 0.15, b.x, b.y),
-                                    Vec3::new(c.x, b.x, b.y),
-                                ],
-                                Vec3::new(0.0, mid.x, mid.y).normalize(),
-                                pc,
-                            );
-                        }
-                    }
-                }
-            } else {
-                let wrap = Color::srgb_u32(0xDCE3E6);
-                let n = 2;
-                let w = (bx1 - 0.15 - bx0 - 0.1) / n as f32;
-                for k in 0..n {
-                    let x0 = bx0 + 0.1 + k as f32 * w;
-                    m.cuboid2(
-                        Vec3::new(x0 + 0.05, y, -hw + 0.12),
-                        Vec3::new(x0 + w - 0.05, y + 0.15, hw - 0.12),
-                        Color::srgb_u32(0xB89263),
-                        Color::srgb_u32(0xB89263),
-                    );
-                    m.cuboid2(
-                        Vec3::new(x0 + 0.1, y + 0.15, -hw + 0.16),
-                        Vec3::new(x0 + w - 0.1, y + 1.05, hw - 0.16),
-                        wrap,
-                        shade(wrap, 1.05),
-                    );
-                    if near {
-                        // Straps.
-                        let mid = x0 + w * 0.5;
-                        m.cuboid(
-                            Vec3::new(mid - 0.04, y + 0.14, -hw + 0.14),
-                            Vec3::new(mid + 0.04, y + 1.07, hw - 0.14),
-                            stripe,
-                        );
-                    }
-                }
-            }
-        }
-        // Box van: tall cargo box with a livery stripe and rear doors.
-        _ => {
-            let (by0, by1) = (0.62, box_top);
-            m.cuboid2(
-                Vec3::new(bx0, by0, -hw),
-                Vec3::new(bx1, by1, hw),
-                cargo,
-                shade(cargo, 1.06),
-            );
-            for z in [hw + 0.01, -hw - 0.01] {
-                let (a, b) = if z > 0.0 { (bx0, bx1) } else { (bx1, bx0) };
-                m.quad(
-                    Vec3::new(a, 1.25, z),
-                    Vec3::new(b, 1.25, z),
-                    Vec3::new(b, 1.6, z),
-                    Vec3::new(a, 1.6, z),
-                    stripe,
-                );
-            }
-            m.quad(
-                Vec3::new(xb, 1.25, -hw),
-                Vec3::new(xb, 1.25, hw),
-                Vec3::new(xb, 1.6, hw),
-                Vec3::new(xb, 1.6, -hw),
-                stripe,
-            );
-            if !far {
-                // Rear door seam, hinges, a roller-shutter look near.
-                let seam = shade(cargo, 0.7);
-                m.quad(
-                    Vec3::new(xb - 0.002, by0 + 0.1, -0.03),
-                    Vec3::new(xb - 0.002, by0 + 0.1, 0.03),
-                    Vec3::new(xb - 0.002, by1 - 0.1, 0.03),
-                    Vec3::new(xb - 0.002, by1 - 0.1, -0.03),
-                    seam,
-                );
-                // Roof edge trim.
-                m.cuboid(
-                    Vec3::new(bx0 - 0.01, by1 - 0.06, -hw - 0.01),
-                    Vec3::new(bx1 + 0.01, by1 + 0.01, hw + 0.01),
-                    shade(cargo, 0.85),
-                );
-            }
-            if near {
-                for z in [-hw + 0.15, hw - 0.15] {
-                    for y in [by0 + 0.4, by1 - 0.5] {
-                        m.quad(
-                            Vec3::new(xb - 0.004, y, z - 0.06),
-                            Vec3::new(xb - 0.004, y, z + 0.06),
-                            Vec3::new(xb - 0.004, y + 0.12, z + 0.06),
-                            Vec3::new(xb - 0.004, y + 0.12, z - 0.06),
-                            Color::srgb_u32(0x6E7378),
-                        );
-                    }
-                }
-                // Side marker lights.
-                for x in [bx0 + 0.2, (bx0 + bx1) * 0.5, bx1 - 0.2] {
-                    for z in [hw + 0.012, -hw - 0.012] {
-                        m.glow(Glow::Sign, 0.0, |m| {
-                            m.quad_facing(
-                                [
-                                    Vec3::new(x - 0.05, by0 + 0.15, z),
-                                    Vec3::new(x + 0.05, by0 + 0.15, z),
-                                    Vec3::new(x + 0.05, by0 + 0.22, z),
-                                    Vec3::new(x - 0.05, by0 + 0.22, z),
-                                ],
-                                Vec3::Z * z.signum(),
-                                Color::srgb_u32(0xF2A33D),
-                            )
-                        });
-                    }
-                }
-            }
-        }
-    }
-    let head = Color::srgb(0.98, 0.96, 0.85);
-    let tail = Color::srgb(0.75, 0.12, 0.1);
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw - 0.28);
-        m.glow(Glow::Headlight, 0.0, |m| {
-            m.quad(
-                Vec3::new(hl + 0.006, 0.62, z + 0.18),
-                Vec3::new(hl + 0.006, 0.62, z - 0.18),
-                Vec3::new(hl + 0.006, 0.8, z - 0.18),
-                Vec3::new(hl + 0.006, 0.8, z + 0.18),
-                head,
-            )
-        });
-        m.glow(Glow::TailLight, 0.0, |m| {
-            m.quad(
-                Vec3::new(xb - 0.004, 0.7, z - 0.15),
-                Vec3::new(xb - 0.004, 0.7, z + 0.15),
-                Vec3::new(xb - 0.004, 0.88, z + 0.15),
-                Vec3::new(xb - 0.004, 0.88, z - 0.15),
-                tail,
-            )
-        });
-    }
-    if far {
-        return m;
-    }
-    for x in [hl - 0.75, -hl + 0.85] {
-        for s in [-1.0f32, 1.0] {
-            wheel(&mut m, Vec3::new(x, wr, s * (hw - 0.16)), wr, 0.28, s, lod);
-        }
-    }
-    let sh = lin(Color::srgba(0.0, 0.0, 0.0, 1.0));
-    m.quad_up(
-        [
-            Vec3::new(-hl + 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, hw - 0.05),
-            Vec3::new(-hl + 0.1, 0.012, hw - 0.05),
-        ],
-        [sh[0] + 0.02, sh[1] + 0.02, sh[2] + 0.02, 1.0],
-    );
-    m
-}
-
-/// A prism along x (pipe, tank) of radius `r` round `(cy, cz)` from `x0`
-/// to `x1`, with end caps when `caps`.
-#[allow(clippy::too_many_arguments)]
-fn prism_x(m: &mut MeshBuilder, cy: f32, cz: f32, r: f32, x0: f32, x1: f32, sides: usize, color: Color, caps: bool) {
-    let ring: Vec<Vec2> = (0..sides)
-        .map(|i| {
-            let a = (i as f32 + 0.5) / sides as f32 * std::f32::consts::TAU;
-            Vec2::new(cy + r * a.cos(), cz + r * a.sin())
-        })
-        .collect();
-    for i in 0..sides {
-        let (a, b) = (ring[i], ring[(i + 1) % sides]);
-        let mid = (a + b) * 0.5 - Vec2::new(cy, cz);
-        m.quad_facing(
-            [
-                Vec3::new(x0, a.x, a.y),
-                Vec3::new(x1, a.x, a.y),
-                Vec3::new(x1, b.x, b.y),
-                Vec3::new(x0, b.x, b.y),
-            ],
-            Vec3::new(0.0, mid.x, mid.y).normalize(),
-            color,
-        );
-        if caps {
-            for (x, n) in [(x0, -Vec3::X), (x1, Vec3::X)] {
-                m.tri_facing(
-                    Vec3::new(x, cy, cz),
-                    Vec3::new(x, a.x, a.y),
-                    Vec3::new(x, b.x, b.y),
-                    n,
-                    shade(color, 0.9),
-                );
-            }
-        }
-    }
-}
-
-/// Hauliers' liveries for the long-distance lorries: (cab, body, band).
-pub const LORRY_LIVERIES: [(Color, Color, Color); 5] = [
-    (
-        Color::srgb(0.18, 0.3, 0.52),
-        Color::srgb(0.9, 0.91, 0.92),
-        Color::srgb(0.18, 0.3, 0.52),
-    ),
-    (
-        Color::srgb(0.75, 0.16, 0.14),
-        Color::srgb(0.75, 0.16, 0.14),
-        Color::srgb(0.95, 0.94, 0.9),
-    ),
-    (
-        Color::srgb(0.95, 0.94, 0.9),
-        Color::srgb(0.25, 0.45, 0.33),
-        Color::srgb(0.9, 0.7, 0.2),
-    ),
-    (
-        Color::srgb(0.16, 0.17, 0.19),
-        Color::srgb(0.55, 0.58, 0.6),
-        Color::srgb(0.85, 0.45, 0.12),
-    ),
-    (
-        Color::srgb(0.92, 0.72, 0.2),
-        Color::srgb(0.92, 0.92, 0.9),
-        Color::srgb(0.16, 0.17, 0.19),
-    ),
-];
-
-/// Length and width of the box van (households moving, small deliveries),
-/// metres (`VehicleClass::Van`).
-pub const MOVING_VAN_SIZE: (f32, f32) = (
-    citysim_sim::balance::VEHICLE_BODY_M[3][0],
-    citysim_sim::balance::VEHICLE_BODY_M[3][1],
-);
-
-/// Hire liveries of the moving vans: (cab, box, band).
-pub const MOVING_LIVERIES: [(Color, Color, Color); 3] = [
-    (
-        Color::srgb(0.95, 0.94, 0.9),
-        Color::srgb(0.95, 0.94, 0.9),
-        Color::srgb(0.9, 0.45, 0.12),
-    ),
-    (
-        Color::srgb(0.93, 0.75, 0.2),
-        Color::srgb(0.93, 0.75, 0.2),
-        Color::srgb(0.16, 0.17, 0.19),
-    ),
-    (
-        Color::srgb(0.95, 0.94, 0.9),
-        Color::srgb(0.95, 0.94, 0.9),
-        Color::srgb(0.2, 0.52, 0.32),
-    ),
-];
-
-/// A moving van (household moving in or out): a car-length hire van with
-/// a tall box reaching over the cab ("Luton"), a band and lettering in the
-/// hire company's colours, a roller shutter at the back. Within the car
-/// body length the sim spaces such trips by (`balance::CAR_BODY_M`).
-pub fn moving_van(livery: usize, lod: Lod) -> MeshBuilder {
-    let (cab, boxc, band) = MOVING_LIVERIES[livery % MOVING_LIVERIES.len()];
-    let mut m = lod.builder(0.0);
-    let (len, wid) = MOVING_VAN_SIZE;
-    let (hl, hw) = (len * 0.5, wid * 0.5);
-    let far = lod == Lod::Far;
-    let near = lod == Lod::Near;
-    let wr = 0.34;
-    let frame = shade(palette::TYRE, 1.4);
-    m.cuboid(
-        Vec3::new(-hl + 0.05, 0.3, -hw + 0.1),
-        Vec3::new(hl - 0.1, 0.55, hw - 0.1),
-        frame,
-    );
-    // Cab: a van nose with a raked windscreen.
-    let cab_back = hl - 1.25;
-    let prof = [
-        Vec2::new(cab_back, 0.4),
-        Vec2::new(hl, 0.4),
-        Vec2::new(hl, 0.85),
-        Vec2::new(hl - 0.45, 1.05),
-        Vec2::new(hl - 0.85, 1.7),
-        Vec2::new(cab_back, 1.72),
-    ];
-    let cw = hw - 0.05;
-    extrude(&mut m, &prof, -cw, cw, cab, &|i| match i {
-        0 => shade(cab, 0.4),
-        1 => shade(cab, 0.85),
-        2 => shade(cab, 1.05),
-        3 => palette::CAR_GLASS,
-        _ => shade(cab, 0.9),
-    });
-    if !far {
-        side_windows(&mut m, hl - 0.85, cab_back + 0.1, 1.08, 1.6, cw);
-        m.quad(
-            Vec3::new(hl + 0.005, 0.5, -0.55),
-            Vec3::new(hl + 0.005, 0.5, 0.55),
-            Vec3::new(hl + 0.005, 0.8, 0.55),
-            Vec3::new(hl + 0.005, 0.8, -0.55),
-            Color::srgb_u32(0x2B2E33),
-        );
-        m.cuboid2(
-            Vec3::new(hl - 0.05, 0.28, -hw),
-            Vec3::new(hl, 0.46, hw),
-            Color::srgb_u32(0x2B2E33),
-            Color::srgb_u32(0x3B3E43),
-        );
-    }
-    // The box, overhanging the cab roof.
-    let (bx0, bx1, by0, by1) = (-hl, hl - 0.75, 0.6, 2.55);
-    m.cuboid2(
-        Vec3::new(bx0, by0, -hw),
-        Vec3::new(cab_back, by1, hw),
-        boxc,
-        shade(boxc, 1.04),
-    );
-    m.cuboid2(
-        Vec3::new(cab_back, 1.78, -hw),
-        Vec3::new(bx1, by1, hw),
-        boxc,
-        shade(boxc, 1.04),
-    );
-    if !far {
-        // Rounded nose of the overhang.
-        m.quad_facing(
-            [
-                Vec3::new(bx1, 1.78, -hw),
-                Vec3::new(bx1, 1.78, hw),
-                Vec3::new(bx1 + 0.12, 2.0, hw - 0.02),
-                Vec3::new(bx1 + 0.12, 2.0, -hw + 0.02),
-            ],
-            Vec3::new(1.0, -0.5, 0.0).normalize(),
-            shade(boxc, 0.92),
-        );
-        m.quad_facing(
-            [
-                Vec3::new(bx1 + 0.12, 2.0, -hw + 0.02),
-                Vec3::new(bx1 + 0.12, 2.0, hw - 0.02),
-                Vec3::new(bx1, by1, hw),
-                Vec3::new(bx1, by1, -hw),
-            ],
-            Vec3::new(1.0, 0.3, 0.0).normalize(),
-            shade(boxc, 0.98),
-        );
-    }
-    // The band and "lettering" on both sides and the back.
-    for z in [hw + 0.01, -hw - 0.01] {
-        let s = z.signum();
-        m.quad_facing(
-            [
-                Vec3::new(bx0, 1.2, z),
-                Vec3::new(bx1, 1.2, z),
-                Vec3::new(bx1, 1.55, z),
-                Vec3::new(bx0, 1.55, z),
-            ],
-            Vec3::Z * s,
-            band,
-        );
-        if !far {
-            let ink = if band.to_srgba().red < 0.3 && band.to_srgba().green < 0.3 {
-                boxc
-            } else {
-                band
-            };
-            // A round logo and the company name in thin strokes.
-            let lc = Vec3::new(bx0 + 0.55, 1.98, z);
-            let ring: Vec<Vec3> = (0..8)
-                .map(|i| {
-                    let t = i as f32 / 8.0 * std::f32::consts::TAU;
-                    lc + Vec3::new(t.cos() * 0.26, t.sin() * 0.26, 0.0)
-                })
-                .collect();
-            for i in 0..8 {
-                m.tri_facing(lc, ring[i], ring[(i + 1) % 8], Vec3::Z * s, band);
-            }
-            let mut x = bx0 + 0.95;
-            let mut k = 0;
-            while x < bx1 - 0.6 {
-                let w = 0.1 + 0.08 * ((k * 7 % 5) as f32 / 4.0);
-                m.quad_facing(
-                    [
-                        Vec3::new(x, 1.9, z),
-                        Vec3::new(x + w, 1.9, z),
-                        Vec3::new(x + w, 2.08, z),
-                        Vec3::new(x, 2.08, z),
-                    ],
-                    Vec3::Z * s,
-                    if band.to_srgba().red < 0.3 { band } else { ink },
-                );
-                x += w + if k % 5 == 4 { 0.18 } else { 0.035 };
-                k += 1;
-            }
-        }
-    }
-    let xb = bx0 - 0.01;
-    m.quad_facing(
-        [
-            Vec3::new(xb, 1.2, -hw),
-            Vec3::new(xb, 1.2, hw),
-            Vec3::new(xb, 1.55, hw),
-            Vec3::new(xb, 1.55, -hw),
-        ],
-        -Vec3::X,
-        band,
-    );
-    if !far {
-        // Roller shutter at the back, a loading step under it.
-        let step = if near { 0.18 } else { 0.36 };
-        let mut y = by0 + 0.15;
-        while y < by1 - 0.1 {
-            if !(1.15..1.6).contains(&y) {
-                m.quad_facing(
-                    [
-                        Vec3::new(xb - 0.004, y, -hw + 0.08),
-                        Vec3::new(xb - 0.004, y, hw - 0.08),
-                        Vec3::new(xb - 0.004, y + 0.03, hw - 0.08),
-                        Vec3::new(xb - 0.004, y + 0.03, -hw + 0.08),
-                    ],
-                    -Vec3::X,
-                    shade(boxc, 0.75),
-                );
-            }
-            y += step;
-        }
-        m.cuboid(
-            Vec3::new(bx0, 0.38, -0.5),
-            Vec3::new(bx0 + 0.22, 0.45, 0.5),
-            palette::METAL_DARK,
-        );
-    }
-    if near {
-        for s in [1.0f32, -1.0] {
-            let c = Vec3::new(hl - 0.95, 1.35, s * (hw + 0.1));
-            m.cuboid(
-                c - Vec3::new(0.04, 0.12, 0.05),
-                c + Vec3::new(0.04, 0.12, 0.05),
-                Color::srgb_u32(0x2B2E33),
-            );
-        }
-        let plate = Color::srgb_u32(0xEDEBE3);
-        m.quad_facing(
-            [
-                Vec3::new(hl + 0.006, 0.3, -0.25),
-                Vec3::new(hl + 0.006, 0.3, 0.25),
-                Vec3::new(hl + 0.006, 0.42, 0.25),
-                Vec3::new(hl + 0.006, 0.42, -0.25),
-            ],
-            Vec3::X,
-            plate,
-        );
-    }
-    let head = Color::srgb(0.98, 0.96, 0.85);
-    let tail = Color::srgb(0.75, 0.12, 0.1);
-    for s in [-1.0f32, 1.0] {
-        let z = s * (hw - 0.25);
-        m.glow(Glow::Headlight, 0.0, |m| {
-            m.quad_facing(
-                [
-                    Vec3::new(hl + 0.006, 0.62, z - 0.16),
-                    Vec3::new(hl + 0.006, 0.62, z + 0.16),
-                    Vec3::new(hl + 0.006, 0.78, z + 0.16),
-                    Vec3::new(hl + 0.006, 0.78, z - 0.16),
-                ],
-                Vec3::X,
-                head,
-            )
-        });
-        m.glow(Glow::TailLight, 0.0, |m| {
-            m.quad_facing(
-                [
-                    Vec3::new(xb - 0.006, 0.7, z - 0.12),
-                    Vec3::new(xb - 0.006, 0.7, z + 0.12),
-                    Vec3::new(xb - 0.006, 1.0, z + 0.12),
-                    Vec3::new(xb - 0.006, 1.0, z - 0.12),
-                ],
-                -Vec3::X,
-                tail,
-            )
-        });
-    }
-    if far {
-        return m;
-    }
-    for x in [hl - 0.7, -hl + 0.8] {
-        for s in [-1.0f32, 1.0] {
-            wheel(&mut m, Vec3::new(x, wr, s * (hw - 0.15)), wr, 0.24, s, lod);
-        }
-    }
-    let sh = lin(Color::srgba(0.0, 0.0, 0.0, 1.0));
-    m.quad_up(
-        [
-            Vec3::new(-hl + 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, -hw + 0.05),
-            Vec3::new(hl - 0.1, 0.012, hw - 0.05),
-            Vec3::new(-hl + 0.1, 0.012, hw - 0.05),
-        ],
-        [sh[0] + 0.02, sh[1] + 0.02, sh[2] + 0.02, 1.0],
-    );
-    m
-}
-
-/// Extrude a convex side profile in (x, y) between `z0` and `z1`.
-fn extrude(m: &mut MeshBuilder, prof: &[Vec2], z0: f32, z1: f32, side: Color, around: &dyn Fn(usize) -> Color) {
-    let n = prof.len();
-    let p = |i: usize, z: f32| Vec3::new(prof[i].x, prof[i].y, z);
-    // Profile is counter-clockwise seen from +z.
-    for i in 1..n - 1 {
-        m.tri(p(0, z1), p(i, z1), p(i + 1, z1), side);
-        m.tri(p(0, z0), p(i + 1, z0), p(i, z0), side);
-    }
-    for i in 0..n {
-        let j = (i + 1) % n;
-        m.quad(p(i, z0), p(j, z0), p(j, z1), p(i, z1), around(i));
-    }
-}
-
-/// Glass strips on both sides of the cabin between `x1` (front) and `x0`.
-fn side_windows(m: &mut MeshBuilder, x1: f32, x0: f32, y0: f32, y1: f32, z: f32) {
-    let g = palette::CAR_GLASS;
-    let z = z + 0.01;
-    m.quad(
-        Vec3::new(x0, y0, z),
-        Vec3::new(x1, y0, z),
-        Vec3::new(x1 - 0.15, y1, z),
-        Vec3::new(x0 + 0.1, y1, z),
-        g,
-    );
-    m.quad(
-        Vec3::new(x1, y0, -z),
-        Vec3::new(x0, y0, -z),
-        Vec3::new(x0 + 0.1, y1, -z),
-        Vec3::new(x1 - 0.15, y1, -z),
-        g,
-    );
-}
-
-/// Every vehicle model for the model sheet, one row per body type (a few
-/// paints each), the trucks last: (near, mid, far).
+/// Every vehicle model for the model sheet, one row per car body type (a
+/// few paints each), then the vans (delivery vans and removal vans), the
+/// rigid lorries and the articulated lorries: (near, mid, far).
 pub fn sheet_models() -> Vec<Vec<[MeshBuilder; 3]>> {
-    let mut rows: Vec<Vec<[MeshBuilder; 3]>> = (0..SHAPES)
+    use super::lorry_gen::{
+        LORRY_KINDS, LORRY_LIVERIES, MOVING_LIVERIES, TRUCK_KINDS, lorry_model, moving_van, truck_model,
+    };
+    let mut rows: Vec<Vec<[MeshBuilder; 3]>> = (0..PANEL_VAN)
         .map(|shape| {
             [0usize, 3, 2, 1, 5, 4]
                 .iter()
                 .map(|&i| {
                     let c = palette::CAR_BODIES[i];
-                    Lod::ALL.map(|l| car_model(c, shape, l))
+                    Lod::ALL.map(|l| car_model(c, shape, shape * 8 + i as u32, l))
                 })
                 .collect()
         })
         .collect();
     rows.push(
-        (0..MOVING_LIVERIES.len())
-            .map(|i| Lod::ALL.map(|l| moving_van(i, l)))
+        (0..3)
+            .map(|i| Lod::ALL.map(|l| delivery_van(i, i as u32 * 7 + 1, l)))
+            .chain((0..MOVING_LIVERIES.len().min(3)).map(|i| Lod::ALL.map(|l| moving_van(i, l))))
             .collect(),
     );
     rows.push(
@@ -1774,10 +1074,10 @@ pub fn sheet_models() -> Vec<Vec<[MeshBuilder; 3]>> {
             .collect(),
     );
     rows.push(
-        (0..LORRY_KINDS)
+        (0..LORRY_KINDS + 2)
             .map(|i| {
                 let (a, b, c) = LORRY_LIVERIES[i as usize % LORRY_LIVERIES.len()];
-                Lod::ALL.map(|l| lorry_model(a, b, c, i, l))
+                Lod::ALL.map(|l| lorry_model(a, b, c, if i < LORRY_KINDS { i } else { 3 }, l))
             })
             .collect(),
     );
@@ -1786,6 +1086,7 @@ pub fn sheet_models() -> Vec<Vec<[MeshBuilder; 3]>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lorry_gen::*;
     use super::*;
 
     fn bounds(m: &MeshBuilder) -> (Vec3, Vec3) {
@@ -1801,7 +1102,7 @@ mod tests {
     fn cars_fit_a_lane_and_sit_on_the_ground() {
         for shape in 0..SHAPES {
             for lod in Lod::ALL {
-                let m = car_model(Color::WHITE, shape, lod);
+                let m = car_model(Color::WHITE, shape, 7, lod);
                 let (min, max) = bounds(&m);
                 assert!(min.y >= -0.001 && min.y < 0.4, "{shape} {lod:?} {min}");
                 let (len, wid) = car_size(shape);
@@ -1809,11 +1110,13 @@ mod tests {
                     max.z - min.z <= wid + 0.3 && max.x - min.x <= len + 0.02,
                     "{shape} {lod:?} {min} {max}"
                 );
+                // Drawn at its class's length (bumper to bumper).
+                assert!((max.x - min.x - len).abs() < 0.05, "{shape} {lod:?} {min} {max}");
                 assert!((max.x + min.x).abs() < 0.2, "{shape} {lod:?} off centre {min} {max}");
                 assert!(m.pos.iter().all(|p| p.iter().all(|v| v.is_finite())));
             }
             // The detailed model has its wheels on the road.
-            let (min, _) = bounds(&car_model(Color::WHITE, shape, Lod::Near));
+            let (min, _) = bounds(&car_model(Color::WHITE, shape, 7, Lod::Near));
             assert!(min.y < 0.05, "{shape}");
         }
     }
@@ -1821,10 +1124,50 @@ mod tests {
     #[test]
     fn levels_of_detail_get_cheaper() {
         for shape in 0..SHAPES {
-            let t = Lod::ALL.map(|l| car_model(Color::WHITE, shape, l).triangle_count());
+            let t = Lod::ALL.map(|l| car_model(Color::WHITE, shape, 7, l).triangle_count());
             assert!(t[0] > t[1] && t[1] > t[2], "{shape}: {t:?}");
-            assert!(t[1] <= 300 && t[2] <= 80, "{shape}: {t:?}");
+            assert!(t[1] <= 330 && t[2] <= 80, "{shape}: {t:?}");
         }
+    }
+
+    #[test]
+    fn plates_read_in_the_invented_format_and_vary() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..500 {
+            let t = plate_text(seed);
+            let (district, rest) = t.split_once('-').expect("a hyphen after the district");
+            assert_eq!(district.len(), 2, "{t}");
+            let (letters, number) = rest.split_once(' ').expect("a space before the figures");
+            assert!(
+                (1..=2).contains(&letters.len()) && letters.chars().all(|c| c.is_ascii_uppercase()),
+                "{t}"
+            );
+            assert!(
+                (1..=3).contains(&number.len()) && number.chars().all(|c| c.is_ascii_digit()),
+                "{t}"
+            );
+            assert!(!number.starts_with('0'), "{t}");
+            // Every character has a glyph.
+            assert!(
+                t.chars()
+                    .all(|c| c == ' ' || !glyphs::runs(&c.to_string(), 1.0).is_empty()),
+                "{t}"
+            );
+            seen.insert(t);
+        }
+        assert!(seen.len() > 480, "{}", seen.len());
+        // The characters are on the near model only; the middle one has a
+        // plain plate, the distant one none.
+        let t = Lod::ALL.map(|l| car_model(Color::WHITE, 0, 1, l).triangle_count());
+        assert!(t[0] > t[1] + 100, "{t:?}");
+        assert_eq!(
+            car_model(Color::WHITE, 0, 1, Lod::Mid).pos,
+            car_model(Color::WHITE, 0, 2, Lod::Mid).pos
+        );
+        assert_ne!(
+            car_model(Color::WHITE, 0, 1, Lod::Near).pos,
+            car_model(Color::WHITE, 0, 2, Lod::Near).pos
+        );
     }
 
     #[test]
@@ -1835,45 +1178,106 @@ mod tests {
         }
         assert_eq!(n.len(), palette::CAR_BODIES.len());
         assert!(n.iter().all(|&k| k > 0), "{n:?}");
-        // Whites, silvers, greys and blacks are the bulk.
-        assert!(n[..4].iter().sum::<u32>() > 5_500, "{n:?}");
+        // Whites, silvers, greys and blacks are the bulk, with dark blue
+        // nearly nine in ten; the bright ones (the last two) are rare.
+        assert!(n[..4].iter().sum::<u32>() > 6_400, "{n:?}");
+        assert!(n[..5].iter().sum::<u32>() > 7_600, "{n:?}");
+        assert!(n[10..].iter().sum::<u32>() < 500, "{n:?}");
     }
 
     #[test]
-    fn vans_and_lorries_are_drawn_at_their_class_length() {
+    fn vans_and_lorries_are_drawn_at_their_class_size() {
         use citysim_sim::VehicleClass as C;
+        let check = |m: &MeshBuilder, class: C, what: &str| {
+            let (min, max) = bounds(m);
+            let [l, w] = class.dims();
+            assert!((max.x - min.x - l).abs() <= 0.12, "{what} {min} {max}");
+            // Mirrors stand out a little past the body.
+            assert!(max.z - min.z <= w + 0.5, "{what} {min} {max}");
+            assert!(min.y >= -0.001 && (max.x + min.x).abs() < 0.12, "{what} {min} {max}");
+            assert!(m.pos.iter().all(|p| p.iter().all(|v| v.is_finite())), "{what}");
+        };
         for lod in Lod::ALL {
             for i in 0..MOVING_LIVERIES.len() {
-                let (min, max) = bounds(&moving_van(i, lod));
-                assert!((max.x - min.x - C::Van.dims()[0]).abs() <= 0.15, "{min} {max}");
-                assert!(max.z - min.z <= C::Van.dims()[1] + 0.3, "{min} {max}");
-                assert!(min.y >= -0.001 && (max.x + min.x).abs() < 0.2);
+                check(&moving_van(i, lod), C::Van, &format!("removal van {i} {lod:?}"));
+            }
+            for i in 0..palette::TRUCK_LIVERIES.len() {
+                check(&delivery_van(i, i as u32, lod), C::Van, &format!("van {i} {lod:?}"));
+            }
+            for k in 0..TRUCK_KINDS {
+                for (a, b, c) in palette::TRUCK_LIVERIES {
+                    check(&truck_model(a, b, c, k, lod), C::Lorry, &format!("lorry {k} {lod:?}"));
+                }
             }
             for k in 0..LORRY_KINDS {
-                let (a, b, c) = LORRY_LIVERIES[0];
-                let (min, max) = bounds(&lorry_model(a, b, c, k, lod));
-                assert!(
-                    (max.x - min.x - C::LongLorry.dims()[0]).abs() <= 0.15,
-                    "{k} {min} {max}"
-                );
-                assert!(max.z - min.z <= C::LongLorry.dims()[1] + 0.4, "{k} {min} {max}");
-                assert!(min.y >= -0.001 && (max.x + min.x).abs() < 0.25, "{k} {min} {max}");
+                for (a, b, c) in LORRY_LIVERIES {
+                    check(
+                        &lorry_model(a, b, c, k, lod),
+                        C::LongLorry,
+                        &format!("artic {k} {lod:?}"),
+                    );
+                    let bus = articulated(BUS_LEN, BUS_WIDTH, a, b, c, k, lod);
+                    check(&bus, C::Bus, &format!("long artic {k} {lod:?}"));
+                }
             }
         }
     }
 
+    /// Triangles of the models before the European restyle, (middle,
+    /// distant), by the type each replaces: the cars by shape (the pickup's
+    /// for the liftback, the SUV's for the crossover, the van's for the
+    /// people carrier), the box van for the vans, the delivery truck's box,
+    /// box and flatbed for the rigid lorry's box, curtain-side and dropside,
+    /// the long-distance lorry's curtain-side, box, tanker, flatbed and box
+    /// for the articulated lorry's trailers.
+    const BEFORE_CARS: [[usize; 2]; 6] = [[272, 72], [258, 66], [258, 66], [260, 68], [262, 66], [262, 66]];
+    const BEFORE_VAN: [usize; 2] = [308, 64];
+    const BEFORE_RIGID: [[usize; 2]; 3] = [[204, 54], [214, 70], [236, 88]];
+    const BEFORE_ARTIC: [[usize; 2]; 5] = [[240, 52], [210, 54], [288, 62], [242, 88], [220, 70]];
+
+    /// Triangles per type and level of detail, printed (`--nocapture`), and
+    /// the budgets: the middle and distant models stay within about 10 % of
+    /// what they were before (the near ones may be richer).
     #[test]
-    fn trucks_fit_the_queue_spacing_and_sit_on_the_ground() {
-        for kind in 0..TRUCK_KINDS {
-            for lod in Lod::ALL {
-                let (c, k, s) = palette::TRUCK_LIVERIES[0];
-                let m = truck_model(c, k, s, kind, lod);
-                let (min, max) = bounds(&m);
-                assert!(min.y >= -0.001, "{min}");
-                assert!(max.x - min.x <= TRUCK_LEN + 0.2, "{min} {max}");
-                assert!(max.z - min.z < TRUCK_WIDTH + 0.4, "{min} {max}");
-                // Origin near the middle (LOD cross-fade and queue spacing).
-                assert!((max.x + min.x).abs() < 0.2);
+    fn triangle_budgets() {
+        let row = |name: &str, f: &dyn Fn(Lod) -> MeshBuilder, before: [usize; 2]| {
+            let t = Lod::ALL.map(|l| f(l).triangle_count());
+            println!("TRI {name:<16} near {:>5} mid {:>5} far {:>5}", t[0], t[1], t[2]);
+            assert!(t[1] as f32 <= before[0] as f32 * 1.1, "{name} mid {t:?} > {before:?}");
+            assert!(t[2] as f32 <= before[1] as f32 * 1.1, "{name} far {t:?} > {before:?}");
+        };
+        let cars = [
+            "saloon",
+            "hatchback",
+            "people carrier",
+            "liftback",
+            "estate",
+            "crossover",
+        ];
+        for (shape, name) in cars.into_iter().enumerate() {
+            row(
+                name,
+                &|l| car_model(Color::WHITE, shape as u32, 3, l),
+                BEFORE_CARS[shape],
+            );
+        }
+        row("panel van", &|l| delivery_van(0, 3, l), BEFORE_VAN);
+        row("removal van", &|l| moving_van(0, l), BEFORE_VAN);
+        for (k, name) in ["rigid box", "rigid curtain", "rigid dropside"].into_iter().enumerate() {
+            for (a, b, c) in palette::TRUCK_LIVERIES {
+                row(name, &|l| truck_model(a, b, c, k as u32, l), BEFORE_RIGID[k]);
+            }
+        }
+        let artics = [
+            "artic curtain",
+            "artic box",
+            "artic tanker",
+            "artic flatbed",
+            "artic container",
+        ];
+        for (k, name) in artics.into_iter().enumerate() {
+            for (a, b, c) in LORRY_LIVERIES {
+                row(name, &|l| lorry_model(a, b, c, k as u32, l), BEFORE_ARTIC[k]);
             }
         }
     }

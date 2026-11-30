@@ -15,10 +15,8 @@ use citysim_sim::parking::{self, CarKey};
 
 use super::building_gen::Lod;
 use super::mesh_util::add_gpu;
-use super::palette;
 use super::road_geom::ROAD_Y;
 use super::scene::WorldMaterials;
-use super::vehicle_gen;
 use super::vehicles::{VModel, car_for};
 use crate::shared::{GameSet, SimWorld};
 
@@ -46,11 +44,7 @@ struct Parked {
 
 /// A car model with its lights dark (parked), in the given level of detail.
 fn parked_mesh(model: VModel, lod: Lod, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
-    let (shape, paint) = match model {
-        VModel::Car { shape, paint } => (shape, paint),
-        _ => (1, 0),
-    };
-    let mut m = vehicle_gen::car_model(palette::CAR_BODIES[paint as usize], shape as u32, lod);
+    let mut m = model.builder(lod);
     for uv in &mut m.uv {
         *uv = [0.0, 0.0];
     }
@@ -93,7 +87,9 @@ fn sync_parked(
         keep
     });
     for (k, (pos, heading, seed, up)) in now {
-        let model = car_for(citysim_sim::traffic::private_car(seed), seed);
+        // The middle and distant models (plates without characters) are
+        // shared by every plate of a body and paint.
+        let model = car_for(citysim_sim::traffic::private_car(seed), seed).shared();
         // Kerb bays are at road level; lots a little above; a garage's cars on its decks.
         let y = ROAD_Y + 0.005 + up;
         let tf = Transform::from_xyz(pos.x, y, pos.y).with_rotation(Quat::from_rotation_y(-heading));

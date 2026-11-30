@@ -1983,6 +1983,48 @@ fn organic(out: &str, days: u32) {
     );
 }
 
+/// The European town (`scenarios::european`) after `days` (a fraction for
+/// an hour of the day), zones shown: `european out.png [days]`. Prints the
+/// road commands it refused and the zoned cells by zone.
+fn european(out: &str, days: f64) {
+    let mut w = World::new(11);
+    let mut refused = Vec::new();
+    scenarios::prebuilt(&mut w, |w| refused = scenarios::european(w));
+    for (c, e) in &refused {
+        eprintln!("refused {:?} -> {:?}: {e} ({:?})", c.start(), c.end(), e.at());
+    }
+    let mut zoned = std::collections::BTreeMap::<String, u32>::new();
+    for (_, cd) in w.zoning.cells() {
+        if let (Some(z), true) = (cd.zone, cd.usable()) {
+            *zoned.entry(format!("{z:?}")).or_default() += 1;
+        }
+    }
+    eprintln!("zoned cells: {zoned:?}");
+    for _ in 0..(days * balance::TICKS_PER_DAY as f64) as u64 {
+        w.step();
+    }
+    let (wpx, hpx) = (1600usize, 1200usize);
+    let view = View::centred(scenarios::OLD_TOWN, wpx, hpx - 64, 2.0);
+    let mut map = Canvas::new(wpx, hpx - 64, GRASS);
+    draw_world_opts(&mut map, &w, &view, true, true);
+    let mut cv = Canvas::new(wpx, hpx, GRASS);
+    cv.blit(&map, 0, 64);
+    header(
+        &mut cv,
+        "EUROPEAN TOWN: OLD CORE IN ITS RING, 19TH-CENTURY BLOCKS, HOUSES, WORKSHOPS BY THE HIGHWAY",
+        &format!(
+            "DAY {}  POP {}  BUILDINGS {}  ROADS {}  CARS {}  REFUSED {}",
+            w.time.day,
+            w.stats.population,
+            w.buildings.len(),
+            w.roads.segments.len(),
+            w.vehicles.len(),
+            refused.len()
+        ),
+    );
+    ffmpeg_png(&cv, out);
+}
+
 /// A saved world run on to an hour of its next day, top-down:
 /// `save out.png <save> <hour> <x m> <y m> <px per m> [title]`.
 fn save_view(out: &str, args: &[String]) {
@@ -2237,6 +2279,7 @@ fn main() {
         "day" => day(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         "watch" => watch(&out, &args[2..]),
         "organic" => organic(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
+        "european" => european(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0)),
         "curve" => curve_sheet(&out),
         "junctions" => junction_sheet(&out),
         "blocks" => blocks_sheet(&out),

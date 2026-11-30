@@ -34,6 +34,8 @@ fn housing_is_as_dense_as_the_european_forms_it_shows() {
     let rows = per_ha(&w, |b| {
         b.zone == Zone::Residential && matches!(b.form, Form::Row | Form::Corner) && b.level == 3
     });
+    // Corner buildings turn the corners of the grid's blocks.
+    assert!(w.buildings.values().any(|b| b.form == Form::Corner));
     let terraces = per_ha(&w, |b| b.form == Form::Terrace);
     let houses = per_ha(&w, |b| b.zone == Zone::Houses);
     eprintln!("per hectare of lot: perimeter rows {rows:.0}, terraces {terraces:.0}, houses {houses:.0}");

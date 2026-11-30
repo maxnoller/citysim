@@ -11,6 +11,7 @@ pub struct Arm {
     pub dir: Vec2,
     /// Centre-line point of the cut.
     pub center: Vec2,
+    pub kind: RoadKind,
     pub style: Style,
     /// Metres from the node along the curve to the cut (the sim's stop
     /// line).
@@ -196,6 +197,7 @@ pub fn layout(world: &World) -> RoadLayout {
                     seg: s,
                     dir: Vec2::from(seg.dir_from(nid)).normalize_or(Vec2::X),
                     center: pos,
+                    kind: seg.kind,
                     style: style(seg.kind),
                     setback: 0.0,
                     stop: 0.0,
@@ -313,6 +315,7 @@ pub(super) fn arm_of(a: &ArmCut, kind: RoadKind) -> Arm {
         seg: a.segment,
         dir: Vec2::from(a.dir).normalize_or(Vec2::X),
         center: Vec2::from(a.center),
+        kind,
         style: style(kind),
         setback: a.setback,
         stop: a.setback,
@@ -334,19 +337,20 @@ pub fn hash_node<H: Hasher>(n: &NodeLayout, h: &mut H) {
     (n.degree, n.kind == NodeKind::Junction, n.kind == NodeKind::Entry).hash(h);
     n.ring.as_ref().map(|r| (r.size, r.seed)).hash(h);
     for a in &n.arms {
-        for v in [
-            a.dir.x,
-            a.dir.y,
-            a.center.x,
-            a.center.y,
-            a.setback,
-            a.style.h,
-            a.style.walk,
-            a.style.cycle,
-        ] {
+        for v in [a.dir.x, a.dir.y, a.center.x, a.center.y, a.setback] {
             hf(h, v);
         }
+        a.kind.hash(h);
+        hash_style(&a.style, h);
     }
+}
+
+/// Every field of a cross-section.
+fn hash_style<H: Hasher>(st: &Style, h: &mut H) {
+    for v in [st.h, st.walk, st.median, st.cycle] {
+        hf(h, v);
+    }
+    (st.highway, st.lanes, st.paved, st.centre_line).hash(h);
 }
 
 pub fn hash_seg<H: Hasher>(s: &SegLayout, h: &mut H) {
@@ -358,7 +362,25 @@ pub fn hash_seg<H: Hasher>(s: &SegLayout, h: &mut H) {
     for v in [s.s_a, s.s_b] {
         hf(h, v);
     }
-    (s.deg_a, s.deg_b, s.box_a, s.box_b, s.style.highway, s.style.lanes).hash(h);
+    (s.deg_a, s.deg_b, s.box_a, s.box_b, s.kind).hash(h);
+    hash_style(&s.style, h);
+    // What is drawn along the road besides its geometry: a kind changed
+    // without moving the cuts (a street made narrow between avenues) still
+    // changes the kerb bays and pockets (#108).
+    for side in &s.bays {
+        side.len().hash(h);
+        for &(a, b) in side {
+            hf(h, a);
+            hf(h, b);
+        }
+    }
+    for p in &s.pockets {
+        p.is_some().hash(h);
+        if let Some((a, b)) = p {
+            hf(h, *a);
+            hf(h, *b);
+        }
+    }
     for p in &s.avoid {
         hf(h, p.x);
         hf(h, p.y);

@@ -842,9 +842,9 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
     let v = inspect::vehicle(world, id)?;
     let veh = world.vehicles.get(id)?;
     let truck = v.purpose == TripPurpose::Goods;
-    // What the vehicle is, by its trip (gfx draws the same: a moving van
-    // for a household moving, a lorry for goods to or from the highway, a
-    // delivery truck for goods inside the town).
+    // What the vehicle is, by its trip and class (gfx draws the same: a
+    // moving van for a household moving; for goods a delivery van, a lorry
+    // or an articulated lorry).
     let moving = matches!(v.purpose, TripPurpose::MoveIn | TripPurpose::MoveOut);
     let long_haul = truck && (v.origin == Place::Entry || v.destination == Place::Entry);
     let driver_trip = v
@@ -880,10 +880,15 @@ pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
         },
         trip: driver_trip.map(|t| trip_bar(world, &t, t.driver)),
         actions,
-        title: if long_haul {
-            "Lorry".into()
-        } else if truck {
-            "Delivery truck".into()
+        // Goods go in the vehicle of the trip's class, which gfx draws: a
+        // panel van, a rigid lorry or an articulated lorry.
+        title: if truck {
+            match veh.class {
+                citysim_sim::VehicleClass::Van => "Delivery van",
+                citysim_sim::VehicleClass::Lorry => "Lorry",
+                _ => "Articulated lorry",
+            }
+            .into()
         } else if moving {
             match v.driver.or(v.owner) {
                 Some(d) => format!("{}'s moving van", name(world, d)),

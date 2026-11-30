@@ -18,15 +18,19 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
   mapping, fog, shadows, AO, anti-aliasing) by `GraphicsQuality`, `WorldMaterials`, the quality switch.
 - `daynight`: sun, moon, sky, fog, ambient and stars from the sim's time of day; the city material's night inputs.
 - `city_material`: `CityMaterial` and `SkyMaterial`.
-- `camera`: the orbit camera, following, `CameraOverride`, `CameraGoTo`.
+- `camera`: the orbit camera, following (the way round a followed body at 6x and 12x: `follow_way`),
+  `CameraOverride`, `CameraGoTo`.
 - `roads`, `road_geom/`, `ring_geom`, `signals`: roads, junctions, rings, markings, furniture, lamp light pools,
-  traffic lights and give-way signs.
+  traffic lights and road signs.
 - `land/`: where the drawn roads are, and land fitted clear of them.
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
-- `buildings`, `building_gen`, `building_res`, `building_com`, `building_ind`, `building_svc`, `lot_props`,
-  `props`, `smoke`: buildings, sites, their models (`building_svc`: the buildings the player places, keyed by
-  `ModelKey::facility`, drawn over their whole lot, no yard, no construction site), small props, chimney smoke.
-- `vehicles`, `vehicle_gen`, `people`, `person_gen`, `motion`: cars, trucks and people on foot.
+- `buildings`, `building_gen`, `building_res`, `building_com`, `building_town`, `building_facade`, `building_house`,
+  `building_slab`, `building_work`, `building_ind`, `building_svc`, `lot_props`, `props`, `smoke`: buildings, sites,
+  their models (`building_svc`: the buildings the player places, keyed by `ModelKey::facility`, drawn over their
+  whole lot, no yard, no construction site), small props, chimney smoke. `glyphs` (a 5 x 7 lettering face drawn as
+  runs of quads) and `names` (invented shop, office, works and haulier names) give signs and plates real words.
+- `vehicles`, `vehicle_gen` (cars, the panel van, number plates), `lorry_gen` (removal vans, rigid and articulated
+  lorries), `people`, `person_gen`, `motion`: cars, vans, lorries and people on foot.
 - `parked`: the household cars standing on parking spaces.
 - `cursor`, `guides`, `road_tool`: tool feedback, highlights, selection marks.
 - `route`: the selected trip's line, its ends, the off-map traveller's marker.
@@ -43,6 +47,8 @@ z-fight. Tests live in files of their own:
 - `highlight_tests.rs`: a highlighted building that is rebuilt keeps its glow and its route glow on the new entity
   in the same frame (`draw_highlight` and `draw_route` run after `buildings::BuildingsSync`);
 - `lod_tests.rs`: near and middle building models cross-fade in a shared band.
+- `edge_tests.rs`: houses stay inside their lots (every seed, level, lot size, level of detail); the edge of town's
+  middle and distant models keep within 10 % of their triangles before the restyle (a printed table).
 
 ## Following the simulation
 
@@ -56,7 +62,9 @@ z-fight. Tests live in files of their own:
   nothing else. Following it: buildings (64 m, which buildings to check, refit, spawn; their doors and driveway
   mouths), yards (256 m; redrawn when their yards' hash changed or a road change reached the chunk, since they are
   fitted to the road edges beside them), trees (their land hashes only for the marked chunks; greens by the areas
-  of greens made or gone), roads (chunk hashes from the layout), squares (128 m), and the land fits (`FitCache` drops only the cells of
+  of greens made or gone), roads (chunk hashes from the layout: each segment's curve, cuts, kind and whole
+  cross-section, kerb bays, turn pockets, zebras, dropped kerbs and driveways; each node's arms with their kinds),
+  squares (128 m), and the land fits (`FitCache` drops only the cells of
   the road-edge buckets that changed).
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
   caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
@@ -67,6 +75,8 @@ z-fight. Tests live in files of their own:
   apart and compares every drawn chunk and building (place and models) with a fresh start on the same world. Its town
   has every zone (so every form) and a square; its edits include a road through the gardens of houses, rezoning,
   a square laid out, a pedestrian street and a street made narrow.
+  `a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays` makes a street narrow whose cuts the avenues
+  at its ends hold in place (#108: its chunk kept a street's drawing and bays until something else redrew it).
 - The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
   version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
@@ -88,22 +98,101 @@ z-fight. Tests live in files of their own:
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
 - **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
-  street is paved (`Style::paved`: paving colour, no markings, no asphalt patches; a junction of pedestrian streets
-  only is paved too). Squares are drawn by `squares.rs` (setts in two shades, trees, benches; in 128 m chunks that
-  follow the zoning and road changes).
-- **Buildings** (`building_gen`; kinds in `building_res`: houses, terraces, flats; `building_com`: shops, offices,
-  big-box stores, and the town centre's houses (`town_house`: a shop, café or office front, flats above in pastel
-  render (`palette::TOWN_RENDERS`) with stone trim, a steep red or brown tiled roof (`TOWN_ROOFS`); an office ground
-  floor is `building_gen::OFFICE_GROUND` in the key's variant), drawn by `Form` (`ModelKey::form`): `town_terrace`
-  (joined, the full lot width, a small front garden, pastel render, steep red or brown roof), `block_row` (a row of a
-  perimeter block of flats: four or five storeys at the back of the pavement, tall windows, balconies on the
-  courtyard side), `shop_row`, and corner buildings (the full lot depth, fronts and shop windows on both sides, a
-  hipped roof); and the houses zone's detached houses and semi-detached pairs (`terrace`) at every level; `building_ind`: works, warehouses, process plants). One model per `ModelKey { kind, cells, level,
-  variant }` (32 variants) and level of detail, cached and shared: a city of thousands of buildings uses a few
-  hundred meshes. Local frame: the lot centred on the origin, `x` across, the front (facing the road) towards `+z`.
-- **Vehicles** (`vehicle_gen`): cars of six body types (saloon, hatchback, van, pickup, estate, SUV) lofted from a
-  side profile, delivery trucks of three (box, tipper, flatbed), moving vans, long-distance lorries of five. Local
-  frame: along `+x`, centred, wheels on `y = 0`.
+  street is paved (`Style::paved`: granite setts (`Glow::Setts`) with a darker gutter band along each kerb, no
+  markings, no asphalt patches; a junction of pedestrian streets only is paved too, `surface::setts_fan`). Squares are
+  drawn by `squares.rs` in 128 m chunks that follow the zoning and road changes (48 m reach): setts in world
+  coordinates, trees in grates, benches with bins, lanterns, cycle stands, bollards every 2 m along the cell edges
+  that front a road (just clear of the drawn pavement, `land::RoadEdges::clearance`; none where it is wide, as along
+  an avenue), and in the middle of a square (the whole square, found side by side in its lattice) a market cross
+  from six cells, a fountain from 24; cafés' tables, chairs and parasols on about two in five of the cells away
+  from the roads (along the square's buildings). Squares are drawn at every quality.
+- **Buildings** (`building_gen`, whose `generate` picks the generator by kind, form and level; `building_res`: town
+  terraces; `building_com`: shops and the wrappers of the town fabric; the town fabric in `building_town`, from the
+  parts in `building_facade`; the edge of town in `building_house`, `building_slab`, `building_work`,
+  `building_ind`, below; the player's buildings in `building_svc`). One model per `ModelKey { kind, form, cells,
+  level, variant, facility, ends }` (32 variants, plus flags in the variant's high
+  bits: `OFFICE_GROUND`, `CORNER_LEFT`, `OPEN_FRONT`, set by `buildings::model_key` from the building's uses, the
+  corner's side street and a pedestrian street or square in front; the flags change what is drawn, never the
+  random draws, so the doors stay where `walk/door_table.rs` has them) and level of detail, cached and shared: a city
+  of thousands of buildings uses a few hundred meshes. Local frame: the lot centred on the origin, `x` across, the
+  front (facing the road) towards `+z`.
+- **The town fabric** (`building_town::build`, by `Kind`): town terraces (`Zone::Residential`, `Form::Terrace`: two
+  storeys at level 1, three above; houses of their own pastel render on a stone plinth behind small front gardens,
+  one 45-50 degree tiled roof over the row with dormers or roof lights and chimneys on the party walls, back
+  gardens), rows and corners of perimeter blocks of flats (`Residential` `Row`/`Corner`: four storeys, three at level
+  1, on a rusticated plinth), the town centre's houses (`Zone::Mixed`: a shop, café or office below, two, three or
+  four storeys by level) and shop rows (`Zone::Commercial` levels 1-2: one storey under a flat roof, or two under a
+  tiled roof). Storeys come from the level only and every kind keeps one ground floor, storey and plinth height, so a
+  street's eaves and plinths line up; what varies by seed is the front and the roof: the render (`TOWN_RENDERS`;
+  a few in brick), the stone trim (`TOWN_TRIMS`, `PLINTHS`), the window axes' spacing, the heads of the windows by
+  floor (pediments, hoods, keystones), a projecting centre bay with a gabled wall dormer (Zwerchhaus) or an oriel,
+  balconies (a stone slab, brackets, an iron railing) on some street axes and more on the courtyard, the roof (a
+  mansard with dormers all round, a 35-40 degree roof with dormers or roof lights, a gable to the street on narrow town
+  houses, a ridge 4-5 m over the eaves), chimneys. A corner building turns the corner with a turret (a six- or
+  eight-sided oriel under a spire or a bell cap) or a cut corner (the corner shop's entrance in it), fronts and shop
+  windows on the side street and a roof hipped towards it (a flat top over the deep part). Party walls are blank where
+  a neighbour stands against them; an end of a row that no joined neighbour as high stands against
+  (`ModelKey::ends`, `END_LEFT` / `END_RIGHT`: `buildings::model_key` probes just beyond each side of the lot for a
+  neighbour facing the same way and compares `building_gen::joined_eave`) gets plainer windows a little further
+  apart, the plinth and cornice round the corner, attic windows in a pitched roof's gable or the mansard hipped round
+  it; like the variant's flags it never changes the draws or the doors (`door_tests::surroundings_never_move_the_doors`).
+  `building_facade`: walls built round their openings near the camera (`wall`: windows, doors and shop fronts are holes
+  with reveal faces, the glass set back 0.2 m, frames, glazing bars, curtains on some), flat with the glass on them in
+  the middle and distant models; roofs as rings stepping in by a profile (`RoofShape`, `ring_roof`; gable walls where a
+  side does not slope; chamfered corners), `dormer`, `roof_light`, `turret`, `balcony`, `stack`. Shops: a painted
+  front with pilasters, a stall riser, the display (goods by trade near: loaves, cakes, crates of fruit, buckets of
+  flowers, dressed figures, books, frames, a pharmacy's shelves, shoes, a butcher's counter) in front of the glass, a
+  recessed door; a fascia with the name (`names::shop_name`, letters 0.36 m high in the built-in face, near; a lit bar
+  further out), an awning (plain or striped, muted `AWNINGS`), a hanging sign on a wrought-iron bracket with the
+  trade's symbol (a lit green cross for a pharmacy); cafés set tables and chairs out
+  (`lot_props::cafe_seating`): two rows under square parasols where the café fronts a pedestrian street or a square
+  (`OPEN_FRONT`), one row of bistro tables against the wall elsewhere. An office ground floor
+  (`building_gen::OFFICE_GROUND`) has the name and no awning, goods or sign.
+  `building_facade::tests::town_triangle_budgets` prints the triangles per form and level (with the flags and with
+  both ends free) and keeps the middle and distant models within 10 % of the old ones.
+- **The edge of town**:
+  - `building_house`: the houses zone's detached houses (`detached`) and semi-detached pairs (`semi`; a row of four
+    on a wide level-1 lot), mostly white render, some pale pastel (`palette::EDGE_WHITES`, `EDGE_PASTELS`), a few in
+    brick, under red or brown tiles (`EDGE_ROOFS`) at 40-52°, with roof windows in the slope, a garage or carport
+    beside the house, a low rendered wall, hedge or bar fence along the street, a paved path to the door, a terrace,
+    shed and trees behind on a deep lot. They differ by level (the seed includes the level): a one-and-a-half-storey
+    house (a knee wall, rooms in the roof lit by roof windows and the gables), two storeys with a garage (a carport
+    on a shallow lot), a larger house with shed dormers or a cross gable and a carport. Ridges stay under 10.2 m.
+    Everything stays inside the lot: trees are placed and sized by the reach of their crowns (`tree_in`; crowns at
+    fixed spots near the edge reached 1.4 m past a one-cell lot, issue #89); `edge_tests` checks every seed, level,
+    lot size and level of detail.
+  - `building_slab`: the post-war slab block in green space (town housing standing free at level 3+; the sim does
+    not grow it yet): 4-8 storeys of panels (`SLAB_PANELS`), one section per lot nearly the lot's width (sections side
+    by side read as one slab), the stairwell to the street with its glass half a floor out of step, loggias behind,
+    blank gable ends, an accent (`SLAB_ACCENTS`) on the stairwell, gables or roof band of some; lawn, a tree, a bin
+    shelter, a lay-by with parking spaces.
+  - `building_work`: offices (level 3+; ribbon windows over spandrel bands, each pane lit on its own, a glass ground
+    floor, a canopy and the firm's name (`names::office_name`) in letters over the entrance and on the parapet, a
+    set-back top floor on some; a third are older rendered blocks with punched windows, a stone portal and cornice,
+    a flat or low hipped roof) and the discount market (big level-1 lots: a low box, a glazed front under a deep
+    canopy, its invented name (`market_name`) in letters on the fascia and a pylon, a car park). `letters` draws a
+    name with `glyphs` near, a bar mid, nothing far.
+  - `building_ind`: workshops (render or brick under tiles, an office end and roller doors), gabled brick halls
+    (gable to the street between piers, two side by side on a wide lot), sawtooth sheds with glazed north lights,
+    warehouses in profiled metal with dock doors and an office annex, modest process plants; the works' name
+    (`names::works_name`) over the door on a sign board or painted on the gable.
+- **Vehicles** (`vehicle_gen`, `lorry_gen`): the types of a Western European street. Cars lofted from a side profile
+  (`vehicle_gen::car_model`, `SHAPES`): the compact hatchback, the saloon, the five-door liftback, the compact
+  crossover, the estate, the people carrier, and the panel van (high roof, short sloping bonnet, sliding side door;
+  `panel_van` / `delivery_van` add a firm's band and name). `lorry_gen`: the removal van (a van's cab with a box over
+  it, a removal firm's livery), the rigid lorry (a cab-over cab; box with a tail lift on some, curtain-side, or
+  dropside with pallets) and the articulated lorry (a cab-over tractor with a sleeper roof and wind deflector; a
+  curtain-side, box, tanker, flatbed with coils, timber or pallets, or container semi-trailer). Paints in a European
+  street's shares (`palette::CAR_BODIES`, `vehicle_gen::paint`: silver, grey, white, black, dark blue the bulk, bright
+  ones rare); liveries plain and muted. Number plates of the invented country front and back
+  (`vehicle_gen::plate_text`: `LH-K 482`; white, a teal band with a white diamond at the left), their characters in
+  the built-in lettering (`glyphs`) on the near model only, a plain plate in the middle one, none far; vans and
+  lorries carry an invented firm's name (`names::haulier_name`, `removal_name`, `shop_name`, `works_name`) near the
+  camera. The models draw no random numbers: what varies comes from their arguments (plate and firm seeds), so every
+  level of detail is the same vehicle. Near only the plates' and names' characters differ, so `vehicles` shares the
+  middle and distant meshes of a body and paint (`VModel::shared`). `vehicle_gen::tests::triangle_budgets` prints the
+  triangles per type and level and keeps the middle and distant models within 10 % of the old ones. Local frame:
+  along `+x`, centred, wheels on `y = 0`.
 - **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 9 poses (8 walk phases, `WALK_POSES`, then
   standing). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
   Colours are per person through `MeshTag` (below). Children and the old are the same models, scaled and slowed.
@@ -172,15 +261,16 @@ z-fight. Tests live in files of their own:
 | 30 `Paint` | road markings, worn in places near the camera |
 | 31 `Soil` | bare ground by `uv.y` (`SOIL_EARTH`, `SOIL_GRAVEL`, `SOIL_WORN`: a path worn into grass, alpha -1..1 across) |
 | 32 `Cycle` | red cycle track: `uv.y` metres along travel, alpha 0..1 across; an edge line and bicycle symbols |
+| 33 `Setts` | granite setts: `uv.y` metres along, alpha metres across (squares: world `x`, `z`): small setts in segmental arcs, darker bands every 6 m, a band of larger dark setts where alpha is negative (a pedestrian street's gutter) |
 
-Surfaces with coordinates (25-32) carry the second coordinate in the vertex colour's alpha
+Surfaces with coordinates (25-33) carry the second coordinate in the vertex colour's alpha
 (`MeshBuilder::tri_surf`, `quad_surf_up`); the shader resets the alpha, so every city surface stays opaque. A mesh
 drawn with a blending material must call `MeshBuilder::opaque` first (the road tool's ghost does). `Ground` (8) takes
 a mode in `uv.y` too: `GROUND_OPEN` (meadow tufts, dry patches, wildflowers near the camera, farmland beyond the
 map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road .. 1: longer grass, a dirt line).
 
 - Surfaces are tagged with `MeshBuilder::surface(kind, f)`; the far model keeps its `Body` tag, so only the detailed
-  models carry patterns. Industry walls and roofs are `Cladding`.
+  models carry patterns. Metal walls and roofs of industry are `Cladding`, brick works `Brick`.
 - `MeshTag` (per instance, so no material changes): bit 0 of a vehicle's is the brake lights (`TAG_BRAKE`); a
   person's holds colour indices (`person_gen::person_tag`) into the day buffer's lists; a route line's holds the
   cut as `f32` bits.
@@ -195,8 +285,22 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   - `junction_mesh.rs`: junction boxes with rounded kerb corners (quadratic fillets) and pavements, a zebra square
     to each arm just inside its cut, round caps on dead ends, straight-through nodes; the highway entry continues
     off the map.
-  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light pools,
-  sign gantries (blue boards), guardrails.
+  - `furniture.rs`: medians, turn arrows and pocket marks, gully gratings and manholes, lamps and their light
+    pools, sign gantries (blue boards), guardrails; along pavements benches, bins, cycle stands, advertising columns,
+    bollards, avenue trees in square cast-iron grates; a pedestrian street's benches, bins, cycle stands and small
+    trees; a parking sign at the start of each run of kerb bays; bus stops (`bus_stop`: about one street or avenue
+    of 50 m or more in four, by the segment's seed: a glass `shelter` with a bench and a lit poster, and the green
+    and yellow "H" sign, kept for public transport to come).
+  - Lamps by road kind (`lamp_style`): 8.5 m masts with arms over the road on avenues (double-armed on the median,
+    else on the pavement), 5.6 m arm lamps on streets (`lamp_mast`, `lamp_arm`), 3.3 m post-top lanterns
+    (`lantern`) on narrow and pedestrian streets (and on squares).
+  - What the quality (`furniture`) thins: Low keeps only markings, manholes, gratings, lamps, signs and bus stops;
+    Medium adds about half the benches, bins, cycle stands, advertising columns and bollards; High all of them and
+    the trees (avenue trees in grates every 14 m, a pedestrian street's small trees). All of it is part of the road
+    chunk's one mesh: no sign or lamp is a draw call of its own.
+  - `signs.rs`: continental signs as flat vertex-coloured polygons on a grey pole (`on_pole`, a `Plate` per sign,
+    lettering from `glyphs`): give way, priority road, the 30 zone, the pedestrian zone, parking, the bus stop. The
+    sim has no stop signs and no one-way streets, so neither is drawn.
 - `surface.rs`: the road surfaces the shader details (see the tag table): `asphalt` (the carriageway in two halves
   with lane coordinates, a highway's hard shoulders), `box_fan` (junction boxes, caps, wedges, ring carriageways),
   `pavement_along` / `pavement_poly` / `pavement` (granite kerb, slabs, the outer face; kerbs dropped over
@@ -229,8 +333,18 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   along the sim's slip paths (`RingDraw::slips`), the pavement outside them. Its give-way lines and signs are drawn by
   `signals`.
 - `signals`: static furniture (poles, mast arms over avenues, signs, shark teeth) is one mesh per junction, rebuilt
-  when its control or geometry changes; each signal head has one lens entity that swaps mesh and material handle
-  when the aspect changes.
+  when its control, its arms' kinds or its geometry changes; each signal head has one lens entity that swaps mesh and
+  material handle when the aspect changes. Signal heads stand on the near side (European practice), never on spans
+  over the far side: a pole on the right of each approach just inside its stop line, between the line and the zebra,
+  with the head about 2.9 m up; on an avenue a mast arm from the same pole carries a second head over the left-turn
+  lanes (it shows the left-turn aspect), elsewhere a repeater on a short pole stands across the junction on the right
+  of the way straight on (none where no arm leads straight on). At a priority junction the yielding arms get the
+  give-way line, shark teeth and sign, the major arms the priority road's diamond, both signs just behind the line; a
+  junction of equal streets (no major road: the sim lets them in first come, first served) is left unsigned, as on a
+  European residential street. Every arm of a roundabout gives way. Where a junction has an arm outside the zone,
+  the way into a narrow street gets the 30 zone sign and the way into a pedestrian street the pedestrian zone sign and
+  a bollard either side of the way the delivery vans use (`zone_entries`). `signals::tests` checks where the heads
+  stand.
 - `overlay`, parking map (`OverlayMode::Parking`): the same veil, each run of kerb bays as a strip beside the
   kerb coloured by the share of its spaces taken (`parking::segment_use`, the bands of the ui legend), and each lot
   space as a small patch, taken or free. Redrawn when `world.parking.version` or the roads change.
@@ -264,7 +378,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
   garden one and a half times the house's depth, at most 16 m (flats share one); shops and offices a car park;
-  industry a fenced storage yard (both at most three rows). Car park stalls are marked where the sim's lot spaces
+  industry a fenced storage yard (both at most three rows). Behind the rows and corners of perimeter blocks
+  (`Form::Row`, `Corner`) a courtyard: setts along the back of the houses, a path over the lawn, bins behind a timber
+  screen, bicycles at a stand (`lot_props::bike`), a tree and a bench, a shed and a washing line on some. Car park stalls are marked where the sim's lot spaces
   are (`parking::lot_spots`: the model's own spaces, then up to `WORK_YARD_ROWS` rows in a shop's yard, a works' first
   row); models publish their driveway and bay spaces (`MeshModel::spots`, written into `walk/door_table.rs` with the
   doors) and draw no cars of their own: the parked cars are the sim's. The rest of a deep lot is open common green in one shade,
@@ -315,11 +431,13 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   plus what is left of a lane change, the nose turned the way it is moving over; in a box along the movement, the
   rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
   its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
-- **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback, a car a
-  saloon or SUV, an estate an estate, people carrier or pickup (`car_for(class, seed)`: the household car's own looks seed, so a
-  car is the same all day, driving and parked); a `Van` a box van (households moving, small deliveries); a `Lorry` a delivery truck (box or flatbed); a
-  `LongLorry` a long-distance lorry of five kinds. Every model is built at its class's body size
-  (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`, `TRUCK_LEN`, `LORRY_LEN`, `MOVING_VAN_SIZE`), so what is drawn
+- **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback; a car
+  a saloon, a liftback or (a few) a compact crossover; an estate an estate or a people carrier (`car_for(class, seed)`:
+  the household car's own looks seed, so a car is the same all day, driving and parked, plates and all); a `Van` a
+  panel van in a firm's livery (small deliveries) or, for a household moving, mostly a removal van and some a hired
+  panel van; a `Lorry` a rigid lorry; a `LongLorry` an articulated lorry, and a `Bus` (not used yet) the same at its
+  own length. Every model is built at its class's body size (`balance::VEHICLE_BODY_M`: `vehicle_gen::car_size`,
+  `lorry_gen::TRUCK_LEN`, `LORRY_LEN`, `BUS_LEN`, `MOVING_VAN_SIZE`), so what is drawn
   is what the rules space. ui's vehicle sheet names them the same way. Brake lights come on when the sim says the car
   brakes or stands.
 - **Parked cars** (`parked`): every car `parking::parked` lists (at the kerb or on a lot), as the model it drives as
@@ -341,10 +459,30 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   the fallback). It glides onto a new target through two critically damped springs in series (an offset pulled
   towards a goal that springs to zero), starting at the camera's own speed with no acceleration, slower the further
   the target (`glide_rate`), then locks to it up to 3x, so the followed thing holds still on screen. At 6x and 12x
-  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead: a spring that also takes on the target's
-  velocity (`SMOOTH_W`), so straight runs have no lag and turns and stops are spread over about 0.3 s, never more
-  than `smooth_box` (a quarter of the camera distance) behind. `follow_tests.rs` checks both, and that a glide over
-  300 m starts gently.
+  (`SMOOTH_FROM_SPEED`) the focus follows a smoothed path instead, never more than `smooth_box` (a quarter of the
+  camera distance) from the body. First the way is rounded (`follow_way.rs`): the mean of the target's way over
+  `look_half` (1.2 boxes) either side of the body, behind where it was drawn, ahead the way the sim gives
+  (`inspect::vehicle_path`, `Walker::ahead`, read every `WAY_EVERY_S`; the small seam between two readings dies
+  away). On a straight run that is the body itself; a turn is spread over twice the window and the bend, starting
+  before the body turns. Then a spring that also takes on that point's velocity (`SMOOTH_W`) spreads stops over
+  about 0.3 s. The velocity it takes on is the way's pace (`Way::pace`: `(P(h) - P(-h)) / 2h` for the point `P(s)`
+  `s` metres along the way and the same window, read from the way's shape this frame, with its own seam at a new
+  reading) times the body's speed, the median of the last three frames' (`median3`): a drawn figure can hop a metre
+  in a frame (back from the kerb as it stops to wait, up to it as it crosses; its sideways place turned on a
+  corner's short legs), and that one frame's speed would kick the view; a change of speed that lasts comes through a
+  frame late. Where the window is short (a new follow, the end of the way: under `PACE_FROM_M`) it eases to the
+  median of the rounded point's own velocity (`median_vel`). Taking on that median everywhere, as before, the spring
+  was a frame late all through a turn and the rounded point's velocity from frame to frame is rough (the window
+  easing, the nearest point of the sim's way stepping from leg to leg as the drawn body cuts a corner): at 12x it
+  fell behind and swung out of corners, and a car turning soon after its last turn or a start pulled it to the edge
+  of the box, where the clamp kinked the view (#59, after the towns grew differently: 38.8 m/s and 1723 m/s² below).
+  `follow_tests.rs` checks both, cars' and people's turns at 12x at the normal zoom in six towns side by side
+  (`TURN_TOWNS`: 3, 7, 11, 17, 23, 29; 70 m): round a car's turns the view's velocity changes by up to 12.0 m/s a
+  frame and its acceleration by up to 118 m/s² a frame (12.2 and 257 in ten more towns), against 38.8 and 1723 taking
+  on the median of the rounded point's velocity and 17 and 767 with the spring alone; round a person's 2.3 m/s and
+  100 m/s² (2.6 and 103 before; 4.1 and 358 when the spring took on each frame's velocity), and that a glide over
+  300 m starts gently. After the glide in, the clamp never acted in those sixteen towns (closest: 17.46 m from a car
+  in its 17.5 m box).
 
 ## Camera
 
@@ -405,6 +543,12 @@ gfx only draws what ui publishes.
   pipelines)`, then `graphics quality … prepared after … frames, … s` per level. What depends on quality besides the camera (tree density, road furniture, shadow
   cascades, cloud shadows) follows `scene::QualityApplied`, not the requested `GraphicsQuality`, so it all changes
   together, then re-meshes a few chunks a frame.
+- The view's part of every mesh pipeline key (MSAA, prepasses, SSAO, fog, tonemapping...) comes from the camera's
+  components, so `scene::insert_quality` leaves the switched world camera with exactly the components a new warm-up
+  camera at that level has: SSAO's depth and normal prepasses (its required components) go when it goes. Left on,
+  the first High to Low and Low to Medium switches compiled 3 and 6 mesh pipelines (opaque, alpha-blend, prepass)
+  after they applied. The test `scene::tests` checks the components after every switch of the benchmark's
+  `quality` script; the script names any pipeline compiled after a switch applied (`late_pipelines`).
 - `loading` sets `SceneReady` once every pipeline queued so far is built; until then only the clear colour shows.
 - `perf` measures only while the performance panel is full (or the benchmark runs), four times a second: GPU ms per
   top-level pass, render-thread CPU ms, draw calls, main-pass triangles, entities on screen, GPU memory, card,

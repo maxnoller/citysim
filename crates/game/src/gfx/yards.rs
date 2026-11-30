@@ -31,10 +31,11 @@ use std::hash::{Hash, Hasher};
 
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
-use citysim_sim::{Building, BuildingId, World, Zone, balance};
+use citysim_sim::{Building, BuildingId, Form, World, Zone, balance};
 
 use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
 use super::land::RoadEdges;
+use super::lorry_gen;
 use super::lot_props;
 use super::mesh_util::{GROUND_MOWN, Glow, MeshBuilder, SOIL_GRAVEL};
 use super::noise::Stream;
@@ -42,7 +43,6 @@ use super::palette::{self, lin, mix, shade};
 use super::props;
 use super::road_geom::chunk_of;
 use super::scene::WorldMaterials;
-use super::vehicle_gen;
 use crate::shared::{GameSet, SimWorld};
 
 /// Chunk size, metres.
@@ -73,6 +73,9 @@ const GREEN_TREES_PER_M2: f32 = 1.0 / 260.0;
 struct Yard {
     id: BuildingId,
     kind: Zone,
+    /// The building's form: rows and corners of perimeter blocks share
+    /// a courtyard.
+    form: Form,
     level: u8,
     seed: u32,
     /// Front-left, front-right, back-right, back-left (front: towards the
@@ -142,6 +145,7 @@ fn yard_of(world: &World, id: BuildingId, b: &Building) -> Option<Yard> {
     Some(Yard {
         id,
         kind: b.zone,
+        form: b.form,
         level: b.level,
         seed: b.seed,
         quad: [fl, fr, br, bl],
@@ -203,7 +207,7 @@ impl Plugin for YardsPlugin {
 fn yard_hash(yards: &[Yard]) -> u64 {
     let mut h = DefaultHasher::new();
     for y in yards {
-        (y.id, y.kind, y.level, y.seed, y.stalls.len()).hash(&mut h);
+        (y.id, y.kind, y.form, y.level, y.seed, y.stalls.len()).hash(&mut h);
         for p in y.quad.iter().chain(y.rest.iter().flatten()) {
             p.x.to_bits().hash(&mut h);
             p.y.to_bits().hash(&mut h);
@@ -490,7 +494,9 @@ fn draw_yard(
             )
         })
         .collect();
+    let block = matches!(y.form, Form::Row | Form::Corner);
     match y.kind {
+        Zone::Residential | Zone::Mixed if block => courtyard(&mut m, &mut f, &mut rng, (ix0, iz0, ix1, iz1)),
         Zone::Residential | Zone::Mixed | Zone::Houses | Zone::Square => {
             garden(&mut m, &mut f, &mut rng, level, (ix0, iz0, ix1, iz1))
         }
@@ -634,6 +640,103 @@ fn garden(m: &mut MeshBuilder, f: &mut MeshBuilder, rng: &mut Stream, level: u8,
     }
 }
 
+/// The courtyard of a perimeter block behind one of its rows (local frame:
+/// `+z` towards the building): paving along the back of the house, bins
+/// in a timber screen, bicycles at a stand, a shed, a tree, a bench, a
+/// washing line on some; the lawn beyond.
+fn courtyard(m: &mut MeshBuilder, f: &mut MeshBuilder, rng: &mut Stream, r: (f32, f32, f32, f32)) {
+    let (x0, z0, x1, z1) = r;
+    let (w, d) = (x1 - x0, z1 - z0);
+    let setts = mix(palette::PAVING, palette::PLINTHS[2], 0.45);
+    let pave = (d * 0.35).clamp(1.5, 3.5);
+    lot_props::patch(m, x0 - 0.9, z1 - pave, x1 + 0.9, z1 + 0.4, GROUND_Y + 0.01, setts);
+    lot_props::patch(f, x0 - 0.9, z1 - pave, x1 + 0.9, z1 + 0.4, GROUND_Y + 0.01, setts);
+    // A path across the lawn.
+    let px = rng.range(x0 + w * 0.3, x1 - w * 0.3);
+    lot_props::patch(
+        m,
+        px - 0.6,
+        z0,
+        px + 0.6,
+        z1 - pave,
+        GROUND_Y + 0.01,
+        mix(setts, palette::PATH, 0.5),
+    );
+    let left = rng.chance(0.5);
+    // Bins behind a timber screen.
+    let bx = if left { x0 + 0.4 } else { x1 - 2.6 };
+    let bz = z1 - pave + 0.5;
+    lot_props::bins(m, rng, Vec2::new(bx + 0.4, bz));
+    lot_props::bins(m, rng, Vec2::new(bx + 1.5, bz));
+    let wood = Color::srgb_u32(0x8A6A4A);
+    m.box_yaw(
+        Vec3::new(bx + 1.0, 0.0, bz - 0.5),
+        Vec3::new(2.4, 1.3, 0.06),
+        0.0,
+        wood,
+        shade(wood, 1.1),
+    );
+    // Bicycles at a stand by the back door.
+    let n_bikes = 2 + rng.below(3);
+    let sx = if left { x1 - 3.4 } else { x0 + 0.8 };
+    let colours = [
+        Color::srgb_u32(0x2E3F5C),
+        Color::srgb_u32(0x7A2E2A),
+        Color::srgb_u32(0x9C9A94),
+        Color::srgb_u32(0x2F5A46),
+        Color::srgb_u32(0x23262A),
+    ];
+    let first = rng.below(colours.len() as u32) as usize;
+    m.detail_only(|m| {
+        m.box_yaw(
+            Vec3::new(sx + 1.2, 0.0, z1 - 0.7),
+            Vec3::new(2.6, 0.06, 0.06),
+            0.0,
+            palette::METAL_DARK,
+            palette::METAL_DARK,
+        );
+        for k in 0..n_bikes {
+            let c = Vec3::new(sx + 0.2 + k as f32 * 0.7, 0.0, z1 - 1.1);
+            lot_props::bike(
+                m,
+                c,
+                std::f32::consts::FRAC_PI_2,
+                colours[(first + k as usize) % colours.len()],
+            );
+        }
+    });
+    // A tree on the lawn, a bench under it.
+    if d > 6.0 {
+        let p = Vec2::new(
+            rng.range(x0 + 1.5, x1 - 1.5),
+            z0 + rng.range(1.5, (d - pave - 1.5).max(1.6)),
+        );
+        tree(m, f, rng, p);
+        let c = Color::srgb_u32(0x7A5A3E);
+        m.box_yaw(
+            Vec3::new(p.x + 1.4, 0.0, p.y),
+            Vec3::new(0.5, 0.45, 1.6),
+            0.0,
+            c,
+            shade(c, 1.1),
+        );
+    }
+    // A shed in a back corner, a washing line on some.
+    if d > 7.0 && rng.chance(0.5) {
+        let x = if left { x1 - 1.4 } else { x0 + 1.4 };
+        lot_props::shed(m, rng, Vec2::new(x, z0 + 1.2), 1.0);
+    }
+    if rng.chance(0.45) {
+        let z = z0 + (d - pave) * 0.55;
+        lot_props::washing_line(
+            m,
+            rng,
+            Vec2::new(x0 + 0.8, z),
+            Vec2::new((x0 + w * 0.7).min(x1 - 0.8), z + 0.3),
+        );
+    }
+}
+
 /// A car park behind shops and offices: its bays marked where the
 /// simulation's spaces are (the cars on them are drawn by `parked.rs`).
 fn car_park(
@@ -750,7 +853,7 @@ fn storage(m: &mut MeshBuilder, rng: &mut Stream, level: u8, r: (f32, f32, f32, 
     if level >= 2 && rest > 9.0 && w > 5.0 && rng.chance(0.5) {
         let l = lorry.get_or_insert_with(|| {
             let (cab, cargo, stripe) = palette::TRUCK_LIVERIES[0];
-            vehicle_gen::truck_model(cab, cargo, stripe, 0, super::building_gen::Lod::Mid)
+            lorry_gen::truck_model(cab, cargo, stripe, 0, super::building_gen::Lod::Mid)
         });
         let start = m.pos.len();
         m.append(

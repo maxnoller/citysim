@@ -342,3 +342,127 @@ fn caches_that_follow_edits_end_where_a_fresh_start_does() {
     );
     assert_eq!(a.1, b.1, "buildings placed differently");
 }
+
+/// The road chunks' content only (see [`content`]).
+fn road_chunks(app: &mut App) -> Vec<(String, u64)> {
+    content(app)
+        .0
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("Roads") || n.starts_with("Lamp light"))
+        .collect()
+}
+
+/// #108: a street made narrow between two avenues keeps its cuts (the avenues set them), so its chunk's old
+/// hash matched and the street stayed drawn with a street's bays (both sides) and kerbs until something else
+/// redrew the chunk; a fresh start (a still) drew it right.
+#[test]
+fn a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays() {
+    use citysim_sim::RoadKind;
+    let mut w = World::new(5);
+    w.economy.money = 1_000_000;
+    let road = |w: &mut World, a: (i32, i32), b: (i32, i32), kind| {
+        w.apply(Command::BuildRoad {
+            from: Cell::new(a.0, a.1),
+            to: Cell::new(b.0, b.1),
+            kind,
+        })
+        .expect("road");
+    };
+    road(&mut w, (20, 100), (20, 160), RoadKind::Avenue);
+    road(&mut w, (60, 100), (60, 160), RoadKind::Avenue);
+    road(&mut w, (20, 130), (60, 130), RoadKind::Street);
+    let mut followed = app(w);
+    followed.insert_resource(GraphicsQuality::High);
+    settle(&mut followed);
+    let before = road_chunks(&mut followed);
+    {
+        let w = &mut followed.world_mut().resource_mut::<SimWorld>().world;
+        let (segment, len) = w
+            .roads
+            .segments
+            .iter()
+            .find(|(_, s)| s.kind == RoadKind::Street)
+            .map(|(id, s)| (id, s.length))
+            .expect("the street");
+        let bays = citysim_sim::parking::kerb_bays(w, segment);
+        assert!(
+            !bays[0].is_empty() && !bays[1].is_empty(),
+            "a street has bays both sides: {bays:?}"
+        );
+        w.apply(Command::SetRoadKind {
+            segment,
+            from_m: 0.0,
+            to_m: len,
+            kind: RoadKind::Narrow,
+        })
+        .expect("made narrow");
+        let narrow = w
+            .roads
+            .segments
+            .iter()
+            .find(|(_, s)| s.kind == RoadKind::Narrow)
+            .map(|(id, _)| id)
+            .expect("the narrow street");
+        let bays = citysim_sim::parking::kerb_bays(w, narrow);
+        assert!(
+            bays[0].is_empty() && !bays[1].is_empty(),
+            "a narrow street has bays one side: {bays:?}"
+        );
+    }
+    for _ in 0..10 {
+        followed.update();
+    }
+    settle(&mut followed);
+    let w = followed.world().resource::<SimWorld>().world.clone();
+    let mut fresh = app(w);
+    fresh.insert_resource(GraphicsQuality::High);
+    settle(&mut fresh);
+    // `CITYSIM_TEST_DUMP=dir`: the drawn road triangles of both, for a picture.
+    if let Some(dir) = std::env::var_os("CITYSIM_TEST_DUMP") {
+        let dir = std::path::PathBuf::from(dir);
+        dump_roads(&mut followed, &dir.join("followed.txt"));
+        dump_roads(&mut fresh, &dir.join("fresh.txt"));
+    }
+    let (a, b) = (road_chunks(&mut followed), road_chunks(&mut fresh));
+    assert_ne!(before, b, "the edit changes what is drawn");
+    assert_eq!(a, b, "the followed road chunks differ from a fresh start");
+}
+
+/// Every triangle of the drawn road chunks as a line `x0 z0 x1 z1 x2 z2 y r g b` (linear colour).
+fn dump_roads(app: &mut App, path: &std::path::Path) {
+    use std::fmt::Write;
+    let w = app.world_mut();
+    let mut q = w.query::<(&Name, &Mesh3d)>();
+    let meshes = w.resource::<Assets<Mesh>>();
+    let mut out = String::new();
+    for (name, mesh) in q.iter(w) {
+        if !name.as_str().starts_with("Roads") {
+            continue;
+        }
+        let Some(m) = meshes.get(&mesh.0) else { continue };
+        let (
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)),
+            Some(bevy::mesh::VertexAttributeValues::Float32x4(cs)),
+            Some(bevy::mesh::Indices::U32(idx)),
+        ) = (
+            m.attribute(Mesh::ATTRIBUTE_POSITION),
+            m.attribute(Mesh::ATTRIBUTE_COLOR),
+            m.indices(),
+        )
+        else {
+            continue;
+        };
+        for t in idx.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| ps[i as usize]);
+            let col = cs[t[0] as usize];
+            let y = (a[1] + b[1] + c[1]) / 3.0;
+            writeln!(
+                out,
+                "{} {} {} {} {} {} {y} {} {} {}",
+                a[0], a[2], b[0], b[2], c[0], c[2], col[0], col[1], col[2]
+            )
+            .expect("write");
+        }
+    }
+    std::fs::write(path, out).expect("dump");
+}

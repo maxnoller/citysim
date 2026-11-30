@@ -19,10 +19,13 @@
 //!   springs in series, so even a long glide starts without a jolt) and is
 //!   then locked to it exactly up to 3x, so the followed thing holds still
 //!   on screen whatever the frame times. At 6x and 12x the focus follows a
-//!   smoothed path of the target instead (its velocity low-passed, kept
-//!   within a box round it): the view glides round a car's turns and stops
-//!   while the body stays near the centre. `CameraGoTo` moves the focus (and
-//!   zoom) once.
+//!   smoothed path of the target instead (the mean of its way round it,
+//!   `follow_way`, through a spring that also takes on its velocity, over
+//!   three frames so that a figure's one-frame hop does not kick it, kept
+//!   within a box round it): the view turns before a car does and after
+//!   it, and eases through its stops, while the body stays near the
+//!   centre.
+//!   `CameraGoTo` moves the focus (and zoom) once.
 
 use bevy::camera::PerspectiveProjection;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
@@ -34,7 +37,7 @@ use super::scene::camera_look;
 use super::vehicles::DrawnSet;
 use crate::shared::{
     CameraFollow, CameraGoTo, CameraInputBlocked, CameraOverride, CameraPose, DisplaySettings, DrawnPoses, FollowOn,
-    GameSet, PointerOverUi, SimClock, WorldCamera, cell_center,
+    GameSet, PointerOverUi, SimClock, SimWorld, WorldCamera, cell_center,
 };
 
 pub const MIN_DISTANCE: f32 = 22.0;
@@ -329,15 +332,33 @@ const FOLLOW_JUMP_M: f32 = 12.0;
 /// From this sim speed index (6x) the focus follows a smoothed path of the
 /// target.
 pub(super) const SMOOTH_FROM_SPEED: usize = 2;
-/// How tightly the smoothed focus tracks the target (rad/s of a critically
-/// damped spring that also takes on the target's velocity: no lag on a
-/// straight run, a turn or a stop spread over about `1 / SMOOTH_W` s).
+/// How tightly the smoothed focus tracks the rounded way (rad/s of a
+/// critically damped spring that also takes on its velocity: no lag on a
+/// straight run, a stop spread over about `1 / SMOOTH_W` s).
 const SMOOTH_W: f32 = 3.5;
 /// Most the smoothed focus may lag the target: this share of the camera
 /// distance (the body stays well inside the view), metres.
 pub(super) fn smooth_box(distance: f32) -> f32 {
     (distance * 0.25).clamp(4.0, 40.0)
 }
+/// At 6x and 12x the smoothed focus follows the mean of the target's way
+/// over this many metres either side of it (`follow_way`): a little more
+/// than the box, as the corner it cuts is at most a quarter of this each
+/// way (at a right angle; half of it back at a U-turn), and a turn is
+/// spread over twice this and the bend.
+fn look_half(distance: f32) -> f32 {
+    smooth_box(distance) * 1.2
+}
+/// Seconds between readings of the way ahead from the simulation.
+const WAY_EVERY_S: f32 = 0.1;
+/// How fast the window round the target grows or shrinks to `look_half`
+/// (rad/s of an exponential ease), and how fast a seam between two readings
+/// of the way ahead dies away (rad/s of a critically damped spring).
+const LOOK_EASE: f32 = 2.0;
+/// Below this half window (metres) the velocity the smoothing takes on
+/// eases from the way's pace to the rounded point's own (down to half of it).
+const PACE_FROM_M: f32 = 3.0;
+const SEAM_W: f32 = 4.0;
 
 /// What the camera follows and how far it still is from it.
 #[derive(Default)]
@@ -360,6 +381,19 @@ struct FollowState {
     /// At 6x and 12x: the smoothed point followed instead of the target,
     /// and its velocity.
     smooth: Option<(Vec3, Vec3)>,
+    /// The target's way behind and ahead (`follow_way`), when it was last
+    /// read from the simulation (real seconds), the half window used on it
+    /// (eases to `look_half`), the point on it the smoothing follows last
+    /// frame with its velocities and the body's speeds over the last two
+    /// frames (oldest first), and the seams left by a new reading of the way
+    /// in that point and in the way's pace (`Way::pace`), each dying away,
+    /// with their rates of change.
+    way: super::follow_way::Way,
+    way_at: Option<f32>,
+    look: f32,
+    seen: Option<(Vec3, [Vec3; 2], [f32; 2])>,
+    seam: (Vec3, Vec3),
+    pace_seam: (Vec3, Vec3),
     /// The shown focus last frame and its velocity (following or not).
     focus: Option<Vec3>,
     focus_vel: Vec3,
@@ -400,8 +434,8 @@ fn glide(st: &mut FollowState, dt: f32) {
 
 /// The smoothed point after `dt` following `p` (moving at `vel`):
 /// `f'' = w^2 (p - f) + 2w (vel - f')`, in small semi-implicit steps, never
-/// lagging more than `box_m`.
-fn smooth_step(s: (Vec3, Vec3), p: Vec3, vel: Vec3, box_m: f32, dt: f32) -> (Vec3, Vec3) {
+/// further than `box_m` from the `body`.
+fn smooth_step(s: (Vec3, Vec3), (p, vel): (Vec3, Vec3), body: Vec3, box_m: f32, dt: f32) -> (Vec3, Vec3) {
     let (mut f, mut u) = s;
     let n = (dt / (1.0 / 240.0)).ceil().max(1.0) as usize;
     let h = dt / n as f32;
@@ -413,11 +447,42 @@ fn smooth_step(s: (Vec3, Vec3), p: Vec3, vel: Vec3, box_m: f32, dt: f32) -> (Vec
         u += acc * h;
         f += u * h;
     }
-    let d = f - p;
+    let d = f - body;
     if d.length() > box_m {
-        f = p + d.normalize() * box_m;
+        f = body + d.normalize() * box_m;
     }
     (f, u)
+}
+
+/// The median of three frames' velocities, axis by axis (`median3`). A
+/// drawn figure can jump a metre in a frame (stepping back from the kerb
+/// when it stops there and up to it again when it crosses, its sideways
+/// place turned on a corner's short legs); taken on, the velocity of that
+/// one frame would kick the view (the spring takes on velocity at once). The
+/// median drops a one-frame jump, which the spring then takes in like any
+/// lag, and passes a change of speed that lasts a frame late. A frame late
+/// is also what it gives whenever the velocity changes steadily (round a
+/// corner, speeding up): the velocity of the frame before. So the smoothing
+/// takes on the way's direction from its shape this frame (`Way::pace`), and
+/// only the body's speed and, where the way says little, the rounded point's
+/// velocity through the median.
+fn median_vel(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    Vec3::new(median3(a.x, b.x, c.x), median3(a.y, b.y, c.y), median3(a.z, b.z, c.z))
+}
+
+/// The middle one of three.
+fn median3(a: f32, b: f32, c: f32) -> f32 {
+    a.max(b).min(a.min(b).max(c))
+}
+
+/// The way ahead of what is followed, as the simulation has it (sim
+/// metres): a car's lanes to where it stops, a person's legs to the door.
+fn way_ahead(w: &World, on: FollowOn) -> Option<Vec<[f32; 2]>> {
+    match on {
+        FollowOn::Vehicle(v) => citysim_sim::inspect::vehicle_path(w, v),
+        FollowOn::Walker(c) => citysim_sim::walk::walker_of(w, c).map(|(_, x)| x.ahead()),
+        FollowOn::Traveller | FollowOn::Point => None,
+    }
 }
 
 /// Keep the camera on the followed thing as it is drawn this frame: the
@@ -434,6 +499,7 @@ fn follow_drawn(
     gfx_pose: Res<GfxPose>,
     tour: Res<GfxTour>,
     clock: Option<Res<SimClock>>,
+    sim: Option<Res<SimWorld>>,
     mut rigs: Query<(&mut CameraRig, &mut Transform)>,
     mut state: Local<FollowState>,
 ) {
@@ -476,6 +542,8 @@ fn follow_drawn(
             state.glide_w = glide_rate(state.offset.length());
             state.target_unknown = true;
             state.smooth = None;
+            state.way = Default::default();
+            state.way_at = None;
         } else {
             if state.target_unknown && dt > 1e-5 {
                 // Now the target's speed is known: the camera keeps its own.
@@ -491,20 +559,82 @@ fn follow_drawn(
             state.goal = Vec3::ZERO;
             state.goal_vel = Vec3::ZERO;
         }
+        if source.1 {
+            state.way.drawn(p);
+        }
         // At 6x and 12x the camera follows a smoothed path of a drawn
-        // target; slowing down hands what it still lags to the glide.
+        // target: a spring after the mean of its way round it (so it turns
+        // before the body and after it); slowing down hands what it still
+        // lags to the glide.
         let mut followed = p;
         if fast && source.1 && !fresh {
-            let box_m = smooth_box(rig.current.distance);
+            let distance = rig.current.distance;
+            let now = time.elapsed_secs();
+            if state.way_at.is_none_or(|t| now - t >= WAY_EVERY_S)
+                && let Some(pts) = sim.as_ref().and_then(|s| way_ahead(&s.world, follow.on))
+            {
+                // A new reading may differ a little from the last: carry
+                // the difference over and let it die away.
+                let look = state.look;
+                let before = (state.way.rounded(p, look), state.way.pace(p, look));
+                state.way.set_ahead(&pts);
+                let after = (state.way.rounded(p, look), state.way.pace(p, look));
+                state.seam.0 += before.0 - after.0;
+                if let (Some(b), Some(a)) = (before.1, after.1) {
+                    state.pace_seam.0 += b.0 - a.0;
+                }
+                state.way_at = Some(now);
+            }
+            state.look += (look_half(distance) - state.look) * (1.0 - (-LOOK_EASE * dt).exp());
+            state.seam = spring(state.seam.0, state.seam.1, SEAM_W, dt);
+            state.pace_seam = spring(state.pace_seam.0, state.pace_seam.1, SEAM_W, dt);
+            let look = state.look;
+            let c = state.way.rounded(p, look) + state.seam.0;
+            // The velocity the smoothing takes on: the rounded way's pace
+            // (`Way::pace`, with its own seam) at the body's speed, the
+            // median of its last three frames' (`median3`). The rounded
+            // point's own velocity from frame to frame is rough (the window
+            // easing, the nearest point of the sim's way stepping from leg
+            // to leg as the drawn body cuts a corner), and its median is a
+            // frame late all through a turn; taking on either, at 12x the
+            // spring falls behind and swings out of corners, and a car that
+            // turns soon after the last turn or a start can pull it to the
+            // edge of the box, where the clamp kinks the view (issue 59).
+            // Where the window is short (a new follow, the end of the way)
+            // the pace says little: there the median of the rounded point's
+            // own velocity (`median_vel`), easing into the pace between half
+            // of `PACE_FROM_M` and `PACE_FROM_M`.
+            let (speeds, vels) = match state.seen {
+                Some((r, [v0, v1], [s0, s1])) if dt > 1e-5 => ([s0, s1, target_vel.length()], [v0, v1, (c - r) / dt]),
+                Some((_, [v0, v1], [s0, s1])) => ([s0, s1, s1], [v0, v1, v1]),
+                None => ([target_vel.length(); 3], [target_vel; 3]),
+            };
+            state.seen = Some((c, [vels[1], vels[2]], [speeds[1], speeds[2]]));
+            let own = median_vel(vels[0], vels[1], vels[2]);
+            let c_vel = match state.way.pace(p, look) {
+                Some((pace, h)) => {
+                    let speed = median3(speeds[0], speeds[1], speeds[2]);
+                    let k = (h / PACE_FROM_M * 2.0 - 1.0).clamp(0.0, 1.0);
+                    own.lerp((pace + state.pace_seam.0) * speed, k)
+                }
+                None => own,
+            };
             let s = state.smooth.unwrap_or((p, target_vel));
-            let s = smooth_step(s, p, target_vel, box_m, dt);
+            let s = smooth_step(s, (c, c_vel), p, smooth_box(distance), dt);
             state.smooth = Some(s);
             followed = s.0;
-        } else if let Some((f, u)) = state.smooth.take() {
-            state.offset += f - p;
-            state.goal += f - p;
-            state.offset_vel += u - target_vel;
-            state.goal_vel += u - target_vel;
+        } else {
+            state.look = 0.0;
+            state.seen = None;
+            state.seam = (Vec3::ZERO, Vec3::ZERO);
+            state.pace_seam = (Vec3::ZERO, Vec3::ZERO);
+            state.way_at = None;
+            if let Some((f, u)) = state.smooth.take() {
+                state.offset += f - p;
+                state.goal += f - p;
+                state.offset_vel += u - target_vel;
+                state.goal_vel += u - target_vel;
+            }
         }
         rig.target.focus = p;
         rig.current.focus = followed + state.offset;
@@ -547,6 +677,20 @@ mod tests {
         assert_eq!(edge_pan(Vec2::new(2.0, 360.0), size), Vec2::new(-1.0, 0.0));
         assert_eq!(edge_pan(Vec2::new(1279.0, 1.0), size), Vec2::new(1.0, 1.0));
         assert_eq!(edge_pan(Vec2::new(640.0, 719.0), size), Vec2::new(0.0, -1.0));
+    }
+
+    #[test]
+    fn a_one_frame_hop_is_dropped_and_a_change_of_speed_kept() {
+        let (still, run) = (Vec3::ZERO, Vec3::new(0.0, 0.0, 20.0));
+        let hop = Vec3::new(5.0, 0.0, 80.0);
+        // Standing, a hop of one frame, standing again: still throughout.
+        assert_eq!(median_vel(still, still, hop), still);
+        assert_eq!(median_vel(still, hop, still), still);
+        // Standing, then walking: walking a frame late.
+        assert_eq!(median_vel(still, still, run), still);
+        assert_eq!(median_vel(still, run, run), run);
+        // A hop as the walk starts: the walk.
+        assert_eq!(median_vel(still, hop, run), run);
     }
 
     #[test]

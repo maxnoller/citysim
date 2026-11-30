@@ -1,12 +1,14 @@
 //! Vehicles: one entity per `world.vehicles` entry with a shared low-poly
 //! model that tells the trip (`model_for`):
-//! * a household's own car (saloon, hatchback, estate, SUV, van, pickup in
-//!   realistic paints) for commuting, shopping and leisure, chosen by the
-//!   household's seed, so a family keeps its car all day;
-//! * a hired moving van for a household moving in or out;
-//! * goods between the highway and the town (imports, exports): a
-//!   long-distance lorry (box, curtain-side, tipper, flatbed, tanker);
-//!   goods from industry to a shop in town: a delivery truck.
+//! * a household's own car (a compact hatchback; a saloon, liftback or
+//!   compact crossover; an estate or people carrier, by its class, in a
+//!   European street's paints) for commuting, shopping and leisure, chosen
+//!   by the car's seed, so a family keeps its car all day;
+//! * a removal van (or a hired panel van) for a household moving in or out;
+//! * goods between the highway and the town (imports, exports): an
+//!   articulated lorry (curtain-side, box, tanker, flatbed, container);
+//!   goods inside the town: a rigid lorry (box, curtain-side, dropside) or a
+//!   panel van, by the class the simulation gives the trip.
 //!
 //! Each vehicle has a class in the simulation (`VehicleClass`: compact,
 //! car, estate, van, lorry, long lorry) with a body length the rules space it
@@ -32,7 +34,7 @@
 //!
 //! Brake lights come on when the sim says the car brakes or it stands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 use citysim_sim::{TripPurpose, Vehicle, VehicleId, World};
@@ -43,6 +45,7 @@ use citysim_sim::Place;
 
 use super::building_gen::Lod;
 use super::city_material::TAG_BRAKE;
+use super::lorry_gen;
 use super::mesh_util::add_gpu;
 use super::motion::lerp_angle;
 use super::noise::hash;
@@ -65,6 +68,10 @@ const LOD_NEAR: f32 = 310.0;
 /// Hysteresis at the near / middle switch, metres.
 const NEAR_HYST: f32 = 8.0;
 
+/// Number plates per car body and paint (and firm names per van livery):
+/// the near models differ only in them, the others are shared.
+const PLATES: u32 = 4;
+
 /// Distance up to which vehicles show their near model, per quality.
 fn near_distance(q: GraphicsQuality) -> f32 {
     match q {
@@ -77,14 +84,18 @@ fn near_distance(q: GraphicsQuality) -> f32 {
 /// Which model a vehicle shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum VModel {
-    /// A private car: body type and paint.
-    Car { shape: u8, paint: u8 },
-    /// A hired moving van (livery).
+    /// A private car: body type, paint and which of its plates.
+    Car { shape: u8, paint: u8, plate: u8 },
+    /// A panel van in a firm's livery (deliveries, a van hired for a move):
+    /// the livery and which of its firms (name and plates).
+    Van { livery: u8, firm: u8 },
+    /// A removal van (livery).
     Mover(u8),
-    /// A delivery truck from industry to a shop (body, livery).
+    /// A rigid lorry (body, livery).
     Delivery { kind: u8, livery: u8 },
-    /// A long-distance lorry to or from the highway (body, livery).
-    Lorry { kind: u8, livery: u8 },
+    /// An articulated lorry (trailer, livery), at the bus's length when
+    /// `long`.
+    Lorry { kind: u8, livery: u8, long: bool },
 }
 
 impl VModel {
@@ -92,55 +103,77 @@ impl VModel {
     pub fn size(self) -> (f32, f32) {
         match self {
             VModel::Car { shape, .. } => vehicle_gen::car_size(shape as u32),
-            VModel::Mover(_) => vehicle_gen::MOVING_VAN_SIZE,
-            VModel::Delivery { .. } => (vehicle_gen::TRUCK_LEN, vehicle_gen::TRUCK_WIDTH),
-            VModel::Lorry { .. } => (vehicle_gen::LORRY_LEN, vehicle_gen::LORRY_WIDTH),
+            VModel::Van { .. } | VModel::Mover(_) => lorry_gen::MOVING_VAN_SIZE,
+            VModel::Delivery { .. } => (lorry_gen::TRUCK_LEN, lorry_gen::TRUCK_WIDTH),
+            VModel::Lorry { long: false, .. } => (lorry_gen::LORRY_LEN, lorry_gen::LORRY_WIDTH),
+            VModel::Lorry { long: true, .. } => (lorry_gen::BUS_LEN, lorry_gen::BUS_WIDTH),
+        }
+    }
+
+    /// The model whose middle and distant meshes this one shares (they
+    /// differ only near the camera: plates' characters, firms' names).
+    pub fn shared(self) -> VModel {
+        match self {
+            VModel::Car { shape, paint, .. } => VModel::Car { shape, paint, plate: 0 },
+            VModel::Van { livery, .. } => VModel::Van { livery, firm: 0 },
+            m => m,
+        }
+    }
+
+    pub fn builder(self, lod: Lod) -> super::mesh_util::MeshBuilder {
+        match self {
+            VModel::Car { shape, paint, plate } => {
+                let seed = (shape as u32 * 16 + paint as u32) * PLATES + plate as u32;
+                vehicle_gen::car_model(palette::CAR_BODIES[paint as usize], shape as u32, seed, lod)
+            }
+            VModel::Van { livery, firm } => {
+                vehicle_gen::delivery_van(livery as usize, livery as u32 * PLATES + firm as u32, lod)
+            }
+            VModel::Mover(l) => lorry_gen::moving_van(l as usize, lod),
+            VModel::Delivery { kind, livery } => {
+                let (a, b, c) = palette::TRUCK_LIVERIES[livery as usize];
+                lorry_gen::truck_model(a, b, c, kind as u32, lod)
+            }
+            VModel::Lorry { kind, livery, .. } => {
+                let (a, b, c) = lorry_gen::LORRY_LIVERIES[livery as usize];
+                // The bus's length when `long`.
+                let (len, w) = self.size();
+                lorry_gen::articulated(len, w, a, b, c, kind as u32, lod)
+            }
         }
     }
 
     fn build(self, lod: Lod) -> Mesh {
-        match self {
-            VModel::Car { shape, paint } => {
-                vehicle_gen::car_model(palette::CAR_BODIES[paint as usize], shape as u32, lod)
-            }
-            VModel::Mover(l) => vehicle_gen::moving_van(l as usize, lod),
-            VModel::Delivery { kind, livery } => {
-                let (a, b, c) = palette::TRUCK_LIVERIES[livery as usize];
-                vehicle_gen::truck_model(a, b, c, kind as u32, lod)
-            }
-            VModel::Lorry { kind, livery } => {
-                let (a, b, c) = vehicle_gen::LORRY_LIVERIES[livery as usize];
-                vehicle_gen::lorry_model(a, b, c, kind as u32, lod)
-            }
-        }
-        .build_gpu()
+        self.builder(lod).build_gpu()
     }
 }
 
-/// A car body of `class` for a seed (the household's, so a family keeps its
-/// car): within the class, a shape by the seed (estates: mostly estates,
-/// some people carriers, few pickups; cars: saloons and SUVs).
+/// A car body of `class` for a seed (the car's own, so a family keeps its
+/// car): within the class, a shape by the seed (cars: mostly saloons, some
+/// liftbacks, a few compact crossovers; estates: mostly estates, some
+/// people carriers), a paint and plates.
 pub(super) fn car_for(class: citysim_sim::VehicleClass, seed: u32) -> VModel {
     use citysim_sim::VehicleClass as C;
     let h = hash(seed ^ 0x51ED_270B);
     let shape = match class {
         C::Compact => 1,
-        C::Estate => match h % 10 {
-            0..=5 => 4,
-            6..=8 => 2,
-            _ => 3,
-        },
-        _ => {
-            if h.is_multiple_of(3) {
-                5
+        C::Estate => {
+            if h.is_multiple_of(4) {
+                2
             } else {
-                0
+                4
             }
         }
+        _ => match h % 25 {
+            0..=13 => 0,
+            14..=21 => 3,
+            _ => 5,
+        },
     };
     VModel::Car {
         shape,
         paint: vehicle_gen::paint(h / 32) as u8,
+        plate: ((h >> 24) % PLATES) as u8,
     }
 }
 
@@ -153,30 +186,47 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
     let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
     match v.class {
         C::LongLorry | C::Bus => {
-            // Exports leave in anything; imports come boxed or curtained (or
-            // on a flatbed).
+            // Exports leave in anything; imports come curtained, boxed or in
+            // a container.
             let export = trip.is_some_and(|t| t.to == Place::Entry);
             let kind = if export {
-                h % vehicle_gen::LORRY_KINDS
+                h % lorry_gen::LORRY_KINDS
             } else {
-                [0, 3, 3, 0, 2][h as usize % 5]
+                [0, 1, 0, 4, 1][h as usize % 5]
             };
             VModel::Lorry {
                 kind: kind as u8,
-                livery: ((h / 8) as usize % vehicle_gen::LORRY_LIVERIES.len()) as u8,
+                livery: ((h / 8) as usize % lorry_gen::LORRY_LIVERIES.len()) as u8,
+                long: v.class == C::Bus,
             }
         }
         C::Lorry => VModel::Delivery {
-            kind: if h.is_multiple_of(5) { 2 } else { 0 },
+            kind: match h % 10 {
+                0..=4 => 0,
+                5..=7 => 1,
+                _ => 2,
+            },
             livery: ((h / 8) as usize % palette::TRUCK_LIVERIES.len()) as u8,
         },
         C::Van => {
-            let seed = if trip.is_some_and(|t| t.purpose == TripPurpose::Goods) {
-                v.seed
+            if trip.is_some_and(|t| t.purpose == TripPurpose::Goods) {
+                VModel::Van {
+                    livery: ((h / 8) as usize % palette::TRUCK_LIVERIES.len()) as u8,
+                    firm: ((h >> 16) % PLATES) as u8,
+                }
             } else {
-                household
-            };
-            VModel::Mover((hash(seed) % vehicle_gen::MOVING_LIVERIES.len() as u32) as u8)
+                // A household moving: mostly a removal firm's van, some hire
+                // a panel van (white).
+                let k = hash(household);
+                if k.is_multiple_of(3) {
+                    VModel::Van {
+                        livery: (k / 3 % 2) as u8,
+                        firm: ((k >> 16) % PLATES) as u8,
+                    }
+                } else {
+                    VModel::Mover((k / 3 % lorry_gen::MOVING_LIVERIES.len() as u32) as u8)
+                }
+            }
         }
         // A household's own car: the one that stands parked when it is not
         // driving (`parked.rs` draws it there with the same model).
@@ -196,38 +246,58 @@ fn household_seed(world: &World, trip: &citysim_sim::traffic::Trip) -> Option<u3
 
 #[derive(Resource, Default)]
 pub struct VehicleModels {
-    /// Every model shown so far: (near, mid, far).
-    meshes: HashMap<VModel, [Handle<Mesh>; 3]>,
+    /// Every model shown so far: its near mesh.
+    near: HashMap<VModel, Handle<Mesh>>,
+    /// The middle and distant meshes, by `VModel::shared`.
+    rest: HashMap<VModel, [Handle<Mesh>; 2]>,
 }
 
 impl VehicleModels {
     pub fn count(&self) -> usize {
-        self.meshes.len()
+        self.near.len()
     }
 
     /// Build the models of `wanted` not built yet (side by side on the
     /// compute threads).
     fn prepare(&mut self, wanted: impl IntoIterator<Item = VModel>, meshes: &mut Assets<Mesh>) {
-        let mut todo: Vec<VModel> = wanted.into_iter().filter(|m| !self.meshes.contains_key(m)).collect();
+        let mut todo: Vec<VModel> = wanted.into_iter().filter(|m| !self.near.contains_key(m)).collect();
         todo.sort();
         todo.dedup();
         if todo.is_empty() {
             return;
         }
+        // Each shared middle and distant pair is built once.
+        let mut sharing: HashSet<VModel> = HashSet::new();
+        let jobs: Vec<(VModel, bool)> = todo
+            .into_iter()
+            .map(|m| {
+                let s = m.shared();
+                let rest = !self.rest.contains_key(&s) && sharing.insert(s);
+                (m, rest)
+            })
+            .collect();
         let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-        let built: Vec<(VModel, [Mesh; 3])> = pool.scope(|s| {
-            for m in todo {
-                s.spawn(async move { (m, Lod::ALL.map(|l| m.build(l))) });
+        let built: Vec<(VModel, Mesh, Option<[Mesh; 2]>)> = pool.scope(|s| {
+            for (m, rest) in jobs {
+                s.spawn(async move {
+                    let others = rest.then(|| [Lod::Mid, Lod::Far].map(|l| m.build(l)));
+                    (m, m.build(Lod::Near), others)
+                });
             }
         });
-        for (k, [a, b, c]) in built {
-            self.meshes
-                .insert(k, [add_gpu(meshes, a), add_gpu(meshes, b), add_gpu(meshes, c)]);
+        for (k, near, rest) in built {
+            self.near.insert(k, add_gpu(meshes, near));
+            if let Some([a, b]) = rest {
+                self.rest.insert(k.shared(), [add_gpu(meshes, a), add_gpu(meshes, b)]);
+            }
         }
     }
 
     fn mesh(&self, model: VModel, level: usize) -> Handle<Mesh> {
-        self.meshes[&model][level.min(2)].clone()
+        match level {
+            0 => self.near[&model].clone(),
+            l => self.rest[&model.shared()][l.min(2) - 1].clone(),
+        }
     }
 }
 
