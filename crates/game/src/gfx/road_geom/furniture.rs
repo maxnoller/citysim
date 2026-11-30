@@ -639,9 +639,6 @@ pub fn lamp_style(kind: RoadKind) -> LampStyle {
     }
 }
 
-/// Offset of a pavement's furniture line from the centre line (a bus stop's sign, parking signs stand nearer
-/// the kerb).
-
 /// Furniture of a pedestrian street (`furniture` 0..1 thins it out): along both paved sides benches facing the
 /// way, litter bins, cycle stands and small trees in grates, clear of the lanterns and the shops' doors.
 fn paved_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {

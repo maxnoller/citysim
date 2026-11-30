@@ -228,8 +228,7 @@ fn waiting_people(
             let st = &w.transit.stops[s];
             for side in [false, true] {
                 let Some(k) = kerb_of(w, s, side) else { continue };
-                let mut n = 0;
-                for q in st.queue.iter().filter(|q| q.forward == side) {
+                for (n, q) in st.queue.iter().filter(|q| q.forward == side).enumerate() {
                     if n >= MAX_SHOWN || want.len() >= POOL {
                         break;
                     }
@@ -246,7 +245,6 @@ fn waiting_people(
                     let face = (-k.out + k.dir * jitter * 0.6).normalize_or_zero();
                     let yaw = (-face.y).atan2(face.x);
                     want.push((Vec3::new(p.x, WALK_Y, p.y), yaw, build, scale, tag));
-                    n += 1;
                 }
             }
         }
@@ -415,6 +413,9 @@ fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolV
     m
 }
 
+/// What the ribbons were made for: the tool's points, the transit and roads versions, the line shown, the width step.
+type RibbonKey = (f32, u64, u64, u64, u32);
+
 #[allow(clippy::too_many_arguments)]
 fn draw_ribbons(
     mut commands: Commands,
@@ -423,7 +424,7 @@ fn draw_ribbons(
     hl: Res<WorldHighlight>,
     tool: Res<LineToolView>,
     time: Res<Time<Real>>,
-    mut last: Local<Option<(f32, u64, u64, u64, u32)>>,
+    mut last: Local<Option<RibbonKey>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Visibility), With<Ribbons>>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,

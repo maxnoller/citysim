@@ -657,7 +657,7 @@ fn run(
                     .find(|a| w.transit.riders.get(a.who).is_some_and(|r| r.legs.len() > 1))
                     .or(b.aboard.first())
                     .map(|a| a.who);
-                ok.then(|| (veh.pos, veh.heading, rider))
+                ok.then_some((veh.pos, veh.heading, rider))
             });
             let (p, h, r) = hit.ok_or_else(|| "no such bus".to_string())?;
             ctl.reply(seq, true, &format!("{:.1} {:.1} {:.3} {:?}", p[0], p[1], h, r));
