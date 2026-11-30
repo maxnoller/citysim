@@ -110,7 +110,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value\|+power\|+water];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |

@@ -35,7 +35,7 @@ pub const COURTYARD_ROWS: f32 = 1.0;
 /// reached at the building's door.
 pub const GARAGE_PER_CELL: [[f32; 3]; 5] = [
     [0.0, 0.0, 1.5],
-    [0.0, 0.5, 1.5],
+    [0.5, 1.0, 1.5],
     [0.0, 1.0, 2.0],
     [0.5, 1.0, 1.0],
     [1.0, 1.0, 1.0],

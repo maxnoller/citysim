@@ -895,9 +895,11 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
             }
         }
     }
-    // The west and east gates, where the main road meets the ring: big
-    // roundabouts (the signals there held the town at the rush).
-    for g in [gate(4), gate(0)] {
+    // The west and east gates, where the main road meets the ring, and the
+    // foot of the road in from the highway, where the avenues round the
+    // workshops leave it: big roundabouts (the signals there held the town
+    // at the rush).
+    for g in [foot, gate(4), gate(0)] {
         let p = fwd(g);
         if let Some(node) = w
             .roads
