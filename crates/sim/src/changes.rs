@@ -43,6 +43,10 @@ impl Kind {
 
 /// Entries kept; a reader further behind redoes everything.
 const KEEP: usize = 16_384;
+/// A noted box joins one of the last `MERGE_LOOK` entries of its kind when
+/// both fit in a square of this side, metres.
+const MERGE_M: f32 = 128.0;
+const MERGE_LOOK: usize = 8;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChangeLog {
@@ -51,6 +55,9 @@ pub(crate) struct ChangeLog {
     entries: VecDeque<(u64, Kind, Area)>,
     /// Per kind: the version counter the notes account for.
     noted: [u64; 3],
+    /// One past the highest sequence number dropped (a reader at or below
+    /// it may have missed an entry).
+    lost: u64,
 }
 
 /// Where a reader is in the log.
@@ -73,10 +80,32 @@ pub enum Dirty {
 pub(crate) fn note(world: &mut World, kind: Kind, area: Area) {
     let v = kind.version(world);
     let log = &mut world.cache.changes;
+    log.noted[kind.index()] = v;
+    // A box near one of the last few of its kind joins it (while the two
+    // fit in `MERGE_M`): an edit that clears a district notes hundreds of
+    // lots side by side, and a reader asked about the larger box redoes a
+    // little more, never less.
+    let n = log.entries.len();
+    for e in log.entries.range_mut(n.saturating_sub(MERGE_LOOK)..).rev() {
+        if e.1 != kind {
+            continue;
+        }
+        let lo = [e.2.0[0].min(area.0[0]), e.2.0[1].min(area.0[1])];
+        let hi = [e.2.1[0].max(area.1[0]), e.2.1[1].max(area.1[1])];
+        if hi[0] - lo[0] <= MERGE_M && hi[1] - lo[1] <= MERGE_M {
+            // (Moved to the end: readers that saw the entry see it again.)
+            e.2 = (lo, hi);
+            e.0 = log.next;
+            log.next += 1;
+            return;
+        }
+    }
     log.entries.push_back((log.next, kind, area));
     log.next += 1;
     while log.entries.len() > KEEP {
-        log.entries.pop_front();
+        if let Some(e) = log.entries.pop_front() {
+            log.lost = log.lost.max(e.0 + 1);
+        }
     }
     log.noted[kind.index()] = v;
 }
@@ -109,12 +138,11 @@ impl World {
     /// [`Dirty::All`] for every kind whose counter differs from what it saw.
     pub fn changes_since(&self, cursor: &mut ChangeCursor) -> [Dirty; 3] {
         let log = &self.cache.changes;
-        let first = log.entries.front().map_or(log.next, |e| e.0);
         let out = Kind::ALL.map(|k| {
             let v = k.version(self);
             if v == cursor.versions[k.index()] {
                 Dirty::Clean
-            } else if log.noted[k.index()] != v || cursor.seq < first || cursor.seq > log.next {
+            } else if log.noted[k.index()] != v || cursor.seq < log.lost || cursor.seq > log.next {
                 Dirty::All
             } else {
                 Dirty::Areas(
