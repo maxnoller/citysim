@@ -119,6 +119,9 @@ pub(super) fn control_keys(
     if keys.just_pressed(KeyCode::KeyO) {
         out.write(UiAction::MapKey(None));
     }
+    if keys.just_pressed(KeyCode::KeyX) {
+        out.write(UiAction::LineTool);
+    }
     if keys.just_pressed(KeyCode::KeyU) && !super::tools::ctrl(&keys) {
         out.write(UiAction::ToggleBudget);
     }
@@ -153,9 +156,86 @@ fn handle_actions(
     sim: Res<SimWorld>,
     mut cmds: MessageWriter<SimCommand>,
     mut exit: MessageWriter<AppExit>,
+    mut tools: ResMut<super::tools::ToolState>,
 ) {
     for action in actions.read() {
         match *action {
+            UiAction::LineTool => {
+                let new = if *tool == ActiveTool::Line {
+                    ActiveTool::Inspect
+                } else {
+                    ActiveTool::Line
+                };
+                tool.set_if_neq(new);
+                opts.service_group = citysim_sim::services::Group::Transit;
+                ui.tray = None;
+                ui.window = None;
+            }
+            UiAction::LineLooped(on) => opts.line_looped = on,
+            UiAction::LineBays(on) => opts.line_bays = on,
+            UiAction::LineSet(l, knob, d) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    use super::people::LineKnob as K;
+                    use citysim_sim::transit::Fleet;
+                    let (mut vehicles, mut fare, mut fleet, mut colour) =
+                        (line.vehicles, line.fare, line.fleet, line.colour);
+                    let what = match knob {
+                        K::Vehicles => {
+                            vehicles =
+                                (vehicles as i32 + d).clamp(0, citysim_sim::balance::MAX_LINE_VEHICLES as i32) as u8;
+                            "buses"
+                        }
+                        K::Fare => {
+                            fare = (fare as i32 + d).clamp(0, citysim_sim::balance::MAX_FARE_CENTS as i32) as u16;
+                            "fare"
+                        }
+                        K::Fleet => {
+                            fleet = match fleet {
+                                Fleet::Bus => Fleet::Articulated,
+                                Fleet::Articulated => Fleet::Bus,
+                            };
+                            "vehicles"
+                        }
+                        K::Colour => {
+                            colour = (colour + 1) % citysim_sim::transit::LINE_COLOURS;
+                            "colour"
+                        }
+                    };
+                    tools.send_line(
+                        format!("line {}'s {what}", line.number),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::SetService {
+                            line: l,
+                            vehicles,
+                            fare,
+                            fleet,
+                            colour,
+                        }),
+                    );
+                }
+            }
+            UiAction::LineEdit(l) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    opts.line_looped = line.looped;
+                    tool.set_if_neq(ActiveTool::Line);
+                    tools.edit_line(&sim.world, l);
+                }
+            }
+            UiAction::LineRemove(l) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    tools.send_line(
+                        format!("removal of line {}", line.number),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::RemoveLine { line: l }),
+                    );
+                }
+            }
+            UiAction::StopBay(s) => {
+                if let Some(st) = sim.world.transit.stops.get(s) {
+                    tools.send_line(
+                        if st.bay { "stop's bay taken out" } else { "stop's bay" }.into(),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::SetBay { stop: s, bay: !st.bay }),
+                    );
+                }
+            }
             UiAction::Tool(ActiveTool::Road) if *tool == ActiveTool::Road && modes.road == RoadMode::Junction => {
                 modes.road = RoadMode::Straight;
             }
@@ -243,7 +323,8 @@ fn handle_actions(
                         OverlayMode::Service(citysim_sim::Service::Water) => {
                             OverlayMode::Service(citysim_sim::Service::Sewage)
                         }
-                        OverlayMode::Service(_) => OverlayMode::None,
+                        OverlayMode::Service(_) => OverlayMode::Transit,
+                        OverlayMode::Transit => OverlayMode::None,
                     },
                 };
                 overlay.set_if_neq(next);
@@ -351,6 +432,8 @@ fn handle_actions(
             | UiAction::Person(_)
             | UiAction::Place(_)
             | UiAction::Vehicle(_)
+            | UiAction::Line(_)
+            | UiAction::Stop(_)
             | UiAction::Follow
             | UiAction::StopFollow
             | UiAction::PeopleBack

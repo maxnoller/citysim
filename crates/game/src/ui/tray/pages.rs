@@ -691,6 +691,11 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Sewage",
                     "Which buildings' sewage is taken away and where it backs up.",
                 ),
+                (
+                    OverlayMode::Transit,
+                    "Buses",
+                    "Every bus line in its colour; the stops by how many wait there.",
+                ),
             ] {
                 item(
                     items,
@@ -1020,10 +1025,83 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     );
                     items.commands().entity(id).insert(ShowWhen::ServiceGroup(spec.group));
                 }
+                // Public transport: the line tool beside the depot.
+                let id = item(
+                    items,
+                    fonts,
+                    UiAction::LineTool,
+                    "Line",
+                    Tooltip::new(
+                        "Draw a bus line",
+                        "Click stops along the streets and avenues; Enter builds the line. A depot sends its buses out.",
+                    )
+                    .key("X"),
+                    None,
+                    (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::LinePrice),
+                    |pc| {
+                        pc.spawn(crate::ui::widgets::icon(fonts, icon::BUS, 30.0, t::ACCENT));
+                    },
+                );
+                items
+                    .commands()
+                    .entity(id)
+                    .insert(ShowWhen::ServiceGroup(Group::Transit));
             });
         });
         tray_rule(pg);
         options(pg, |o| {
+            opt_row(o, fonts, "Line", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineLooped(false),
+                            Some(icon::BACK_AND_FORTH),
+                            "There and back",
+                            Some(Tooltip::new(
+                                "There and back",
+                                "The line runs to its last stop and back the same way.",
+                            )),
+                        ),
+                        (
+                            UiAction::LineLooped(true),
+                            Some(icon::REPEAT),
+                            "Loop",
+                            Some(Tooltip::new(
+                                "Loop",
+                                "After its last stop the line goes on to its first.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Bays", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineBays(true),
+                            None,
+                            "Bays",
+                            Some(Tooltip::new(
+                                "Bays at new stops",
+                                "Where the street has a parking lane, the bus pulls into it at the stop.",
+                            )),
+                        ),
+                        (
+                            UiAction::LineBays(false),
+                            None,
+                            "In the lane",
+                            Some(Tooltip::new(
+                                "Stops in the lane",
+                                "The bus stops in its lane; the cars behind wait.",
+                            )),
+                        ),
+                    ],
+                );
+            });
             opt_row(o, fonts, "Turn", |r| {
                 spawn_stepper(
                     r,

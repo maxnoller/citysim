@@ -29,6 +29,7 @@
 //! | `ToolPreview` | ui (tools) | gfx (cursor), ui (context) |
 //! | `SnapFeedback` | ui (tools) | gfx (guides) |
 //! | `CurveToolView` | ui (tools) | gfx (road_tool, trees) |
+//! | `LineToolView` | ui (tools) | gfx (transit) |
 //! | `WorldHighlight` | ui (tools, panel) | gfx (guides, vehicles, people), ui |
 //! | `RouteView` | ui (`route`) | gfx (route, vehicles, people), dev |
 //! | `DrawnPoses` | gfx (`vehicles::DrawnSet`) | gfx (camera, route, guides), ui (panel's leader line) |
@@ -120,6 +121,7 @@ impl Plugin for SharedPlugin {
         .init_resource::<WorldHighlight>()
         .init_resource::<DisplaySettings>()
         .init_resource::<CurveToolView>()
+        .init_resource::<LineToolView>()
         .init_resource::<CameraFollow>()
         .init_resource::<DrawnPoses>()
         .init_resource::<RouteView>()

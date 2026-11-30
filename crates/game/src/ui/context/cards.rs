@@ -152,7 +152,92 @@ pub fn tool_card(
             state.cursor.filter(|_| state.on_map)?;
             readout::place(plan, world).map(|r| readout_card(&r))
         }
+        ActiveTool::Line => {
+            state.cursor.filter(|_| state.on_map)?;
+            Some(line_tool_card(world, state))
+        }
     }
+}
+
+/// Seconds as travel time ("1 min 40 s").
+fn secs_text(s: f32) -> String {
+    crate::ui::people::travel((s.max(0.0) * citysim_sim::TICKS_PER_SECOND as f32) as u64)
+}
+
+/// The line tool's card: what the line would be (stops, length, a round, vehicles, price) or why not.
+fn line_tool_card(world: &World, state: &crate::ui::tools::ToolState) -> Card {
+    let mut card = Card::new(icon::BUS, t::ACCENT);
+    let editing = state.line.line.and_then(|l| world.transit.lines.get(l));
+    card.title = match editing {
+        Some(l) => format!("Line {} · new route", l.number),
+        None => "New bus line".into(),
+    };
+    let plan = &state.plan;
+    let preview = plan
+        .eval
+        .steps
+        .first()
+        .and_then(|s| s.result.as_ref().ok())
+        .and_then(|p| p.line.as_ref());
+    match (plan.error(), preview) {
+        (Some(e), _) if state.line.points.len() >= 2 => {
+            card.refused = true;
+            card.rows.push(Row::line(error_text(e), Tone::Bad));
+        }
+        (_, Some(p)) => {
+            card.headline = format!("{} stops · {:.1} km", p.stops.len(), p.length_m / 1000.0);
+            card.rows.push(Row::new("A round", secs_text(p.cycle_s), Tone::Normal));
+            if p.vehicles > 0 {
+                card.rows.push(Row::new(
+                    "Buses",
+                    format!(
+                        "{} · one every {}",
+                        p.vehicles,
+                        secs_text(p.cycle_s / p.vehicles as f32)
+                    ),
+                    Tone::Normal,
+                ));
+            }
+            card.rows.push(Row {
+                role: Role::Price,
+                ..Row::new("Price", format::money(plan.eval.cost), Tone::Normal)
+            });
+        }
+        _ => {}
+    }
+    card.hint = if state.line.points.is_empty() {
+        "Click on the roads for the stops · Shift: a point to pass".into()
+    } else {
+        "Click: a stop · on a stop: take it out · Enter: done · Backspace, Esc".into()
+    };
+    card
+}
+
+/// A stop: its name, the lines calling, people waiting, the next buses.
+pub(super) fn stop_card(world: &World, id: citysim_sim::StopId) -> Option<Card> {
+    let v = citysim_sim::transit::stop_view(world, id)?;
+    let mut card = Card::new(icon::SIGNPOST, t::ACCENT);
+    card.title = v.name.clone();
+    card.headline = v
+        .lines
+        .iter()
+        .map(|l| format!("Line {}", l.1))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    card.rows.push(Row::new(
+        "Waiting",
+        format::group((v.waiting[0] + v.waiting[1]) as u64),
+        Tone::Normal,
+    ));
+    for (n, _, eta) in v.next.iter().take(2) {
+        card.rows.push(Row::new(
+            format!("Line {n}"),
+            format!("in {}", secs_text(*eta)),
+            Tone::Muted,
+        ));
+    }
+    card.hint = "Click to see the stop".into();
+    Some(card)
 }
 
 pub(super) fn zone_slot(z: Zone) -> usize {
@@ -174,6 +259,8 @@ pub fn inspect_card(world: &World, target: &WorldTarget) -> Option<Card> {
         WorldTarget::Junction { node, .. } => junction_card(world, *node),
         WorldTarget::Vehicle(v) => vehicle_card(world, *v),
         WorldTarget::Walker(c) => walker_card(world, *c),
+        WorldTarget::Stop(s) => stop_card(world, *s),
+        WorldTarget::Line(_) => None,
     }
 }
 

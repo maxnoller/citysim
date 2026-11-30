@@ -306,16 +306,9 @@ pub mod icon {
     pub const RECYCLE: char = '\u{e2e9}';
     pub const CONTAINER: char = '\u{e4d5}';
     pub const BUS: char = '\u{e1d4}';
-    pub const BUS_FRONT: char = '\u{e4fb}';
-    pub const TRAM: char = '\u{e506}'; // train-front
-    pub const TRACK: char = '\u{e508}'; // train-track
     pub const WAREHOUSE: char = '\u{e3e6}';
-    pub const TICKET: char = '\u{e20f}';
-    pub const TIMER: char = '\u{e1e0}';
-    pub const PALETTE: char = '\u{e1dd}';
     pub const PENCIL: char = '\u{e1f9}';
     pub const SIGNPOST: char = '\u{e540}';
-    pub const STOP_ADD: char = '\u{e613}'; // map-pin-plus
     pub const REPEAT: char = '\u{e146}';
     pub const BACK_AND_FORTH: char = '\u{e24a}'; // arrow-left-right
 

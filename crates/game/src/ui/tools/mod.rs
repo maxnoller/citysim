@@ -54,6 +54,7 @@ use crate::shared::{
 
 mod input;
 mod junction;
+mod line;
 mod options;
 mod pending;
 mod pick;
@@ -61,6 +62,8 @@ mod publish;
 mod send;
 pub use input::*;
 pub use junction::*;
+pub use line::*;
+use line::{line_pending, line_view, use_line_tool};
 pub use options::*;
 pub use pending::*;
 pub use pick::*;
@@ -127,6 +130,13 @@ pub enum Pending {
         building: Option<BuildingId>,
         hint: Option<&'static str>,
     },
+    /// A line drawn or changed, or a line command from the panel (`label`:
+    /// the undo step's name; `points`: the points drawn, `true` for a via).
+    Line {
+        ops: Vec<Op>,
+        label: String,
+        points: Vec<([f32; 2], bool)>,
+    },
     /// A building of the catalogue where the pointer is (`ghost`: its lot
     /// laid out there, `blocking`: what stands on it).
     Place {
@@ -146,7 +156,8 @@ impl Pending {
             | Pending::Upgrade { ops, .. }
             | Pending::Zone { ops, .. }
             | Pending::Bulldoze { ops, .. }
-            | Pending::Place { ops, .. } => ops,
+            | Pending::Place { ops, .. }
+            | Pending::Line { ops, .. } => ops,
         }
     }
 
@@ -192,8 +203,8 @@ impl ToolPlan {
 }
 
 /// The world a cached tool result belongs to: `SimWorld::generation` (a new game or a load), the version counters
-/// and the money.
-pub type WorldKey = (u64, u64, u64, u64, i64);
+/// (the lines' too) and the money.
+pub type WorldKey = (u64, u64, u64, u64, i64, u64);
 
 fn world_key(sim: &SimWorld) -> WorldKey {
     let w = &sim.world;
@@ -203,6 +214,7 @@ fn world_key(sim: &SimWorld) -> WorldKey {
         w.versions.grid,
         w.versions.buildings,
         w.economy.money,
+        w.transit.version,
     )
 }
 
@@ -245,6 +257,8 @@ pub struct ToolState {
     /// A click (or Enter, a release, Ctrl+Z) waiting for its plan to be
     /// checked before it is sent.
     job: Option<Job>,
+    /// The line tool's line.
+    pub line: LineDraw,
     /// Commands of a plan being sent in parts, with the time each took to
     /// check (an estimate of what it costs to apply).
     outbox: std::collections::VecDeque<(Command, f32)>,
@@ -327,6 +341,8 @@ enum Then {
     /// The road is built: a new road; refused: a grid keeps its corner and
     /// width.
     Road,
+    /// The line is built: a new line.
+    Line,
 }
 
 /// Real time (ms) the commands of a plan sent in parts may take to apply
@@ -366,7 +382,7 @@ impl ToolState {
     }
 
     pub fn busy(&self) -> bool {
-        !self.draft.is_empty() || self.press.is_some()
+        !self.draft.is_empty() || self.press.is_some() || !self.line.points.is_empty()
     }
 
     /// The scratch copy of the world now, and its id. `clock`: its clock
@@ -411,6 +427,7 @@ impl ToolState {
         self.stroke.clear();
         self.stroke_last = None;
         self.live = None;
+        self.line = LineDraw::default();
     }
 }
 
@@ -422,7 +439,7 @@ impl Plugin for ToolsPlugin {
             .init_resource::<ToolOptions>()
             .add_systems(
                 Update,
-                (tool_keys, track_pointer, use_tool, publish, hold_sim)
+                (tool_keys, track_pointer, use_tool, publish, publish_line, hold_sim)
                     .chain()
                     .in_set(GameSet::Tools),
             );
@@ -487,6 +504,11 @@ fn finish(state: &mut ToolState, sim: &SimWorld, with_live: bool) {
 
 /// Esc / right-click: drop the piece in progress, then the whole road.
 fn step_back(state: &mut ToolState) {
+    if !state.line.points.is_empty() {
+        state.line = LineDraw::default();
+        state.press = None;
+        return;
+    }
     if state.draft.points.len() > 1 {
         state.draft.points.truncate(1);
         state.press = None;
@@ -583,6 +605,7 @@ fn use_tool(
     }
     match *tool {
         ActiveTool::Inspect => {}
+        ActiveTool::Line => use_line_tool(state, &sim, &opts, &keys, pressed, released, now, &ui),
         ActiveTool::Road if modes.road.draws() => {
             if keys.just_pressed(KeyCode::Backspace) {
                 state.draft.pop();

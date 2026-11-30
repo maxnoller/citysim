@@ -132,6 +132,10 @@ pub(super) fn publish(
     let mut stretch_hl: Option<Vec<[f32; 2]>> = None;
     match &plan.pending {
         Pending::None => {}
+        Pending::Line { .. } => {
+            tp.cost = plan.eval.cost;
+            tp.error = error;
+        }
         Pending::Road { .. } | Pending::Upgrade { .. } => {
             tp.kind = PreviewKind::Road;
             tp.error = error;
@@ -281,4 +285,15 @@ pub(super) fn publish(
     // A pinned thing that no longer exists is dropped.
     hl.selected = hl.selected.filter(|t| target_exists(w, t));
     highlight.set_if_neq(hl);
+}
+
+/// The line tool's view for gfx (only when it changes).
+pub(super) fn publish_line(
+    tool: Res<ActiveTool>,
+    state: Res<ToolState>,
+    ui: Res<UiState>,
+    mut view: ResMut<crate::shared::LineToolView>,
+) {
+    let v = line_view(&state, *tool == ActiveTool::Line && !ui.menu_open);
+    view.set_if_neq(v);
 }

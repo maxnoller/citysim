@@ -44,23 +44,29 @@ enum Line {
     TrafficLost,
     /// Power sold at the highway.
     Sales,
+    /// Bus fares.
+    Fares,
     Income,
     Upkeep,
     Services,
+    /// Running the buses and their depots.
+    Transit,
     Expenses,
     Net,
 }
 
 impl Line {
-    const ALL: [Line; 10] = [
+    const ALL: [Line; 12] = [
         Line::Residential,
         Line::Commercial,
         Line::Industrial,
         Line::TrafficLost,
         Line::Sales,
+        Line::Fares,
         Line::Income,
         Line::Upkeep,
         Line::Services,
+        Line::Transit,
         Line::Expenses,
         Line::Net,
     ];
@@ -72,6 +78,8 @@ impl Line {
             Line::Industrial => "Industrial tax",
             Line::TrafficLost => "Business tax lost to traffic",
             Line::Sales => "Power sold",
+            Line::Fares => "Bus fares",
+            Line::Transit => "Buses and depots",
             Line::Income => "Income",
             Line::Upkeep => "Road upkeep",
             Line::Services => "City services",
@@ -89,6 +97,8 @@ impl Line {
             // Shown from `TrafficLoss`, never part of the totals.
             Line::TrafficLost => 0,
             Line::Sales => b.services_income,
+            Line::Fares => b.transit_fares,
+            Line::Transit => -b.transit_costs,
             Line::Income => b.income(),
             Line::Upkeep => -b.road_upkeep,
             Line::Services => -b.services,

@@ -103,7 +103,7 @@ pub fn current_page(tool: ActiveTool, modes: ToolModes, ui: &UiState) -> Option<
         // The bulldozer has no drawer: its two modes sit on its switch in
         // the bar, what a click does is at the cursor.
         ActiveTool::Bulldoze => None,
-        ActiveTool::Place(_) => Some(Page::Services),
+        ActiveTool::Place(_) | ActiveTool::Line => Some(Page::Services),
         ActiveTool::Inspect => ui.tray.map(|t| match t {
             InfoTray::Maps => Page::Maps,
         }),
@@ -166,6 +166,8 @@ enum TrayLabel {
     Wind,
     /// A catalogue card's price, or the residents it waits for.
     FacilityPrice(citysim_sim::Facility),
+    /// The line tool's card: how many lines run.
+    LinePrice,
 }
 
 #[derive(Component, Clone, Copy)]

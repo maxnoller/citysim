@@ -358,6 +358,10 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         sec.link("At", building_name(world, b), Target::Place(b));
     }
     s.sections.push(sec);
+    // A trip by bus: its rides, the one under way.
+    if let Some(sec) = ride_section(world, id) {
+        s.sections.push(sec);
+    }
     // The trip on the map: where to, why, how far and how long.
     if let Some(sec) = route_section(world, id, v.trip.as_ref(), s.trip.as_ref(), routes) {
         s.sections.push(sec);
