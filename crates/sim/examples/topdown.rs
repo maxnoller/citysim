@@ -1398,6 +1398,10 @@ fn lot_sheet(out: &str, days: u32) {
     for _ in 0..days * balance::TICKS_PER_DAY {
         w.step();
     }
+    // `CITYSIM_TOPDOWN_SAVE=path`: the grown world's save too.
+    if let Ok(p) = std::env::var("CITYSIM_TOPDOWN_SAVE") {
+        std::fs::write(&p, w.save()).expect("save written");
+    }
     // `CITYSIM_TOPDOWN_ONLY=NAME,NAME`: those blocks alone, larger.
     let only: Vec<String> = std::env::var("CITYSIM_TOPDOWN_ONLY")
         .map(|v| v.split(',').map(str::to_string).collect())

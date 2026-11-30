@@ -178,3 +178,63 @@ fn a_bulldozed_towns_own_save_loads_as_it_was() {
     let loaded = World::load(&w.save()).expect("the town's own save loads");
     assert!(loaded == w, "{}", diff(&w, &loaded));
 }
+
+/// A town saved before roads took their real width (#35) loads as it was:
+/// with no block 18 every road keeps the old reserve, so the same lots, zones
+/// and blocks; it steps exactly as the town would have; a road upgraded from
+/// then on takes the land its new kind needs, and only that road.
+#[test]
+fn a_town_saved_before_road_widths_loads_with_its_lots_and_widens_only_what_is_rebuilt() {
+    let mut w = World::new(5);
+    // The town as an older build laid it out: every road a row of cells wide.
+    w.use_old_reserves();
+    scenarios::prebuilt(&mut w, |w| {
+        let _ = scenarios::european(w);
+    });
+    while w.time.tick < DAY + 10 * HOUR {
+        w.step();
+    }
+    assert!(w.buildings.len() > 200, "{}", w.buildings.len());
+    // What an older build wrote: block 17, no road widths.
+    let old = save::save_with_extension(&w, 7, 17);
+    let mut l = World::load(&old).expect("loads");
+    assert!(l.roads.segments.values().all(|s| s.legacy_reserve));
+    assert!(l == w, "{}", diff(&w, &l));
+    for _ in 0..2 * HOUR {
+        w.step();
+        l.step();
+    }
+    assert!(l == w, "{}", diff(&w, &l));
+    // Its own save keeps the old reserves (block 18).
+    let again = World::load(&l.save()).expect("its own save loads");
+    assert!(again == l, "{}", diff(&l, &again));
+    // The straight street with the most homes along it becomes an avenue
+    // and takes the land of those within the avenue's reserve.
+    let (s, len) = l
+        .roads
+        .segments
+        .iter()
+        .filter(|(_, s)| s.kind == RoadKind::Street && s.curve.is_straight() && s.length > 40.0)
+        .max_by_key(|(_, s)| l.buildings_in_reserve(&s.curve, RoadKind::Avenue).len())
+        .map(|(s, seg)| (s, seg.length))
+        .unwrap();
+    let others: Vec<SegmentId> = l.roads.segments.keys().filter(|&x| x != s).collect();
+    let out = l
+        .apply(Command::Clearing(Box::new(Command::SetRoadKind {
+            segment: s,
+            from_m: 0.0,
+            to_m: len,
+            kind: RoadKind::Avenue,
+        })))
+        .expect("the upgrade clears its way");
+    assert!(!out.buildings.is_empty(), "the avenue takes the land it needs");
+    assert!(!l.roads.segments[s].legacy_reserve);
+    assert!(
+        others
+            .iter()
+            .filter_map(|&x| l.roads.segments.get(x))
+            .all(|x| x.legacy_reserve),
+        "the other roads keep theirs"
+    );
+    l.check_invariants().unwrap();
+}
