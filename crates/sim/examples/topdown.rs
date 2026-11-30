@@ -1516,7 +1516,6 @@ fn grid_check(out: &str, spacing: f32) {
     let (pw, ph) = (700usize, 700usize);
     let mut cv = Canvas::new(pw * 2, ph * 2 + 64, GRASS);
     for (k, &(name, _, _, o)) in panels.iter().enumerate() {
-        let c = [o[0] + spacing * 0.0, o[1] + spacing * 1.0];
         let c = if k % 2 == 1 {
             [o[0], o[1] + spacing * 1.9]
         } else {
