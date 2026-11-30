@@ -411,12 +411,33 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
         .collect();
     // Movements.
     let mut movements = Vec::new();
+    let on_highway = arms.iter().any(|a| a.kind == RoadKind::Highway) && arms.iter().any(|a| a.kind.is_ramp());
     for i in 0..deg {
         for j in 0..deg {
             let (a, b) = (&arms[i], &arms[j]);
             let din = [-a.dir[0], -a.dir[1]];
             let dout = b.dir;
             let turn = if i == j { Turn::UTurn } else { classify(din, dout) };
+            // Where a ramp meets the highway (#115): off the highway onto a
+            // ramp on its right (diverge), from a ramp into the direction
+            // that has it on the right (merge), straight on along the
+            // highway; nothing crosses the highway, nothing turns back.
+            let ramp = |k: &Arm| k.kind.is_ramp();
+            let hw = |k: &Arm| k.kind == RoadKind::Highway;
+            if on_highway {
+                let ok = match (hw(a), hw(b)) {
+                    _ if i == j => false,
+                    (true, true) => true,
+                    (true, false) => ramp(b) && geom::cross(din, b.dir) > 0.0,
+                    (false, true) => ramp(a) && geom::cross(dout, a.dir) > 0.0,
+                    (false, false) => !(ramp(a) && ramp(b)),
+                };
+                if !ok {
+                    continue;
+                }
+            }
+            let merge = on_highway && ramp(a) && hw(b);
+            let diverge = on_highway && hw(a) && ramp(b);
             let (ni, no) = (a.lanes_in, b.lanes_out);
             // (from lane, to lane, preferred)
             // Turning lanes keep their order (a double turn: kerb lane to
@@ -434,6 +455,12 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
             // From the pocket: left turns into the inner out-lane, U-turns.
             if pocket[i] && matches!(turn, Turn::Left | Turn::UTurn) {
                 lanes.push((ni, no - 1, true));
+            }
+            // A merge joins the highway's kerb lane, a diverge leaves from it.
+            if merge {
+                lanes = (0..ni).map(|l| (l, 0, true)).collect();
+            } else if diverge {
+                lanes = vec![(0, 0, true)];
             }
             // Stop line and box edge on the arms' centre lines, and the
             // travel directions there (the arms may be curved).

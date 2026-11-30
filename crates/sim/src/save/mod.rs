@@ -538,6 +538,7 @@ impl ExtensionV12 {
                 .filter_map(|(id, seg)| match seg.kind {
                     RoadKind::Narrow => Some((id, 3)),
                     RoadKind::Pedestrian => Some((id, 4)),
+                    RoadKind::Ramp => Some((id, 5)),
                     _ => None,
                 })
                 .collect(),
@@ -556,6 +557,7 @@ impl ExtensionV12 {
             let kind = match k {
                 3 => RoadKind::Narrow,
                 4 => RoadKind::Pedestrian,
+                5 => RoadKind::Ramp,
                 _ => continue,
             };
             if let Some(seg) = w.roads.segments.get_mut(id)

@@ -42,6 +42,13 @@ pub enum RoadKind {
     /// buildings, at walking pace, never through. Shops, cafés and the town
     /// centre front it.
     Pedestrian,
+    /// A ramp: one lane each way joining the highway along its length
+    /// (#115). Where it meets the highway, traffic only leaves the highway
+    /// onto it on the highway's right (diverge, from the kerb lane) and
+    /// joins the highway from it in the direction that has it on the right
+    /// (merge, into the kerb lane, giving way): no ramp traffic crosses the
+    /// highway. Nothing grows beside it; no pavements.
+    Ramp,
 }
 
 /// A road kind as the save's body stores it (the kinds of every format).
@@ -65,7 +72,7 @@ impl From<RoadKindBody> for RoadKind {
 impl From<RoadKind> for RoadKindBody {
     fn from(k: RoadKind) -> RoadKindBody {
         match k {
-            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => RoadKindBody::Street,
+            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian | RoadKind::Ramp => RoadKindBody::Street,
             RoadKind::Highway => RoadKindBody::Highway,
             RoadKind::Avenue => RoadKindBody::Avenue,
         }
@@ -73,13 +80,21 @@ impl From<RoadKind> for RoadKindBody {
 }
 
 impl RoadKind {
-    /// Kinds a player can build with `Command::BuildRoad`.
-    pub const BUILDABLE: [RoadKind; 4] = [
+    /// Kinds a player can build with `Command::BuildRoad`: the highway too
+    /// (on from its stub along the map, #115), and ramps to it.
+    pub const BUILDABLE: [RoadKind; 6] = [
         RoadKind::Street,
         RoadKind::Avenue,
         RoadKind::Narrow,
         RoadKind::Pedestrian,
+        RoadKind::Highway,
+        RoadKind::Ramp,
     ];
+
+    /// The ramp (`RoadKind::Ramp`).
+    pub fn is_ramp(self) -> bool {
+        self == RoadKind::Ramp
+    }
 
     /// Does land of zone `z` grow buildings fronting a road of this kind?
     /// Narrow streets are for housing and the town centre (no lorries to
@@ -95,6 +110,7 @@ impl RoadKind {
                 Zone::Residential | Zone::Houses | Zone::Mixed | Zone::Commercial | Zone::Square
             ),
             RoadKind::Pedestrian => matches!(z, Zone::Mixed | Zone::Commercial | Zone::Square),
+            RoadKind::Ramp => false,
         }
     }
 
@@ -111,6 +127,7 @@ impl RoadKind {
             RoadKind::Avenue => balance::AVENUE_SPEED_LIMIT,
             RoadKind::Narrow => balance::NARROW_SPEED_LIMIT,
             RoadKind::Pedestrian => balance::PEDESTRIAN_SPEED_LIMIT,
+            RoadKind::Ramp => balance::RAMP_SPEED_LIMIT,
         }
     }
 
@@ -123,7 +140,7 @@ impl RoadKind {
     /// higher indices are further left (towards the centre line).
     pub fn lane_count(self) -> u8 {
         match self {
-            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => balance::STREET_LANES,
+            RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian | RoadKind::Ramp => balance::STREET_LANES,
             RoadKind::Highway => balance::HIGHWAY_LANES,
             RoadKind::Avenue => balance::AVENUE_LANES,
         }
@@ -144,6 +161,7 @@ impl RoadKind {
             RoadKind::Street => 1.4,
             RoadKind::Narrow => balance::NARROW_LANE_OFFSET_M,
             RoadKind::Pedestrian => balance::PEDESTRIAN_LANE_OFFSET_M,
+            RoadKind::Ramp => balance::RAMP_LANE_OFFSET_M,
             // 13 m: a 2 m median (±1 m, cut into turn pockets before
             // junctions), 2.75 m lanes.
             RoadKind::Avenue => {
@@ -191,6 +209,7 @@ impl RoadKind {
             RoadKind::Highway => 6.0,
             RoadKind::Narrow => balance::NARROW_HALF_WIDTH_M,
             RoadKind::Pedestrian => balance::PEDESTRIAN_HALF_WIDTH_M,
+            RoadKind::Ramp => balance::RAMP_HALF_WIDTH_M,
         }
     }
 
@@ -199,9 +218,10 @@ impl RoadKind {
         match self {
             RoadKind::Street => balance::ROAD_COST_PER_CELL,
             RoadKind::Avenue => balance::AVENUE_COST_PER_CELL,
-            RoadKind::Highway => balance::AVENUE_COST_PER_CELL,
+            RoadKind::Highway => balance::HIGHWAY_COST_PER_CELL,
             RoadKind::Narrow => balance::NARROW_COST_PER_CELL,
             RoadKind::Pedestrian => balance::PEDESTRIAN_COST_PER_CELL,
+            RoadKind::Ramp => balance::RAMP_COST_PER_CELL,
         }
     }
 
@@ -213,6 +233,7 @@ impl RoadKind {
             RoadKind::Highway => balance::ROAD_UPKEEP_PER_CELL_PER_DAY,
             RoadKind::Narrow => balance::NARROW_UPKEEP_PER_CELL_PER_DAY,
             RoadKind::Pedestrian => balance::PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY,
+            RoadKind::Ramp => balance::AVENUE_UPKEEP_PER_CELL_PER_DAY,
         }
     }
 
@@ -235,6 +256,7 @@ impl RoadKind {
             RoadKind::Highway => balance::AVENUE_MIN_RADIUS_M,
             RoadKind::Narrow => balance::NARROW_MIN_RADIUS_M,
             RoadKind::Pedestrian => balance::PEDESTRIAN_MIN_RADIUS_M,
+            RoadKind::Ramp => balance::AVENUE_MIN_RADIUS_M,
         }
     }
 
@@ -257,6 +279,7 @@ impl RoadKind {
                 right: h + bay + pave,
             },
             RoadKind::Pedestrian => Reserve::even(h + pave),
+            RoadKind::Ramp => Reserve::even(h + balance::HIGHWAY_SHOULDER_M),
             RoadKind::Avenue => Reserve::even(h + pave + balance::AVENUE_CYCLE_M),
             RoadKind::Highway => Reserve::even(h + balance::HIGHWAY_SHOULDER_M),
         }
@@ -267,6 +290,7 @@ impl RoadKind {
     pub fn rank(self) -> u8 {
         match self {
             RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => 0,
+            RoadKind::Ramp => 1,
             RoadKind::Avenue => 1,
             RoadKind::Highway => 2,
         }
@@ -571,6 +595,15 @@ impl PartialEq for RoadNetwork {
 impl RoadNetwork {
     pub fn new() -> RoadNetwork {
         RoadNetwork::default()
+    }
+
+    /// The highway stub where newcomers arrive (the highway piece at the
+    /// entry): it cannot be removed or changed. Highway the player builds on
+    /// from it (#115) can.
+    pub fn is_stub(&self, s: SegmentId) -> bool {
+        self.segments
+            .get(s)
+            .is_some_and(|seg| seg.kind == RoadKind::Highway && self.entry.is_some_and(|e| seg.a == e || seg.b == e))
     }
 
     /// The reserve a road of `kind` built now keeps (`RoadKind::reserve`;

@@ -199,7 +199,7 @@ fn loudest(world: &World, spot: [f32; 2]) -> String {
             continue;
         }
         let name = match seg.kind {
-            RoadKind::Highway => "the highway",
+            RoadKind::Highway | RoadKind::Ramp => "the highway",
             RoadKind::Avenue => "the avenue",
             RoadKind::Pedestrian => "the pedestrian street",
             RoadKind::Street | RoadKind::Narrow => "the street",
