@@ -98,11 +98,9 @@ fn people_cross_signals_only_with_the_parallel_green_and_call_it() {
     let mut w = organic_at(7, 3, 11);
     let signal_crossings: Vec<u32> = walk::network(&w)
         .expect("network")
-        .crossings
-        .iter()
-        .enumerate()
+        .crossings()
         .filter(|(_, c)| c.node.and_then(|n| junction::junction_control(&w, n)) == Some(JunctionControl::Signal))
-        .map(|(i, _)| i as u32)
+        .map(|(i, _)| i)
         .collect();
     assert!(!signal_crossings.is_empty(), "the town has signalled crossings");
     // Who waits where (leader -> crossing), last tick.
@@ -252,9 +250,9 @@ fn people_walk_round_roundabouts_and_cars_wait_for_them() {
             .iter()
             .filter(|&&s| walk::pavement_m(w.roads.segments[s].kind) > 0.0)
             .count();
-        let zebras = net.crossings.iter().filter(|c| c.ring == Some(n)).count();
+        let zebras = net.crossings().filter(|(_, c)| c.ring == Some(n)).count();
         assert_eq!(zebras, arms, "a zebra across every arm of ring {n:?}");
-        for c in net.crossings.iter().filter(|c| c.ring == Some(n)) {
+        for (_, c) in net.crossings().filter(|(_, c)| c.ring == Some(n)) {
             let d = geom::dist(c.center, w.roads.nodes[n].pos);
             let r = roundabout::ring(&w, n).unwrap().dims.outer_r;
             assert!(
@@ -283,10 +281,9 @@ fn people_walk_round_roundabouts_and_cars_wait_for_them() {
     // Two hours of the morning: nobody run over, people cross the ring
     // zebras and cars wait for them.
     let ring_cross: Vec<walk::CrossingKey> = net
-        .crossings
-        .iter()
-        .filter(|c| c.ring.is_some())
-        .map(|c| c.key)
+        .crossings()
+        .filter(|(_, c)| c.ring.is_some())
+        .map(|(_, c)| c.key)
         .collect();
     let held0 = walk::debug_holds(&w);
     let (mut crossed, mut hits) = (0u64, Vec::new());

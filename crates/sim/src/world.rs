@@ -503,10 +503,16 @@ impl World {
 
     /// Check that the state kept up to date where edits changed it (rather
     /// than made again after each) is what making it again gives: the kerb
-    /// spaces, lot spaces and occupancy. For tests; costly.
+    /// spaces, lot spaces and occupancy, the land on connected roads, the
+    /// walking network. For tests; costly.
     pub fn check_derived(&self) -> Result<(), String> {
         crate::parking::check_index(self)?;
-        self.cache.check_zoning(&self.zoning)
+        self.cache.check_zoning(&self.zoning)?;
+        let net = &self.walking.net;
+        if net.is_built() && net.roads_version == self.versions.roads {
+            net.same_as(&crate::walk::build(self))?;
+        }
+        Ok(())
     }
 
     /// The world-grid cell `c` as zoning sees it (for tools and tests).

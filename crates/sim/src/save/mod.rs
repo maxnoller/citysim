@@ -289,11 +289,9 @@ impl ExtensionV6 {
             v5: ExtensionV5::of(w),
             walkers: w.walking.walkers.iter().map(|(k, v)| (*k, v.clone())).collect(),
             timers: net
-                .crossings
-                .iter()
-                .zip(&w.walking.timers)
-                .filter(|(_, t)| **t != crate::walk::CrossTimers::default())
-                .map(|(c, t)| (c.key, *t))
+                .crossings()
+                .filter_map(|(i, c)| Some((c.key, *w.walking.timers.get(i as usize)?)))
+                .filter(|(_, t)| *t != crate::walk::CrossTimers::default())
                 .collect(),
             stats: w.walking.stats.clone(),
             routes_for: w.walking.routes_for,
