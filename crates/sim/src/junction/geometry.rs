@@ -189,11 +189,14 @@ impl Movement {
     pub fn chord_at(&self, s: f32, half: f32) -> ([f32; 2], [f32; 2]) {
         let f = self.point_ext(s + half);
         let r = self.point_ext(s - half);
-        let fallback = self.pose_at(s.clamp(0.0, self.length)).1;
-        (
-            [(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5],
-            geom::unit_or(geom::sub(f, r), fallback),
-        )
+        // (`geom::unit_or`, the fallback worked out only when it is needed.)
+        let d = geom::sub(f, r);
+        let dir = if geom::dot(d, d) < 1e-8 {
+            self.pose_at(s.clamp(0.0, self.length)).1
+        } else {
+            geom::unit_or(d, [0.0, 0.0])
+        };
+        ([(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5], dir)
     }
 
     /// The way round a roundabout (`None` at other junctions).
