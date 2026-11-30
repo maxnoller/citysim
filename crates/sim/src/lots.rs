@@ -330,6 +330,7 @@ pub(crate) fn widen(world: &mut World, id: BuildingId) -> Option<Footprint> {
 pub(crate) fn reseat(world: &mut World) -> u32 {
     let ids: Vec<BuildingId> = world.buildings.keys().collect();
     let mut moved = 0;
+    let mut areas: Vec<crate::changes::Area> = Vec::new();
     for id in ids {
         let b = &world.buildings[id];
         let (fp, kind) = (b.footprint, b.zone);
@@ -417,10 +418,12 @@ pub(crate) fn reseat(world: &mut World) -> u32 {
         b.footprint = nf;
         b.facing = f;
         refresh_around(world, &[fp, nf]);
+        areas.extend([fp, nf].iter().map(crate::changes::footprint_area));
         moved += 1;
     }
     if moved > 0 {
         world.versions.buildings += 1;
+        crate::changes::note_all(world, crate::changes::Kind::Buildings, &areas);
         world.zoning.zones_version += 1;
     }
     moved

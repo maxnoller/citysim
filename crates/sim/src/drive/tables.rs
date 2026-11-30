@@ -225,8 +225,16 @@ pub(crate) fn ensure_tables(world: &mut World) {
     let (segs, nodes) = match local {
         Some((segs, nodes)) => {
             let roads = &world.roads;
-            let mut segs: std::collections::BTreeSet<SegmentId> = segs.into_iter().collect();
-            let mut nodes: std::collections::BTreeSet<NodeId> = nodes.into_iter().collect();
+            // (The tables are by slot: an id gone from a slot another now
+            // holds stands for the slot, worked out for what is there.)
+            let mut segs: std::collections::BTreeSet<SegmentId> = segs
+                .into_iter()
+                .map(|s| roads.segments.key_at(key_index(s)).unwrap_or(s))
+                .collect();
+            let mut nodes: std::collections::BTreeSet<NodeId> = nodes
+                .into_iter()
+                .map(|n| roads.nodes.key_at(key_index(n)).unwrap_or(n))
+                .collect();
             for &n in &nodes {
                 if let Some(x) = roads.nodes.get(n) {
                     segs.extend(x.segments.iter().copied());
