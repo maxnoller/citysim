@@ -281,6 +281,9 @@ fn rebuild_roads(
                             MeshMaterial3d(mats.lit.clone()),
                             Transform::from_translation(centre),
                             Visibility::Inherited,
+                            // (A metre high: their shadows are a few pixels, and
+                            // every shadow cascade would draw them again.)
+                            bevy::light::NotShadowCaster,
                             bevy::camera::visibility::VisibilityRange {
                                 start_margin: 0.0..0.0,
                                 end_margin: SMALL_RANGE,

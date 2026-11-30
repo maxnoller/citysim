@@ -94,7 +94,10 @@ z-fight. Tests live in files of their own:
 ## Models generated in code
 
 - `mesh_util::MeshBuilder` makes flat-shaded, vertex-coloured triangle meshes (every triangle has its own vertices
-  and face normal). That is the whole look: one shared white material, colour in the vertices, so thousands of
+  and face normal). A vertex is 32 bytes: position and `uv` (the glow tag and its coordinate) as floats, the normal in
+  8 bits a component (`ATTRIBUTE_NORMAL_PACKED`) and the colour as half floats (`ATTRIBUTE_COLOR_HALF`; a mesh with
+  a value beyond `HALF_COLOUR_MAX` in its colours, such as a square's setts with world metres in the alpha, keeps full
+  floats), under Bevy's own attribute ids so the mesh pipeline takes them. That is the whole look: one shared white material, colour in the vertices, so thousands of
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
 - **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
@@ -234,10 +237,11 @@ z-fight. Tests live in files of their own:
   drawn). Coming into the band, at most `FILL_PER_FRAME` buildings and 400 parked cars become entities a frame,
   nearest first. Without a camera (tests) every chunk is drawn as entities.
 - **Model meshes are let go when unused** (`buildings::evict_models`, every 2 s): the middle and distant meshes of
-  models no building drawn as an entity has (their geometry stays on the CPU and is uploaded again), and the near
-  meshes of models no building within the near reach plus 150 m has had for `NEAR_KEEP_S` (60 s), keeping at most
-  `NEAR_KEPT` (300), the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model ever
-  made stayed on the GPU.
+  models no building drawn as an entity has had for `KEEP_S` (60 s; their geometry stays on the CPU and is uploaded
+  again), and the near meshes of models no building within the near reach plus 150 m has had as long, keeping at
+  most `NEAR_KEPT` (300), the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
+  ever made stayed on the GPU; letting go at once made a camera panning to and fro upload the same meshes again and
+  again.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).
   People: detailed up to 130 m (back at 120 m), simple beyond, nobody beyond 420 m. Yards: near (everything) and far
   (ground, boundaries, trees). Trees: two levels, switching at 600-650 m.
@@ -411,7 +415,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   are (`parking::lot_spots`: the model's own spaces, then up to `WORK_YARD_ROWS` rows in a shop's yard, a works' first
   row); models publish their driveway and bay spaces (`MeshModel::spots`, written into `walk/door_table.rs` with the
   doors) and draw no cars of their own: the parked cars are the sim's. The rest of a deep lot is open common green in one shade,
-  so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once.
+  so neighbours' greens join into the block's middle. Varied by seed and level; shared lot lines are drawn once. A
+  256 m chunk of yards that takes longer than the frame's rebuild budget is drawn over frames, yard by yard (its old
+  meshes shown until it is done): in a dense town one chunk took 14-21 ms after a district was bulldozed.
 - `greens`: land roads enclose but no lot can use (`faces::leftovers`) as a little park (mown lawns, a gravel path
   loop, a path worn across the grass between the edge points furthest apart), recomputed per face when its
   signature changes. Wild trees keep out (`trees` reads `Greens`).

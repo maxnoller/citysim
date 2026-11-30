@@ -186,6 +186,21 @@ struct YardChunks {
     roads: DirtyChunks,
     chunks: HashMap<IVec2, (u64, [Entity; 2])>,
     lorry: Option<MeshBuilder>,
+    /// A chunk begun in an earlier frame (its old meshes still shown).
+    partial: Option<PartialYards>,
+}
+
+/// A chunk's yards drawn so far: a chunk of a dense town can take longer
+/// than the frame's budget (14-21 ms after a district was bulldozed), so it
+/// is drawn over frames, yard by yard, and shown when done.
+struct PartialYards {
+    c: IVec2,
+    hash: u64,
+    roads_near: bool,
+    next: usize,
+    near: MeshBuilder,
+    far: MeshBuilder,
+    lines: HashSet<[i32; 4]>,
 }
 
 pub struct YardsPlugin;
@@ -287,12 +302,44 @@ fn rebuild_yards(
         if !all && !roads_near && st.chunks.get(&c).is_some_and(|(h, _)| *h == hash) {
             continue;
         }
-        let mut near = MeshBuilder::new();
-        let mut far = MeshBuilder { lod: true, ..default() };
-        let mut lines: HashSet<[i32; 4]> = HashSet::new();
-        for y in yards {
-            draw_yard(&mut near, &mut far, &mut lines, y, &edges, &mut st.lorry);
+        // Carry on with the chunk if it was begun for the same yards.
+        let mut p = match st.partial.take() {
+            Some(p) if p.c == c && p.hash == hash => p,
+            _ => PartialYards {
+                c,
+                hash,
+                roads_near,
+                next: 0,
+                near: MeshBuilder::new(),
+                far: MeshBuilder { lod: true, ..default() },
+                lines: HashSet::new(),
+            },
+        };
+        p.roads_near |= roads_near;
+        while p.next < yards.len() {
+            draw_yard(
+                &mut p.near,
+                &mut p.far,
+                &mut p.lines,
+                &yards[p.next],
+                &edges,
+                &mut st.lorry,
+            );
+            p.next += 1;
+            if p.next < yards.len() && share.spent() {
+                break;
+            }
         }
+        if p.next < yards.len() {
+            // The rest next frame (the chunk stays to do).
+            st.dirty.insert(c);
+            if p.roads_near {
+                st.roads.insert(c);
+            }
+            st.partial = Some(p);
+            break;
+        }
+        let (near, far) = (p.near, p.far);
         // Meshes local to the chunk centre (the LOD fade is measured from
         // the entity origin).
         let centre = Vec3::new((c.x as f32 + 0.5) * CHUNK_M, 0.0, (c.y as f32 + 0.5) * CHUNK_M);

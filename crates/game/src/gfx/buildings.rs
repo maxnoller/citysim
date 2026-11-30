@@ -59,14 +59,17 @@ pub struct BuildingModels {
     driveways: HashMap<ModelKey, Vec<(f32, f32)>>,
     doors: HashMap<ModelKey, Vec<Vec2>>,
     sites: HashMap<(ModelKey, u8), Handle<Mesh>>,
-    /// When each near model was last used near the camera (seconds).
+    /// When each model was last used by a building drawn as an entity, and
+    /// each near model by one near the camera (seconds).
+    seen: HashMap<ModelKey, f32>,
     near_seen: HashMap<ModelKey, f32>,
 }
 
-/// Near models are kept this long after a building of their key was last
-/// near the camera (zooming out and back in finds them made), and at most
-/// this many (the most recently used).
-const NEAR_KEEP_S: f32 = 60.0;
+/// Model meshes are kept this long after a building of their key was last
+/// drawn as an entity (near ones: near the camera), so zooming out and back
+/// in or panning to and fro finds them made; near ones at most `NEAR_KEPT`
+/// (the most recently used).
+const KEEP_S: f32 = 60.0;
 const NEAR_KEPT: usize = 300;
 
 /// One generated model: middle and distant geometry, smoke emitters,
@@ -179,28 +182,34 @@ impl BuildingModels {
         (mid, far)
     }
 
-    /// Let go of the meshes of models no building drawn as an entity uses
-    /// (`used`), and of near models no building near the camera has had for
-    /// `NEAR_KEEP_S` (`near_used` now; at most `NEAR_KEPT`, the most recently
-    /// used): the entities hold their own handles, so what is shown stays.
+    /// Let go of the meshes of models nothing near the camera has used for
+    /// `KEEP_S`: middle and distant ones no building drawn as an entity had
+    /// (`used` now), near ones no building near the camera had (`near_used`;
+    /// at most `NEAR_KEPT`, the most recently used). A camera moving to and
+    /// fro finds them made; the entities hold their own handles, so what is
+    /// shown stays.
     fn evict(
         &mut self,
         used: &std::collections::HashSet<ModelKey>,
         near_used: &std::collections::HashSet<ModelKey>,
         now: f32,
     ) {
+        for k in used {
+            self.seen.insert(*k, now);
+        }
         for k in near_used {
             self.near_seen.insert(*k, now);
         }
         let mut kept: Vec<(f32, ModelKey)> = Vec::new();
         for (k, m) in self.meshes.iter_mut() {
-            if !used.contains(k) {
+            let seen = self.seen.get(k).copied().unwrap_or(f32::NEG_INFINITY);
+            if now - seen > KEEP_S {
                 m.mid = None;
                 m.far = None;
             }
             if m.near.is_some() {
                 let seen = self.near_seen.get(k).copied().unwrap_or(f32::NEG_INFINITY);
-                if now - seen > NEAR_KEEP_S {
+                if now - seen > KEEP_S {
                     m.near = None;
                 } else {
                     kept.push((seen, *k));
@@ -215,6 +224,8 @@ impl BuildingModels {
                 }
             }
         }
+        self.seen
+            .retain(|k, _| self.meshes.get(k).is_some_and(|m| m.mid.is_some()));
         self.near_seen
             .retain(|k, _| self.meshes.get(k).is_some_and(|m| m.near.is_some()));
     }

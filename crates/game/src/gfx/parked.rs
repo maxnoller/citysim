@@ -41,7 +41,7 @@ const BAND: Band = Band {
 };
 /// Merged meshes are kept only for chunks this near the camera (nearest point): beyond the cut-off nothing is drawn,
 /// so farther chunks hold no mesh (it is made as the camera comes near, like any stale chunk).
-const KEEP_M: f32 = CUT_OFF_M.1 + 120.0;
+const KEEP_M: f32 = CUT_OFF_M.1 + 320.0;
 const MAKE_M: f32 = CUT_OFF_M.1 + 60.0;
 /// Milliseconds a frame for redoing merged chunks (at least one a frame).
 const MERGE_MS: f64 = 0.7;
