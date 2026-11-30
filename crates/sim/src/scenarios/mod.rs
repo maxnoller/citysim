@@ -7,7 +7,9 @@
 mod rings;
 mod utilities;
 pub use rings::rings;
-pub use utilities::{keep_services, place_near_highway, power_wanted, supply_for_layout};
+pub use utilities::{
+    keep_services, place_near_highway, place_toward, power_wanted, saving_for_services, supply_for_layout,
+};
 
 use crate::{Cell, Command, RoadKind, World, Zone};
 
@@ -449,7 +451,7 @@ impl GridPlayer {
         // be paid for yet, the money is saved for it.
         let saving = !self.no_services && {
             keep_services(w, PLAYER_RESERVE + PLAYER_RESERVE / 5);
-            power_wanted(w)
+            saving_for_services(w)
         };
         self.link(w);
         let mut free = Self::free_cells(w);

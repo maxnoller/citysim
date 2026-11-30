@@ -4,9 +4,9 @@
 
 /// What the city's connection at the highway brings in at most, per
 /// networked service `[power MW, water m³/h, sewage m³/h]`: enough for the
-/// first few hundred residents, so a new town is not stuck in its first
-/// hour.
-pub const IMPORT_CAPACITY: [f32; 3] = [3.0, 14.0, 14.0];
+/// first 3,000-4,000 residents, so a new town is not stuck in its first
+/// hour (a 10,000-resident town draws about 10 MW at its evening peak).
+pub const IMPORT_CAPACITY: [f32; 3] = [5.0, 50.0, 50.0];
 /// What a unit-hour bought through it costs, dollars `[MWh, m³, m³]`
 /// (dearer than making it: gas burns at 42 a megawatt-hour, on top of the
 /// station's upkeep).
@@ -42,5 +42,14 @@ pub const POWER_KW_PER_INDUSTRY_JOB: f32 = 1.0;
 /// More power per level above the first (bigger flats, more machines).
 pub const POWER_PER_LEVEL: f32 = 0.15;
 /// Share of the old per-resident services figure that the services the
-/// player now runs stood for (power), taken off it.
-pub const SERVICES_RUN_BY_PLAYER: f32 = 0.2;
+/// player now runs stood for (power 20 %, water and sewage 15 %), taken off
+/// it.
+pub const SERVICES_RUN_BY_PLAYER: f32 = 0.35;
+
+/// Water a building draws, m³/h: per resident at home (about 190 litres a
+/// day), per job place of a shop floor, offices and works (before the time
+/// of day).
+pub const WATER_M3H_PER_RESIDENT: f32 = 0.008;
+pub const WATER_M3H_PER_SHOP_JOB: f32 = 0.004;
+pub const WATER_M3H_PER_OFFICE_JOB: f32 = 0.003;
+pub const WATER_M3H_PER_INDUSTRY_JOB: f32 = 0.012;

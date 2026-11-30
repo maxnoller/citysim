@@ -308,9 +308,10 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // takings, can dip it a little below: power stations come out of the
     // same purse, $6,000 kept.)
     assert!(lowest >= hundred_cells * 8 / 10, "lowest cash ${lowest}");
-    // Money is a constraint: the longest wait is a few real minutes at most.
+    // Money is a constraint: the longest wait is a few real minutes at most
+    // (five: it also saves for its power station and waterworks).
     let waited = real_s(p.longest_money_wait_ticks);
-    assert!(waited <= 240.0, "waited {waited:.0} s for money");
+    assert!(waited <= 300.0, "waited {waited:.0} s for money");
     // 100 road cells are a few real minutes of net income at 5,000
     // residents (a sixth to over half of a 16-minute day: shops and works
     // pay on the hours their workers actually get in).
@@ -341,10 +342,11 @@ fn building_a_district_up_front_is_viable() {
     // longer on the jam where the highway joins its streets, and the cash
     // piles up meanwhile; most seeds peak at 45,000-60,000 by day 8.)
     assert!(most <= 65_000, "${most}");
-    // (Up to two and a half minutes: it saves for its first power station from the
-    // little its district left, and builds no block meanwhile.)
+    // (Up to five minutes: it saves for its first power station and
+    // waterworks from the little its district left, and builds no block
+    // meanwhile; 240 s on seed 7.)
     eprintln!("longest wait for money {:.0} s", real_s(p.longest_money_wait_ticks));
-    assert!(real_s(p.longest_money_wait_ticks) <= 150.0);
+    assert!(real_s(p.longest_money_wait_ticks) <= 300.0);
 }
 
 /// Every road of a growing two-district town laid on day one: a deficit on
@@ -409,8 +411,9 @@ fn a_sensible_layout_built_all_at_once_stays_solvent() {
             // stand partly idle on day 3; $1,450 on seed 7.)
             assert!(h[2].money > h[1].money + 1_000, "grid {grid}: money trends up");
         } else {
-            // (-$1,500: and its idle power stations; -$1,195 on seed 7.)
-            assert!(h[2].money > h[1].money - 1_500, "grid {grid}: money holds");
+            // (-$2,000: and its power stations and waterworks sized for the
+            // grown town; -$1,631 on seed 7.)
+            assert!(h[2].money > h[1].money - 2_000, "grid {grid}: money holds");
         }
     }
 }

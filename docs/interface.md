@@ -315,7 +315,7 @@ ignored while the menu is open or the keyboard is in a plate.
   little slower than the window on bigger screens and shrinks it slower on smaller ones.
 - The player's size (`UI_SCALES`) multiplies the scale, but it is held back so `theme::MIN_LAYOUT` (1380x700 logical)
   always fits.
-- Below a logical width of 1800 (`theme::COMPACT_W`) the bar compacts: no day strip, no stat icons, narrower slots.
+- Below a logical width of 1880 (`theme::COMPACT_W`; nine tool slots since the Services slot) the bar compacts: no day strip, no stat icons, narrower slots.
   The drawer compacts with it (`tray::compact_tray`): less padding, narrower items, closer figures, no locked
   Highway item, the roads page keeps only its cost and the zones page no figure (the tooltip at the cursor says
   them). The zones page's only figure is its cell count (zoning is free, the subtitle says so; the area is the cells

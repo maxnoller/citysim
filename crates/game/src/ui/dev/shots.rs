@@ -856,6 +856,23 @@ fn steps() -> Vec<Step> {
             wait: 2.0,
             setup: |w| power_shot(w, 3),
         },
+        // Water: the pumping station, a tower and sewage works by the river;
+        // the water map; the river fouled downstream of the town's outfall.
+        Step {
+            name: "water-works",
+            wait: 2.0,
+            setup: |w| water_shot(w, 0),
+        },
+        Step {
+            name: "water-map",
+            wait: 2.0,
+            setup: |w| water_shot(w, 1),
+        },
+        Step {
+            name: "water-foul",
+            wait: 2.0,
+            setup: |w| water_shot(w, 2),
+        },
         Step {
             name: "carpark-before",
             wait: 2.0,
@@ -1722,7 +1739,7 @@ fn steps() -> Vec<Step> {
             name: "tight-roads",
             wait: 2.0,
             setup: |w| {
-                window_at(w, 1650, 928, 1);
+                window_at(w, 1830, 1029, 1);
                 avenue_curve(w);
             },
         },
@@ -1730,7 +1747,7 @@ fn steps() -> Vec<Step> {
             name: "tight-zones",
             wait: 1.5,
             setup: |w| {
-                window_at(w, 1650, 928, 1);
+                window_at(w, 1830, 1029, 1);
                 zone_fill(w);
             },
         },
@@ -2272,6 +2289,68 @@ fn power_shot(w: &mut World, which: u8) {
         }
         _ => {
             w.resource_mut::<UiState>().window = Some(crate::ui::CityPage::Budget);
+        }
+    }
+}
+
+/// Water pictures (`which`): 0 the waterworks by the river (sewage works and a tower added to the town's pump and
+/// outfall); 1 the water map; 2 the river below the outfall, the works not built.
+fn water_shot(w: &mut World, which: u8) {
+    use citysim_sim::{Facility, Service, services};
+    reset(w);
+    stash_world(w);
+    {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(500_000);
+        if which == 0 {
+            let _ = citysim_sim::scenarios::place_toward(world, Facility::TreatmentWorks, 1.0);
+            let _ = citysim_sim::scenarios::place_toward(world, Facility::WaterTower, -1.0);
+        }
+        if which == 2
+            && !world
+                .buildings
+                .values()
+                .any(|b| b.placed.is_some_and(|p| p.facility == Facility::Outfall))
+        {
+            let _ = citysim_sim::scenarios::place_toward(world, Facility::Outfall, 1.0);
+        }
+        for _ in 0..(services::ROUND_TICKS * 2 + 1) {
+            world.step();
+        }
+    }
+    let s = sim(w);
+    let at = |f: Facility| {
+        s.buildings
+            .values()
+            .find(|b| b.placed.is_some_and(|p| p.facility == f))
+            .map(|b| b.center())
+    };
+    match which {
+        0 => {
+            let p = at(Facility::WaterPump).unwrap_or(town_focus(w));
+            let q = at(Facility::TreatmentWorks).unwrap_or(p);
+            w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+                focus: Vec3::new((p[0] + q[0]) * 0.5, 0.0, (p[1] + q[1]) * 0.5),
+                yaw: std::f32::consts::PI - 0.5,
+                pitch: 0.7,
+                distance: 230.0,
+            });
+        }
+        1 => {
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(Service::Water);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            let f = town_focus(w);
+            look(w, f, 900.0);
+        }
+        _ => {
+            let p = at(Facility::Outfall).unwrap_or(town_focus(w));
+            w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+                focus: Vec3::new(-40.0, 0.0, p[1] + 120.0),
+                yaw: -0.25,
+                pitch: 0.7,
+                distance: 260.0,
+            });
         }
     }
 }
