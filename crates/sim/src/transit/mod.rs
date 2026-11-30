@@ -21,7 +21,7 @@
 //!   their line with room, gets off at their stop (changes once at most) and walks on. A full vehicle leaves people
 //!   behind; someone who waited too long gives up and goes on off the map.
 //!
-//! The state is saved in extension block 19 (`save`); the body writes a rider's trip as one without a car and a bus
+//! The state is saved in extension block 20 (`save`); the body writes a rider's trip as one without a car and a bus
 //! as a delivery van, so an older build reads a city without lines.
 
 use serde::{Deserialize, Serialize};
@@ -406,7 +406,7 @@ pub struct TransitDay {
     pub missed: u32,
 }
 
-/// All public transport state (see the module docs). Saved in extension block 19.
+/// All public transport state (see the module docs). Saved in extension block 20.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Transit {
     pub stops: IdMap<StopId, Stop>,

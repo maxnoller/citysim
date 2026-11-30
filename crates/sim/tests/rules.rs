@@ -13,11 +13,20 @@ fn road(w: &mut World, a: (i32, i32), b: (i32, i32)) -> Result<Outcome, CommandE
     })
 }
 
+/// A world on the cell grid as it was laid out before roads took their real
+/// width: a road on the cell lattice takes one row of cells (these tests are
+/// about the world grid's rules).
+fn grid_world(seed: u64) -> World {
+    let mut w = World::new(seed);
+    w.use_old_reserves();
+    w
+}
+
 /// World without the highway stub, for exact graph counts.
 fn blank() -> World {
-    let mut w = World::new(1);
+    let mut w = grid_world(1);
     w.roads = RoadNetwork::new();
-    w.roads_edited();
+    w.use_old_reserves();
     w
 }
 
@@ -48,7 +57,7 @@ fn check(w: &World) {
 
 #[test]
 fn new_world_has_highway_stub() {
-    let w = World::new(42);
+    let w = grid_world(42);
     w.check_invariants().unwrap();
     assert_eq!(w.roads.segments.len(), 1);
     let seg = w.roads.segments.values().next().unwrap();
@@ -571,7 +580,7 @@ fn bulldoze_everything_and_empty_area() {
 
 #[test]
 fn highway_cannot_be_bulldozed_but_streets_attached_can() {
-    let mut w = World::new(1);
+    let mut w = grid_world(1);
     road(&mut w, (11, 128), (20, 128)).unwrap();
     assert_eq!(w.roads.segments.len(), 2);
     w.apply(Command::Bulldoze {
@@ -587,7 +596,7 @@ fn highway_cannot_be_bulldozed_but_streets_attached_can() {
 
 #[test]
 fn street_does_not_merge_into_highway() {
-    let mut w = World::new(1);
+    let mut w = grid_world(1);
     road(&mut w, (11, 128), (30, 128)).unwrap();
     assert_eq!(w.roads.segments.len(), 2);
     let entry = w.roads.entry.unwrap();
@@ -640,7 +649,7 @@ fn bulldoze_removes_buildings_and_keeps_zone() {
 
 #[test]
 fn preview_matches_apply_and_does_not_mutate() {
-    let mut w = World::new(7);
+    let mut w = grid_world(7);
     road(&mut w, (11, 128), (40, 128)).unwrap();
     let cmds = [
         Command::BuildRoad {
@@ -673,7 +682,7 @@ fn preview_matches_apply_and_does_not_mutate() {
 
 #[test]
 fn tax_rate_validation() {
-    let mut w = World::new(0);
+    let mut w = grid_world(0);
     assert!(w.apply(Command::SetTaxRate(0.0)).is_ok());
     assert!(w.apply(Command::SetTaxRate(balance::MAX_TAX_RATE)).is_ok());
     assert!(matches!(
@@ -693,7 +702,7 @@ fn tax_rate_validation() {
 
 #[test]
 fn step_advances_time_and_days() {
-    let mut w = World::new(0);
+    let mut w = grid_world(0);
     assert_eq!(w.time.day, 1);
     assert_eq!(w.time.hour(), 9.0);
     w.step();
@@ -751,10 +760,10 @@ fn save_load_round_trip() {
 fn load_rejects_garbage() {
     assert_eq!(World::load(b"").unwrap_err(), LoadError::BadMagic);
     assert_eq!(World::load(b"NOPE1234").unwrap_err(), LoadError::BadMagic);
-    let mut bytes = World::new(1).save();
+    let mut bytes = grid_world(1).save();
     bytes[4] = 77;
     assert_eq!(World::load(&bytes).unwrap_err(), LoadError::UnsupportedVersion(77));
-    let bytes = World::new(1).save();
+    let bytes = grid_world(1).save();
     assert!(matches!(
         World::load(&bytes[..bytes.len() / 2]),
         Err(LoadError::Corrupt(_))

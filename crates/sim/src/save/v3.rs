@@ -228,7 +228,10 @@ impl WorldV3 {
                 nodes.get(s.b).map_or([0.0; 2], |n| n.pos),
             );
             serial += 1;
-            RoadSegment::with_curve(s.a, s.b, kind, crate::Curve::straight(pa, pb), serial - 1, s.load)
+            let mut seg = RoadSegment::with_curve(s.a, s.b, kind, crate::Curve::straight(pa, pb), serial - 1, s.load);
+            // Laid out on the cell grid, one row per road.
+            seg.legacy_reserve = true;
+            seg
         });
         roads.next_serial = serial;
         let vehicles = self.vehicles.map_values(|v| Vehicle {

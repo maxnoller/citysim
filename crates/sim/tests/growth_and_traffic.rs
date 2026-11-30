@@ -64,6 +64,8 @@ fn demand_responds_in_the_right_direction() {
 #[test]
 fn growth_needs_a_road_connection_to_the_highway() {
     let mut w = World::new(3);
+    // (On the world grid of older towns, so lots are world cells.)
+    w.use_old_reserves();
     // An island road, not connected to the highway stub.
     scenarios::road(&mut w, (60, 60), (80, 60));
     scenarios::zone(&mut w, (60, 58), (80, 62), Zone::Residential);

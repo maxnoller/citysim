@@ -567,6 +567,21 @@ pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: Sa
 
 /// The fields of extension block 15: the grid for this map, every piece
 /// whole, numbers that are numbers.
+/// Block 18's roads with the old reserve: each a road of the save, once.
+pub(crate) fn legacy_reserve(w: &World, ids: &[crate::SegmentId], part: SavePart) -> Result<(), Corruption> {
+    let mut seen = std::collections::BTreeSet::new();
+    for &s in ids {
+        if !w.roads.segments.contains_key(s) || !seen.insert(s) {
+            return Err(Corruption::new(
+                part,
+                Damage::Roads,
+                format!("a road with the old reserve {s:?} is not one"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn fields(_w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
     if let Some(why) = f.damage() {
         return Err(Corruption::new(part, Damage::Fields, why));
