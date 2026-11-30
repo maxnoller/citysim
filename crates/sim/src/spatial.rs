@@ -173,7 +173,7 @@ impl BuildingTiles {
             }
         }
         if let Some(b) = b {
-            self.largest = self.largest.max(b.footprint.size[0].max(b.footprint.size[1]) as u8);
+            self.largest = self.largest.max(b.footprint.size[0].max(b.footprint.size[1]));
             let (lo, hi) = building_box(b);
             let r = (tile_of(lo[0]), tile_of(lo[1]), tile_of(hi[0]), tile_of(hi[1]));
             for ty in r.1..=r.3 {

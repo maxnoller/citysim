@@ -732,10 +732,8 @@ impl WalkNet {
     fn make(&mut self, world: &World, segs: &[SegmentId], nodes: &[NodeId]) {
         let roads = &world.roads;
         let (ns, nn) = (roads.segments.slot_count(), roads.nodes.slot_count());
-        for v in [&mut self.seg_cross] {
-            if v.len() < ns {
-                v.resize(ns, Vec::new());
-            }
+        if self.seg_cross.len() < ns {
+            self.seg_cross.resize(ns, Vec::new());
         }
         if self.seg_mid.len() < ns {
             self.seg_mid.resize(ns, Vec::new());
@@ -846,7 +844,8 @@ impl WalkNet {
                 return Err("walking network adjacency differs".into());
             }
         }
-        let lists = |n: &WalkNet, cr: &[u32]| -> (Vec<Vec<u32>>, Vec<Vec<(u32, u32)>>, Vec<Vec<(u8, u32)>>) {
+        type Lists = (Vec<Vec<u32>>, Vec<Vec<(u32, u32)>>, Vec<Vec<(u8, u32)>>);
+        let lists = |n: &WalkNet, cr: &[u32]| -> Lists {
             (
                 n.seg_cross
                     .iter()

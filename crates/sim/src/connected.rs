@@ -126,7 +126,7 @@ impl ConnectedLand {
     }
 
     pub(crate) fn front(&self, c: CellRef, f: u8) -> Option<u8> {
-        self.fronts.get(&(c, f)).map(|e| mask(e))
+        self.fronts.get(&(c, f)).map(mask)
     }
 
     /// Front-row cells and sides in order, with the zones their roads let grow.
