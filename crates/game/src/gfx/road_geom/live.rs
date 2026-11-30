@@ -486,20 +486,37 @@ impl LiveLayout {
             })
     }
 
-    /// The segments whose centre line's box, grown by [`BOX_PAD_M`], meets
-    /// the box `lo..hi`, in id (slot) order.
-    pub fn segs_in(&self, lo: Vec2, hi: Vec2) -> Vec<SegmentId> {
-        let (b0, b1) = (chunk_of(lo, BOX_BUCKET_M), chunk_of(hi, BOX_BUCKET_M));
-        let mut v: Vec<SegmentId> = (b0.y..=b1.y)
-            .flat_map(|y| (b0.x..=b1.x).map(move |x| IVec2::new(x, y)))
-            .flat_map(|b| self.by_box.get(&b).into_iter().flatten())
-            .filter_map(|&i| self.segs[i].as_ref())
+    /// The segments whose layout comes within `BOX_PAD_M` of any of
+    /// `boxes` (each segment's box worked out once), sorted.
+    pub fn segs_in_any(&self, boxes: &[(Vec2, Vec2)]) -> Vec<SegmentId> {
+        let mut buckets: Vec<IVec2> = Vec::new();
+        for &(lo, hi) in boxes {
+            let (b0, b1) = (chunk_of(lo, BOX_BUCKET_M), chunk_of(hi, BOX_BUCKET_M));
+            for y in b0.y..=b1.y {
+                for x in b0.x..=b1.x {
+                    buckets.push(IVec2::new(x, y));
+                }
+            }
+        }
+        buckets.sort_by_key(|b| (b.x, b.y));
+        buckets.dedup();
+        let mut cand: Vec<usize> = buckets
+            .iter()
+            .flat_map(|b| self.by_box.get(b).into_iter().flatten().copied())
+            .collect();
+        cand.sort_unstable();
+        cand.dedup();
+        let mut v: Vec<SegmentId> = cand
+            .into_iter()
+            .filter_map(|i| self.segs[i].as_ref())
             .filter(|e| {
                 let (slo, shi) = seg_box(&e.layout);
-                slo.x - BOX_PAD_M <= hi.x
-                    && shi.x + BOX_PAD_M >= lo.x
-                    && slo.y - BOX_PAD_M <= hi.y
-                    && shi.y + BOX_PAD_M >= lo.y
+                boxes.iter().any(|&(lo, hi)| {
+                    slo.x - BOX_PAD_M <= hi.x
+                        && shi.x + BOX_PAD_M >= lo.x
+                        && slo.y - BOX_PAD_M <= hi.y
+                        && shi.y + BOX_PAD_M >= lo.y
+                })
             })
             .map(|e| e.sig.id)
             .collect();

@@ -159,9 +159,8 @@ fn touched_segments(
         Dirty::All => return None,
         Dirty::Clean => {}
         Dirty::Areas(areas) => {
-            for &(lo, hi) in areas {
-                segs.extend(layout.live.segs_in(Vec2::from(lo), Vec2::from(hi)));
-            }
+            let boxes: Vec<(Vec2, Vec2)> = areas.iter().map(|&(lo, hi)| (Vec2::from(lo), Vec2::from(hi))).collect();
+            segs.extend(layout.live.segs_in_any(&boxes));
         }
     }
     segs.sort();
