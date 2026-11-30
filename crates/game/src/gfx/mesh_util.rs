@@ -8,7 +8,6 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::palette::lin;
 
@@ -492,13 +491,9 @@ impl MeshBuilder {
 
     /// The mesh for the GPU only: Bevy drops its CPU copy once uploaded
     /// (it keeps the bounding box for culling). Use for models nothing
-    /// reads back (buildings, vehicles); [`gpu_mesh_stats`] still counts
-    /// them.
+    /// reads back (buildings, vehicles), added with [`add_gpu`], which notes
+    /// their triangles and bytes ([`mesh_triangles`], [`mesh_bytes`]).
     pub fn build_gpu(self) -> Mesh {
-        let tris = self.idx.len() / 3;
-        let bytes = self.pos.len() * (12 + 12 + 16 + 8) + self.idx.len() * 4;
-        GPU_ONLY_TRIS.fetch_add(tris, Ordering::Relaxed);
-        GPU_ONLY_BYTES.fetch_add(bytes, Ordering::Relaxed);
         self.build_with(RenderAssetUsages::RENDER_WORLD)
     }
 
@@ -512,32 +507,22 @@ impl MeshBuilder {
     }
 }
 
-static GPU_ONLY_TRIS: AtomicUsize = AtomicUsize::new(0);
-static GPU_ONLY_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Triangles and bytes of each GPU-only mesh, noted when it was added.
+type GpuRegistry = std::sync::Mutex<std::collections::HashMap<AssetId<Mesh>, (usize, usize)>>;
 
-/// Triangles and bytes of every mesh built with
-/// [`MeshBuilder::build_gpu`] so far (their CPU copies are gone; for the
-/// benchmark's geometry totals).
-pub fn gpu_mesh_stats() -> (usize, usize) {
-    (
-        GPU_ONLY_TRIS.load(Ordering::Relaxed),
-        GPU_ONLY_BYTES.load(Ordering::Relaxed),
-    )
-}
-
-fn gpu_registry() -> &'static std::sync::Mutex<std::collections::HashMap<AssetId<Mesh>, usize>> {
-    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<AssetId<Mesh>, usize>>> =
-        std::sync::OnceLock::new();
+fn gpu_registry() -> &'static GpuRegistry {
+    static R: std::sync::OnceLock<GpuRegistry> = std::sync::OnceLock::new();
     R.get_or_init(Default::default)
 }
 
 /// Add a mesh built with [`MeshBuilder::build_gpu`], noting its triangle
 /// count (its index data is gone from the main world once uploaded).
 pub fn add_gpu(meshes: &mut Assets<Mesh>, mesh: Mesh) -> Handle<Mesh> {
-    let tris = mesh.try_indices_option().ok().flatten().map_or(0, |i| i.len() / 3);
+    let idx = mesh.try_indices_option().ok().flatten().map_or(0, |i| i.len());
+    let bytes = mesh.get_vertex_buffer_size() + idx * 4;
     let h = meshes.add(mesh);
     if let Ok(mut r) = gpu_registry().lock() {
-        r.insert(h.id(), tris);
+        r.insert(h.id(), (idx / 3, bytes));
     }
     h
 }
@@ -550,9 +535,19 @@ pub fn mesh_triangles(id: AssetId<Mesh>, mesh: &Mesh) -> usize {
         Err(_) => gpu_registry()
             .lock()
             .ok()
-            .and_then(|r| r.get(&id).copied())
+            .and_then(|r| r.get(&id).map(|e| e.0))
             .unwrap_or(0),
     }
+}
+
+/// Bytes of a GPU-only mesh's vertex and index buffers, as noted when it
+/// was added (0 for a mesh not added through [`add_gpu`]).
+pub fn mesh_bytes(id: AssetId<Mesh>) -> usize {
+    gpu_registry()
+        .lock()
+        .ok()
+        .and_then(|r| r.get(&id).map(|e| e.1))
+        .unwrap_or(0)
 }
 
 /// Signed area of a polygon in the (x, z) plane (shoelace on `Vec2(x, z)`).

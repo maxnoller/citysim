@@ -19,7 +19,7 @@ const PUFFS: usize = 9;
 const RANGE: f32 = 650.0;
 
 #[derive(Component)]
-struct Puff(usize);
+pub(super) struct Puff(usize);
 
 #[derive(Default)]
 struct Stacks {

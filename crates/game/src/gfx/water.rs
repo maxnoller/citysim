@@ -530,7 +530,7 @@ mod tests {
 /// flow): a brown, scummy plume on the water from the outfall downstream (south, the way the river runs), longer
 /// and darker the more goes in, fading out.
 #[derive(Component)]
-struct Foul;
+pub(super) struct Foul;
 
 fn spawn_foul(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
     commands.spawn((

@@ -209,11 +209,12 @@ Use it with a demo and `CITYSIM_GFX_QUALITY` (default `high`); use a release bui
 | `CITYSIM_BENCH_END` | measure at most n frames of `actions` / `tools` (its first acts alone) | all |
 | `CITYSIM_BENCH_GRID` | `NUxNV` blocks of the tool acts' street grid | `8x13` |
 | `CITYSIM_SAVE_DIR` | needed for the save / load action (else skipped, tagged in the report) | unset |
+| `CITYSIM_BENCH_CENSUS` | `1`: also write `<out>.census.json`, what the scene holds by owner (below) | off |
 
 With `CITYSIM_BENCH_UI=1`, `CITYSIM_PERF=off|small|full` measures the performance panel's own cost.
 
-The report: frame time average, median, p99 ("worst 1 %") and worst; GPU ms per render pass; triangles in the main
-and shadow passes; entity, mesh, material, light and draw-call counts; sim step time; `camera_triangles_k` (what the
+The report: frame time average, median, p99 ("worst 1 %") and worst; GPU ms per render pass; triangles and fragments
+(pixels shaded, `fragments_per_frame`: what a pass covers, where it cannot be timed) in the main and shadow passes; entity, mesh, material, light and draw-call counts; sim step time; `camera_triangles_k` (what the
 world camera draws after culling and LOD; deterministic, unlike a software renderer's pipeline statistics),
 `visible_triangles_k` (with shadow casters), `mesh_mb` and `mesh_triangles_k` (all geometry, GPU-only included).
 Hitches: every frame is recorded with the main world's and the render thread's CPU time, GPU wait, sim time, meshes
@@ -221,6 +222,16 @@ and materials changed, pipelines created and still compiling, and tags for what 
 changing roads, zones or buildings, a quality switch applied). The report lists the 20 slowest frames with their
 tags and counts frames over 33 and 50 ms; every frame goes to `<out>.frames.csv`. Tail figures only mean something
 on a quiet machine with a real GPU (other builds double them).
+
+The scene's counts (visible mesh entities and triangles) are taken after the main thread's clock stops, so walking
+every mesh entity is not counted as the game's time. `mesh_mb` is the vertex and index buffers of every mesh asset
+alive at the end (a GPU-only mesh as noted by `mesh_util::add_gpu`).
+
+The census (`CITYSIM_BENCH_CENSUS=1`, `gfx/dev/census.rs`) samples every 50th measured frame and groups every entity
+by its `Name` or a marker component (its own or an ancestor's: "Building / mid", "Parked car", "Roads"...): entities,
+mesh entities, visible ones, shadow casters, the triangles the world camera draws of them, and the mesh assets each
+group uses with their triangles and memory ("(cached, unused)": meshes no entity uses now). It runs after the frame's
+main-thread clock, so it costs nothing in the figures.
 
 Scripts (`gfx/dev/bench_script.rs`):
 

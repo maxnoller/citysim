@@ -25,6 +25,10 @@ use crate::shared::{GameSet, SimWorld};
 const MID_TO_FAR: (f32, f32) = (220.0, 250.0);
 const CUT_OFF_M: (f32, f32) = (620.0, 680.0);
 
+/// A parked car's entity (both levels of detail).
+#[derive(Component)]
+pub(super) struct ParkedCar;
+
 /// A parked car on screen: where it stands, its model, its two entities.
 struct Shown {
     pos: Vec2,
@@ -121,6 +125,7 @@ fn sync_parked(
         let [mid, far] = meshes_of.clone();
         let near = commands
             .spawn((
+                ParkedCar,
                 Mesh3d(mid),
                 MeshMaterial3d(mats.lit.clone()),
                 tf,
@@ -134,6 +139,7 @@ fn sync_parked(
             .id();
         let distant = commands
             .spawn((
+                ParkedCar,
                 Mesh3d(far),
                 MeshMaterial3d(mats.lit.clone()),
                 tf,

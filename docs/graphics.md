@@ -221,8 +221,8 @@ z-fight. Tests live in files of their own:
   People: detailed up to 130 m (back at 120 m), simple beyond, nobody beyond 420 m. Yards: near (everything) and far
   (ground, boundaries, trees). Trees: two levels, switching at 600-650 m.
 - Building, site and vehicle meshes are GPU-only (`MeshBuilder::build_gpu` + `mesh_util::add_gpu`): Bevy drops the
-  CPU copy once uploaded and keeps the bounds. Read their triangles with `mesh_util::mesh_triangles`;
-  `gpu_mesh_stats` totals them.
+  CPU copy once uploaded and keeps the bounds. Read their triangles and bytes with `mesh_util::mesh_triangles` and
+  `mesh_bytes` (noted by `add_gpu`).
 
 ## Materials and shaders
 

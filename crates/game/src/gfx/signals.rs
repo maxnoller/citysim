@@ -57,7 +57,7 @@ fn aspect_index(a: Aspect) -> usize {
 /// One signal head showing the aspect of `segment`'s approach (`left`:
 /// the head over an avenue's left lane, showing the left-turn aspect).
 #[derive(Component)]
-struct SignalHead {
+pub(super) struct SignalHead {
     node: NodeId,
     segment: SegmentId,
     left: bool,

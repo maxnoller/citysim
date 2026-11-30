@@ -54,13 +54,13 @@ struct FieldTextures {
 }
 
 #[derive(Component)]
-struct FieldMap;
+pub(super) struct FieldMap;
 
 #[derive(Component)]
-struct Haze;
+pub(super) struct Haze;
 
 #[derive(Component)]
-struct Stain;
+pub(super) struct Stain;
 
 pub struct FieldsPlugin;
 

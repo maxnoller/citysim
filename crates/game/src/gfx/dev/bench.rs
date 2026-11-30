@@ -124,7 +124,7 @@ impl Plugin for BenchPlugin {
         .init_resource::<MainMarks>()
         .insert_resource(pipelines.clone())
         .add_systems(First, main_start)
-        .add_systems(Last, main_end)
+        .add_systems(Last, (main_end, count_scene.after(main_end)))
         .add_systems(
             Update,
             (
@@ -139,6 +139,10 @@ impl Plugin for BenchPlugin {
         .add_systems(FixedUpdate, sim_start.before(SimStep))
         .add_systems(FixedUpdate, sim_end.after(SimStep))
         .add_systems(Update, (drive, run_script, record).chain().in_set(GameSet::Input));
+        if super::census::on() {
+            app.init_resource::<super::census::Census>()
+                .add_systems(Last, super::census::census.after(count_scene));
+        }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .init_resource::<InFlight>()
@@ -172,6 +176,56 @@ impl Plugin for BenchPlugin {
                 );
         }
     }
+}
+
+/// The scene's counts of a measured frame (visible mesh entities, their
+/// triangles, the world camera's, draw calls), after the main-thread clock
+/// has stopped (`main_end`): walking every mesh entity is the benchmark's
+/// own cost, not the game's.
+fn count_scene(
+    mut bench: ResMut<Bench>,
+    cam_vis: Query<&bevy::camera::visibility::VisibleEntities, With<WorldCamera>>,
+    counts: Res<crate::gfx::perf::RenderShared>,
+    mesh_entities: Query<(&Mesh3d, &ViewVisibility)>,
+    meshes: Res<Assets<Mesh>>,
+) {
+    if bench.phase != Phase::Measure || bench.frame == 0 {
+        return;
+    }
+    let c = counts.0.lock().map(|c| c.last).unwrap_or_default();
+    let tris = |m: &Mesh3d| {
+        meshes
+            .get(&m.0)
+            .map_or(0, |mesh| crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh))
+    };
+    let (mut visible, mut visible_tris) = (0usize, 0usize);
+    for (m, v) in &mesh_entities {
+        if v.get() {
+            visible += 1;
+            visible_tris += tris(m);
+        }
+    }
+    let camera_tris: usize = cam_vis
+        .iter()
+        .flat_map(|v| v.get(std::any::TypeId::of::<Mesh3d>()).iter().copied())
+        .filter_map(|e| mesh_entities.get(e).ok())
+        .map(|(m, _)| tris(m))
+        .sum();
+    let frame = Sums {
+        visible: visible as f64,
+        visible_tris: visible_tris as f64 / 1e3,
+        camera_tris: camera_tris as f64 / 1e3,
+        main_draws: c.main as f64,
+        shadow_draws: c.shadow as f64,
+        shadow_views: c.shadow_views as f64,
+    };
+    bench.sums.visible += frame.visible;
+    bench.sums.visible_tris += frame.visible_tris;
+    bench.sums.camera_tris += frame.camera_tris;
+    bench.sums.main_draws += frame.main_draws;
+    bench.sums.shadow_draws += frame.shadow_draws;
+    bench.sums.shadow_views += frame.shadow_views;
+    bench.max.max(&frame);
 }
 
 /// Time spent in `World::step` (the `SimStep` set): (start of the current
@@ -621,9 +675,8 @@ fn drive(
     mut camera: ResMut<CameraOverride>,
     mut images: ResMut<Assets<Image>>,
     cams: Query<(Entity, Option<&RenderTarget>), With<WorldCamera>>,
-    cam_vis: Query<&bevy::camera::visibility::VisibleEntities, With<WorldCamera>>,
     store: Res<DiagnosticsStore>,
-    counts: Res<crate::gfx::perf::RenderShared>,
+    mut census: Option<ResMut<super::census::Census>>,
     mut sim_timing: ResMut<SimTiming>,
     queries: (
         Query<Entity>,
@@ -770,45 +823,11 @@ fn drive(
                 e.1 += 1;
                 bench.seen.insert(path, n);
             }
-            let c = counts.0.lock().map(|c| c.last).unwrap_or_default();
-            let visible = queries.1.iter().filter(|(_, v)| v.get()).count();
-            let visible_tris: usize = queries
-                .1
-                .iter()
-                .filter(|(_, v)| v.get())
-                .filter_map(|(m, _)| {
-                    assets
-                        .0
-                        .get(&m.0)
-                        .map(|mesh| crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh))
-                })
-                .sum();
-            let camera_tris: usize = cam_vis
-                .iter()
-                .flat_map(|v| v.get(std::any::TypeId::of::<Mesh3d>()).iter().copied())
-                .filter_map(|e| queries.1.get(e).ok())
-                .filter_map(|(m, _)| {
-                    assets
-                        .0
-                        .get(&m.0)
-                        .map(|mesh| crate::gfx::mesh_util::mesh_triangles(m.0.id(), mesh))
-                })
-                .sum();
-            let frame = Sums {
-                visible: visible as f64,
-                visible_tris: visible_tris as f64 / 1e3,
-                camera_tris: camera_tris as f64 / 1e3,
-                main_draws: c.main as f64,
-                shadow_draws: c.shadow as f64,
-                shadow_views: c.shadow_views as f64,
-            };
-            bench.sums.visible += frame.visible;
-            bench.sums.visible_tris += frame.visible_tris;
-            bench.sums.camera_tris += frame.camera_tris;
-            bench.sums.main_draws += frame.main_draws;
-            bench.sums.shadow_draws += frame.shadow_draws;
-            bench.sums.shadow_views += frame.shadow_views;
-            bench.max.max(&frame);
+            // (The scene's counts are taken in `count_scene`, after the
+            // main-thread clock stops: they walk every mesh entity.)
+            if let Some(c) = census.as_deref_mut() {
+                c.sample = bench.frame.is_multiple_of(super::census::SAMPLE_EVERY);
+            }
             if bench.frame >= total || bench.script_done() {
                 bench.phase = Phase::Done;
                 bench.sim_ticks.1 = sim.world.time.tick;
@@ -822,6 +841,9 @@ fn drive(
                     && let Err(e) = std::fs::write(&systems, systems_csv(&bench))
                 {
                     error!("bench: cannot write {systems}: {e}");
+                }
+                if let Some(c) = census.as_deref_mut() {
+                    c.write = Some(format!("{}.census.json", bench.path.trim_end_matches(".json")));
                 }
                 let csv = format!("{}.frames.csv", bench.path.trim_end_matches(".json"));
                 if let Err(e) = std::fs::write(&csv, frames_csv(&bench)) {
@@ -860,11 +882,14 @@ fn report(
     let frames = bench.frame.max(1) as f64;
     let mut gpu = String::new();
     let mut tris = String::new();
+    let mut frags = String::new();
     for (path, (sum, _)) in &bench.diags {
         let per_frame = sum / frames;
         let name = path.trim_start_matches("render/");
         if let Some(pass) = name.strip_suffix("/elapsed_gpu") {
             gpu.push_str(&format!("    \"{pass}\": {per_frame:.3},\n"));
+        } else if let Some(pass) = name.strip_suffix("/fragment_shader_invocations") {
+            frags.push_str(&format!("    \"{pass}\": {:.0},\n", per_frame));
         } else if let Some(pass) = name.strip_suffix("/clipper_primitives_out") {
             tris.push_str(&format!("    \"{pass}\": {:.0},\n", per_frame));
         }
@@ -877,24 +902,22 @@ fn report(
     let w = &sim.world;
     let secs = bench.times.iter().sum::<f64>() / 1000.0;
     let sim_rate = (bench.sim_ticks.1 - bench.sim_ticks.0) as f64 / secs.max(1e-6);
-    // Geometry held by every mesh asset (vertex and index buffers).
+    // Geometry held by every mesh asset alive now (vertex and index
+    // buffers; a mesh kept only on the GPU as noted when it was added).
     let (mut mesh_bytes, mut mesh_tris) = (0usize, 0usize);
-    for (_, m) in assets.0.iter() {
-        // Meshes kept only on the GPU are counted from `gpu_mesh_stats`.
-        if let Ok(i) = m.try_indices_option() {
-            mesh_bytes += m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, <[u8]>::len);
-            mesh_tris += i.map_or(0, |i| i.len() / 3);
-        }
+    for (id, m) in assets.0.iter() {
+        mesh_tris += crate::gfx::mesh_util::mesh_triangles(id, m);
+        mesh_bytes += match m.try_indices_option() {
+            Ok(_) => m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, <[u8]>::len),
+            Err(_) => crate::gfx::mesh_util::mesh_bytes(id),
+        };
     }
-    let (gpu_tris, gpu_bytes) = crate::gfx::mesh_util::gpu_mesh_stats();
-    mesh_bytes += gpu_bytes;
-    mesh_tris += gpu_tris;
     format!(
         "{{\n  \"quality\": \"{:?}\",\n  \"ui\": {},\n  \"sim_paused\": {},\n  \"sim_speed\": {},\n  \"size\": [{}, {}],\n  \"frames\": {},\n  \
          \"population\": {},\n  \"buildings\": {},\n  \"vehicles\": {},\n  \"sim_ticks_per_s\": {:.1},\n  \"sim_step_ms\": {{ \"avg\": {:.3}, \"p99\": {:.3}, \"max\": {:.3}, \"per_frame\": {:.3} }},\n  \
          \"frame_ms\": {{ \"avg\": {:.3}, \"median\": {:.3}, \"p99\": {:.3}, \"worst_1pct\": {:.3}, \"max\": {:.3} }},\n  \
          \"fps_avg\": {:.1},\n  \
-         \"gpu_ms_per_frame\": {{\n{}\n  }},\n  \"triangles_per_frame\": {{\n{}\n  }},\n  \
+         \"gpu_ms_per_frame\": {{\n{}\n  }},\n  \"triangles_per_frame\": {{\n{}\n  }},\n  \"fragments_per_frame\": {{\n{}\n  }},\n  \
          \"entities\": {},\n  \"mesh_entities\": {},\n  \"visible_mesh_entities\": {{ \"avg\": {:.0}, \"max\": {:.0} }},\n  \"visible_triangles_k\": {:.0},\n  \"camera_triangles_k\": {:.0},\n  \
          \"mesh_assets\": {},\n  \"mesh_mb\": {:.1},\n  \"mesh_triangles_k\": {:.0},\n  \"materials\": {},\n  \"lights\": {},\n  \
          \"draw_calls\": {{ \"main_avg\": {:.0}, \"main_max\": {:.0}, \"shadow_avg\": {:.0}, \"shadow_max\": {:.0}, \
@@ -922,6 +945,7 @@ fn report(
         1000.0 / avg.max(1e-6),
         trim(gpu),
         trim(tris),
+        trim(frags),
         queries.0.iter().count(),
         queries.1.iter().count(),
         bench.sums.visible / frames,

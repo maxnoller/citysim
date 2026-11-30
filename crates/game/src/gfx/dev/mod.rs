@@ -7,6 +7,7 @@
 
 pub(super) mod bench;
 pub(super) mod bench_script;
+pub(super) mod census;
 pub(super) mod model_sheet;
 pub(super) mod record;
 pub(super) mod stats;
