@@ -7,24 +7,33 @@ use crate::transit::{Fleet, LineId, PointRef, StopRef, TransitCommand};
 use crate::{Command, Facility, RoadKind, World, balance, geom};
 
 /// Stops about this far apart, metres.
-pub const STOP_SPACING_M: f32 = 300.0;
+pub const STOP_SPACING_M: f32 = 180.0;
+/// A line stops about this often, metres.
+pub const STOP_GAP_M: f32 = 230.0;
 /// Bands of lines this wide, metres.
 pub const BAND_M: f32 = 420.0;
 
 /// Places for stops on the roads: the middle of every street and avenue long enough for one, then about one every
 /// `spacing` metres of those (the first found in position order).
 pub fn stop_places(w: &World, spacing: f32) -> Vec<[f32; 2]> {
-    let mut cand: Vec<[f32; 2]> = w
-        .roads
-        .segments
-        .iter()
-        .filter(|(_, s)| matches!(s.kind, RoadKind::Street | RoadKind::Avenue))
-        .filter_map(|(id, s)| {
-            let d = s.length * 0.5;
-            crate::transit::stop_room(w, id, d, Fleet::Bus).ok()?;
-            w.cache_connected(id).then(|| s.pose(d, 0.0).pos)
-        })
-        .collect();
+    let mut cand: Vec<[f32; 2]> = Vec::new();
+    for (id, s) in w.roads.segments.iter() {
+        if !matches!(s.kind, RoadKind::Street | RoadKind::Avenue) || !w.cache_connected(id) {
+            continue;
+        }
+        // The middle, then every 120 m either side of it while there is room.
+        let mid = s.length * 0.5;
+        for k in 0..8 {
+            let off = (k / 2 + k % 2) as f32 * 120.0 * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let d = mid + off;
+            if d < 0.0 || d > s.length {
+                continue;
+            }
+            if crate::transit::stop_room(w, id, d, Fleet::Bus).is_ok() {
+                cand.push(s.pose(d, 0.0).pos);
+            }
+        }
+    }
     cand.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
     let mut out: Vec<[f32; 2]> = Vec::new();
     for p in cand {
@@ -52,6 +61,61 @@ pub fn line_layouts(stops: &[[f32; 2]], band: f32) -> Vec<Vec<[f32; 2]>> {
             b.sort_by(|a, c| a[other].total_cmp(&c[other]));
             out.push(b);
         }
+    }
+    out
+}
+
+/// The town's centre for lines: where its shops and offices are (job places by use weighted), else the middle of
+/// its buildings.
+pub fn town_centre(w: &World) -> [f32; 2] {
+    let (mut sx, mut sy, mut n) = (0.0f64, 0.0f64, 0.0f64);
+    for b in w.buildings.values() {
+        let jobs = b.uses.workers_in(crate::Business::Commercial) as f64 + 0.2;
+        let c = b.center();
+        sx += c[0] as f64 * jobs;
+        sy += c[1] as f64 * jobs;
+        n += jobs;
+    }
+    if n == 0.0 {
+        return [crate::MAP_SIZE_M * 0.5; 2];
+    }
+    [(sx / n) as f32, (sy / n) as f32]
+}
+
+/// Lines across the town through its centre: the stops in eight sectors round `centre`, each line from the far
+/// end of one sector through the centre's stop to the far end of the opposite one (four lines, all meeting in the
+/// middle, so a change there reaches anywhere). Sectors with fewer than two stops leave a shorter line.
+pub fn radial_layouts(stops: &[[f32; 2]], centre: [f32; 2]) -> Vec<Vec<[f32; 2]>> {
+    let Some(&hub) = stops
+        .iter()
+        .min_by(|a, b| geom::dist(**a, centre).total_cmp(&geom::dist(**b, centre)))
+    else {
+        return Vec::new();
+    };
+    let sector = |p: [f32; 2]| -> usize {
+        let a = (p[1] - centre[1]).atan2(p[0] - centre[0]);
+        let k = ((a / std::f32::consts::TAU * 8.0).round() as i32).rem_euclid(8);
+        k as usize
+    };
+    let mut by: [Vec<[f32; 2]>; 8] = Default::default();
+    for &p in stops {
+        if p != hub {
+            by[sector(p)].push(p);
+        }
+    }
+    for v in by.iter_mut() {
+        v.sort_by(|a, b| geom::dist(*a, centre).total_cmp(&geom::dist(*b, centre)));
+    }
+    let mut out = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (&by[k], &by[k + 4]);
+        if a.len() + b.len() < 2 {
+            continue;
+        }
+        let mut line: Vec<[f32; 2]> = a.iter().rev().copied().collect();
+        line.push(hub);
+        line.extend(b.iter().copied());
+        out.push(line);
     }
     out
 }
@@ -86,6 +150,39 @@ pub fn draw_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
         }
     }
     None
+}
+
+/// Stops in between where two stops of a line are far apart: candidate places (`pool`) near the straight way
+/// between them, about `spacing` apart, in order along it (as a real line stops every few hundred metres).
+pub fn densify(stops: &[[f32; 2]], pool: &[[f32; 2]], spacing: f32) -> Vec<[f32; 2]> {
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    for (k, &a) in stops.iter().enumerate() {
+        out.push(a);
+        let Some(&b) = stops.get(k + 1) else { break };
+        let len = geom::dist(a, b);
+        if len < spacing * 1.6 {
+            continue;
+        }
+        let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let mut between: Vec<(f32, [f32; 2])> = pool
+            .iter()
+            .filter_map(|&p| {
+                let v = [p[0] - a[0], p[1] - a[1]];
+                let along = v[0] * d[0] + v[1] * d[1];
+                let side = (v[0] * d[1] - v[1] * d[0]).abs();
+                (along > spacing * 0.7 && along < len - spacing * 0.7 && side < spacing * 0.5).then_some((along, p))
+            })
+            .collect();
+        between.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut last = 0.0;
+        for (along, p) in between {
+            if along - last >= spacing && len - along >= spacing * 0.7 {
+                out.push(p);
+                last = along;
+            }
+        }
+    }
+    out
 }
 
 /// A depot near the highway, if the town has none.
@@ -135,8 +232,11 @@ impl TransitPlayer {
             let _ = w.apply(Command::Transit(TransitCommand::RemoveLine { line: l }));
         }
         let stops = stop_places(w, STOP_SPACING_M);
+        let pool = stop_places(w, 60.0);
         let mut n = 0;
-        for layout in line_layouts(&stops, BAND_M) {
+        let centre = town_centre(w);
+        for layout in radial_layouts(&stops, centre) {
+            let layout = densify(&layout, &pool, STOP_GAP_M);
             if draw_line(w, &layout).is_some() {
                 n += 1;
             }

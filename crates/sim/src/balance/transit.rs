@@ -18,7 +18,7 @@ pub const BAY_PRICE: i64 = 450;
 /// What a line costs to open (its number, timetables), dollars.
 pub const LINE_PRICE: i64 = 500;
 /// A new line starts with vehicles enough for about this headway, seconds.
-pub const NEW_LINE_HEADWAY_S: f32 = 150.0;
+pub const NEW_LINE_HEADWAY_S: f32 = 120.0;
 /// The fare a new line charges, cents (a single ticket: about 1.5 % of a day's wage).
 pub const DEFAULT_FARE_CENTS: u16 = 150;
 /// The highest fare a line may charge, cents.
@@ -67,11 +67,11 @@ pub const DEPOT_SPACING_S: f32 = 8.0;
 pub const STOP_WALK_MAX_M: f32 = 450.0;
 /// How long the wait feels against the same time riding (people know the headway and come at random: they wait
 /// half of it on average).
-pub const WAIT_WEIGHT: f32 = 1.5;
+pub const WAIT_WEIGHT: f32 = 1.25;
 /// How long a walk to or from a stop feels against riding.
-pub const WALK_WEIGHT: f32 = 1.3;
+pub const WALK_WEIGHT: f32 = 1.0;
 /// A change of vehicle costs this much on top of the second wait, seconds.
-pub const TRANSFER_PENALTY_S: f32 = 60.0;
+pub const TRANSFER_PENALTY_S: f32 = 45.0;
 /// Two stops this close count as one for a change (walked across), metres.
 pub const TRANSFER_WALK_M: f32 = 120.0;
 /// What a car trip costs its driver besides the time (fuel, wear), dollars per kilometre.
@@ -92,7 +92,7 @@ pub const PARK_FEE: [f32; 6] = [0.3, 1.5, 0.0, 2.5, 0.0, 2.5];
 pub const TRANSIT_SHARE_MAX: f32 = 0.85;
 /// People without a car take the ride when it feels at most this much longer than the lift or the long way they
 /// would have otherwise.
-pub const CARLESS_RIDE_FACTOR: f32 = 1.4;
+pub const CARLESS_RIDE_FACTOR: f32 = 2.0;
 /// People give up waiting at a stop after this many headways, and at least `GIVE_UP_MIN_S`, seconds.
 pub const GIVE_UP_HEADWAYS: f32 = 3.0;
 pub const GIVE_UP_MIN_S: f32 = 150.0;
