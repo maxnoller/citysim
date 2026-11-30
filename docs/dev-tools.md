@@ -210,6 +210,7 @@ Use it with a demo and `CITYSIM_GFX_QUALITY` (default `high`); use a release bui
 | `CITYSIM_BENCH_END` | measure at most n frames of `actions` / `tools` (its first acts alone) | all |
 | `CITYSIM_BENCH_GRID` | `NUxNV` blocks of the tool acts' street grid | `8x13` |
 | `CITYSIM_SAVE_DIR` | needed for the save / load action (else skipped, tagged in the report) | unset |
+| `CITYSIM_BENCH_SHADOW_MAP` | shadow maps of n texels a side at any quality: a software renderer spends half its frame on them; the main thread's work does not depend on their size | the quality's |
 | `CITYSIM_BENCH_CENSUS` | `1`: also write `<out>.census.json`, what the scene holds by owner (below) | off |
 
 With `CITYSIM_BENCH_UI=1`, `CITYSIM_PERF=off|small|full` measures the performance panel's own cost.
@@ -421,6 +422,7 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_SEED=n` | world seed (default 1) |
 | `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`); the only one a scripted run uses |
 | `CITYSIM_SAVE_DIR=dir` | save folder (keeps scripts off the player's quick save) |
+| `CITYSIM_GFX_SHOW_BLEND=tiles\|full` | the haze and spoilt ground in flat magenta: what the transparent pass covers (`full`: as before they were tiled, three haze layers and the ground each over the whole map) |
 | `CITYSIM_LOG_FPS=1` | log frame time and FPS every second (meaningless under Xvfb: use `CITYSIM_BENCH`) |
 | `CITYSIM_FRAME_STEP=fps` | every frame advances exactly 1/fps of game time (smooth video of play on a slow renderer) |
 | `CITYSIM_ROUTE_STATS=1` | log route searches per second (`ui/route.rs`) |

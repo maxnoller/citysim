@@ -78,6 +78,38 @@ pub fn append(out: &mut MeshBuilder, model: &MeshBuilder, xf: Affine3A, origin: 
     out.idx.extend(model.idx.iter().map(|i| i + base));
 }
 
+/// `model` without its windows' glass (every triangle with a `Glow::Window`
+/// vertex), for the most distant merged meshes: there a window is a pixel
+/// or less, the wall is behind it, and at night the distant body's glow
+/// (`Glow::Body`) carries the lit windows' light. `docs/scale.md`: beyond
+/// a kilometre or so, no windows.
+pub fn without_windows(model: &MeshBuilder) -> MeshBuilder {
+    let window = Glow::Window as u32 as f32;
+    let is_window = |i: u32| (model.uv[i as usize][0] - window).abs() < 0.5;
+    let mut out = MeshBuilder {
+        lod: model.lod,
+        ..default()
+    };
+    let mut map: Vec<Option<u32>> = vec![None; model.pos.len()];
+    for t in model.idx.as_chunks::<3>().0 {
+        if t.iter().any(|&i| is_window(i)) {
+            continue;
+        }
+        for &i in t {
+            let j = *map[i as usize].get_or_insert_with(|| {
+                let k = out.pos.len() as u32;
+                out.pos.push(model.pos[i as usize]);
+                out.nrm.push(model.nrm[i as usize]);
+                out.col.push(model.col[i as usize]);
+                out.uv.push(model.uv[i as usize]);
+                k
+            });
+            out.idx.push(j);
+        }
+    }
+    out
+}
+
 /// Distance from `eye` to the nearest point of the ground square of chunk
 /// `c` (`size` metres).
 pub fn chunk_distance(eye: Vec3, c: IVec2, size: f32) -> f32 {
@@ -159,6 +191,22 @@ mod tests {
         assert!((out.uv[last][0] - Glow::Paint as u32 as f32).abs() < 1e-6);
         assert!((out.col[last][3] - 1.0).abs() < 1e-6);
         assert!((0.0..0.999).contains(&window_hash(o)));
+    }
+
+    #[test]
+    fn the_most_distant_models_lose_their_windows_and_nothing_else() {
+        let mut m = MeshBuilder::new();
+        m.quad_up([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 0.0, 1.0), Vec3::Z], [1.0; 4]);
+        m.glow(Glow::Window, 0.3, |m| {
+            m.quad_up(
+                [Vec3::Y, Vec3::new(1.0, 1.0, 0.0), Vec3::ONE, Vec3::new(0.0, 1.0, 1.0)],
+                [1.0; 4],
+            );
+        });
+        let d = without_windows(&m);
+        assert_eq!(d.triangle_count(), m.triangle_count() / 2);
+        assert!(d.pos.iter().all(|p| p[1] == 0.0));
+        assert!(d.idx.iter().all(|&i| (i as usize) < d.pos.len()));
     }
 
     #[test]

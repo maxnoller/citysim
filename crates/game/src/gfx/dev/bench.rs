@@ -139,6 +139,16 @@ impl Plugin for BenchPlugin {
         .add_systems(FixedUpdate, sim_start.before(SimStep))
         .add_systems(FixedUpdate, sim_end.after(SimStep))
         .add_systems(Update, (drive, run_script, record).chain().in_set(GameSet::Input));
+        // `CITYSIM_BENCH_SHADOW_MAP=n`: shadow maps of n texels a side
+        // whatever the quality (a software renderer spends half its frame
+        // on them; the main thread's work does not depend on their size).
+        if let Some(n) = env::<usize>("CITYSIM_BENCH_SHADOW_MAP") {
+            app.add_systems(Last, move |mut m: ResMut<bevy::light::DirectionalLightShadowMap>| {
+                if m.size != n {
+                    m.size = n;
+                }
+            });
+        }
         if super::census::on() {
             app.init_resource::<super::census::Census>()
                 .add_systems(Last, super::census::census.after(count_scene));

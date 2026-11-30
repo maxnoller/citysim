@@ -52,8 +52,10 @@ const CHUNK_M: f32 = 256.0;
 const REACH_M: f32 = 64.0;
 /// Camera distance ranges for the near and far chunk meshes (to the chunk
 /// centre, so generous).
-const NEAR: (std::ops::Range<f32>, std::ops::Range<f32>) = (0.0..0.0, 560.0..610.0);
-const FAR: (std::ops::Range<f32>, std::ops::Range<f32>) = (560.0..610.0, 1e6..1e6);
+/// (Beyond about 200-400 m a garden's furniture, sheds and wooden fences are
+/// a pixel or two: the far mesh keeps the ground, hedges, walls and trees.)
+const NEAR: (std::ops::Range<f32>, std::ops::Range<f32>) = (0.0..0.0, 380.0..420.0);
+const FAR: (std::ops::Range<f32>, std::ops::Range<f32>) = (380.0..420.0, 1e6..1e6);
 /// Height of the yard ground (under lot markers and the zone overlay).
 const GROUND_Y: f32 = 0.028;
 /// Clearance kept from the drawn roads, metres.

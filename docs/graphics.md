@@ -227,7 +227,10 @@ z-fight. Tests live in files of their own:
   parked cars: the middle / distant fade's end + 40 m in, + 80 m out) is drawn as entities, each with shared meshes
   (they batch) and its own cross-fades as before; beyond, where every one of them shows its distant model anyway,
   the chunk is one entity holding those distant models merged (`MergedBuildings`, "Buildings merged"; `MergedParked`,
-  "Parked cars merged"). A chunk switches in one frame and looks the same either way. What an entity carried per
+  "Parked cars merged"). Beyond `buildings::DISTANT` (950-1050 m from the chunk's centre, cross-faded) a building chunk
+  shows its second merged mesh, the distant models without their windows' glass (`merged::without_windows`,
+  `MergedDistant`): a window is a pixel or less there, the wall is behind it, and at night the distant body's glow
+  carries their light (`docs/scale.md`: beyond a kilometre or so, no windows). A chunk switches in one frame and looks the same either way. What an entity carried per
   instance is baked into the merged vertices: the windows' lit share hashed from the model's origin
   (`merged::window_hash`, in the window vertices' alpha) and a building without power (its glow tags plus
   `merged::DARK_KIND`). Building sites stay entities wherever they are; a building growing in or shrinking out far
@@ -244,7 +247,7 @@ z-fight. Tests live in files of their own:
   again.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).
   People: detailed up to 130 m (back at 120 m), simple beyond, nobody beyond 420 m. Yards: near (everything) and far
-  (ground, boundaries, trees). Trees: two levels, switching at 600-650 m.
+  (ground, hedges, walls and kerbs, trees), switching 380-420 m from the 256 m chunk's centre (560-610 m before). Trees: two levels, switching at 600-650 m.
 - Small street furniture (benches, bins, bollards, cycle stands, advertising columns, parking signs, manholes,
   gratings) is a road chunk's second mesh ("Road furniture"), local to the chunk centre and faded out at 240-280 m
   from it (`roads::SMALL_RANGE`): within about 150 m of the camera all of it is drawn, beyond about 370 m none.
