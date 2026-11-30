@@ -15,16 +15,16 @@ fn main() {
         w.step();
     }
     w.economy.money += 200_000;
-    scenarios::transit::ensure_depot(&mut w);
-    w.cache_roads();
-    let stops = scenarios::transit::stop_places(&w, 160.0);
-    for l in scenarios::transit::line_layouts(&stops, 250.0) {
-        scenarios::transit::draw_line(&mut w, &l);
-    }
+    let mut tp = scenarios::transit::TransitPlayer::default();
+    tp.act(&mut w, 0, 0);
+    let quiet = std::env::var("QUIET").is_ok();
     let h = balance::TICKS_PER_HOUR as u64;
     for t in 0..hours * h {
         w.step();
-        if t % 100 == 0 {
+        if t % (balance::TICKS_PER_HOUR as u64 / 4) == 0 {
+            tp.act(&mut w, 0, 0);
+        }
+        if t % 100 == 0 && !quiet {
             for (v, b) in w.transit.buses.iter() {
                 let Some(veh) = w.vehicles.get(v) else { continue };
                 let line = w.transit.lines.get(b.line).map_or(0, |l| l.number);
@@ -44,5 +44,23 @@ fn main() {
             }
         }
     }
+    for l in w.transit.lines.values() {
+        println!(
+            "line {}: {} calls, cycle {:.0} s, {} vehicles, headway {:?}, today {:?}",
+            l.number,
+            l.plan.calls.len(),
+            l.plan.cycle_s,
+            l.vehicles,
+            l.headway_s(),
+            l.today
+        );
+    }
+    let waits: Vec<u64> = w
+        .transit
+        .stops
+        .values()
+        .flat_map(|s| s.queue.iter().map(|q| (w.time.tick - q.since) / 20))
+        .collect();
+    println!("waiting now {} (longest {:?} s)", waits.len(), waits.iter().max());
     println!("{:?}", w.transit.today);
 }

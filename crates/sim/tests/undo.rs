@@ -97,6 +97,16 @@ fn base(kind: usize) -> World {
     }
     assert!(w.stats.population > 100, "{}", w.stats.population);
     w.economy.money = 5_000_000;
+    // A depot and a line, so road edits meet stops and routes.
+    assert!(scenarios::transit::ensure_depot(&mut w), "a depot");
+    w.cache_roads();
+    let stops = scenarios::transit::stop_places(&w, 60.0);
+    let line = scenarios::transit::draw_line(&mut w, &stops[..stops.len().min(5)]);
+    assert!(line.is_some(), "a line over {} places", stops.len());
+    for _ in 0..HOUR {
+        w.step();
+    }
+    w.economy.money = 5_000_000;
     w
 }
 
@@ -267,6 +277,9 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
         ][r.below(3)];
         return Some(Command::SetNodeControl { node: n, control });
     }
+    if (0.86..0.93).contains(&roll) {
+        return transit_command(w, r);
+    }
     if roll < 0.86 {
         // A building of the catalogue placed where the tool would put it.
         let fs: Vec<services::Facility> = services::Facility::ALL
@@ -296,6 +309,61 @@ fn command(w: &World, r: &mut Rng) -> Option<Command> {
         quad: quad_around(p, r),
         zone,
     })
+}
+
+/// A line command: a new line over a few points, a line's route anew, its service, a bay, a line removed.
+fn transit_command(w: &World, r: &mut Rng) -> Option<Command> {
+    use citysim_sim::transit::{Fleet, PointRef, StopRef, TransitCommand as T};
+    let lines: Vec<LineId> = w.transit.lines.keys().collect();
+    let stops: Vec<StopId> = w.transit.stops.keys().collect();
+    let pick_line = |r: &mut Rng| (!lines.is_empty()).then(|| lines[r.below(lines.len())]);
+    let points = |r: &mut Rng| -> Vec<PointRef> {
+        (0..2 + r.below(3))
+            .map(|_| {
+                if !stops.is_empty() && r.chance(0.3) {
+                    PointRef::Stop(StopRef::At(stops[r.below(stops.len())]))
+                } else if r.chance(0.15) {
+                    PointRef::Via(point(w, r))
+                } else {
+                    let p = match segment(w, r) {
+                        Some(s) => {
+                            let seg = &w.roads.segments[s];
+                            seg.pose(seg.length * (0.25 + 0.5 * r.f()), 0.0).pos
+                        }
+                        None => point(w, r),
+                    };
+                    PointRef::Stop(StopRef::New {
+                        pos: p,
+                        bay: r.chance(0.5),
+                    })
+                }
+            })
+            .collect()
+    };
+    Some(Command::Transit(match r.below(6) {
+        0 | 1 => T::SetLine {
+            line: None,
+            points: points(r),
+            looped: r.chance(0.4),
+        },
+        2 => T::SetLine {
+            line: Some(pick_line(r)?),
+            points: points(r),
+            looped: r.chance(0.4),
+        },
+        3 => T::SetService {
+            line: pick_line(r)?,
+            vehicles: r.below(6) as u8,
+            fare: (r.below(5) * 50) as u16,
+            fleet: if r.chance(0.5) { Fleet::Bus } else { Fleet::Articulated },
+            colour: r.below(12) as u8,
+        },
+        4 if !stops.is_empty() => T::SetBay {
+            stop: stops[r.below(stops.len())],
+            bay: r.chance(0.5),
+        },
+        _ => T::RemoveLine { line: pick_line(r)? },
+    }))
 }
 
 /// An action: one command, or now and then a few at once (a grid, a
@@ -367,6 +435,75 @@ fn differences(a: &World, b: &World) -> Vec<String> {
             "junctions: {first:?} now {:?}",
             first.and_then(|(n, _)| jb.get(n))
         ));
+    }
+    // Stops and lines (what lives on them, people waiting and the day's figures, is not the action's).
+    let stops = |w: &World| -> Vec<(StopId, [f32; 2], SegmentId, f32, bool, u32)> {
+        w.transit
+            .stops
+            .iter()
+            .map(|(k, s)| (k, s.pos, s.segment, s.from_a, s.bay, s.seed))
+            .collect()
+    };
+    if stops(a) != stops(b) {
+        d(format!("stops ({} / {})", a.transit.stops.len(), b.transit.stops.len()));
+    }
+    type LineShape = (
+        LineId,
+        u16,
+        u8,
+        Vec<citysim_sim::transit::LinePoint>,
+        bool,
+        u8,
+        u16,
+        citysim_sim::transit::Fleet,
+        citysim_sim::transit::LinePlan,
+    );
+    let lines = |w: &World| -> Vec<LineShape> {
+        w.transit
+            .lines
+            .iter()
+            .map(|(k, l)| {
+                (
+                    k,
+                    l.number,
+                    l.colour,
+                    l.points.clone(),
+                    l.looped,
+                    l.vehicles,
+                    l.fare,
+                    l.fleet,
+                    l.plan.clone(),
+                )
+            })
+            .collect()
+    };
+    if lines(a) != lines(b) {
+        let (la, lb) = (lines(a), lines(b));
+        let first = la.iter().zip(lb.iter()).find(|(x, y)| x != y).map(|(x, y)| {
+            if x.8 != y.8 {
+                format!(
+                    "plan: calls {:?} / {:?}, cut {:?} / {:?}",
+                    x.8.calls, y.8.calls, x.8.cut, y.8.cut
+                )
+            } else {
+                format!("{:?} / {:?}", (x.0, x.1, x.3.len(), x.5), (y.0, y.1, y.3.len(), y.5))
+            }
+        });
+        d(format!(
+            "lines ({} / {}): {first:?}",
+            a.transit.lines.len(),
+            b.transit.lines.len()
+        ));
+    }
+    if let Some(l) = a.transit.lines.values().next()
+        && next_keys(&a.transit.lines, l.clone()) != next_keys(&b.transit.lines, l.clone())
+    {
+        d("line ids to come".into());
+    }
+    if let Some(s) = a.transit.stops.values().next()
+        && next_keys(&a.transit.stops, s.clone()) != next_keys(&b.transit.stops, s.clone())
+    {
+        d("stop ids to come".into());
     }
     // Land.
     if a.zoning.lattices != b.zoning.lattices {

@@ -7,11 +7,13 @@
 /// bus).
 pub const FLEET_CAPACITY: [u16; 2] = [80, 125];
 /// What a vehicle costs to run for an in-game hour in service (driver, fuel, wear), dollars, by fleet. A bus in
-/// service all day costs about `24 *` this; the depot's upkeep is apart (`services::CATALOGUE`).
-pub const FLEET_COST_PER_HOUR: [f32; 2] = [12.0, 16.0];
+/// service all day costs about `24 *` this; the depot's upkeep is apart (`services::CATALOGUE`). (On the
+/// compressed day a bus makes about one round of a line a day: costed by what it carries in that time, not by a
+/// real bus's hours.)
+pub const FLEET_COST_PER_HOUR: [f32; 2] = [3.0, 4.2];
 /// What a new vehicle costs when a line gets one more (refunded by undo, not when a line gives one back), dollars,
 /// by fleet.
-pub const FLEET_PRICE: [i64; 2] = [1_200, 1_800];
+pub const FLEET_PRICE: [i64; 2] = [900, 1_300];
 /// What a stop costs to set up (a pole, a shelter, a timetable), dollars; a bay costs more.
 pub const STOP_PRICE: i64 = 150;
 pub const BAY_PRICE: i64 = 450;
@@ -93,8 +95,10 @@ pub const TRANSIT_SHARE_MAX: f32 = 0.85;
 /// People without a car take the ride when it feels at most this much longer than the lift or the long way they
 /// would have otherwise.
 pub const CARLESS_RIDE_FACTOR: f32 = 2.0;
+/// The longest ride anyone takes, door to door, seconds (a commute is hopeless from `HOPELESS_COMMUTE_S`).
+pub const RIDE_MAX_S: f32 = 420.0;
 /// People give up waiting at a stop after this many headways, and at least `GIVE_UP_MIN_S`, seconds.
-pub const GIVE_UP_HEADWAYS: f32 = 3.0;
+pub const GIVE_UP_HEADWAYS: f32 = 4.0;
 pub const GIVE_UP_MIN_S: f32 = 150.0;
 
 /// Land within this many metres of a stop with service gains value (`land::Hooks::transit`), full near it.

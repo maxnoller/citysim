@@ -123,6 +123,11 @@ pub fn radial_layouts(stops: &[[f32; 2]], centre: [f32; 2]) -> Vec<Vec<[f32; 2]>
 /// Draw a line through `stops` (there and back), dropping stops it cannot reach until it can or fewer than three
 /// are left. The line made, if any.
 pub fn draw_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
+    draw_line_as(w, None, stops)
+}
+
+/// [`draw_line`], or line `line`'s route anew through `stops` (it keeps its buses).
+pub fn draw_line_as(w: &mut World, line: Option<LineId>, stops: &[[f32; 2]]) -> Option<LineId> {
     let mut pts: Vec<[f32; 2]> = stops.to_vec();
     for _ in 0..stops.len() {
         if pts.len() < 3 {
@@ -134,12 +139,12 @@ pub fn draw_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
             .collect();
         let before: Vec<LineId> = w.transit.lines.keys().collect();
         let cmd = Command::Transit(TransitCommand::SetLine {
-            line: None,
+            line,
             points,
             looped: false,
         });
         match w.apply(cmd) {
-            Ok(_) => return w.transit.lines.keys().find(|k| !before.contains(k)),
+            Ok(_) => return line.or_else(|| w.transit.lines.keys().find(|k| !before.contains(k))),
             Err(crate::CommandError::Transit(crate::transit::LineProblem::NoWay { to, .. })) => {
                 pts.remove((to as usize).min(pts.len() - 1));
             }
@@ -227,19 +232,24 @@ impl TransitPlayer {
     /// Lines over the whole town anew: the old ones go (people on them go on without), new ones come.
     fn lay_out(&mut self, w: &mut World) -> usize {
         w.cache.ensure_roads(&w.roads, w.versions.roads);
-        let old: Vec<LineId> = w.transit.lines.keys().collect();
-        for l in old {
-            let _ = w.apply(Command::Transit(TransitCommand::RemoveLine { line: l }));
-        }
+        // The lines there are run on new routes (keeping their buses); new ones are opened, ones left over go.
+        let mut old: Vec<LineId> = w.transit.lines.keys().collect();
+        old.reverse();
         let stops = stop_places(w, STOP_SPACING_M);
         let pool = stop_places(w, 60.0);
         let mut n = 0;
         let centre = town_centre(w);
         for layout in radial_layouts(&stops, centre) {
             let layout = densify(&layout, &pool, STOP_GAP_M);
-            if draw_line(w, &layout).is_some() {
+            let line = old.pop();
+            if draw_line_as(w, line, &layout).is_some() {
                 n += 1;
+            } else if let Some(l) = line {
+                let _ = w.apply(Command::Transit(TransitCommand::RemoveLine { line: l }));
             }
+        }
+        for l in old {
+            let _ = w.apply(Command::Transit(TransitCommand::RemoveLine { line: l }));
         }
         n
     }

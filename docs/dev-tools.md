@@ -87,6 +87,8 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
   ring road with a street through it, curved cul-de-sacs, a five-arm junction, a street leaving the avenue at 30°
   and a T on the outside of a bend. The `CITYSIM_GFX_TOOLDEMO` samples are placed on it.
 - `CITYSIM_DEMO_HOUR=h`: the fast-forward stops at this hour (default 8, the morning rush).
+- `CITYSIM_DEMO_TRANSIT=1`: once grown, the scripted transit player lays out lines (a depot, lines through the
+  centre) and the town runs on `CITYSIM_DEMO_TRANSIT_HOURS` (30) more hours; both are in the cache key.
 - `CITYSIM_DEMO_AVENUES=1` (`town`, `city`, `hierarchy`): the main road (`y = 128`) is upgraded to an avenue.
 - Fast-forwarding stops after 70 in-game days if the target is never reached.
 - `CITYSIM_SEED=n` (default 1) sets the world seed. `hierarchy` reaches 10,000 fastest with seed 3.
@@ -118,7 +120,9 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 A view is `wide`, `street` or `close` (the demo's autoshot presets), a pose `x,z,yaw,pitch,dist` (as
 `CITYSIM_GFX_POSE`), a model-sheet view name, or `trip:movein|moveout|lorry|delivery` (close behind a vehicle on such
-a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking). The time of
+a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking), `trip:bus`
+(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:stop` (the stop
+with most people waiting). The time of
 day is the demo's (`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
 
 About 7 s for one shot and 10 s for four with the demo cached; 4-5 s of that builds the render pipelines. There is no
@@ -368,6 +372,10 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
   cleared, homes zoned there, an industrial quarter built east of the town (downwind), the days run on with the air
   and land value maps. `[--display :N] [--ctl DIR] all OUT.mp4` launches, plays, records (x11grab) and squeezes the
   capture into 55 s (`join RAW OUT [SECONDS]`).
+
+- `scripts/tplay.py`: public transport with real input (after `play.py launch --demo european --env
+  CITYSIM_DEMO_TRANSIT=1`); points in sim metres. Phases `view`, `tool` (X), `stops X1 Y1 ...`, `via X Y`, `hover`,
+  `build`, `click X Y`, `map`, `undo`, `esc`, `shot PATH`; `TPLAY_FRAME` sets the pace.
 
 ## Graphics dev aids
 

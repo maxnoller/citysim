@@ -381,8 +381,8 @@ pub(crate) fn give_up(world: &mut World, id: CitizenId) {
     }
     let (from, to) = (crate::day::pos_of(world, j.from), crate::day::pos_of(world, Some(j.to)));
     let t = crate::day::offmap_arrival(world, id, TravelMode::NoCar, at, from, to, j.departed_tick);
+    // (Still a trip by public transport, off the map now: judged by its timetable, not as a drive.)
     let nj = Journey {
-        mode: TravelMode::NoCar,
         vehicle: None,
         arrive_tick: Some(t),
         due_tick: j.due_tick.max(t),
@@ -428,6 +428,7 @@ fn remove_from_queues(world: &mut World, id: CitizenId) {
 
 /// A citizen leaves the city or is put back by undo: any ride of theirs is over (nothing else of them is touched).
 pub(crate) fn forget(world: &mut World, id: CitizenId) {
+    world.transit.commuters.remove(id);
     if world.transit.riders.get(id).is_none() {
         return;
     }

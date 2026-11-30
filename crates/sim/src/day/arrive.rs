@@ -185,6 +185,11 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
         // commute by it.
         let took = now.saturating_sub(j.departed_tick).min(u32::MAX as u64) as u32;
         world.citizens[id].commute_ticks = took.max(1);
+        if j.mode == TravelMode::Transit {
+            world.transit.commuters.insert(id, ());
+        } else {
+            world.transit.commuters.remove(id);
+        }
     }
     let c = &world.citizens[id];
     let commute = matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome) && c.job.is_some();

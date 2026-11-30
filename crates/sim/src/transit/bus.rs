@@ -71,11 +71,8 @@ pub(super) fn tick(world: &mut World) {
         if mine.len() == want {
             continue;
         }
-        let gap = secs_to_ticks(
-            line.headway_s()
-                .unwrap_or(balance::DEPOT_SPACING_S)
-                .max(balance::DEPOT_SPACING_S),
-        );
+        // Out one at a time, a few seconds apart; each starts at the stop its place in the timetable has.
+        let gap = secs_to_ticks(balance::DEPOT_SPACING_S);
         if now.saturating_sub(line.dispatched) < gap {
             continue;
         }
@@ -102,7 +99,9 @@ pub(super) fn tick(world: &mut World) {
             continue;
         }
         let depots = depots.clone();
-        if dispatch(world, l, &depots) {
+        // The call for the next bus: where the gap between the buses out is widest, by the timetable.
+        let start = start_call(world, l, &mine);
+        if dispatch(world, l, &depots, start) {
             world.transit.lines[l].dispatched = now;
         }
     }
@@ -143,8 +142,42 @@ fn last_node(world: &World, start: SegmentId, forward: bool, route: &[SegmentId]
 
 /// Send a vehicle of `line` out of the nearest depot towards its first call. False when it could not (no way, the
 /// depot's road busy: tried again soon).
-fn dispatch(world: &mut World, line: LineId, depots: &[BuildingId]) -> bool {
-    let Some((call, to, stop_pos)) = call_access(world, line, 0) else {
+/// The call a new vehicle of `line` starts at: the middle of the widest gap (by the timetable) between the calls
+/// the vehicles out are heading for (the first call when none is out).
+fn start_call(world: &World, line: LineId, out: &[VehicleId]) -> u16 {
+    let Some(l) = world.transit.lines.get(line) else {
+        return 0;
+    };
+    let p = &l.plan;
+    if p.calls.is_empty() || p.cycle_s <= 0.0 {
+        return 0;
+    }
+    let mut at: Vec<f32> = out
+        .iter()
+        .filter_map(|v| world.transit.buses.get(*v))
+        .filter_map(|b| p.at_s.get(b.call as usize).copied())
+        .collect();
+    if at.is_empty() {
+        return 0;
+    }
+    at.sort_by(|a, b| a.total_cmp(b));
+    let mut best = (f32::MIN, 0.0f32);
+    for (k, &a) in at.iter().enumerate() {
+        let b = if k + 1 < at.len() { at[k + 1] } else { at[0] + p.cycle_s };
+        if b - a > best.0 {
+            best = (b - a, a + (b - a) * 0.5);
+        }
+    }
+    let t = best.1 % p.cycle_s;
+    p.at_s
+        .iter()
+        .enumerate()
+        .min_by(|x, y| (x.1 - t).abs().total_cmp(&(y.1 - t).abs()))
+        .map_or(0, |(i, _)| i as u16)
+}
+
+fn dispatch(world: &mut World, line: LineId, depots: &[BuildingId], start: u16) -> bool {
+    let Some((call, to, stop_pos)) = call_access(world, line, start) else {
         return false;
     };
     let fleet = world.transit.lines[line].fleet;
@@ -222,7 +255,7 @@ fn dispatch(world: &mut World, line: LineId, depots: &[BuildingId]) -> bool {
         id,
         Bus {
             line,
-            call: 0,
+            call: start,
             state: BusState::ToLine,
             aboard: Vec::new(),
             until: 0,
@@ -292,6 +325,7 @@ fn at_call(world: &mut World, id: VehicleId) {
         let (off, on, _) = ride::exchange(world, id, b.line, b.call);
         (off, on)
     } else {
+        world.transit.today.missed += 1;
         (0, 0)
     };
     let line = &world.transit.lines[b.line];

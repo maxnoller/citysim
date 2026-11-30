@@ -50,11 +50,13 @@ fn buses_run_and_people_ride() {
     assert!(lines >= 2, "{lines} lines");
     let mut most_buses = 0;
     let mut riding = 0;
+    let mut in_bay = false;
     for t in 0..(30 * HOUR) {
         w.step();
         if t % 200 == 0 {
             w.check_sim_invariants().unwrap();
             most_buses = most_buses.max(w.transit.buses.values().count());
+            in_bay |= w.transit.buses.values().any(|b| b.in_bay);
             riding = riding.max(
                 w.transit
                     .riders
@@ -95,6 +97,7 @@ fn buses_run_and_people_ride() {
     assert!(today.trips > 50, "trips by public transport: {}", today.trips);
     assert!(today.boardings > 20, "boardings: {}", today.boardings);
     assert!(today.rides > 20, "rides to the door: {}", today.rides);
+    assert!(in_bay, "a bus pulled into a bay");
     assert!(
         w.transit
             .buses
@@ -108,4 +111,70 @@ fn buses_run_and_people_ride() {
     back.check_sim_invariants().unwrap();
     assert!(back.transit == w.transit, "transit after a reload");
     assert!(back == w, "the world after a reload");
+}
+
+/// An older build's save (block 17) of a city with lines loads as a city without them: riders on their way arrive
+/// off the map, the buses are vans finishing their trip, nothing is broken.
+#[test]
+fn a_save_without_the_transit_block_is_a_city_without_lines() {
+    let mut w = grown(3, 3_000);
+    with_lines(&mut w);
+    for _ in 0..(6 * HOUR) {
+        w.step();
+    }
+    assert!(w.transit.riders.values().next().is_some(), "people riding");
+    let old = World::load(&save::save_with_extension(&w, 7, 17)).unwrap();
+    assert!(old.transit.lines.is_empty() && old.transit.stops.is_empty());
+    old.check_sim_invariants().unwrap();
+    let mut old = old;
+    for _ in 0..HOUR {
+        old.step();
+    }
+    old.check_sim_invariants().unwrap();
+}
+
+/// A road under a line taken away: the line takes another way or is cut (and says so); undo gives it back exactly.
+#[test]
+fn a_road_edit_reroutes_or_cuts_a_line_and_undo_gives_it_back() {
+    let mut w = grown(3, 3_000);
+    with_lines(&mut w);
+    let (l, line) = w.transit.lines.iter().next().unwrap();
+    let stop_roads: Vec<SegmentId> = line.stops().map(|s| w.transit.stops[s].segment).collect();
+    let s = line
+        .plan
+        .legs
+        .iter()
+        .flat_map(|g| g.route.iter().copied())
+        .find(|s| !stop_roads.contains(s) && w.roads.segments[*s].kind != RoadKind::Highway)
+        .expect("a road a leg runs on");
+    let before = w.clone();
+    let plan = w.transit.lines[l].plan.clone();
+    let len = w.roads.segments[s].length;
+    let cmd = Command::RemoveRoad {
+        segment: s,
+        from_m: 0.0,
+        to_m: len,
+    };
+    w.apply(cmd).unwrap();
+    let after = w.clone();
+    let line = &w.transit.lines[l];
+    assert!(line.plan != plan, "planned again");
+    assert!(
+        line.plan.legs.iter().all(|g| !g.route.contains(&s)) || !line.plan.cut.is_empty(),
+        "off the road that went, or cut"
+    );
+    use citysim_sim::transit::NoticeKind;
+    assert!(
+        w.transit
+            .notices
+            .iter()
+            .any(|n| n.line == l && matches!(n.what, NoticeKind::Rerouted | NoticeKind::Cut)),
+        "the player is told: {:?}",
+        w.transit.notices
+    );
+    w.apply(Command::Undo(Box::new(EditRecord::new(&before, &after, &before))))
+        .unwrap();
+    assert_eq!(w.transit.lines[l].plan, plan, "the plan back");
+    assert!(w.transit.stops == before.transit.stops || w.transit.stops.len() == before.transit.stops.len());
+    w.check_sim_invariants().unwrap();
 }

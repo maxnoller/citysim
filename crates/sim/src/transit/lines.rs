@@ -769,6 +769,20 @@ pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::R
     for s in stops {
         let Some(st) = world.transit.stops.get(s) else { continue };
         let pos = st.pos;
+        // Still on its road where it was (a road changed elsewhere along it, a split leaving it on the half that
+        // kept the id): it stays exactly as it is.
+        let kept =
+            world.roads.segments.get(st.segment).is_some_and(|seg| {
+                st.from_a <= seg.length && crate::geom::dist(seg.pose(st.from_a, 0.0).pos, pos) < 0.05
+            });
+        if kept {
+            for (l, line) in world.transit.lines.iter() {
+                if line.stops().any(|x| x == s) {
+                    lines.insert(l);
+                }
+            }
+            continue;
+        }
         let found = world
             .roads
             .nearest_segment(pos, balance::STOP_SNAP_M)
@@ -809,6 +823,14 @@ pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::R
         let Some(line) = world.transit.lines.get(l) else {
             continue;
         };
+        // A plan that still runs is kept (as a car keeps its route: a new road is not looked at until the line is
+        // changed); only a broken one is planned again.
+        if line.plan.cut.is_empty()
+            && plan_holds(world, line)
+            && line.stops().all(|s| world.transit.stops.contains_key(s))
+        {
+            continue;
+        }
         let (points, looped, was_cut, number) =
             (line.points.clone(), line.looped, !line.plan.cut.is_empty(), line.number);
         let old = line.plan.clone();
@@ -957,4 +979,54 @@ pub(crate) fn line_preview(world: &World, p: &TransitPlan) -> Option<LinePreview
         length_m: d.legs.iter().map(|l| l.length).sum(),
         vehicles,
     })
+}
+
+/// Does a line's plan still run on the roads as they are: every call's stop where the plan has it, every leg's
+/// roads there and joined end to end, from its call's road the right way round to the next call's?
+pub(crate) fn plan_holds(world: &World, line: &Line) -> bool {
+    let p = &line.plan;
+    let n = p.calls.len();
+    if n == 0 || p.legs.len() != n {
+        return false;
+    }
+    let roads = &world.roads;
+    for (i, leg) in p.legs.iter().enumerate() {
+        let (a, b) = (p.calls[i], p.calls[(i + 1) % n]);
+        let (Some(sa), Some(sb)) = (world.transit.stops.get(a.stop), world.transit.stops.get(b.stop)) else {
+            return false;
+        };
+        let Some(seg) = roads.segments.get(sa.segment) else {
+            return false;
+        };
+        if leg.route.is_empty() {
+            // Further along the same road, the same way.
+            let ahead = if a.forward {
+                sb.from_a >= sa.from_a
+            } else {
+                sb.from_a <= sa.from_a
+            };
+            if sa.segment != sb.segment || a.forward != b.forward || !ahead {
+                return false;
+            }
+            continue;
+        }
+        let mut node = if a.forward { seg.b } else { seg.a };
+        for (k, &r) in leg.route.iter().enumerate() {
+            let Some(rs) = roads.segments.get(r) else {
+                return false;
+            };
+            let fwd = if rs.a == node {
+                true
+            } else if rs.b == node {
+                false
+            } else {
+                return false;
+            };
+            if k + 1 == leg.route.len() && (r != sb.segment || fwd != b.forward) {
+                return false;
+            }
+            node = if fwd { rs.b } else { rs.a };
+        }
+    }
+    true
 }

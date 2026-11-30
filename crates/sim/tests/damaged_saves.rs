@@ -147,6 +147,16 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
+        if block >= 18 {
+            // A depot and a line: buses, stops, people waiting and riding.
+            assert!(scenarios::transit::ensure_depot(w), "a depot");
+            w.cache_roads();
+            let stops = scenarios::transit::stop_places(w, 60.0);
+            assert!(
+                scenarios::transit::draw_line(w, &stops[..stops.len().min(6)]).is_some(),
+                "a line over {stops:?}"
+            );
+        }
     });
     while w.time.tick < DAY + 9 * HOUR {
         w.step();

@@ -109,6 +109,11 @@ pub(crate) fn takes(
     to: [f32; 2],
     dest: BuildingId,
 ) -> bool {
+    // Nobody rides further than a commute worth having (the walks to and from the stops are in real time on a
+    // compressed day: a ride that takes longer eats the day).
+    if o.time_s > balance::RIDE_MAX_S {
+        return false;
+    }
     let delay = crate::traffic::delay_factor(world);
     let est = crate::day::estimate_s(from, to);
     let ride = o.felt_s + o.fare * balance::SECONDS_PER_DOLLAR;

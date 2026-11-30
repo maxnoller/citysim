@@ -400,6 +400,8 @@ pub struct TransitDay {
     /// Door-to-door seconds of trips that ended, and how many.
     pub ride_s: f64,
     pub rides: u32,
+    /// Calls a vehicle reached off its stop's road (sent another way round a road edit): nobody got on or off.
+    pub missed: u32,
 }
 
 /// All public transport state (see the module docs). Saved in extension block 18.
@@ -409,6 +411,8 @@ pub struct Transit {
     pub lines: IdMap<LineId, Line>,
     pub buses: SideTable<VehicleId, Bus>,
     pub riders: SideTable<CitizenId, Rider>,
+    /// Workers whose last trip to work was a ride (they plan their departure by it).
+    pub commuters: SideTable<CitizenId, ()>,
     /// Bumped whenever a stop or a line changes (renderers, the trip tables).
     pub version: u64,
     pub today: TransitDay,
