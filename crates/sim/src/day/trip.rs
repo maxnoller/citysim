@@ -260,12 +260,15 @@ pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
         driver: None,
         ..j
     };
-    // Anyone riding with them (on foot beside them to the car) goes the same way.
-    let riders = if j.mode == TravelMode::Driving {
-        riders_of(world, id)
-    } else {
-        Vec::new()
+    // Anyone riding with them (on foot beside them to the car) goes the
+    // same way, and so do the children walking with them (their walker was
+    // this one's).
+    let riders = match j.mode {
+        TravelMode::Driving => riders_of(world, id),
+        TravelMode::Walking => party_of(world, id),
+        _ => Vec::new(),
     };
+    let walking = j.mode == TravelMode::Walking;
     people::set_place(world, id, Activity::Travelling, Location::Travelling(j), t);
     for r in riders {
         if let Location::Travelling(rj) = world.citizens[r].location {
@@ -273,13 +276,37 @@ pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
                 vehicle: None,
                 arrive_tick: Some(t),
                 due_tick: rj.due_tick.max(t),
-                mode: TravelMode::NoCar,
+                mode: if walking {
+                    TravelMode::Walking
+                } else {
+                    TravelMode::NoCar
+                },
                 driver: None,
                 ..rj
             };
             people::set_place(world, r, Activity::Travelling, Location::Travelling(rj), t);
         }
     }
+}
+
+/// Members on foot on the map with `lead` right now (in their walker's
+/// party).
+fn party_of(world: &World, lead: CitizenId) -> Vec<CitizenId> {
+    let Some(c) = world.citizens.get(lead) else {
+        return Vec::new();
+    };
+    world.households[c.household]
+        .citizens
+        .iter()
+        .copied()
+        .filter(|&m| {
+            m != lead
+                && world.citizens.get(m).is_some_and(|m| {
+                    matches!(&m.location, Location::Travelling(j) if j.mode == TravelMode::Walking
+                        && j.driver == Some(lead) && j.arrive_tick.is_none())
+                })
+        })
+        .collect()
 }
 
 /// Members riding with `driver` right now.

@@ -130,3 +130,49 @@ fn a_loaded_world_edits_and_steps_in_lockstep_with_the_original() {
     }
     assert_eq!(a.save(), b.save());
 }
+
+/// A town's own save after a whole-map bulldoze loads, and loads as the
+/// same world (#113): the job-seeker queue still holds the ids of the
+/// people who left (dropped at night), walkers whose people have gone are
+/// still on the pavement (dropped at their next look), and side tables
+/// hold empty slots at their end.
+#[test]
+fn a_bulldozed_towns_own_save_loads_as_it_was() {
+    let mut w = World::new(201);
+    let mut player = scenarios::GridPlayer::new(&Zone::APART);
+    while w.time.tick < 2 * DAY + 9 * HOUR {
+        player.act(&mut w);
+        w.step();
+    }
+    assert!(w.citizens.len() > 300, "{} citizens", w.citizens.len());
+    w.economy.money += 1_000_000;
+    w.apply(Command::Bulldoze {
+        min: c(0, 0),
+        max: c(255, 255),
+    })
+    .expect("the whole map bulldozed");
+    for _ in 0..10 {
+        w.step();
+    }
+    let stale = w
+        .people
+        .seekers
+        .iter()
+        .filter(|&&id| !w.citizens.contains_key(id))
+        .count();
+    assert!(
+        w.people.seekers.len() > 4 * w.citizens.len() + 64 && stale > 0,
+        "{} seekers ({stale} gone) for {} citizens",
+        w.people.seekers.len(),
+        w.citizens.len()
+    );
+    // People who were walking when their house went are dropped from the
+    // pavement a moment later.
+    assert!(
+        w.walking.walkers.len() > w.citizens.len(),
+        "{} walkers",
+        w.walking.walkers.len()
+    );
+    let loaded = World::load(&w.save()).expect("the town's own save loads");
+    assert!(loaded == w, "{}", diff(&w, &loaded));
+}

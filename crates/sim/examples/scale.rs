@@ -103,7 +103,15 @@ fn free_cells(w: &World) -> [u32; 3] {
         if c.free()
             && let Some(z) = c.zone
         {
-            n[z as usize] += 1;
+            // By the demand each zone answers (houses and the town centre
+            // are homes; nothing grows on a square).
+            let k = match z {
+                Zone::Residential | Zone::Houses | Zone::Mixed => 0,
+                Zone::Commercial => 1,
+                Zone::Industrial => 2,
+                Zone::Square => continue,
+            };
+            n[k] += 1;
         }
     }
     n

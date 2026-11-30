@@ -6,6 +6,7 @@ use super::*;
 /// The fronts close enough to their stop line to decide, by node then lane
 /// order, and for each car of `queues.cars` its index among them
 /// (`usize::MAX`: not a front).
+#[inline(never)]
 pub(super) fn gather(
     net: &Net<'_>,
     traffic: &TrafficState,
@@ -99,7 +100,23 @@ pub(super) fn gather(
                 .map_or(0, |p| (p[usize::from(!v.forward)] / balance::VEHICLE_SPACING_M) as u16),
         });
     }
-    fronts.sort_by_key(|f| (key_index(f.node), f.idx));
+    // By node, then lane order: the fronts were found in lane order, so a
+    // count of them by node puts them in place (the records are large: each
+    // is copied once).
+    let mut start = vec![0u32; roads.nodes.slot_count() + 1];
+    for f in &fronts {
+        start[key_index(f.node) + 1] += 1;
+    }
+    for k in 1..start.len() {
+        start[k] += start[k - 1];
+    }
+    let mut place = vec![0u32; fronts.len()];
+    for (i, f) in fronts.iter().enumerate() {
+        let at = &mut start[key_index(f.node)];
+        place[*at as usize] = i as u32;
+        *at += 1;
+    }
+    let fronts: Vec<Front> = place.iter().map(|&i| fronts[i as usize]).collect();
     let mut front_of = vec![usize::MAX; cars.len()];
     for (p, f) in fronts.iter().enumerate() {
         front_of[f.idx] = p;
@@ -109,6 +126,7 @@ pub(super) fn gather(
 
 /// Advance every signal by the demand of the fronts and of the people
 /// waiting at its crossings (`walk_calls`).
+#[inline(never)]
 pub(super) fn call_signals(
     net: &Net<'_>,
     traffic: &mut TrafficState,

@@ -1,8 +1,8 @@
 //! Vehicle bodies never overlap: in grown cities of every layout, through
 //! the evening rush, with every roundabout size, no two bodies
 //! (`traffic::car_bodies`: each vehicle's own size at its exact pose)
-//! overlap by more than 5 cm at any tick, but for a rare brush (see the
-//! test) (`examples/overlap.rs` measures the same over more
+//! overlap by more than 5 cm at any tick, but for a rare brush of a few
+//! centimetres (see the test) (`examples/overlap.rs` measures the same over more
 //! seeds and prints the pairs).
 
 mod common;
@@ -26,7 +26,10 @@ fn overlaps(name: &str) -> (u64, u64, f32, String) {
             scenarios::organic(w);
         });
     }
-    let days = if name == "organic" { 6 } else { 9 };
+    if name == "european" {
+        scenarios::prebuilt(&mut w, scenarios::european);
+    }
+    let days = if matches!(name, "organic" | "european") { 6 } else { 9 };
     let rings = |w: &mut World| {
         if w.time.tick % HOUR == 1 {
             let (avenue, street): (&[R], &[R]) = match name {
@@ -78,21 +81,22 @@ fn vehicle_bodies_never_overlap_in_grown_cities() {
         "rings",
         "street_rings",
         "street_minis",
+        "european",
     ];
     let res = common::par_map(names, overlaps);
     for (name, (pairs, cars, deepest, first)) in names.iter().zip(res) {
         eprintln!("{name}: {pairs} overlapping pair-ticks, {cars} car-ticks, deepest {deepest:.2} m");
         assert!(cars > 100_000, "{name}: traffic to check ({cars} car-ticks)");
-        // (Known residue, open: now and then two bodies brush where paths
-        // converge (a lorry's tail swinging past a car at its line), and two
-        // long lorries leaving a two-lane ring side by side, the inner one
-        // standing on its exit path, touch while the outer one's tail is still
-        // on the curve; once it is out its body is laid straight along the
-        // lane (`drive::body_pose` keeps no memory of the movement it left),
-        // up to about half a metre for a few ticks. Under one pair in 10,000
-        // car-ticks; anything more is a rule broken.)
+        // (Known residue, open: now and then a body brushes another by a few
+        // centimetres where a turn cuts past a vehicle waiting at its line:
+        // a van turning into a pedestrian street past a car at its exit, a
+        // car entering a compact ring beside one queued in it. Rarer than one
+        // pair in 50,000 car-ticks and shallower than 0.2 m; anything more is
+        // a rule broken. Rarer still and deeper, not seen here: the moment a
+        // ring is built on an avenue that loses its turn pocket, and a U-turn
+        // at a two-road node over a car just out of it.)
         assert!(
-            pairs * 10_000 <= cars && deepest <= 0.75,
+            pairs * 50_000 <= cars && deepest <= 0.2,
             "{name}: bodies overlap ({pairs} pair-ticks, deepest {deepest:.2} m), first {first}"
         );
     }

@@ -289,8 +289,13 @@ fn an_old_save_gets_its_cars_parked_near_home() {
     let mut w = w0.clone();
     // As a save from before parking: no cars, no car trips.
     w.parking = Default::default();
-    for _ in 0..balance::CAR_SWEEP_TICKS + 1 {
+    // Until the sweep has just made every household's cars (a household
+    // moving in later gets its car at the next one, or when it is taken).
+    loop {
         w.step();
+        if w.time.tick.is_multiple_of(balance::CAR_SWEEP_TICKS) {
+            break;
+        }
     }
     parking::check(&w).unwrap();
     let owned: u32 = w.households.values().map(|h| h.cars as u32).sum();
@@ -404,4 +409,49 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
         (near as f32) < 0.15 * trips as f32,
         "{near} of {trips} drove about as far as their car stood"
     );
+}
+
+/// A driver arriving at a space held near a building that has gone (a road
+/// edit took its lot): the space is let go (#113: the long fuzz found the
+/// hold kept, so the running town and its reload parked differently).
+#[test]
+fn a_space_held_at_a_building_that_went_is_let_go() {
+    let mut w = grid_town(23, DAY + 8 * HOUR);
+    let mut done = 0;
+    for _ in 0..4 * HOUR {
+        w.step();
+        // A driver on the road with a space held where they are going.
+        let found = w.parking.trips.iter().find_map(|(&id, t)| {
+            let held = t.held()?;
+            let driving = matches!(w.citizens.get(id).map(|c| c.location),
+                Some(Location::Travelling(j)) if j.vehicle.is_some());
+            (driving && w.buildings.contains_key(t.to)).then_some((id, t.to, held))
+        });
+        let Some((id, to, held)) = found else { continue };
+        // (As a road edit's new blocks take a building's lot away; the car
+        // reaches the end of its drive.)
+        crate::growth::remove_buildings(&mut w, &[to]);
+        parking::ensure(&mut w);
+        let Some(car) = w.parking.trips.get(&id).map(|t| t.car) else {
+            continue;
+        };
+        if w.parking.occ.get(&held) != Some(&car) {
+            continue;
+        }
+        crate::day::car_arrived(&mut w, id, &[]);
+        assert!(!w.parking.trips.contains_key(&id));
+        assert!(
+            w.parking
+                .occ
+                .get(&held)
+                .is_none_or(|k| w.parking.cars[k].at == CarAt::Spot(held)),
+            "{held:?} still held"
+        );
+        parking::check(&w).unwrap();
+        done += 1;
+        if done == 3 {
+            break;
+        }
+    }
+    assert_eq!(done, 3, "three drivers whose destination went");
 }

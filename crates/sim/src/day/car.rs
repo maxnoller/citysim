@@ -180,13 +180,18 @@ pub(crate) fn walk_done(world: &mut World, id: CitizenId, party: &[CitizenId]) -
 
 /// The car of driver `id` reached the end of its drive: it stands on the space it was heading for (or the best one
 /// free now, or out of sight). True when they walk on from it (their arrival comes with the walk).
-pub(super) fn arrived(world: &mut World, id: CitizenId, riders: &[CitizenId]) -> bool {
+pub(crate) fn arrived(world: &mut World, id: CitizenId, riders: &[CitizenId]) -> bool {
     let Some(t) = world.parking.trips.get(&id).cloned() else {
         return false;
     };
+    // A space held for it that it does not take is let go.
+    let held = t.held();
     let Some(b) = world.buildings.get(t.to) else {
         world.parking.trips.remove(&id);
         parking::put(world, t.car, CarAt::Away);
+        if let Some(h) = held {
+            parking::release_hold(world, h, t.car);
+        }
         return false;
     };
     let door_path = crate::walk::door_path(b, who(world, id));
@@ -211,6 +216,11 @@ pub(super) fn arrived(world: &mut World, id: CitizenId, riders: &[CitizenId]) ->
             }
         }
         None => parking::put(world, t.car, CarAt::Away),
+    }
+    if let Some(h) = held
+        && spot != Some(h)
+    {
+        parking::release_hold(world, h, t.car);
     }
     // From a kerb space away from the door: on foot.
     let walk = spot.and_then(|s| reach(world, s)).and_then(|x| x.1);

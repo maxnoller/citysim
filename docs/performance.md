@@ -29,7 +29,13 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   - `stats::update` sums every building each tick; the midnight step pays every household (`life::payday`);
   - `drive::step` visits every node for signals and clears arrays sized to every segment slot.
 - Measure with the scale yardstick (`--example scale`, `docs/dev-tools.md`): it reports a tick, an edit, a preview
-  and a load phase by phase at 20,000 to 356,000 residents.
+  and a load phase by phase at 20,000 to 183,000 residents (356,000 before the European building forms). Compare two
+  builds by instructions per step on the same save (`--example step_cost`): wall time on a shared machine swings by
+  10 % and more, instruction counts by well under 1 %, and its state hash shows the behaviour stayed the same.
+- A change that only makes the step faster leaves the pinned checksum, the scenario CSVs and the saves exactly as
+  they were. Sorting by one integer key (`drive::rules::total_order_bits` for floats in `total_cmp`'s order) gives
+  the same order as a tuple comparison and costs far less; a stable sort that starts from last tick's order finds
+  it nearly done.
 - Lazily rebuilt indices (`world.cache`, `walking.net`, the driving tables) are keyed on version counters. Bump the
   counter when you change what they derive from, never rebuild them by hand.
 - Previews run on the frame for the junction tool (cached). Other plans are checked on ui's planner thread.

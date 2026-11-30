@@ -120,6 +120,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
         .take()
         .filter(|c| c.version == world.versions.roads);
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
+    // Cars of a changed box: put back on the lane they came from, or kept
+    // in it just past the line.
+    let mut unboxed: Vec<VehicleId> = Vec::new();
     for id in ids {
         if let Some(ch) = &change
             && !concerns(world, id, ch)
@@ -149,6 +152,7 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
                     jm.to_lane = to_lane;
                     jm.distance = jm.distance.min(length);
                     ok = true;
+                    unboxed.push(id);
                 }
                 _ => {
                     v.junction = None;
@@ -156,6 +160,7 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
                         v.segment = Some(jm.from);
                         v.progress = v.progress.min(seg.length);
                         set_pose(&world.roads, v);
+                        unboxed.push(id);
                     }
                 }
             }
@@ -191,6 +196,59 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
         } else if !valid {
             // Untracked vehicle (no trip): just let it finish its segment.
             world.vehicles[id].route.clear();
+        }
+    }
+    make_room(world, &unboxed);
+}
+
+/// Cars of a changed box (`moved`) keep their place, and the cars behind
+/// them on the lane they came from give way to their bodies: on each such
+/// lane every car keeps a bumper gap behind the one ahead (moved back as
+/// far as needed, to the lane's start at most). A car in a box counts at
+/// its line plus its distance in. A ring built under traffic keeps the
+/// cars just into its box, and puts those of a box it replaced back at the
+/// line, where others already wait.
+fn make_room(world: &mut World, moved: &[VehicleId]) {
+    /// A lane: segment, direction, lane.
+    type LaneOf = (SegmentId, bool, u8);
+    // (lane, progress along it, id, on the lane: may be moved back)
+    let at = |v: &Vehicle| -> Option<(LaneOf, f32, bool)> {
+        match &v.junction {
+            Some(jm) => Some(((jm.from, v.forward, jm.from_lane), v.progress + jm.distance, false)),
+            None => Some(((v.segment?, v.forward, v.lane), v.progress, true)),
+        }
+    };
+    let lanes: std::collections::BTreeSet<LaneOf> = moved
+        .iter()
+        .filter_map(|&id| world.vehicles.get(id))
+        .filter_map(|v| at(v).map(|x| x.0))
+        .collect();
+    if lanes.is_empty() {
+        return;
+    }
+    let mut on: std::collections::BTreeMap<LaneOf, Vec<(f32, VehicleId, bool)>> = Default::default();
+    for (id, v) in world.vehicles.iter() {
+        if let Some((lane, p, movable)) = at(v)
+            && lanes.contains(&lane)
+        {
+            on.entry(lane).or_default().push((p, id, movable));
+        }
+    }
+    for (_, mut cars) in on {
+        // Front first (ties: by id).
+        cars.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        for k in 1..cars.len() {
+            let (ahead, (_, me, movable)) = (cars[k - 1], cars[k]);
+            let a = &world.vehicles[ahead.1];
+            let need = (a.class.dims()[0] + world.vehicles[me].class.dims()[0]) * 0.5 + balance::BUMPER_GAP_M;
+            let (limit, ahead_speed) = ((ahead.0 - need).max(0.0), a.speed);
+            let v = &mut world.vehicles[me];
+            if movable && v.progress > limit {
+                v.progress = limit;
+                v.speed = v.speed.min(ahead_speed);
+                set_pose(&world.roads, v);
+                cars[k].0 = limit;
+            }
         }
     }
 }

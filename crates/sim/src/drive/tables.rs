@@ -173,6 +173,7 @@ pub(super) fn pocket_start(pockets: &[[f32; 2]], s: SegmentId, forward: bool, st
 }
 
 /// Make sure the stop lines and routing delays match the junctions.
+#[inline(never)]
 pub(crate) fn ensure_tables(world: &mut World) {
     if world.cache.setbacks_key != Some(world.traffic.junctions_version) {
         // Every junction's set-back stop lines (read before a junction's

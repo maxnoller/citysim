@@ -233,7 +233,8 @@ half): always re-check ids held across frames.
 - Set-back stop lines (`JunctionState::lane_hold(arm, lane)`, `build_wait_limits`): where a long vehicle's turn sweeps
   over the spot where cars wait in another lane, that lane's line is further back (as far as needed, at most
   `MAX_STOP_SETBACK_M` 6 m), for everyone. Only the movements long vehicles make count (preferred movements, never from
-  a pocket, left from the inner lane where the arm has a pocket); the waiting spot faces along its lane. A lorry that
+  a pocket, left from the inner lane where the arm has a pocket, never to or from a pedestrian street: deliveries there
+  come by van); the waiting spot faces along its lane. A lorry that
   could not reach its lane and drives a movement lorries do not make enters only while no car stands in the lanes it
   sweeps beyond their lines, and those lanes' cars keep back while it is in the box (`JunctionState::sweep_hold`).
 - `junction::junction_shape(world, node, extra) -> Option<JunctionShape { node, pos, arms: Vec<ArmCut>, outline }>`
@@ -488,7 +489,9 @@ half): always re-check ids held across frames.
   a node a changed road meets, or bound for a place within the access search (`ACCESS_SEARCH_CELLS` + 1 cells) of a
   changed piece. Broken routes go to the front of the queue. Cars elsewhere keep their routes (a new road far from
   them is not considered until their next trip). A road change not made by a command and not noted (none today)
-  queues every car.
+  queues every car. A car in a junction box the edit changed keeps its movement if the new junction has it (at its
+  line, as far in as before) or is put back at the line it came from; the cars behind it on that lane are moved back
+  as far as its body needs (`traffic::sync`, `make_room`: a ring built under traffic).
 
 ### Driving rules
 
@@ -647,7 +650,8 @@ half): always re-check ids held across frames.
 Every household car is a real car (`world.parking.cars`, keyed `(household, number)`, `CarKey`): it stands on a
 parking space (`CarAt::Spot`), drives as a vehicle (`CarAt::Road`), or is out of sight (`CarAt::Away`: on a trip made
 off the map, or left where no space could be found: a garage or car park not on the map). A space holds at most one
-car; a car is in one place (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
+car; a car is in one place; a space is taken only by the car standing on it or by a car trip holding it, and a hold
+the car does not end on is let go (`parking::check`, part of `World::check_sim_invariants`, so the fuzz, undo and
 damaged-save searches check it). A resident leaving the city, or put back by undo, ends any car trip of theirs
 (`day::drop_car_trip`).
 

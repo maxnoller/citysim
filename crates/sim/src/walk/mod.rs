@@ -354,9 +354,8 @@ pub(crate) fn tick(world: &mut World) {
     for (id, party) in arrived {
         crate::day::walk_arrived(world, id, &party);
     }
-    // The zebra states as the walkers left them (what is drawn and read
-    // between ticks; `prepare` gathers them again before the cars move).
-    gather(world);
+    // (The zebra states are gathered by `prepare` before the cars move,
+    // from the walkers as they are then.)
 }
 
 /// The places at kerbs are worked out every this many ticks (people walk to

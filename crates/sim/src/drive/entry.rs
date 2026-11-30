@@ -6,6 +6,7 @@ use super::*;
 /// Decide every front's entry (`Front::permit`, `held_by_box`). Returns, by
 /// lane key, whether that lane's front car waits at a red light (waiting
 /// there does not count towards giving up).
+#[inline(never)]
 pub(super) fn decide(
     net: &Net<'_>,
     traffic: &mut TrafficState,
@@ -403,6 +404,12 @@ fn junction_entries(
         }
     }
     let mut order: Vec<usize> = (0..fronts.len()).collect();
+    // Each front's class and batch, worked out once for the sort.
+    let keys: Vec<(u8, bool)> = if all_way || j.arms.len() < 3 {
+        Vec::new()
+    } else {
+        fronts.iter().map(|f| (class(j, f), in_batch(f))).collect()
+    };
     order.sort_by(|&x, &y| {
         let (fx, fy) = (&fronts[x], &fronts[y]);
         if all_way {
@@ -411,10 +418,10 @@ fn junction_entries(
             return fy
                 .go_before
                 .cmp(&fx.go_before)
-                .then(at_stop(fy).cmp(&at_stop(fx)))
-                .then(fy.wait.cmp(&fx.wait))
-                .then(fx.eta.total_cmp(&fy.eta))
-                .then(fx.idx.cmp(&fy.idx));
+                .then_with(|| at_stop(fy).cmp(&at_stop(fx)))
+                .then_with(|| fy.wait.cmp(&fx.wait))
+                .then_with(|| fx.eta.total_cmp(&fy.eta))
+                .then_with(|| fx.idx.cmp(&fy.idx));
         }
         // Committed first: a car let go last tick is pulling up to its line
         // and keeps its turn (it stops behind the line, so it needs a moment
@@ -429,21 +436,23 @@ fn junction_entries(
             return fy
                 .wait
                 .cmp(&fx.wait)
-                .then(fy.go_before.cmp(&fx.go_before))
-                .then(fx.idx.cmp(&fy.idx));
+                .then_with(|| fy.go_before.cmp(&fx.go_before))
+                .then_with(|| fx.idx.cmp(&fy.idx));
         }
         fy.go_before
             .cmp(&fx.go_before)
-            .then(class(j, fy).cmp(&class(j, fx)))
-            .then(if both_go {
-                (fx.d_line - fx.back).total_cmp(&(fy.d_line - fy.back))
-            } else {
-                std::cmp::Ordering::Equal
+            .then_with(|| keys[y].0.cmp(&keys[x].0))
+            .then_with(|| {
+                if both_go {
+                    (fx.d_line - fx.back).total_cmp(&(fy.d_line - fy.back))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
             })
-            .then(in_batch(fy).cmp(&in_batch(fx)))
-            .then(fx.eta.total_cmp(&fy.eta))
-            .then(fy.wait.cmp(&fx.wait))
-            .then(fx.idx.cmp(&fy.idx))
+            .then_with(|| keys[y].1.cmp(&keys[x].1))
+            .then_with(|| fx.eta.total_cmp(&fy.eta))
+            .then_with(|| fy.wait.cmp(&fx.wait))
+            .then_with(|| fx.idx.cmp(&fy.idx))
     });
     for (rank, &fi) in order.iter().enumerate() {
         let f = fronts[fi];

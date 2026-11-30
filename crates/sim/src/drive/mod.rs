@@ -83,15 +83,19 @@ pub(super) struct Net<'a> {
 /// One tick of driving, in phases (the order is the model: see the module
 /// docs and `docs/simulation.md`).
 pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
+    use crate::prof::span;
     let now = world.time.tick;
+    let prep = span("drive.prepare");
     // People waiting at signalled crossings call their phase (`walk`).
     let walk_calls = crate::walk::calls(world);
     // Stop lines for the current junction geometry.
     ensure_tables(world);
     remove_lost(world, ended);
+    drop(prep);
     // Lane choices are made every other tick (a car decides a twentieth
     // of a second later; half the cost).
     if now.is_multiple_of(2) {
+        let _p = span("drive.lanes");
         lane_changes(world);
     }
 
@@ -115,21 +119,35 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         now,
     };
     // 1. Who is where.
-    let mut queues = Queues::of(roads, vehicles);
+    let p = span("drive.queues");
+    let mut queues = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks);
+    drop(p);
     // 2. The front cars close to their stop lines.
+    let p = span("drive.fronts");
     let (mut fronts, front_of) = fronts::gather(&net, traffic, vehicles, &queues);
+    drop(p);
     // 3. Signals, by the demand of those fronts and of people waiting.
+    let p = span("drive.signals");
     fronts::call_signals(&net, traffic, &fronts, &queues, &walk_calls);
+    drop(p);
     // 4. Who may enter which box.
+    let p = span("drive.entry");
     let held_by_red = entry::decide(&net, traffic, cache, vehicles, &mut fronts, &mut queues);
+    drop(p);
     // 5. Cars inside boxes move (and leave them).
+    let p = span("drive.boxes");
     boxes::move_boxed(&net, traffic, cache, vehicles, &mut queues);
+    drop(p);
     // 6. and 7. Cars on lanes move (and enter boxes, arrive).
+    let p = span("drive.motion");
     let ghosts = motion::ghosts(&net, traffic, vehicles, &queues);
     let motion::Moved { entered, mut done } =
         motion::move_lanes(&net, traffic, cache, vehicles, &fronts, &front_of, &queues, &ghosts);
+    drop(p);
     // 8. Waiting, re-planning, giving up; deadlocks inside boxes.
+    let p = span("drive.waits");
     waits::count_waits(&net, traffic, cache, vehicles, &held_by_red, &entered, &mut done);
+    drop(p);
     // Where the cars are, for the people at zebras (walk.rs; a car that
     // changed lanes or entered a box this tick is still found by its
     // junction).
@@ -147,6 +165,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
 }
 
 /// Vehicles that lost their road leave it.
+#[inline(never)]
 fn remove_lost(world: &mut World, ended: &mut Vec<Ended>) {
     let lost: Vec<VehicleId> = world
         .vehicles

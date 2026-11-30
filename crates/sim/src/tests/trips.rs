@@ -605,3 +605,31 @@ fn no_road_is_looked_for_far_off_the_map() {
     }
     assert!(w.cache.access_near(&w.roads, [100.0, 1028.0]).is_some());
 }
+
+/// Someone on foot with a companion who has to go on off screen (their walk
+/// lost its way): the companion walking beside them goes with them, not on
+/// foot on the map without a walker (#113: the long fuzz found it).
+#[test]
+fn a_walk_that_goes_off_screen_takes_its_party_along() {
+    let mut w = town(31);
+    let (id, near, _) = driver_at_home_where(&mut w, true);
+    let hid = w.citizens[id].household;
+    let other = w.households[hid]
+        .citizens
+        .iter()
+        .copied()
+        .find(|&m| m != id)
+        .expect("a household of two or more");
+    day::go(&mut w, id, near, TripPurpose::Shopping, &[other]);
+    assert_eq!(journey(&w, id).mode, TravelMode::Walking);
+    let j = journey(&w, other);
+    assert_eq!((j.mode, j.driver), (TravelMode::Walking, Some(id)), "beside them");
+    assert!(w.walking.walkers.get(&id).is_some_and(|wk| wk.party == vec![other]));
+    // (As `walk::reroute` does when no way is left.)
+    w.walking.walkers.remove(&id);
+    day::continue_off_screen(&mut w, id);
+    let (a, b) = (journey(&w, id), journey(&w, other));
+    assert!(a.arrive_tick.is_some() && b.arrive_tick == a.arrive_tick, "{a:?} {b:?}");
+    assert_eq!(b.driver, None);
+    w.check_sim_invariants().unwrap();
+}

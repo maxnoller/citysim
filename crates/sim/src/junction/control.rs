@@ -176,8 +176,7 @@ pub(crate) fn build_state(
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
         let pairs = build_tables(&movements);
-        let lanes_in: Vec<u8> = arms.iter().map(|a| a.lanes_in).collect();
-        let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &lanes_in);
+        let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
         let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);
         (
@@ -189,6 +188,7 @@ pub(crate) fn build_state(
                 lane_holds,
                 long_makes: makes,
                 sweep_holds,
+                ..ClearTable::default()
             },
         )
     };
@@ -210,7 +210,7 @@ pub(crate) fn build_state(
         Some(o) if same_shape && o.plan == plan => o.signal,
         _ => fresh_signal(plan.as_ref()),
     };
-    JunctionState {
+    let mut state = JunctionState {
         setting,
         control,
         queue: vec![0; deg],
@@ -232,7 +232,9 @@ pub(crate) fn build_state(
         phase_count: old.filter(|_| same_shape).map_or(0, |o| o.phase_count),
         ring,
         ring_geom,
-    }
+    };
+    state.ensure_index();
+    state
 }
 
 /// A signal starting on its main through phase.

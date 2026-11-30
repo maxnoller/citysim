@@ -256,7 +256,7 @@ pub fn diff(a: &World, b: &World) -> String {
     }
     cmp!(
         seed, rng, time, roads, zoning, buildings, households, vehicles, economy, demand, stats, versions, traffic,
-        growth, citizens, people
+        growth, citizens, people, walking, parking, services
     );
     if a.people.stats != b.people.stats {
         out.push("people.stats");
@@ -333,15 +333,11 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
         .flat_map(|&(a, b, _)| [a, b])
         .filter(|&x| rect.contains(x))
         .collect();
+    // (As `command::plan::quad_of_rect` makes it.)
     let rect_quad = {
-        let (lo, hi) = (rect.min.center(), rect.max.center());
-        let h = CELL_SIZE / 2.0;
-        [
-            [lo[0] - h, lo[1] - h],
-            [hi[0] + h, lo[1] - h],
-            [hi[0] + h, hi[1] + h],
-            [lo[0] - h, hi[1] + h],
-        ]
+        let (x0, y0) = (rect.min.x as f32 * CELL_SIZE, rect.min.y as f32 * CELL_SIZE);
+        let (x1, y1) = ((rect.max.x + 1) as f32 * CELL_SIZE, (rect.max.y + 1) as f32 * CELL_SIZE);
+        [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
     };
     for b in before.buildings.values() {
         // A building on the world lattice reports its cells, one on another
@@ -369,21 +365,30 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
     }
 }
 
-/// Two convex quads overlap by more than touching (separating axes, as
-/// the bulldozer decides).
+/// Two convex quads overlap by more than touching, as the bulldozer
+/// decides (`command::plan::quads_overlap`): `a` shrunk by 5 cm towards its
+/// centre, then separating axes.
 fn convex_quads_overlap(a: &[[f32; 2]; 4], b: &[[f32; 2]; 4]) -> bool {
-    for q in [a, b] {
+    let c = [
+        (a[0][0] + a[1][0] + a[2][0] + a[3][0]) * 0.25,
+        (a[0][1] + a[1][1] + a[2][1] + a[3][1]) * 0.25,
+    ];
+    let a: [[f32; 2]; 4] = a.map(|p| {
+        let d = [c[0] - p[0], c[1] - p[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-6);
+        [p[0] + d[0] / l * 0.05, p[1] + d[1] / l * 0.05]
+    });
+    for q in [&a, b] {
         for i in 0..4 {
             let (p, r) = (q[i], q[(i + 1) % 4]);
-            let l = ((r[0] - p[0]).powi(2) + (r[1] - p[1]).powi(2)).sqrt().max(1e-6);
-            let n = [(p[1] - r[1]) / l, (r[0] - p[0]) / l];
+            let n = [p[1] - r[1], r[0] - p[0]];
             let proj = |x: &[[f32; 2]; 4]| {
                 x.iter()
                     .map(|v| v[0] * n[0] + v[1] * n[1])
                     .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)))
             };
-            let ((a0, a1), (b0, b1)) = (proj(a), proj(b));
-            if a1 <= b0 + 0.04 || b1 <= a0 + 0.04 {
+            let ((a0, a1), (b0, b1)) = (proj(&a), proj(b));
+            if a1 < b0 || b1 < a0 {
                 return false;
             }
         }

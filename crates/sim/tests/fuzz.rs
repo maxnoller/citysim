@@ -178,6 +178,9 @@ struct FuzzOpts {
     legacy_permille: u32,
     /// No random commands before this tick (lets a busy city grow first).
     calm_until: u64,
+    /// Bulldoze the whole map once at this tick (then reload): what a
+    /// player who starts again does, and what leaves the most behind.
+    wipe_at: Option<u64>,
 }
 
 /// Run a randomised game: a growing city (GridPlayer) plus random player
@@ -189,6 +192,7 @@ fn fuzz(o: FuzzOpts, checkpoints: &[u64]) -> (World, Vec<Vec<u8>>) {
     let mut saves = Vec::new();
     let mut next_cp = 0;
     let mut commands = 0u32;
+    let mut wiped = false;
     while w.time.tick < o.ticks {
         // A burst of steps (up to ~1 in-game hour), interrupted at
         // checkpoints so all runs save at the same ticks.
@@ -219,7 +223,34 @@ fn fuzz(o: FuzzOpts, checkpoints: &[u64]) -> (World, Vec<Vec<u8>>) {
         if cmd_rng.below(1000) < o.reload_permille {
             let bytes = w.save();
             let loaded = World::load(&bytes).expect("own save loads");
-            assert!(loaded == w, "load(save()) differs at tick {}", w.time.tick);
+            assert!(
+                loaded == w,
+                "seed {}: load(save()) differs at tick {}: {}",
+                o.seed,
+                w.time.tick,
+                common::diff(&w, &loaded)
+            );
+            w = loaded;
+        }
+        if o.wipe_at.is_some_and(|t| w.time.tick >= t) && !wiped {
+            wiped = true;
+            w.economy.money += 1_000_000;
+            let all = Command::Bulldoze {
+                min: c(0, 0),
+                max: c(MAP_CELLS - 1, MAP_CELLS - 1),
+            };
+            if o.check {
+                apply_checked(&mut w, all);
+            } else {
+                let _ = w.apply(all);
+            }
+            let loaded = World::load(&w.save()).expect("own save after a wipe loads");
+            assert!(
+                loaded == w,
+                "seed {}: load(save()) after the wipe differs: {}",
+                o.seed,
+                common::diff(&w, &loaded)
+            );
             w = loaded;
         }
         // Keep the city funded so the fuzz keeps building.
@@ -309,6 +340,7 @@ fn fuzz_commands_and_steps_keep_the_world_consistent() {
                 reload_permille: 0,
                 legacy_permille: 40,
                 calm_until: 0,
+                wipe_at: None,
             },
             &[],
         );
@@ -339,6 +371,7 @@ fn fuzz_long() {
                 reload_permille: 20,
                 legacy_permille: 0,
                 calm_until: 0,
+                wipe_at: None,
             },
             &[],
         );
@@ -370,6 +403,7 @@ fn fuzz_is_deterministic_and_save_load_keeps_lockstep() {
         reload_permille: 0,
         legacy_permille: 0,
         calm_until: 0,
+        wipe_at: None,
     };
     let (a, sa) = fuzz(opts, &cps);
     let (b, sb) = fuzz(opts, &cps);
@@ -410,6 +444,7 @@ fn fuzz_determinism_long() {
             reload_permille: 0,
             legacy_permille: 0,
             calm_until: 0,
+            wipe_at: None,
         };
         let (_, sa) = fuzz(opts, &cps);
         let (_, sb) = fuzz(opts, &cps);
@@ -441,6 +476,7 @@ fn fuzz_a_busy_city_through_rush_hour() {
             reload_permille: 0,
             legacy_permille: 0,
             calm_until: 2 * DAY + HOUR,
+            wipe_at: None,
         },
         &[],
     );
@@ -477,6 +513,7 @@ fn busy_city_save_load_lockstep() {
         reload_permille: 0,
         legacy_permille: 0,
         calm_until: 2 * DAY,
+        wipe_at: None,
     };
     let (a, sa) = fuzz(opts, &cps);
     sanity(&a);
@@ -508,6 +545,32 @@ fn fuzz_busy_cities_long() {
                 reload_permille: 30,
                 legacy_permille: 0,
                 calm_until: 2 * DAY + seed % 8 * HOUR,
+                wipe_at: None,
+            },
+            &[],
+        );
+        sanity(&w);
+    }
+}
+
+/// The long busy-city fuzz in short, always run: a grown city torn at by
+/// random edits through the afternoon, bulldozed whole, and torn at again,
+/// checked after every command and replaced by its own save, loaded, now
+/// and then (#113: the long runs, ignored by CI, had stopped passing
+/// unseen; this one fails on the refused save they found).
+#[test]
+fn fuzz_a_busy_city_with_reloads() {
+    for seed in [300, 301] {
+        let (w, _) = fuzz(
+            FuzzOpts {
+                seed,
+                ticks: 2 * DAY + 14 * HOUR,
+                check: true,
+                full_every: 100,
+                reload_permille: 120,
+                legacy_permille: 0,
+                calm_until: 2 * DAY + 6 * HOUR,
+                wipe_at: Some(2 * DAY + 10 * HOUR),
             },
             &[],
         );

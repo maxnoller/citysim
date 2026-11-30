@@ -452,6 +452,26 @@ pub(crate) fn ensure(world: &mut World) {
     }
 }
 
+/// Every space taken in the occupancy (while it is kept up to date) is the
+/// place its car stands, or held for it by a car trip under way.
+pub(crate) fn check_claims(world: &World) -> Result<(), String> {
+    let p = &world.parking;
+    if !p.occ_ok {
+        return Ok(());
+    }
+    let held: std::collections::BTreeSet<(SpotKey, CarKey)> =
+        p.trips.values().filter_map(|t| t.held().map(|s| (s, t.car))).collect();
+    for (&s, &k) in &p.occ {
+        let stands = p.cars.get(&k).is_some_and(|c| c.at == CarAt::Spot(s));
+        if !stands && !held.contains(&(s, k)) {
+            return Err(format!(
+                "{s:?} is taken by {k:?}, which neither stands there nor is coming to it"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Occupancy from the cars and the spaces held for cars on their way; a car on a space that no longer exists (a
 /// road edit, a building rebuilt) is parked again near where it stood.
 fn rebuild_occ(world: &mut World) {
@@ -1261,7 +1281,7 @@ pub fn check(world: &World) -> Result<(), String> {
             return Err(format!("trip of {id:?}: car {:?} held by {:?}", t.car, c.holder));
         }
     }
-    Ok(())
+    check_claims(world)
 }
 
 // -------------------------------------------------------------- saves ----
