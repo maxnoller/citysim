@@ -14,7 +14,8 @@
 //! `<scenario>_seed<k>_days.csv` (residents, money and the budget per day)
 //! and `<scenario>_seed<k>_hours.csv` (per in-game hour: mean and peak cars
 //! on the road, the share of cars with an identified driver, trucks, cars
-//! given up, departures waiting). `--days N` overrides the length.
+//! given up, departures waiting). `--days N` overrides the length;
+//! `--first-seed k` runs seeds `k..k + n` instead (a sweep in pieces).
 //! `CITYSIM_HEADLESS_SAVES=dir` also writes each run's final save and the
 //! same world loaded and saved again (`<scenario>_seed<k>[_reload].citysave`).
 //! "min" is real minutes assuming the player runs at 2.5x on average.
@@ -929,11 +930,12 @@ fn main() {
     };
     let seeds = flag("--seeds");
     let days = flag("--days");
+    let first = flag("--first-seed").unwrap_or(1) as u64;
     if let Some(seeds) = seeds {
         let jobs: Vec<(&Scenario, u64)> = SCENARIOS
             .iter()
             .filter(|sc| args.is_empty() || args.iter().any(|a| a == sc.name))
-            .flat_map(|sc| (1..=seeds as u64).map(move |k| (sc, k)))
+            .flat_map(|sc| (first..first + seeds as u64).map(move |k| (sc, k)))
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         // One run per core (`CITYSIM_HEADLESS_THREADS=n` caps it).
