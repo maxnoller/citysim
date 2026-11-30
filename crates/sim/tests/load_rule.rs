@@ -131,6 +131,18 @@ fn edited_towns_load_as_they_were_saved() {
     par_map(seeds(1..=4), |s| search(s, 24));
 }
 
+/// The searches that found a fault, each up to the action that showed it:
+/// seeds 4 and 10, a block grid a load laid out again (#118) or did not
+/// know (a grid whose roads had gone); 15, a car's stale destination node
+/// that made the loader refuse the town's own save; 57, a ring an edit next
+/// door would refuse now, dropped by the load.
+#[test]
+fn searches_that_found_a_fault_load_as_saved() {
+    par_map([(4, 19), (10, 8), (15, 2), (57, 40)], |(seed, actions)| {
+        search(seed, actions)
+    });
+}
+
 /// The same search, longer and on many more seeds (weekly, with the long
 /// fuzz runs).
 #[test]
