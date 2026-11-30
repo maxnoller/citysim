@@ -277,6 +277,42 @@ pub(crate) fn follow_roads(world: &mut World, change: Option<&crate::derived::Ro
     }
 }
 
+/// The turn pockets of piece `s` (`lens`, as `junction::pocket_lengths`: `[at b, at a]`) where it is a reserved strip
+/// with a tram stop: each ends short of the island platform (its half, the tram's, and 2 m), or there is none (too
+/// short for `POCKET_MIN_M`). Elsewhere as they are.
+pub fn island_pockets(world: &World, s: SegmentId, mut lens: [f32; 2]) -> [f32; 2] {
+    if track_on(world, s) != Some(TrackKind::Reserved) || lens == [0.0; 2] {
+        return lens;
+    }
+    let Some(seg) = world.roads.segments.get(s) else {
+        return lens;
+    };
+    let half = balance::VEHICLE_BODY_M[8][0] * 0.5 + 2.0;
+    let (sa, sb) = (
+        crate::junction::setback(world, seg.a, s),
+        crate::junction::setback(world, seg.b, s),
+    );
+    for (id, st) in world.transit.stops.iter() {
+        if st.segment != s
+            || !world
+                .transit
+                .lines
+                .values()
+                .any(|l| l.fleet.is_tram() && l.stops().any(|x| x == id))
+        {
+            continue;
+        }
+        lens[0] = lens[0].min(seg.length - sb - (st.from_a + half));
+        lens[1] = lens[1].min(st.from_a - half - sa);
+    }
+    for l in &mut lens {
+        if *l < balance::POCKET_MIN_M {
+            *l = 0.0;
+        }
+    }
+    lens
+}
+
 /// Track on a piece that is not there, or a strip off an avenue.
 pub(crate) fn check_tracks(world: &World) -> Result<(), String> {
     for (&s, t) in &world.transit.tracks {

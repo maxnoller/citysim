@@ -247,10 +247,11 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
         let (_, p, h) = pick?;
         let (fwd, right) = ([h.cos(), h.sin()], [-h.sin(), h.cos()]);
         let o = [fwd[0] * 0.9 - right[0] * 0.45, fwd[1] * 0.9 - right[1] * 0.45];
-        let (focus_ahead, dist, pitch) = if kind == "tramsignal" {
-            (22.0, 46.0, 0.55)
-        } else {
-            (4.0, 38.0, 0.45)
+        let (focus_ahead, dist, pitch) = match kind {
+            "tramsignal" => (22.0, 46.0, 0.55),
+            // At a stop: from higher up, the platform and the people on it.
+            "tram" => (0.0, 30.0, 0.8),
+            _ => (4.0, 38.0, 0.45),
         };
         return Some(CameraPose {
             focus: Vec3::new(p[0] + fwd[0] * focus_ahead, 1.5, p[1] + fwd[1] * focus_ahead),

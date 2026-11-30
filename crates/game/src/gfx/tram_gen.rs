@@ -128,17 +128,14 @@ pub fn tram_model(number: u16, lod: Lod) -> MeshBuilder {
         let mid = (sections[2].0 + sections[2].1) * 0.5;
         let (base, shoe) = (top + 0.22, citysim_sim::balance::TRAM_WIRE_HEIGHT_M - 0.05);
         let knee = Vec3::new(mid - 0.9, (base + shoe) * 0.5 + 0.1, 0.0);
+        // An arm: a thin bar from `a` to `b` in the tram's middle plane, both faces.
         let arm = |m: &mut MeshBuilder, a: Vec3, b: Vec3| {
-            let d = b - a;
-            let steps = 6;
-            for i in 0..steps {
-                let p = a + d * (i as f32 + 0.5) / steps as f32;
-                let h = d.length() / steps as f32 * 0.55;
-                m.cuboid(
-                    p - Vec3::new(h.min(0.2), h, 0.04),
-                    p + Vec3::new(h.min(0.2), h, 0.04),
-                    PANTO,
-                );
+            let d = (b - a).normalize_or_zero();
+            let p = Vec3::new(-d.y, d.x, 0.0) * 0.035;
+            for z in [-0.03f32, 0.03] {
+                let o = Vec3::new(0.0, 0.0, z);
+                let n = Vec3::new(0.0, 0.0, z.signum());
+                m.quad_facing([a - p + o, b - p + o, b + p + o, a + p + o], n, PANTO);
             }
         };
         arm(&mut m, Vec3::new(mid + 0.3, base, 0.0), knee);

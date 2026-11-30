@@ -121,8 +121,11 @@ pub(crate) struct Derived {
     pub setbacks_key: Option<u64>,
     /// Turn pocket lengths per segment slot, `[travel a -> b (at b), b -> a
     /// (at a)]`, metres (0: none), built with `setbacks`
-    /// (`junction::pocket_lengths`).
+    /// (`junction::pocket_lengths`, short of tram islands:
+    /// `transit::island_pockets`), for `(junctions_version,
+    /// transit.version)` `pockets_key`.
     pub pockets: Vec<[f32; 2]>,
+    pub pockets_key: Option<(u64, u64)>,
     /// Expected junction wait per segment slot and direction, for routing
     /// (`drive::build_route_delays`), for `(junctions_version,
     /// control_version)` `route_delay_key`.
