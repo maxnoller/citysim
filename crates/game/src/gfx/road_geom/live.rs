@@ -485,6 +485,28 @@ impl LiveLayout {
             })
     }
 
+    /// The segments whose centre line's box, grown by [`BOX_PAD_M`], meets
+    /// the box `lo..hi`, in id (slot) order.
+    pub fn segs_in(&self, lo: Vec2, hi: Vec2) -> Vec<SegmentId> {
+        let (b0, b1) = (chunk_of(lo, BOX_BUCKET_M), chunk_of(hi, BOX_BUCKET_M));
+        let mut v: Vec<SegmentId> = (b0.y..=b1.y)
+            .flat_map(|y| (b0.x..=b1.x).map(move |x| IVec2::new(x, y)))
+            .flat_map(|b| self.by_box.get(&b).into_iter().flatten())
+            .filter_map(|&i| self.segs[i].as_ref())
+            .filter(|e| {
+                let (slo, shi) = seg_box(&e.layout);
+                slo.x - BOX_PAD_M <= hi.x
+                    && shi.x + BOX_PAD_M >= lo.x
+                    && slo.y - BOX_PAD_M <= hi.y
+                    && shi.y + BOX_PAD_M >= lo.y
+            })
+            .map(|e| e.sig.id)
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// The whole layout at once (tests).
     #[cfg(test)]
     pub fn flatten(&self) -> RoadLayout {

@@ -21,6 +21,8 @@
 //!
 //! `CITYSIM_DEMO_POP=n` overrides the population target, `CITYSIM_DEMO_HOUR=h`
 //! the time of day the fast-forward stops at (default 08:00, morning rush).
+//! `CITYSIM_DEMO_SAVE=file` loads that save instead of building the town (the
+//! kind still places the camera).
 //!
 //! A built world is cached as a save (`~/.cache/citysim/demos`, shared by all
 //! checkouts) and loaded in well under a second next time, until the
@@ -254,6 +256,20 @@ fn cache_dir() -> Option<std::path::PathBuf> {
 /// `Cargo.lock`), so a simulation edit never loads a stale city. Saves load
 /// in lockstep with the world that was saved (`World::save` / `load`).
 fn cached_build(kind: DemoKind, seed: u64) -> World {
+    // `CITYSIM_DEMO_SAVE=file`: that save instead (a city grown elsewhere,
+    // such as the scale yardstick's; the kind still places the camera).
+    if let Some(path) = std::env::var_os("CITYSIM_DEMO_SAVE").filter(|p| !p.is_empty()) {
+        let loaded = std::fs::read(&path)
+            .map_err(|e| format!("{e}"))
+            .and_then(|b| World::load(&b).map_err(|e| format!("{e:?}")));
+        match loaded {
+            Ok(w) => return w,
+            Err(e) => warn!(
+                "CITYSIM_DEMO_SAVE: cannot load {}: {e}",
+                std::path::Path::new(&path).display()
+            ),
+        }
+    }
     let Some(dir) = cache_dir() else {
         return build(kind, seed);
     };

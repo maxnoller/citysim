@@ -66,9 +66,9 @@ impl FitCache {
     /// Forget what the roads changed: the fits of the cells near road edges
     /// that changed (everything for a new world), and the cells' land
     /// shapes' index (made again the first time a shape is wanted). The
-    /// cells dropped, and those of new blocks (`grid`: the zoning changes of
-    /// the frame), are fitted again in the background.
-    pub(super) fn follow(&mut self, world: &World, edges: &RoadEdges, grid: Option<&[citysim_sim::changes::Area]>) {
+    /// cells dropped are fitted again in the background; cells of new
+    /// blocks when they are first drawn.
+    pub(super) fn follow(&mut self, world: &World, edges: &RoadEdges) {
         if self.key == edges.key {
             return;
         }
@@ -77,8 +77,8 @@ impl FitCache {
         // its lattice: a lattice made again for a changed road lies
         // there too): only the cells of changed buckets go.
         let mut again: Vec<CellRef> = Vec::new();
-        match (&edges.changed, grid) {
-            (Some(changed), Some(areas)) => {
+        match &edges.changed {
+            Some(changed) => {
                 for b in changed {
                     for c in self.by_bucket.remove(b).unwrap_or_default() {
                         if self.quads.remove(&c).is_some() {
@@ -87,12 +87,8 @@ impl FitCache {
                         self.shape_of.remove(&c);
                     }
                 }
-                for &(lo, hi) in areas {
-                    let quad = [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]];
-                    again.extend(citysim_sim::zoning::cells_in_quad(world, &quad));
-                }
             }
-            _ => {
+            None => {
                 self.quads.clear();
                 self.shape_of.clear();
                 self.by_bucket.clear();
@@ -101,8 +97,8 @@ impl FitCache {
         }
         self.shapes = None;
         if let Some(p) = &mut self.pending {
+            again.retain(|c| world.zoning.cell(*c).is_some_and(|x| x.usable()));
             p.extend(again);
-            p.retain(|c| world.zoning.cell(*c).is_some_and(|x| x.usable()));
             p.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
             p.dedup();
         }
@@ -153,25 +149,13 @@ impl FitCache {
 }
 
 /// The [`FitCache`] follows the road edges as soon as they changed (before
-/// anything reads it), with the frame's zoning changes for the cells of new
-/// blocks.
-pub(super) fn follow_fits(
-    sim: Res<SimWorld>,
-    edges: Res<RoadEdges>,
-    mut cache: ResMut<FitCache>,
-    changes: Res<crate::gfx::follow::WorldChanges>,
-) {
+/// anything reads it).
+pub(super) fn follow_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: ResMut<FitCache>) {
     if cache.key == edges.key {
         return;
     }
     let _t = crate::gfx::dev::systimes::time("cells::follow_fits");
-    let grid = match &changes.dirty[citysim_sim::changes::Kind::Grid as usize] {
-        _ if changes.new_world => None,
-        citysim_sim::changes::Dirty::Clean => Some(&[][..]),
-        citysim_sim::changes::Dirty::Areas(a) => Some(a.as_slice()),
-        citysim_sim::changes::Dirty::All => None,
-    };
-    cache.bypass_change_detection().follow(&sim.world, &edges, grid);
+    cache.bypass_change_detection().follow(&sim.world, &edges);
 }
 
 /// Fill the [`FitCache`] for every usable cell, [`WARM_MS`] a frame.

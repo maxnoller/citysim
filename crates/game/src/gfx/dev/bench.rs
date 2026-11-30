@@ -1129,11 +1129,8 @@ fn run_script(
                 }
                 Act::Grid => match &bench.site {
                     Some(site) => {
-                        for curve in site.streets() {
-                            cmds.write(SimCommand(citysim_sim::Command::BuildCurve {
-                                curve,
-                                kind: citysim_sim::RoadKind::Street,
-                            }));
+                        for c in site.street_commands() {
+                            cmds.write(SimCommand(c));
                         }
                     }
                     None => bench.tag("no site for the grid"),
