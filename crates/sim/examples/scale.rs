@@ -165,6 +165,12 @@ fn grow(max_pop: u32) {
         // snapshot, so the snapshot is near the threshold's size.
         let hold = done || pending.is_some();
         let tick_of_day = w.time.tick_of_day;
+        // Power, water and sewage as the scripted players keep them (held
+        // or not: a town without them empties).
+        if tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) {
+            w.economy.money = w.economy.money.max(10_000_000);
+            scenarios::keep_services(&mut w, 0);
+        }
         if tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) && !hold {
             let free = free_cells(&w);
             let want = free.map(|f| if f < 300 { 3 } else { 0 });
