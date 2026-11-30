@@ -41,7 +41,7 @@ pub fn next_mode(tool: ActiveTool, modes: ToolModes) -> ToolModes {
                 BulldozeMode::Area => BulldozeMode::Road,
             }
         }
-        ActiveTool::Inspect | ActiveTool::Place(_) | ActiveTool::Line => {}
+        ActiveTool::Inspect | ActiveTool::Place(_) | ActiveTool::Line | ActiveTool::Track => {}
     }
     m
 }

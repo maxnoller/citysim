@@ -191,8 +191,9 @@ fn trams_run_on_track_and_cars_keep_off_the_strip() {
     let stops = scenarios::transit::stop_places(&w, 160.0);
     let pool = scenarios::transit::stop_places(&w, 60.0);
     let centre = scenarios::transit::town_centre(&w);
-    let layouts = scenarios::transit::radial_layouts(&stops, centre);
-    let way = scenarios::transit::tram_corridor(&w, &layouts[0], &pool, centre, 150.0);
+    let _ = stops;
+    let _ = pool;
+    let way = scenarios::transit::tram_corridor(&w, centre, 150.0);
     eprintln!("tram way: {} stops", way.len());
     let line = scenarios::transit::make_tram_line(&mut w, &way).expect("a tram line");
     let strip = w

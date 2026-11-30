@@ -122,6 +122,9 @@ pub(super) fn control_keys(
     if keys.just_pressed(KeyCode::KeyX) {
         out.write(UiAction::LineTool);
     }
+    if keys.just_pressed(KeyCode::KeyY) {
+        out.write(UiAction::TrackTool);
+    }
     if keys.just_pressed(KeyCode::KeyU) && !super::tools::ctrl(&keys) {
         out.write(UiAction::ToggleBudget);
     }
@@ -171,8 +174,21 @@ fn handle_actions(
                 ui.tray = None;
                 ui.window = None;
             }
+            UiAction::TrackTool => {
+                let new = if *tool == ActiveTool::Track {
+                    ActiveTool::Inspect
+                } else {
+                    ActiveTool::Track
+                };
+                tool.set_if_neq(new);
+                opts.service_group = citysim_sim::services::Group::Transit;
+                ui.tray = None;
+                ui.window = None;
+            }
             UiAction::LineLooped(on) => opts.line_looped = on,
             UiAction::LineBays(on) => opts.line_bays = on,
+            UiAction::LineTram(on) => opts.line_tram = on,
+            UiAction::TrackKind(k) => opts.track_kind = k,
             UiAction::LineSet(l, knob, d) => {
                 if let Some(line) = sim.world.transit.lines.get(l) {
                     use super::people::LineKnob as K;
@@ -193,6 +209,7 @@ fn handle_actions(
                             fleet = match fleet {
                                 Fleet::Bus => Fleet::Articulated,
                                 Fleet::Articulated => Fleet::Bus,
+                                Fleet::Tram => Fleet::Tram,
                             };
                             "vehicles"
                         }

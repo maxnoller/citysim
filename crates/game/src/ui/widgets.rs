@@ -115,6 +115,11 @@ pub enum UiAction {
     LineTool,
     LineLooped(bool),
     LineBays(bool),
+    /// A new line's vehicles: trams (else buses).
+    LineTram(bool),
+    /// The track tool (Y) and what it lays (`None`: lift).
+    TrackTool,
+    TrackKind(Option<citysim_sim::transit::TrackKind>),
     Line(citysim_sim::LineId),
     Stop(citysim_sim::StopId),
     LineSet(citysim_sim::LineId, super::people::LineKnob, i32),
@@ -730,6 +735,9 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         UiAction::LineTool => *cx.tool == ActiveTool::Line,
         UiAction::LineLooped(on) => cx.opts.line_looped == on,
         UiAction::LineBays(on) => cx.opts.line_bays == on,
+        UiAction::LineTram(on) => cx.opts.line_tram == on,
+        UiAction::TrackTool => *cx.tool == ActiveTool::Track,
+        UiAction::TrackKind(k) => cx.opts.track_kind == k,
         UiAction::Overlay(o) => *cx.overlay == o,
         UiAction::TogglePause => cx.clock.paused,
         UiAction::Speed(i) => !cx.clock.paused && cx.clock.speed == i,

@@ -17,6 +17,9 @@ pub enum ActiveTool {
     Place(Facility),
     /// Draw or change a public transport line (`citysim_sim::transit`): click stops along the roads.
     Line,
+    /// Lay or lift tram track along the roads (`citysim_sim::transit::track`): click points, the track follows the
+    /// roads between them.
+    Track,
 }
 
 /// What kind of change a [`ToolPreview`] shows.
@@ -276,4 +279,6 @@ pub struct LineToolView {
     pub error_at: Option<[f32; 2]>,
     pub ok: bool,
     pub colour: u8,
+    /// The track tool (the way drawn is track, not a line).
+    pub track: bool,
 }

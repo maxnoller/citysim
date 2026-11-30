@@ -179,7 +179,7 @@ fn tool_color(tool: ActiveTool) -> Color {
         ActiveTool::Zone(Some(z)) => mix(zone_color(z), Color::WHITE, 0.25),
         ActiveTool::Zone(None) => Color::WHITE,
         ActiveTool::Bulldoze => palette::TOOL_BULLDOZE,
-        ActiveTool::Place(_) | ActiveTool::Line => palette::TOOL_OK,
+        ActiveTool::Place(_) | ActiveTool::Line | ActiveTool::Track => palette::TOOL_OK,
     }
 }
 

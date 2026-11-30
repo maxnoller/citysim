@@ -1029,8 +1029,29 @@ pub struct LinePreview {
     pub vehicles: u8,
 }
 
-/// The preview of a checked transit command (only drawing a line has one).
+/// The preview of a checked transit command (drawing a line, laying track: the road pieces along the way).
 pub(crate) fn line_preview(world: &World, p: &TransitPlan) -> Option<LinePreview> {
+    if let TransitPlan::Track(d) = p {
+        let mut legs = Vec::new();
+        let mut length_m = 0.0;
+        for &s in &d.way {
+            let Some(seg) = world.roads.segments.get(s) else {
+                continue;
+            };
+            let n = ((seg.length / 6.0).ceil() as usize).max(1);
+            legs.push(
+                (0..=n)
+                    .map(|i| seg.pose(seg.length * i as f32 / n as f32, 0.0).pos)
+                    .collect(),
+            );
+            length_m += seg.length;
+        }
+        return Some(LinePreview {
+            legs,
+            length_m,
+            ..LinePreview::default()
+        });
+    }
     let TransitPlan::Line(d) = p else { return None };
     let at = |s: SpotStop| -> (SegmentId, f32, [f32; 2]) {
         match s {

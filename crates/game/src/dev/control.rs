@@ -265,6 +265,7 @@ fn tool_name(t: ActiveTool) -> &'static str {
         ActiveTool::Zone(None) => "dezone",
         ActiveTool::Place(_) => "place",
         ActiveTool::Line => "line",
+        ActiveTool::Track => "track",
     }
 }
 

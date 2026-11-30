@@ -2,10 +2,14 @@
 //! stopping); the line as it would run is checked on the planner thread and drawn (`LineToolView`) with what it
 //! costs or why a road cannot be used. Click a point again to take it out, drag one to move it, click on the way
 //! between two points to put one in there; Enter or a double-click builds the line (or the edited one's new route),
-//! Backspace drops the last point, Esc drops them all. The drawer's switches choose a loop or there and back, and
-//! bays at new stops.
+//! Backspace drops the last point, Esc drops them all. The drawer's switches choose a loop or there and back, bays
+//! at new stops, and buses or trams for a new line.
+//!
+//! The track tool (`ActiveTool::Track`) is the same drawing: the points are places on the roads, the track follows
+//! the roads between them (`TransitCommand::LayTrack`), as the drawer's switch says (in the street, a reserved
+//! strip on avenues, or lifted).
 
-use citysim_sim::transit::{PointRef, StopRef, TransitCommand};
+use citysim_sim::transit::{Fleet, PointRef, StopRef, TransitCommand};
 use citysim_sim::{LineId, StopId};
 
 use super::*;
@@ -125,8 +129,14 @@ fn refs(points: &[DrawPoint], bays: bool) -> Vec<PointRef> {
         .collect()
 }
 
-/// The command for these points (the line's own loop setting when changing one).
-fn command(world: &World, draw: &LineDraw, points: &[DrawPoint], opts: &ToolOptions) -> Command {
+/// The command for these points (the line's own loop setting when changing one), or the track along them.
+fn command(world: &World, draw: &LineDraw, points: &[DrawPoint], opts: &ToolOptions, track: bool) -> Command {
+    if track {
+        return Command::Transit(TransitCommand::LayTrack {
+            points: points.iter().map(|p| p.pos).collect(),
+            kind: opts.track_kind,
+        });
+    }
     let looped = draw
         .line
         .and_then(|l| world.transit.lines.get(l))
@@ -135,11 +145,14 @@ fn command(world: &World, draw: &LineDraw, points: &[DrawPoint], opts: &ToolOpti
         line: draw.line,
         points: refs(points, opts.line_bays),
         looped,
+        fleet: if opts.line_tram { Fleet::Tram } else { Fleet::Bus },
     })
 }
 
 /// The points with the live one under the pointer (the next stop while hovering, the dragged point moved).
-fn with_live(state: &ToolState, world: &World, shift: bool) -> Vec<DrawPoint> {
+fn with_live(state: &ToolState, world: &World, shift: bool, track: bool) -> Vec<DrawPoint> {
+    // (Track points are places, never stops.)
+    let shift = shift || track;
     let draw = &state.line;
     let mut pts = draw.points.clone();
     let Some(c) = state.cursor.filter(|_| state.on_map) else {
@@ -161,19 +174,25 @@ fn with_live(state: &ToolState, world: &World, shift: bool) -> Vec<DrawPoint> {
 }
 
 /// What the line tool would do now.
-pub(super) fn line_pending(state: &ToolState, opts: &ToolOptions, world: &World, shift: bool) -> Pending {
+pub(super) fn line_pending(state: &ToolState, opts: &ToolOptions, world: &World, shift: bool, track: bool) -> Pending {
     if state.line.points.is_empty() {
         return Pending::None;
     }
-    let pts = with_live(state, world, shift);
+    let pts = with_live(state, world, shift, track);
     Pending::Line {
-        ops: vec![Op::Cmd(command(world, &state.line, &pts, opts))],
-        label: label(world, &state.line),
+        ops: vec![Op::Cmd(command(world, &state.line, &pts, opts, track))],
+        label: label(world, &state.line, opts, track),
         points: pts.iter().map(|p| (p.pos, p.via)).collect(),
     }
 }
 
-fn label(world: &World, draw: &LineDraw) -> String {
+fn label(world: &World, draw: &LineDraw, opts: &ToolOptions, track: bool) -> String {
+    if track {
+        return match opts.track_kind {
+            Some(_) => "track".into(),
+            None => "lifting track".into(),
+        };
+    }
     match draw.line.and_then(|l| world.transit.lines.get(l)) {
         Some(l) => format!("line {}'s route", l.number),
         None => "new line".into(),
@@ -191,9 +210,10 @@ pub(super) fn use_line_tool(
     released: bool,
     now: f32,
     ui: &UiState,
+    track: bool,
 ) {
     let world = &sim.world;
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || track;
     let r = state.radius.max(NEAR_M);
     if keys.just_pressed(KeyCode::Backspace) && !ui.tray_focus {
         state.line.points.pop();
@@ -205,7 +225,7 @@ pub(super) fn use_line_tool(
             .is_some_and(|(t, at)| now - t < DOUBLE_CLICK_S && dist(at, c) < r);
         state.last_click = Some((now, c));
         if double && state.line.points.len() >= 2 {
-            commit_draw(state, sim, opts);
+            commit_draw(state, sim, opts, track);
             state.last_click = None;
             return;
         }
@@ -241,17 +261,17 @@ pub(super) fn use_line_tool(
         }
     }
     if enter && state.line.points.len() >= 2 {
-        commit_draw(state, sim, opts);
+        commit_draw(state, sim, opts, track);
     }
 }
 
 /// Build the line as drawn (without a live point): sent once checked; the tool starts afresh when it is.
-fn commit_draw(state: &mut ToolState, sim: &SimWorld, opts: &ToolOptions) {
+fn commit_draw(state: &mut ToolState, sim: &SimWorld, opts: &ToolOptions, track: bool) {
     let world = &sim.world;
     let pts = state.line.points.clone();
     let p = Pending::Line {
-        ops: vec![Op::Cmd(command(world, &state.line, &pts, opts))],
-        label: label(world, &state.line),
+        ops: vec![Op::Cmd(command(world, &state.line, &pts, opts, track))],
+        label: label(world, &state.line, opts, track),
         points: pts.iter().map(|p| (p.pos, p.via)).collect(),
     };
     state.job = Some(Job::Commit {
@@ -284,7 +304,7 @@ impl ToolState {
 }
 
 /// The line tool's view for gfx: the way of the plan shown, its stops, the points.
-pub(super) fn line_view(state: &ToolState, active: bool) -> crate::shared::LineToolView {
+pub(super) fn line_view(state: &ToolState, active: bool, track: bool) -> crate::shared::LineToolView {
     if !active {
         return crate::shared::LineToolView::default();
     }
@@ -309,5 +329,6 @@ pub(super) fn line_view(state: &ToolState, active: bool) -> crate::shared::LineT
         error_at: err.and_then(|e| e.at()),
         ok: err.is_none(),
         colour: 0,
+        track,
     }
 }

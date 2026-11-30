@@ -96,8 +96,9 @@ Nothing here is game state: it is what the interface is showing right now.
 
   It is written only when it changes.
 
-- `ActiveTool::Line` and `LineToolView { active, legs, stops, points, live, error_at, ok, colour }` (ui writes it
-  while the line tool is on; gfx's `transit.rs` draws it).
+- `ActiveTool::Line`, `ActiveTool::Track` and `LineToolView { active, legs, stops, points, live, error_at, ok,
+  colour, track }` (ui writes it while the line or the track tool is on, `track` for the latter; gfx's `transit.rs`
+  draws it).
 - `OverlayMode::Transit` (the buses map) and `LINE_COLOURS` / `line_colour(c)`: the lines' colours, the same in the
   map and the interface's chips.
 

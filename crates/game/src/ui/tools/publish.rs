@@ -294,6 +294,7 @@ pub(super) fn publish_line(
     ui: Res<UiState>,
     mut view: ResMut<crate::shared::LineToolView>,
 ) {
-    let v = line_view(&state, *tool == ActiveTool::Line && !ui.menu_open);
+    let on = matches!(*tool, ActiveTool::Line | ActiveTool::Track) && !ui.menu_open;
+    let v = line_view(&state, on, *tool == ActiveTool::Track);
     view.set_if_neq(v);
 }

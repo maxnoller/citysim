@@ -100,6 +100,8 @@ pub(super) enum VModel {
     /// A line's bus (`bus_gen`): articulated or not, the line number it
     /// shows (only the near model draws it).
     Bus { artic: bool, number: u16 },
+    /// A line's tram (`tram_gen`), the line number it shows.
+    Tram { number: u16 },
 }
 
 impl VModel {
@@ -113,6 +115,7 @@ impl VModel {
             VModel::Lorry { long: true, .. } => (lorry_gen::BUS_LEN, lorry_gen::BUS_WIDTH),
             VModel::Bus { artic: false, .. } => bus_gen::BUS_SIZE,
             VModel::Bus { artic: true, .. } => bus_gen::ARTIC_SIZE,
+            VModel::Tram { .. } => super::tram_gen::TRAM_SIZE,
         }
     }
 
@@ -123,6 +126,7 @@ impl VModel {
             VModel::Car { shape, paint, .. } => VModel::Car { shape, paint, plate: 0 },
             VModel::Van { livery, .. } => VModel::Van { livery, firm: 0 },
             VModel::Bus { artic, .. } => VModel::Bus { artic, number: 0 },
+            VModel::Tram { .. } => VModel::Tram { number: 0 },
             m => m,
         }
     }
@@ -148,6 +152,7 @@ impl VModel {
                 lorry_gen::articulated(len, w, a, b, c, kind as u32, lod)
             }
             VModel::Bus { artic, number } => bus_gen::bus_model(artic, number, lod),
+            VModel::Tram { number } => super::tram_gen::tram_model(number, lod),
         }
     }
 
@@ -193,6 +198,9 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
     let h = hash(v.seed ^ 0x2C1B_3C6D);
     let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
     match v.class {
+        C::Tram => VModel::Tram {
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
         C::Bus | C::ArticBus => VModel::Bus {
             artic: v.class == C::ArticBus,
             number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),

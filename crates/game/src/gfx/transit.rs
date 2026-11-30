@@ -28,6 +28,9 @@ const POOL: usize = 240;
 
 const CASE: Color = Color::srgb(0.88, 0.88, 0.86);
 const ZIGZAG: Color = Color::srgb(0.93, 0.76, 0.16);
+/// The track tool's view of the track there is.
+const TRACK_STRIP: Color = Color::srgb(0.36, 0.62, 0.32);
+const TRACK_STEEL: Color = Color::srgb(0.62, 0.64, 0.68);
 
 pub struct TransitGfxPlugin;
 
@@ -62,10 +65,39 @@ pub struct Kerb {
     pub bay: bool,
 }
 
-/// Where stop `s` stands on side `forward` of its road (`a -> b` travel: its right-hand kerb).
+/// Is stop `s` a tram platform in the middle of a reserved strip (`track` draws the island)?
+pub fn island(world: &World, s: StopId) -> bool {
+    world.transit.stops.get(s).is_some_and(|st| {
+        citysim_sim::transit::track_on(world, st.segment) == Some(citysim_sim::transit::TrackKind::Reserved)
+            && world
+                .transit
+                .lines
+                .values()
+                .any(|l| l.fleet.is_tram() && l.stops().any(|x| x == s))
+    })
+}
+
+/// Where stop `s` stands on side `forward` of its road (`a -> b` travel: its right-hand kerb; on a tram island,
+/// that side of the island).
 pub fn kerb_of(world: &World, s: StopId, forward: bool) -> Option<Kerb> {
     let st = world.transit.stops.get(s)?;
     let seg = world.roads.segments.get(st.segment)?;
+    if island(world, s) {
+        let p0 = seg.pose(st.from_a.clamp(0.0, seg.length), 0.0);
+        let sign = if forward { 1.0 } else { -1.0 };
+        let d = Vec2::new(p0.dir[0], p0.dir[1]) * sign;
+        let out = Vec2::new(-d.y, d.x);
+        let centre = Vec2::new(p0.pos[0], p0.pos[1]);
+        let w = seg.kind.median_half_width_m().max(0.9);
+        // (`out` towards the track: the people face it.)
+        return Some(Kerb {
+            kerb: centre + out * (w - 0.35),
+            back: centre + out * 0.1,
+            dir: d,
+            out: -out,
+            bay: false,
+        });
+    }
     let t = st.from_a.clamp(0.0, seg.length);
     let bays = citysim_sim::parking::kerb_bays(world, st.segment);
     let out_m = citysim_sim::parking::bay_out(&bays[usize::from(forward)], t);
@@ -144,6 +176,10 @@ fn build_stops(world: &World) -> MeshBuilder {
         let kind = world.roads.segments.get(st.segment).map(|x| x.kind);
         for (i, &served) in sides.iter().enumerate() {
             if !served {
+                continue;
+            }
+            // (A tram island's furniture is the track's: `track`.)
+            if island(world, s) {
                 continue;
             }
             let Some(k) = kerb_of(world, s, i == 1) else { continue };
@@ -370,11 +406,29 @@ fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolV
             disc(&mut m, Vec2::from(st.pos), r, y + 0.04, lin(line_colour(c)), white);
         }
     }
+    if tool.active && tool.track {
+        // The track there is: the strips green, track in the street steel.
+        for (&s, t) in &world.transit.tracks {
+            let Some(seg) = world.roads.segments.get(s) else {
+                continue;
+            };
+            let n = ((seg.length / 6.0).ceil() as usize).max(1);
+            let pts: Vec<[f32; 2]> = (0..=n)
+                .map(|i| seg.pose(seg.length * i as f32 / n as f32, 0.0).pos)
+                .collect();
+            let col = if t.kind == citysim_sim::transit::TrackKind::Reserved {
+                lin(TRACK_STRIP)
+            } else {
+                lin(TRACK_STEEL)
+            };
+            ribbon(&mut m, &pts, 1.0 * k, y + 0.02, col);
+        }
+    }
     if tool.active {
-        let col = if tool.ok {
-            lin(Color::srgb(0.98, 0.78, 0.2))
-        } else {
-            lin(Color::srgb(0.9, 0.25, 0.2))
+        let col = match (tool.ok, tool.track) {
+            (true, false) => lin(Color::srgb(0.98, 0.78, 0.2)),
+            (true, true) => lin(Color::srgb(0.55, 0.78, 0.98)),
+            (false, _) => lin(Color::srgb(0.9, 0.25, 0.2)),
         };
         for leg in &tool.legs {
             ribbon(&mut m, leg, 1.4 * k, y + 0.05, col);

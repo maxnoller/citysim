@@ -50,6 +50,8 @@ mod scene;
 mod signals;
 mod smoke;
 mod squares;
+mod track;
+mod tram_gen;
 mod transit;
 mod trees;
 mod vehicle_gen;
@@ -106,6 +108,7 @@ impl Plugin for GfxPlugin {
         ));
         app.add_plugins(water::WaterPlugin);
         app.add_plugins(transit::TransitGfxPlugin);
+        app.add_plugins(track::TrackGfxPlugin);
     }
 }
 

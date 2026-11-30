@@ -66,15 +66,21 @@ pub fn line_sheet(world: &World, id: LineId) -> Option<Sheet> {
     sec.line("Fare", format::cents(l.fare as i64), Tone::Normal);
     sec.link("Cheaper", "−25¢", Target::LineSet(id, LineKnob::Fare, -25));
     sec.link("Dearer", "+25¢", Target::LineSet(id, LineKnob::Fare, 25));
-    let other = match l.fleet {
-        Fleet::Bus => Fleet::Articulated,
-        Fleet::Articulated => Fleet::Bus,
-    };
-    sec.link(
-        "Vehicles",
-        format!("{} to {}", l.fleet.name(), other.name()),
-        Target::LineSet(id, LineKnob::Fleet, 1),
-    );
+    match l.fleet {
+        Fleet::Tram => sec.line("Vehicles", "trams, 30 m", Tone::Normal),
+        f => {
+            let other = if f == Fleet::Bus {
+                Fleet::Articulated
+            } else {
+                Fleet::Bus
+            };
+            sec.link(
+                "Vehicles",
+                format!("{} to {}", f.name(), other.name()),
+                Target::LineSet(id, LineKnob::Fleet, 1),
+            );
+        }
+    }
     sec.link("Colour", "next", Target::LineSet(id, LineKnob::Colour, 1));
     s.sections.push(sec);
     let d = if l.today.riders > 0 || l.yesterday.riders == 0 {

@@ -210,6 +210,55 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
             distance: 18.0,
         });
     }
+    if kind == "tram" || kind == "tramstrip" || kind == "tramstreet" || kind == "tramsignal" {
+        // A tram: at a stop (`tram`), running on a reserved strip (`tramstrip`) or on track in the street
+        // (`tramstreet`), or near a signalled junction it is about to cross (`tramsignal`); from ahead and above.
+        use citysim_sim::transit::{BusState, TrackKind};
+        let mut pick: Option<(f32, [f32; 2], f32)> = None;
+        for (v, b) in world.transit.buses.iter() {
+            let Some(veh) = world.vehicles.get(v).filter(|x| x.class.is_tram()) else {
+                continue;
+            };
+            let Some(s) = veh.segment else { continue };
+            let track = citysim_sim::transit::track_on(world, s);
+            let Some(seg) = world.roads.segments.get(s) else {
+                continue;
+            };
+            let ahead = if veh.forward { seg.b } else { seg.a };
+            let to_end = seg.length - veh.progress;
+            let signal = world
+                .traffic
+                .junction_states
+                .get(ahead)
+                .is_some_and(|j| j.control == citysim_sim::JunctionControl::Signal);
+            let score = match kind {
+                "tram" if b.state == BusState::AtStop => 10.0 + b.aboard.len() as f32,
+                "tramstrip" if track == Some(TrackKind::Reserved) && veh.speed > 3.0 => veh.speed,
+                "tramstreet" if track == Some(TrackKind::Street) && seg.kind != citysim_sim::RoadKind::Avenue => {
+                    10.0 + veh.speed
+                }
+                "tramsignal" if signal && to_end < 60.0 && to_end > 15.0 => 100.0 - to_end,
+                _ => continue,
+            };
+            if pick.is_none_or(|p| score > p.0) {
+                pick = Some((score, veh.pos, veh.heading));
+            }
+        }
+        let (_, p, h) = pick?;
+        let (fwd, right) = ([h.cos(), h.sin()], [-h.sin(), h.cos()]);
+        let o = [fwd[0] * 0.9 - right[0] * 0.45, fwd[1] * 0.9 - right[1] * 0.45];
+        let (focus_ahead, dist, pitch) = if kind == "tramsignal" {
+            (22.0, 46.0, 0.55)
+        } else {
+            (4.0, 38.0, 0.45)
+        };
+        return Some(CameraPose {
+            focus: Vec3::new(p[0] + fwd[0] * focus_ahead, 1.5, p[1] + fwd[1] * focus_ahead),
+            yaw: o[0].atan2(o[1]),
+            pitch,
+            distance: dist,
+        });
+    }
     if kind == "bus" || kind == "bay" || kind == "lane" {
         // A line's bus at a stop where people wait on its side (or in a bay), from the pavement behind them.
         let mut pick: Option<(usize, [f32; 2], f32)> = None;

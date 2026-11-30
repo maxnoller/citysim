@@ -605,7 +605,8 @@ fn use_tool(
     }
     match *tool {
         ActiveTool::Inspect => {}
-        ActiveTool::Line => use_line_tool(state, &sim, &opts, &keys, pressed, released, now, &ui),
+        ActiveTool::Line => use_line_tool(state, &sim, &opts, &keys, pressed, released, now, &ui, false),
+        ActiveTool::Track => use_line_tool(state, &sim, &opts, &keys, pressed, released, now, &ui, true),
         ActiveTool::Road if modes.road.draws() => {
             if keys.just_pressed(KeyCode::Backspace) {
                 state.draft.pop();

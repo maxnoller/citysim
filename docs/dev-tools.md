@@ -93,7 +93,9 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
   and a T on the outside of a bend. The `CITYSIM_GFX_TOOLDEMO` samples are placed on it.
 - `CITYSIM_DEMO_HOUR=h`: the fast-forward stops at this hour (default 8, the morning rush).
 - `CITYSIM_DEMO_TRANSIT=1`: once grown, the scripted transit player lays out lines (a depot, lines through the
-  centre) and the town runs on `CITYSIM_DEMO_TRANSIT_HOURS` (30) more hours; both are in the cache key.
+  centre) and the town runs on `CITYSIM_DEMO_TRANSIT_HOURS` (30) more hours; with `CITYSIM_DEMO_TRAMS=1` the first
+  line across the centre is a tram line (track along it, a reserved strip on avenues, a tram depot). All three are in
+  the cache key.
 - `CITYSIM_DEMO_AVENUES=1` (`town`, `city`, `hierarchy`): the main road (`y = 128`) is upgraded to an avenue.
 - Fast-forwarding stops after 70 in-game days if the target is never reached.
 - `CITYSIM_SEED=n` (default 1) sets the world seed. `hierarchy` reaches 10,000 fastest with seed 3.
@@ -126,9 +128,11 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 A view is `wide`, `street` or `close` (the demo's autoshot presets), a pose `x,z,yaw,pitch,dist` (as
 `CITYSIM_GFX_POSE`), a model-sheet view name, or `trip:movein|moveout|lorry|delivery` (close behind a vehicle on such
 a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking), `trip:bus`
-(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:lane` (one stopped in its lane on a street, a car waiting behind it), `trip:stop` (the stop
-with most people waiting). The time of
-day is the demo's (`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
+(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:lane` (one
+stopped in its lane on a street, a car waiting behind it), `trip:stop` (the stop with most people waiting),
+`trip:tram` (a tram at a stop), `trip:tramstrip` (one running on a reserved strip), `trip:tramstreet` (one on track
+in the street), `trip:tramsignal` (one about to cross a signalled junction). The time of day is the demo's
+(`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
 
 About 7 s for one shot and 10 s for four with the demo cached; 4-5 s of that builds the render pipelines. There is no
 cursor, so nothing is hovered: states with hover or tools need `CITYSIM_UI_SHOTS`.

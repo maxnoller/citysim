@@ -132,6 +132,14 @@ pub(super) fn update_figures(
                 1 => ("1 line".into(), t::TEXT_MUTED),
                 n => (format!("{n} lines"), t::TEXT_MUTED),
             },
+            TrayLabel::TrackLength => {
+                let m: f32 = w.transit.tracks.values().map(|t| t.length).sum();
+                if m < 1.0 {
+                    ("no track".into(), t::TEXT_MUTED)
+                } else {
+                    (format!("{:.1} km", m / 1000.0), t::TEXT_MUTED)
+                }
+            }
             TrayLabel::FacilityPrice(f) => {
                 let spec = f.spec();
                 if w.stats.population < spec.unlock {

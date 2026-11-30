@@ -262,89 +262,85 @@ pub fn make_tram_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
     draw_fleet(w, None, stops, Fleet::Tram)
 }
 
-/// The tram's way across the town: along the straight run of avenues nearest the centre, carried on straight along
-/// whatever road follows at each end (a kilometre at least), else straight across from one end of `layout` to the
-/// other; its stops from `pool` on that way, about `gap` metres apart, in order.
-pub fn tram_corridor(w: &World, layout: &[[f32; 2]], pool: &[[f32; 2]], centre: [f32; 2], gap: f32) -> Vec<[f32; 2]> {
-    // The avenue run through the avenue piece nearest the centre, straight on at each end.
-    let mut run: Vec<crate::SegmentId> = Vec::new();
-    let start = w
-        .roads
-        .segments
-        .iter()
-        .filter(|(id, s)| s.kind == RoadKind::Avenue && w.cache_connected(*id))
-        .min_by(|a, b| {
-            let d = |s: &crate::RoadSegment| geom::dist(s.pose(s.length * 0.5, 0.0).pos, centre);
-            d(a.1).total_cmp(&d(b.1)).then(a.0.cmp(&b.0))
-        })
-        .map(|(id, _)| id);
-    if let Some(s0) = start {
-        run.push(s0);
+/// The tram's way across the town: a road run through the middle, straight on at every junction (within 20
+/// degrees) as far as it goes, from the pieces nearest `centre` the one whose run is longest (avenues counted
+/// double: a strip there); its stops on that run, about `gap` metres apart, in order along it. Empty when no run is
+/// 600 m long.
+pub fn tram_corridor(w: &World, centre: [f32; 2], gap: f32) -> Vec<[f32; 2]> {
+    let usable = |s: crate::SegmentId| {
+        w.cache_connected(s) && w.roads.segments.get(s).is_some_and(|q| q.kind != RoadKind::Highway)
+    };
+    // The run through `s0`, in order from one end to the other: (piece, entered at its `a`).
+    let run_of = |s0: crate::SegmentId| -> Vec<(crate::SegmentId, bool)> {
         let s = &w.roads.segments[s0];
-        for end in [s.a, s.b] {
+        let mut halves: [Vec<(crate::SegmentId, bool)>; 2] = [Vec::new(), Vec::new()];
+        for (k, end) in [s.a, s.b].into_iter().enumerate() {
             let (mut at, mut came) = (end, s0);
             while let Some(node) = w.roads.nodes.get(at) {
                 let next = node.segments.iter().copied().find(|&x| {
-                    x != came
-                        && !run.contains(&x)
-                        && w.cache_connected(x)
-                        && w.roads.segments.get(x).is_some_and(|q| {
-                            let (da, db) = (w.roads.segments[came].dir_from(at), q.dir_from(at));
-                            q.kind != RoadKind::Highway && da[0] * db[0] + da[1] * db[1] < -0.94
-                        })
+                    x != came && x != s0 && !halves[k].iter().any(|h| h.0 == x) && usable(x) && {
+                        let (da, db) = (w.roads.segments[came].dir_from(at), w.roads.segments[x].dir_from(at));
+                        da[0] * db[0] + da[1] * db[1] < -0.94
+                    }
                 });
                 let Some(x) = next else { break };
-                run.push(x);
-                at = w.roads.segments[x].other(at);
+                let q = &w.roads.segments[x];
+                halves[k].push((x, q.a == at));
+                at = q.other(at);
                 came = x;
-            }
-        }
-    }
-    let run_len: f32 = run.iter().map(|&s| w.roads.segments[s].length).sum();
-    let (a, b, on): ([f32; 2], [f32; 2], Box<dyn Fn([f32; 2]) -> bool>) = if run_len >= 1000.0 {
-        let ends: Vec<[f32; 2]> = run
-            .iter()
-            .flat_map(|&s| {
-                let q = &w.roads.segments[s];
-                [w.roads.nodes[q.a].pos, w.roads.nodes[q.b].pos]
-            })
-            .collect();
-        // The two ends farthest apart.
-        let mut best = (0.0, ends[0], ends[0]);
-        for &p in &ends {
-            for &q in &ends {
-                if geom::dist(p, q) > best.0 {
-                    best = (geom::dist(p, q), p, q);
+                if halves[k].len() > 200 {
+                    break;
                 }
             }
         }
-        let run2 = run.clone();
-        (
-            best.1,
-            best.2,
-            Box::new(move |p: [f32; 2]| {
-                w.roads
-                    .nearest_segment(p, 4.0)
-                    .is_some_and(|(s, _, _)| run2.contains(&s))
-            }),
-        )
-    } else {
-        let (Some(&a), Some(&b)) = (layout.first(), layout.last()) else {
-            return Vec::new();
-        };
-        (a, b, Box::new(|_: [f32; 2]| true))
+        // From the far end of the `a` side, through `s0`, to the far end of the `b` side.
+        let mut run: Vec<(crate::SegmentId, bool)> = halves[0].iter().rev().map(|&(x, fwd)| (x, !fwd)).collect();
+        run.push((s0, true));
+        run.extend(halves[1].iter().copied());
+        run
     };
-    let len = geom::dist(a, b).max(1.0);
-    let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-    let mut cand: Vec<(f32, [f32; 2])> = pool
+    let score = |run: &[(crate::SegmentId, bool)]| -> f32 {
+        run.iter()
+            .map(|&(x, _)| {
+                let q = &w.roads.segments[x];
+                q.length * if q.kind == RoadKind::Avenue { 2.0 } else { 1.0 }
+            })
+            .sum()
+    };
+    let mut near: Vec<(f32, crate::SegmentId)> = w
+        .roads
+        .segments
         .iter()
-        .filter_map(|&p| {
-            let v = [p[0] - a[0], p[1] - a[1]];
-            let along = v[0] * d[0] + v[1] * d[1];
-            let side = (v[0] * d[1] - v[1] * d[0]).abs();
-            (along > -20.0 && along < len + 20.0 && side < 40.0 && on(p)).then_some((along, p))
-        })
+        .filter(|(id, q)| usable(*id) && matches!(q.kind, RoadKind::Street | RoadKind::Avenue))
+        .map(|(id, q)| (geom::dist(q.pose(q.length * 0.5, 0.0).pos, centre), id))
         .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let Some(run) = near
+        .iter()
+        .take(8)
+        .map(|&(_, s)| run_of(s))
+        .max_by(|a, b| score(a).total_cmp(&score(b)))
+    else {
+        return Vec::new();
+    };
+    let length: f32 = run.iter().map(|&(x, _)| w.roads.segments[x].length).sum();
+    if length < 600.0 {
+        return Vec::new();
+    }
+    // Places for a stop along the run (every 20 m where a stop may stand), by how far along it they are.
+    let mut cand: Vec<(f32, [f32; 2])> = Vec::new();
+    let mut at = 0.0;
+    for &(x, fwd) in &run {
+        let q = &w.roads.segments[x];
+        let n = (q.length / 20.0).floor() as usize;
+        for k in 1..n.max(1) {
+            let d = k as f32 * 20.0;
+            if crate::transit::stop_room(w, x, d, Fleet::Bus).is_ok() {
+                cand.push((at + if fwd { d } else { q.length - d }, q.pose(d, 0.0).pos));
+            }
+        }
+        at += q.length;
+    }
     cand.sort_by(|x, y| x.0.total_cmp(&y.0));
     let mut out: Vec<[f32; 2]> = Vec::new();
     let mut last = f32::NEG_INFINITY;
@@ -414,7 +410,7 @@ impl TransitPlayer {
         for layout in layouts {
             if !tram && w.economy.money > TRAM_MONEY {
                 tram = true;
-                let way = tram_corridor(w, &layout, &pool, centre, TRAM_STOP_GAP_M);
+                let way = tram_corridor(w, centre, TRAM_STOP_GAP_M);
                 if make_tram_line(w, &way).is_some() {
                     n += 1;
                     continue;

@@ -286,18 +286,22 @@ pub const JAM_CRAWL_MPS: f32 = 12.0 / 3.6;
 pub fn line_problem_text(p: &citysim_sim::transit::LineProblem) -> String {
     use citysim_sim::transit::{LineProblem as P, StopWhy as W};
     match p {
-        P::TooFewStops => "Click on the roads for the line's stops: it needs two at least".into(),
+        P::TooFewStops => "Click on the roads: two points at least".into(),
         P::TooManyStops => "Too many stops for one line".into(),
         P::BadStop { why, .. } => match why {
             W::NoRoad => "A stop goes on a street or an avenue".into(),
             W::Highway => "No stops on the highway".into(),
             W::Pedestrian => "Buses keep off pedestrian streets".into(),
             W::Junction => "Too close to the junction: a stop needs room before the stop line".into(),
+            W::NoTrack => "A tram line's stops go on track: lay track first (the track tool)".into(),
         },
         P::NoWay { pedestrian: true, .. } => "The only road between these stops is a pedestrian street".into(),
         P::NoWay { .. } => "No road joins these two stops".into(),
         P::NoSuchLine => "That line is gone".into(),
         P::NoSuchStop => "That stop is gone".into(),
         P::BadService => "Out of range".into(),
+        P::NoTrack { .. } => "No track joins these two stops".into(),
+        P::OtherFleet => "A tram line stays a tram line: draw a bus line anew".into(),
+        P::NothingToChange => "The track there is already like that".into(),
     }
 }

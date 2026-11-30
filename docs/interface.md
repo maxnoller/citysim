@@ -90,9 +90,16 @@ What the tools do:
   it from `LineToolView` (its legs along the roads, the stops, new ones white, where it is refused in red) and the
   cursor card says the stops, length, a round's time, the buses it gets and the price, or why not
   (`context::line_problem_text`). Enter or a double-click builds it (one undo step), Backspace drops the last point,
-  Esc the whole line. The drawer's switches: there and back or a loop, bays at new stops or stops in the lane. The
-  line panel's "Change route" opens the tool on a line's points (`ToolState::edit_line`). Panel actions on lines and
-  stops go out as checked plans too (`ToolState::send_line`), each one undo step.
+  Esc the whole line. The drawer's switches: there and back or a loop, bays at new stops or stops in the lane, buses
+  or trams for a new line (`ToolOptions::line_tram`; a tram line's stops go on track). The line panel's "Change
+  route" opens the tool on a line's points (`ToolState::edit_line`). Panel actions on lines and stops go out as
+  checked plans too (`ToolState::send_line`), each one undo step.
+- **Track** (Y, or the Public transport page's Track card; `ActiveTool::Track`, the same drawing in `tools/line.rs`):
+  click places on the roads; the track follows the roads between them (`TransitCommand::LayTrack`), checked on the
+  planner thread; gfx draws the way (blue, red where refused) over the track there is (green strips, steel street
+  track; `LineToolView::track`), the cursor card says how much road and the price. The drawer's Track switch: a
+  reserved strip (on avenues; in the street elsewhere), in the street, or lift (`ToolOptions::track_kind`). Enter
+  or a double-click lays it, one undo step.
 - **Place** (V, the Services slot; `ActiveTool::Place(Facility)`): the building of the catalogue picked in the
   Services drawer follows the pointer, laid out on the road side nearest it (`citysim_sim::services::snap`); R (or
   the drawer's Turn button, `UiAction::Rotate`) turns it to the next road side or corner (`ToolOptions::place_turn`).

@@ -1032,14 +1032,36 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     UiAction::LineTool,
                     "Line",
                     Tooltip::new(
-                        "Draw a bus line",
-                        "Click stops along the streets and avenues; Enter builds the line. A depot sends its buses out.",
+                        "Draw a line",
+                        "Click stops along the streets and avenues; Enter builds the line. A depot sends its buses \
+                         out; a tram line's stops go on track, and a tram depot sends its trams out.",
                     )
                     .key("X"),
                     None,
                     (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::LinePrice),
                     |pc| {
                         pc.spawn(crate::ui::widgets::icon(fonts, icon::BUS, 30.0, t::ACCENT));
+                    },
+                );
+                items
+                    .commands()
+                    .entity(id)
+                    .insert(ShowWhen::ServiceGroup(Group::Transit));
+                let id = item(
+                    items,
+                    fonts,
+                    UiAction::TrackTool,
+                    "Track",
+                    Tooltip::new(
+                        "Lay tram track",
+                        "Click places on the roads: the track follows the roads between them; Enter lays it. On an \
+                         avenue, a reserved strip in its middle (cars keep off it); elsewhere in the street.",
+                    )
+                    .key("Y"),
+                    None,
+                    (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::TrackLength),
+                    |pc| {
+                        pc.spawn(crate::ui::widgets::icon(fonts, icon::TRACK, 30.0, t::ACCENT));
                     },
                 );
                 items
@@ -1071,6 +1093,66 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             Some(Tooltip::new(
                                 "Loop",
                                 "After its last stop the line goes on to its first.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Runs", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineTram(false),
+                            Some(icon::BUS),
+                            "Buses",
+                            Some(Tooltip::new("Buses", "A new line runs buses on the roads.")),
+                        ),
+                        (
+                            UiAction::LineTram(true),
+                            Some(icon::TRAIN),
+                            "Trams",
+                            Some(Tooltip::new(
+                                "Trams",
+                                "A new line runs 30 m trams on track: three buses' worth each, priority at signals.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Track", |r| {
+                use citysim_sim::transit::TrackKind;
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::TrackKind(Some(TrackKind::Reserved)),
+                            None,
+                            "Strip",
+                            Some(Tooltip::new(
+                                "Reserved strip",
+                                "On avenues, the track takes the inner lanes and the middle: cars keep off it but to \
+                                 turn. Elsewhere it is laid in the street.",
+                            )),
+                        ),
+                        (
+                            UiAction::TrackKind(Some(TrackKind::Street)),
+                            None,
+                            "Street",
+                            Some(Tooltip::new(
+                                "In the street",
+                                "Trams share their lane with cars (the inner lane on an avenue).",
+                            )),
+                        ),
+                        (
+                            UiAction::TrackKind(None),
+                            None,
+                            "Lift",
+                            Some(Tooltip::new(
+                                "Lift track",
+                                "Take the track away; tram lines over it are cut until it is laid again.",
                             )),
                         ),
                     ],
@@ -1133,5 +1215,6 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::CarPark => "Car park",
         F::Garage => "Garage",
         F::BusDepot => "Depot",
+        F::TramDepot => "Tram depot",
     }
 }

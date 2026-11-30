@@ -307,6 +307,8 @@ pub mod icon {
     pub const CONTAINER: char = '\u{e4d5}';
     pub const BUS: char = '\u{e1d4}';
     pub const WAREHOUSE: char = '\u{e3e6}';
+    pub const TRAIN: char = '\u{e506}'; // train-front (a tram)
+    pub const TRACK: char = '\u{e508}'; // train-track
     pub const PENCIL: char = '\u{e1f9}';
     pub const SIGNPOST: char = '\u{e540}';
     pub const REPEAT: char = '\u{e146}';
@@ -328,6 +330,7 @@ pub mod icon {
             F::CarPark => PARKING,
             F::Garage => PARKING,
             F::BusDepot => WAREHOUSE,
+            F::TramDepot => TRAIN,
         }
     }
 }

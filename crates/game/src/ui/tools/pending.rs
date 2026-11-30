@@ -175,7 +175,8 @@ pub fn pending(
     let cursor = state.cursor.filter(|_| state.on_map || state.busy());
     match tool {
         ActiveTool::Inspect => Pending::None,
-        ActiveTool::Line => line_pending(state, opts, world, false),
+        ActiveTool::Line => line_pending(state, opts, world, false, false),
+        ActiveTool::Track => line_pending(state, opts, world, false, true),
         ActiveTool::Place(facility) => {
             let Some(c) = cursor else { return Pending::None };
             match citysim_sim::services::snap(world, facility, c, opts.place_turn) {

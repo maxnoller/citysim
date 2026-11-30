@@ -650,8 +650,9 @@ half): always re-check ids held across frames.
 
 ## Public transport (`transit`)
 
-Lines the player draws over the roads, stops on the kerb, a depot, buses that are real vehicles in traffic, and the
-people who ride them. All of it is `world.transit` (`Transit`), saved in extension block 19.
+Lines the player draws over the roads, stops on the kerb, a depot, buses and trams that are real vehicles in traffic,
+tram track along the roads, and the people who ride them. All of it is `world.transit` (`Transit`), saved in
+extension block 19.
 
 - **Stops** (`Stop { pos, segment, from_a, bay, seed, queue }`, `StopId`): a point on a street or avenue (not the
   highway; buses keep off pedestrian streets) at least `STOP_CLEAR_M` (14 m) beyond a junction's stop line
@@ -664,7 +665,7 @@ people who ride them. All of it is `world.transit` (`Transit`), saved in extensi
   (`stop_name`).
 - **Lines** (`Line { number, colour, points, looped, vehicles, fare, fleet, plan, today, yesterday }`, `LineId`): the
   stops and via points in the order drawn (`LinePoint::{Stop, Via}`), a loop or there and back, `Fleet::{Bus,
-  Articulated}` (capacity `FLEET_CAPACITY` 80 / 125), vehicles (`MAX_LINE_VEHICLES` 40) and the fare in cents. Its
+  Articulated, Tram}` (capacity `FLEET_CAPACITY` 80 / 125 / 240), vehicles (`MAX_LINE_VEHICLES` 40) and the fare in cents. Its
   plan (`LinePlan { calls, legs, cut, at_s, cycle_s }`) is worked out when the line is drawn or changed: the direction
   each stop is served in (the round of least time over both directions at every point), the route of every leg along
   the roads (`route::way_between`: quickest by the speed limits, off roads the fleet may not use, turning back only
@@ -672,13 +673,35 @@ people who ride them. All of it is `world.transit` (`Transit`), saved in extensi
   `SCHEDULE_STOP_S` a stop). `headway_s` = round / vehicles. A new line starts with buses for about
   `NEW_LINE_HEADWAY_S` (120 s).
 - **Commands** (`Command::Transit(TransitCommand)`; refusals `CommandError::Transit(LineProblem)`): `SetLine { line:
-  Option<LineId>, points: Vec<PointRef>, looped }` draws a new line or a line's route anew (a point is an existing
+  Option<LineId>, points: Vec<PointRef>, looped, fleet }` draws a new line of `fleet` or a line's route anew (it keeps
+  its fleet) (a point is an existing
   stop, a new one where clicked, `StopRef::New { pos, bay }`, merged with a stop within `STOP_MERGE_M` on the same
-  road, or a via point); `SetService { line, vehicles, fare, fleet, colour }`; `RemoveLine`; `SetBay { stop, bay }`.
+  road, or a via point); `SetService { line, vehicles, fare, fleet, colour }` (between bus sizes; a tram line stays
+  one: `OtherFleet`); `RemoveLine`; `SetBay { stop, bay }`; `LayTrack { points, kind: Option<TrackKind> }` (below).
   Stops no line calls at go. Prices: `LINE_PRICE`, `STOP_PRICE`, `BAY_PRICE`, `FLEET_PRICE` a vehicle more.
   `Preview::line` (`LinePreview { legs, stops, cycle_s, length_m, vehicles }`) is what the tool draws. Refusals say
-  where: `BadStop { point, at, why: StopWhy::{NoRoad, Highway, Pedestrian, Junction} }`, `NoWay { from, to, at,
-  pedestrian }` (only a pedestrian street joins them), `TooFewStops`, ...
+  where: `BadStop { point, at, why: StopWhy::{NoRoad, Highway, Pedestrian, Junction, NoTrack} }`, `NoWay { from, to,
+  at, pedestrian }` (only a pedestrian street joins them), `NoTrack { from, to, at }` (a tram line), `TooFewStops`,
+  `NothingToChange` (track already so), ...
+- **Track** (`transit::track`; `Transit::tracks: BTreeMap<SegmentId, Track { kind, length }>`): a property of a road
+  piece, `TrackKind::Street` (the tram shares its lane with cars: the only lane of a street, the inner lane of an
+  avenue: `drive::tram_lane`) or `Reserved` (on an avenue only: the strip is its two inner lanes and the median; cars
+  keep to the outer lanes there, `drive::lanes`, and cross the strip only to turn left at the junction ahead). Laid
+  with `LayTrack { points, kind }`: the shortest way along the roads from point to point (either direction, never the
+  highway; pedestrian streets too), each piece as `kind` fits it (`TrackKind::on`: a strip off an avenue is track in
+  the street), at `TRACK_PRICE_PER_M` (45 / 70 a metre); `kind: None` lifts it (free) and the tram lines over it are
+  planned again or cut. Upkeep `TRACK_UPKEEP_PER_M` a metre a day (`TransitLines::track`). Road edits
+  (`track::follow_roads`, from `roads_changed`, through the change log): track on a piece that went is gone, a strip
+  on a piece no longer an avenue becomes street track, and a split piece (shorter than when the track was laid; the
+  `a` half keeps the id) gives its track to the new pieces straight on from its new `b` end, as far as it was
+  shortened. `track::check_tracks` is part of `transit::check`.
+- **Trams** (`Fleet::Tram`, `VehicleClass::Tram`: 30 m × 2.65 m, `FLEET_COST_PER_HOUR` 6.6, `FLEET_PRICE` 3,400):
+  the same lines, stops, riders, figures and choice as buses; a tram line's stops and legs are on track only
+  (`Fleet::may_use`; `plan_holds` checks it), no bays. Trams come out of a tram depot (`Facility::TramDepot`, 5 × 4,
+  $14,000, $300 a day) reached by track. In drive they keep to `tram_lane` (also to arrive at a stop: on a strip the
+  stop is an island platform in the middle) and have priority at signals: a tram within detection holds the green
+  that serves it up to `TRAM_PRIORITY_EXTEND_S` past the phase's longest, and ends a red against it once the running
+  phase's shortest green is over (`junction::tick_signal`, `ArmDemand::tram`). No exhaust, a little noise.
 - **Road edits** (`roads_changed`, from `traffic::sync_network`): only the stops and lines on the pieces the edit
   changed are looked at (`table::Cache` indexes them by road). A stop still on its road where it was stays as it is;
   else it is found on the nearest road again, or lost (gone from its lines: `NoticeKind::StopLost`). A line whose plan
@@ -713,10 +736,11 @@ people who ride them. All of it is `world.transit` (`Transit`), saved in extensi
   income (`Budget::transit_fares`), vehicles in service cost `FLEET_COST_PER_HOUR` and the depots their upkeep
   (`Budget::transit_costs`; `economy::TransitLines { fares, running, depots }`, `RunningCosts::transit`,
   `DaySummary::transit`).
-- **The depot** is a placed building (`Facility::BusDepot`, `Group::Transit`, 4 × 4, $9,000, $220 a day): lines need
-  one to run (`NoticeKind::NoDepot`).
-- **Undo**: `EditRecord` holds the stops and lines an action changed (`transit::TransitBack`): undo puts them back
-  exactly (ids and the ids to come, points, plans, service), what lives on them (queues, the day's figures, vehicles)
+- **The depot** is a placed building (`Facility::BusDepot`, `Group::Transit`, 4 × 4, $9,000, $220 a day): bus lines
+  need one to run, tram lines a tram depot (`NoticeKind::NoDepot`).
+- **Undo**: `EditRecord` holds the stops and lines an action changed and the track before and after
+  (`transit::TransitBack`): undo puts them back exactly (ids and the ids to come, points, plans, service, track by
+  piece), what lives on them (queues, the day's figures, vehicles)
   stays; riders and vehicles whose calls are gone go on without (`transit::mend`). Refused with
   `UndoProblem::LinesChanged` when the lines are not as the action left them.
 - **Read**: `stop_view` (name, lines, waiting by side, the next vehicles), `bus_view` (line, load, next stop,
@@ -727,8 +751,11 @@ people who ride them. All of it is `world.transit` (`Transit`), saved in extensi
 - **Scripted player** (`scenarios::transit::TransitPlayer`): a depot near the highway, then lines across the town
   through its centre (`radial_layouts`, stops every `STOP_GAP_M` on long legs: `densify`), laid out again (routes
   anew, buses kept) when the town has grown by half; a bus more on lines that ran full, one less on nearly empty
-  ones. The `headless` example runs it in `hierarchy` and `european` (from 2,500 residents); `*_no_transit` are the
-  same towns without.
+  ones. With `trams`, once it has `TRAM_MONEY` the first line across the centre is a tram line instead
+  (`make_tram_line`: track along `tram_corridor`, the straight run of avenues nearest the centre carried on straight
+  at both ends, stops about `TRAM_STOP_GAP_M` apart; a tram depot near an end, joined by track). The `headless`
+  example runs it in `hierarchy` and `european` (from 2,500 residents, with trams); `*_no_transit` are the same towns
+  without.
 
 ## Parking (`parking`)
 
@@ -1452,10 +1479,11 @@ for what going without does.
   18. Block 17 plus the block grids: `Zoning::face_lattices` and `Zoning::band_links` (checked by `save::check::grids`:
       bent lattices of the file, links between them, a sane count of rows). A save without it finds them from the
       blocks (`blocks::derive_faces`).
-  19. Block 18 plus public transport (`transit::Transit`: stops, lines with their plans and figures, the line
-      vehicles, riders and the queues at stops, the notices), every ride's journey as it is (the body writes a ride
+  19. Block 18 plus public transport (`transit::Transit`: stops, lines with their plans and figures, the tram
+      track by road piece, the line vehicles, riders and the queues at stops, the notices), every ride's journey as it is (the body writes a ride
       as a trip without a car arriving when due, and a line's bus as a delivery van's trip to its next stop, so an
-      older build reads a city without lines), and the transit budget lines of yesterday and every booked day.
+      older build reads a city without lines; a tram's class is block 14's, read by no older build), and the
+      transit budget lines of yesterday and every booked day (with the track's upkeep).
       Checked before it is put in (`save::check::transit`, `Damage::Transit`). A save without it is a city without
       lines.
 - What loads: format 7 with any block 1-14 or 16-19 (a block older than 6 leaves walks timed off screen); before block
