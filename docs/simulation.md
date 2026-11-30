@@ -1599,7 +1599,10 @@ for what going without does.
 - Examples (`cargo run -p citysim_sim --release --example NAME`): `transit_trace` (a grown avenue city with the
   transit player's lines: every bus's state, then each line's figures), `transit_points SAVE` (each line's stops and
   road midpoints near a point; `LAYOUT=1` tries the player's layout, `OFFERS=1` samples rides on offer against the
-  car and the carless way), `headless` (balance runs of the scripted cities,
+  car and the carless way; `AS_BLOCK19=path` writes the same world without its lines), `transit_share SAVE` (every
+  worker's commute weighed as the travel choice weighs it, `transit::ride_choice`: rides on offer, how long, the car
+  and the carless way as they feel, and the share that would ride with the door-to-door cap at other values),
+  `headless` (balance runs of the scripted cities,
   `--seeds n`, hourly and daily CSVs; plot with `plot_headless.py`, `plot_sweep.py`), `bench` (step time over a day
   in a big city), `planbench` (cost of checking a large road plan), `simint` (`build` a city to a population and save
   it; `day` replays a day: where trip time goes, worst junctions; `node`, `cross`, `flow` junction benches,

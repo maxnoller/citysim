@@ -16,6 +16,8 @@ fn main() {
     let mut expect = [0.0f64; 6];
     let mut times: Vec<f32> = Vec::new();
     let mut drives: Vec<f32> = Vec::new();
+    let (mut cl_ride, mut cl_other): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+    let mut car_ride: Vec<f32> = Vec::new();
     for (id, c) in w.citizens.iter() {
         let Some(job) = c.job else { continue };
         let Some(h) = w.households.get(c.household) else {
@@ -36,7 +38,10 @@ fn main() {
         times.push(o.time_s);
         if may_drive {
             drives.push(r.other_s);
+            car_ride.push(r.ride_s);
         } else {
+            cl_ride.push(r.ride_s);
+            cl_other.push(r.other_s);
             carless += 1;
             carless_ok += u32::from(r.share >= 1.0);
         }
@@ -69,6 +74,15 @@ fn main() {
         "the car as it feels for those with one: median {:.0} s; without a car: {carless}, of whom {carless_ok} would \
          ride (before the cap)",
         pct(&mut drives, 0.5)
+    );
+    println!(
+        "as it feels, medians: car owners' ride {:.0} s against the car {:.0} s; without a car, the ride {:.0} s \
+         against {:.0} s (their way without a car, times CARLESS_RIDE_FACTOR {})",
+        pct(&mut car_ride, 0.5),
+        pct(&mut drives, 0.5),
+        pct(&mut cl_ride, 0.5),
+        pct(&mut cl_other, 0.5),
+        balance::CARLESS_RIDE_FACTOR
     );
     for (k, &cap) in caps.iter().enumerate() {
         println!(
