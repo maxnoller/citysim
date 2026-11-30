@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 use citysim_sim::*;
 
+pub mod actions;
+
 pub const DAY: u64 = balance::TICKS_PER_DAY as u64;
 pub const HOUR: u64 = balance::TICKS_PER_HOUR as u64;
 
@@ -247,6 +249,28 @@ pub fn check_consistency(w: &World, after_step: bool) {
     }
 }
 
+/// Every save fixture in `tests/data`: the oldest format and every later
+/// one the repository holds a real file of, each written by the build of
+/// its time (`v3_town` by the first release, format 3; `grid_town_v4` by
+/// the last build of format 4; `curves_v6` format 6; `hand_blocks_v7`
+/// format 7 with block 4, from before block grids; `hand_town_v7_b9`, `_b13`
+/// and `_b17` the same hand-drawn town, square blocks drawn street by street,
+/// with blocks 9, 13 and 17).
+pub const FIXTURES: [&str; 7] = [
+    "v3_town",
+    "grid_town_v4",
+    "curves_v6",
+    "hand_blocks_v7",
+    "hand_town_v7_b9",
+    "hand_town_v7_b13",
+    "hand_town_v7_b17",
+];
+
+/// The bytes of fixture `name`.
+pub fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/tests/data/{name}.citysave", env!("CARGO_MANIFEST_DIR"))).expect("fixture")
+}
+
 /// Which top-level parts of two worlds differ (for failure messages).
 pub fn diff(a: &World, b: &World) -> String {
     let mut out = Vec::new();
@@ -267,7 +291,61 @@ pub fn diff(a: &World, b: &World) -> String {
     if a.people.places != b.people.places {
         out.push("people.places");
     }
+    let mut out: Vec<String> = out.into_iter().map(String::from).collect();
+    if a.zoning != b.zoning {
+        out.push(format!("zoning: {:?}", a.zoning.differences(&b.zoning)));
+    }
+    if a.traffic != b.traffic {
+        let (x, y) = (&a.traffic, &b.traffic);
+        if x.trips != y.trips {
+            let first = x.trips.iter().find(|(k, t)| y.trips.get(*k) != Some(t));
+            out.push(format!(
+                "traffic.trips: {first:?} / {:?}",
+                first.and_then(|(k, _)| y.trips.get(k))
+            ));
+        }
+        if x.junction_states != y.junction_states {
+            let first = x
+                .junction_states
+                .iter()
+                .find(|(k, j)| y.junction_states.get(*k) != Some(j));
+            match first {
+                Some((n, j)) => {
+                    let o = y.junction_states.get(n);
+                    out.push(format!(
+                        "traffic.junction_states {n:?}: {}",
+                        o.map_or("missing".to_string(), |o| junction_difference(j, o))
+                    ));
+                }
+                None => out.push("traffic.junction_states: extra in the second".into()),
+            }
+        }
+        if (x.pending != y.pending, x.replan != y.replan) != (false, false) {
+            out.push("traffic.pending or replan".into());
+        }
+        if (x.junctions_version, x.roads_version, x.control_version)
+            != (y.junctions_version, y.roads_version, y.control_version)
+        {
+            out.push("traffic versions".into());
+        }
+    }
     format!("differ: {out:?}")
+}
+
+/// Which fields of two junction states differ.
+fn junction_difference(a: &junction::JunctionState, b: &junction::JunctionState) -> String {
+    let (x, y) = (format!("{a:?}"), format!("{b:?}"));
+    let k = x.bytes().zip(y.bytes()).take_while(|(p, q)| p == q).count();
+    let from = k.saturating_sub(120);
+    format!(
+        "ring {:?} / {:?}, setting {:?} / {:?}: ...{} / ...{}",
+        a.ring,
+        b.ring,
+        a.setting,
+        b.setting,
+        &x[from..(k + 80).min(x.len())],
+        &y[from..(k + 80).min(y.len())]
+    )
 }
 
 /// Heavier structural checks (road graph, grid vs graph).
@@ -351,7 +429,8 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
             }
             reported.extend(b.footprint.rect().cells());
         } else {
-            if !convex_quads_overlap(&b.corners(), &rect_quad) {
+            let lot = before.zoning.lot_quad(&b.footprint).unwrap_or_else(|| b.corners());
+            if !convex_quads_overlap(&lot, &rect_quad) {
                 continue;
             }
             reported.insert(Cell::from_pos(b.center()));
@@ -362,9 +441,14 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
     after.roads.validate().unwrap();
     let covered: BTreeSet<Cell> = got.iter().flat_map(|&(a, b, _)| [a, b]).collect();
     let view = after.grid_view();
+    // Roads a row wide (an older town's): exactly their cells; wider ones
+    // reach into the rows beside them too.
+    let one_row = after.roads.segments.values().all(|s| s.reserve() == Reserve::LEGACY);
     for i in 0..MAP_CELLS * MAP_CELLS {
         let cell = c(i % MAP_CELLS, i / MAP_CELLS);
-        assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?} after {rect:?}");
+        if one_row || covered.contains(&cell) {
+            assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?} after {rect:?}");
+        }
     }
 }
 
@@ -405,8 +489,13 @@ pub fn check_roads(w: &World) {
     w.roads.validate().unwrap();
     let covered: BTreeSet<Cell> = pieces(w).into_iter().flat_map(|(a, b, _)| [a, b]).collect();
     let view = w.grid_view();
+    // Roads a row wide (an older town's): exactly their cells; wider ones
+    // reach into the rows beside them too.
+    let one_row = w.roads.segments.values().all(|s| s.reserve() == Reserve::LEGACY);
     for i in 0..MAP_CELLS * MAP_CELLS {
         let cell = c(i % MAP_CELLS, i / MAP_CELLS);
-        assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?}");
+        if one_row || covered.contains(&cell) {
+            assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?}");
+        }
     }
 }

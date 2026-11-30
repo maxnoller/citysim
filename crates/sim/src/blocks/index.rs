@@ -90,6 +90,9 @@ pub(super) struct Ctx {
     pub(super) roads: Tiles,
     /// Road polylines (centre line) and reserve, by index.
     pub(super) polys: Vec<RoadPoly>,
+    /// The segment of each poly (`None`: a roundabout's ring) and its
+    /// centre line (the polys hold the reserve's middle line).
+    pub(super) owners: Vec<(Option<SegmentId>, Vec<[f32; 2]>)>,
     pub(super) buildings: Tiles,
     pub(super) bpolys: Vec<(BuildingId, LatticeId, [[f32; 2]; 4])>,
 }
@@ -203,18 +206,26 @@ impl Ctx {
         }
         near.sort_unstable();
         near.dedup();
-        for seg in near.into_iter().filter_map(|k| {
+        let mut owners = Vec::new();
+        for (sid, seg) in near.into_iter().filter_map(|k| {
             let id = world.roads.segments.key_at(k as usize)?;
-            world.roads.segments.get(id)
+            Some((id, world.roads.segments.get(id)?))
         }) {
             let (lo, hi) = seg.curve.bounds();
             if !mask.touches(lo, hi, m) {
                 continue;
             }
-            let pts = seg.curve.flatten(0.05);
-            let r = seg.kind.reserve_half_width_m();
+            let res = seg.reserve();
+            let pts = res.band(&seg.curve).flatten(0.05);
+            let r = res.half();
             let (lo, hi) = bounds_of(&pts);
             roads.add(polys.len() as u32, [lo[0] - r, lo[1] - r], [hi[0] + r, hi[1] + r]);
+            let centre = if res.offset().abs() < 1e-4 {
+                pts.clone()
+            } else {
+                seg.curve.flatten(0.05)
+            };
+            owners.push((Some(sid), centre));
             polys.push((pts, r, lo, hi));
         }
         // Roundabouts keep the land of their ring clear, as a road does.
@@ -225,6 +236,7 @@ impl Ctx {
             }
             let (pts, half) = ring_poly(c, r);
             roads.add(polys.len() as u32, lo, hi);
+            owners.push((None, pts.clone()));
             polys.push((pts, half, lo, hi));
         }
         drop(_p);
@@ -259,6 +271,7 @@ impl Ctx {
             bbounds,
             roads,
             polys,
+            owners,
             buildings,
             bpolys,
         }

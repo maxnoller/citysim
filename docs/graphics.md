@@ -375,8 +375,8 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 ## Land beside the roads
 
 - `land/` (in `LandUpdate`, before what reads the land: buildings, zones, lots, yards, trees):
-  - `edges.rs`: `RoadEdges`, the drawn road edges (centre-line polylines with their drawn half width, junction
-    pavement outlines) in 64 m buckets, rebuilt once per roads version, with the buckets that changed
+  - `edges.rs`: `RoadEdges`, the drawn road edges (centre-line polylines with their drawn half width for the roads
+    of older saves, junction pavement outlines) in 64 m buckets, rebuilt once per roads version, with the buckets that changed
     (`unchanged_in`).
   - `fit.rs`: a lot or cell quad shrunk in its own frame until it is clear of the drawn roads (`fit`, `Lot`,
     `Inset`).
@@ -412,8 +412,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 - One entity per `world.buildings` entry. New buildings grow in with an ease-out, removed ones shrink out. A building
   under construction shows a site; a big level-up (to the top levels, or any on a 2x2 lot) shows one again, with a
   crane when tall.
-- Lots are fitted clear of the drawn roads (`land::fit`); after a road edit only buildings near the changed buckets
-  are refitted.
+- Lots are fitted clear of the drawn roads (`land::fit`) only beside roads of older saves, which keep a reserve a row
+  of cells wide (`RoadSegment::legacy_reserve`); every other road keeps the land it is drawn on, so its lots need no
+  fitting. After a road edit only buildings near the changed buckets are refitted.
 - `buildings::BuildingDoors { version, doors }`: each finished building's front doors in sim metres, from the models
   (every level of detail records the same). The sim lets people in and out at the same doors (`walk::doors`, from
   `walk/door_table.rs`; after moving a door in a generator run `cargo test -p citysim --bin citysim write_door_table

@@ -28,22 +28,28 @@ pub(crate) fn opposite(f: Facing) -> Facing {
     }
 }
 
-/// Blocks of a straight segment, in lattice-free form.
-pub(super) fn drafts(curve: &Curve, depth: i32) -> Vec<Draft> {
+/// Blocks of a straight segment with reserve `r`, in lattice-free form.
+pub(super) fn drafts(curve: &Curve, depth: i32, r: crate::Reserve) -> Vec<Draft> {
     let len = curve.length();
     let a = curve.start();
     let u = unit(geom::sub(curve.end(), a));
     let v = right_of(u);
-    // Cell (0, 0) is centred on the `a` node; the road is row 0.
-    let origin = [
-        a[0] - (u[0] + v[0]) * CELL_SIZE * 0.5,
-        a[1] - (u[1] + v[1]) * CELL_SIZE * 0.5,
-    ];
+    // Columns: cell (0, *) is centred on the `a` node. Rows: the first row
+    // on each side starts at that side's kerb line (with half a cell
+    // either side, the road is row 0 of the cell lattice).
+    let at = |off: f32| {
+        [
+            a[0] - u[0] * CELL_SIZE * 0.5 + v[0] * off,
+            a[1] - u[1] * CELL_SIZE * 0.5 + v[1] * off,
+        ]
+    };
+    let right = at(r.right - CELL_SIZE);
+    let left = at(-r.left);
     let n = libm::floorf(len / CELL_SIZE + balance::LATTICE_OFFSET_TOL) as i32;
     vec![
         Draft {
             side: Side::Right,
-            origin,
+            origin: right,
             u,
             min: [0, 1],
             max: [n, depth],
@@ -53,7 +59,7 @@ pub(super) fn drafts(curve: &Curve, depth: i32) -> Vec<Draft> {
         },
         Draft {
             side: Side::Left,
-            origin,
+            origin: left,
             u,
             min: [0, -depth],
             max: [n, -1],

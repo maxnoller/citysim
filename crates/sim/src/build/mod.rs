@@ -40,6 +40,8 @@ pub(crate) enum Piece {
     /// Along an existing straight segment (collinear): change its kind.
     Existing {
         old: RoadKind,
+        /// The segment along which it runs.
+        seg: SegmentId,
     },
 }
 
@@ -88,7 +90,7 @@ impl RoadPlan {
                     kind: self.kind,
                     change: PieceChange::New,
                 }),
-                Piece::Existing { old } if old != self.kind && old != RoadKind::Highway => out.push(PlannedPiece {
+                Piece::Existing { old, .. } if old != self.kind && old != RoadKind::Highway => out.push(PlannedPiece {
                     curve: Curve::straight(a, b),
                     kind: self.kind,
                     change: if self.kind.cost_per_cell() >= old.cost_per_cell() {
@@ -349,6 +351,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         if let Some(&(_, _, s)) = overlaps.iter().find(|&&(t0, t1, _)| mid > t0 && mid < t1) {
             pieces.push(Piece::Existing {
                 old: roads.segments[s].kind,
+                seg: s,
             });
             continue;
         }
@@ -539,16 +542,26 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         }
     }
     // Buildings in the way of the new pieces, and of existing ones whose
-    // new kind needs a wider reserve (none today: every kind keeps 4 m).
+    // new kind needs a wider reserve.
     let mut clears: Vec<BuildingId> = Vec::new();
     for (k, p) in pieces.iter().enumerate() {
         match *p {
-            Piece::New(c) => clear_way(world, &c, kind, clear, &mut clears)?,
-            Piece::Existing { old }
-                if old != RoadKind::Highway && kind.reserve_half_width_m() > old.reserve_half_width_m() =>
+            Piece::New(c) => clear_way(world, &c, roads.new_reserve(kind), clear, &mut clears)?,
+            Piece::Existing { old, seg }
+                if old != RoadKind::Highway
+                    && old != kind
+                    && roads.new_reserve(kind).wider_than(roads.segments[seg].reserve()) =>
             {
-                let c = Curve::straight(stops[k].pos, stops[k + 1].pos);
-                clear_way(world, &c, kind, clear, &mut clears)?;
+                // Along the segment's own direction (a reserve may be wider
+                // on one side).
+                let sg = &roads.segments[seg];
+                let (p0, p1) = (stops[k].pos, stops[k + 1].pos);
+                let c = if geom::dot(geom::sub(p1, p0), geom::sub(sg.curve.end(), sg.curve.start())) >= 0.0 {
+                    Curve::straight(p0, p1)
+                } else {
+                    Curve::straight(p1, p0)
+                };
+                clear_way(world, &c, roads.new_reserve(kind), clear, &mut clears)?;
             }
             Piece::Existing { .. } => {}
         }
@@ -582,7 +595,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
         let l = stops[k + 1].d - stops[k].d;
         match *p {
             Piece::New(c) => new_m += c.length(),
-            Piece::Existing { old } if old != kind && old != RoadKind::Highway => {
+            Piece::Existing { old, .. } if old != kind && old != RoadKind::Highway => {
                 let diff = kind.cost_per_cell() - old.cost_per_cell();
                 if diff > 0 {
                     up += l;
@@ -637,7 +650,16 @@ pub(crate) fn execute_road(world: &mut World, plan: &RoadPlan) {
                     && roads.segments[s].kind != RoadKind::Highway
                     && roads.segments[s].kind != plan.kind
                 {
-                    roads.segments[s].set_kind(plan.kind);
+                    let before = roads.segments[s].reserve();
+                    let old = roads.old_reserves;
+                    roads.segments[s].set_kind_in(plan.kind, old);
+                    if roads.segments[s].reserve() != before {
+                        // Its blocks are made again for the new reserve (a
+                        // serial no road has marks them).
+                        if let Some(e) = world.zoning.built_for.get_mut(&s) {
+                            e.1 = u64::MAX;
+                        }
+                    }
                 }
             }
         }
@@ -672,7 +694,15 @@ pub(crate) fn execute_kind(world: &mut World, p: Part, kind: RoadKind) {
             .expect("split adds the far half");
     }
     if roads.segments[target].kind != RoadKind::Highway {
-        roads.segments[target].set_kind(kind);
+        let before = roads.segments[target].reserve();
+        let old = roads.old_reserves;
+        roads.segments[target].set_kind_in(kind, old);
+        if roads.segments[target].reserve() != before {
+            // Its blocks are made again for the new reserve.
+            if let Some(e) = world.zoning.built_for.get_mut(&target) {
+                e.1 = u64::MAX;
+            }
+        }
     }
     let seg = &roads.segments[target];
     ends.push(seg.a);

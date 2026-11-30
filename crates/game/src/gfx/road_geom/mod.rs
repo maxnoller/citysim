@@ -132,7 +132,7 @@ pub fn style(kind: RoadKind) -> Style {
             lanes: 2,
             paved: false,
             centre_line: true,
-            cycle: 1.1,
+            cycle: citysim_sim::balance::AVENUE_CYCLE_M,
         },
         RoadKind::Highway => Style {
             h: RoadKind::Highway.half_width_m(),

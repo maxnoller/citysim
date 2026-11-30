@@ -394,3 +394,140 @@ fn land_cut_where_rows_meet_never_overlaps_another_lattices_land() {
     );
     assert!(worst < 32.0, "overlap {worst} m²");
 }
+
+/// A square block drawn street by street, in every order of its four
+/// streets and both directions: the town loads as it was saved (#118: the
+/// grid of a block followed the street its face's walk began on, which a
+/// running town and its reload chose differently, so the reload laid the
+/// block out again, changing zoning and taking buildings).
+#[test]
+fn a_square_block_drawn_in_any_order_loads_as_it_was() {
+    let mut orders = Vec::new();
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                for d in 0..4 {
+                    let mut s = [a, b, c, d];
+                    s.sort();
+                    if s == [0, 1, 2, 3] {
+                        orders.push([a, b, c, d]);
+                    }
+                }
+            }
+        }
+    }
+    for order in orders {
+        for backwards in [false, true] {
+            let mut w = world();
+            street(&mut w, [100.0, 1028.0], [130.0, 1028.0]);
+            let c = [[130.0, 1018.0], [180.0, 1018.0], [180.0, 1068.0], [130.0, 1068.0]];
+            for k in order {
+                let (a, b) = (c[k], c[(k + 1) % 4]);
+                if backwards {
+                    street(&mut w, b, a);
+                } else {
+                    street(&mut w, a, b);
+                }
+            }
+            let cells: Vec<_> = w.zoning.cells().filter(|(_, x)| x.usable()).map(|(c, _)| c).collect();
+            w.apply(Command::ZoneCells {
+                cells,
+                zone: Some(Zone::Residential),
+            })
+            .unwrap();
+            let loaded = World::load(&w.save()).unwrap();
+            assert!(
+                loaded.zoning == w.zoning,
+                "{order:?} backwards {backwards}: {:?}",
+                w.zoning.differences(&loaded.zoning)
+            );
+        }
+    }
+}
+
+/// A plain grid of streets or avenues, straight on or turned (17, 45, 63.5
+/// degrees), blocks a whole number of cells across or any distance apart, drawn by hand (each corner
+/// a few centimetres off): every block is one grid, nothing overlaps, and
+/// zoning along its roads at every depth (1, 2, 4 rows, the block) zones
+/// only that grid's cells (#136: whole-cell blocks kept each road's own
+/// lattice, and those lay on top of each other).
+#[test]
+fn a_grid_of_square_blocks_is_one_grid_a_block_at_every_depth() {
+    let mut rng = Lcg(136);
+    for kind in [RoadKind::Street, RoadKind::Avenue] {
+        for deg in [0.0f32, 45.0, 17.0, 63.5] {
+            // Whole cells between kerbs or not (blocks any distance apart).
+            for spacing in [64.0f32, 72.0, 96.0, 100.0, 58.3, 77.7, 91.1, 117.9] {
+                for depth in [1, 2, 4, 6] {
+                    let mut w = world();
+                    w.economy.money = i64::MAX / 4;
+                    let o = [600.0, 700.0];
+                    let (u, v) = (
+                        rot([1.0, 0.0], [0.0, 0.0], deg.to_radians()),
+                        rot([0.0, 1.0], [0.0, 0.0], deg.to_radians()),
+                    );
+                    let mut jit = || [rng.range(-0.05, 0.05), rng.range(-0.05, 0.05)];
+                    let mut p = [[[0.0f32; 2]; 3]; 3];
+                    for (i, row) in p.iter_mut().enumerate() {
+                        for (j, q) in row.iter_mut().enumerate() {
+                            let d = jit();
+                            *q = [
+                                o[0] + (u[0] * i as f32 + v[0] * j as f32) * spacing + d[0],
+                                o[1] + (u[1] * i as f32 + v[1] * j as f32) * spacing + d[1],
+                            ];
+                        }
+                    }
+                    let road = |w: &mut World, a: [f32; 2], b: [f32; 2]| {
+                        w.apply(Command::BuildCurve {
+                            curve: Curve::straight(a, b),
+                            kind,
+                        })
+                        .unwrap_or_else(|e| panic!("{a:?} -> {b:?}: {e}"));
+                    };
+                    for k in 0..3 {
+                        for m in 0..2 {
+                            road(&mut w, p[m][k], p[m + 1][k]);
+                            road(&mut w, p[k][m], p[k][m + 1]);
+                        }
+                    }
+                    let case = format!("{kind:?} {deg} deg, {spacing} m, depth {depth}");
+                    // Every road side's frontage zoned to the depth.
+                    let segs: Vec<SegmentId> = w.roads.segments.keys().collect();
+                    for s in segs {
+                        for side in [Side::Left, Side::Right] {
+                            let cells = zoning::frontage(&w, s, side, depth);
+                            let _ = w.apply(Command::ZoneCells {
+                                cells,
+                                zone: Some(Zone::Residential),
+                            });
+                        }
+                    }
+                    w.check_invariants().unwrap_or_else(|e| panic!("{case}: {e}"));
+                    for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        // Corners with the land on the right of travel.
+                        let c = [p[i][j], p[i][j + 1], p[i + 1][j + 1], p[i + 1][j]];
+                        let c = if geom::cross(geom::sub(c[1], c[0]), geom::sub(c[2], c[1])) > 0.0 {
+                            c
+                        } else {
+                            [c[0], c[3], c[2], c[1]]
+                        };
+                        let lats = inner_lattices(&w, &c);
+                        assert_eq!(lats.len(), 1, "{case}, block {i},{j}: {lats:?}");
+                        let mid = [(c[0][0] + c[2][0]) * 0.5, (c[0][1] + c[2][1]) * 0.5];
+                        // The zoned land inside the block: on its one grid.
+                        let inside = |q: [f32; 2]| {
+                            (0..4).all(|k| geom::cross(geom::sub(c[(k + 1) % 4], c[k]), geom::sub(q, c[k])) > 0.0)
+                        };
+                        for (cell, x) in w.zoning.cells() {
+                            let Some(q) = w.zoning.cell_center(cell) else { continue };
+                            if x.usable() && inside(q) {
+                                assert_eq!(cell.lattice, lats[0], "{case}, block {i},{j}: a cell at {q:?}");
+                            }
+                        }
+                        let _ = mid;
+                    }
+                }
+            }
+        }
+    }
+}

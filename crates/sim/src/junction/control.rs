@@ -159,12 +159,38 @@ pub(crate) fn build_state(
     n: NodeId,
     old: Option<&JunctionState>,
 ) -> JunctionState {
+    build_state_with(roads, states, n, old, false)
+}
+
+/// [`build_state`] for a junction a save holds: its ring is kept unless its
+/// own arms refuse it (`roundabout::fit_saved`).
+pub(crate) fn build_saved_state(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, JunctionState>,
+    n: NodeId,
+    old: Option<&JunctionState>,
+) -> JunctionState {
+    build_state_with(roads, states, n, old, true)
+}
+
+fn build_state_with(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, JunctionState>,
+    n: NodeId,
+    old: Option<&JunctionState>,
+    saved: bool,
+) -> JunctionState {
     let (mut arms, mut movements) = build_geometry(roads, n);
     mark_major(&mut arms);
     let mut ring = None;
     let mut ring_geom = RingCache::default();
+    let fit = if saved {
+        crate::roundabout::fit_saved
+    } else {
+        crate::roundabout::fit
+    };
     if let Some(size) = old.and_then(|o| o.ring)
-        && let Ok(ring_arms) = crate::roundabout::fit(roads, states, n, size)
+        && let Ok(ring_arms) = fit(roads, states, n, size)
     {
         let prev = old.and_then(|o| o.ring_geom.0.as_ref());
         let (g, ms) = crate::roundabout::build(roads, n, size, ring_arms, &mut arms, prev, true);

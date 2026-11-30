@@ -1,0 +1,45 @@
+name: Long fuzz
+
+# The long searches of the simulation, too long for every pull request:
+# the fuzz runs of `crates/sim/tests/fuzz.rs` (random commands on growing
+# cities, checked after every command and reloaded now and then; the same
+# runs twice and reloaded, byte for byte) and the load-rule searches of
+# `crates/sim/tests/load_rule.rs` (every world reached loads as it was
+# saved). All ignored tests of those two files, in release. Weekly and on
+# demand; the pull-request CI (`ci.yml`) runs their short versions.
+on:
+  schedule:
+    # Mondays, 03:17 UTC.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fuzz:
+    name: Long fuzz and load-rule searches (sim, release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+      - uses: taiki-e/install-action@nextest
+      # One test per seed: they run side by side, and a failure names its
+      # seed (replay one: `cargo nextest run -p citysim_sim --cargo-profile
+      # release --run-ignored ignored-only NAME`).
+      - run: >-
+          cargo nextest run -p citysim_sim --cargo-profile release
+          --run-ignored ignored-only --no-fail-fast
+          -E 'binary(fuzz) | binary(load_rule)'

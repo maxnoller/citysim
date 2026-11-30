@@ -20,6 +20,9 @@ pub(super) fn face_lattice(z: &mut Zoning, st: &Strip) -> LatticeId {
 
 /// Link the bands of a planned grid that exist (see `BandLink`).
 pub(super) fn link_bands(z: &mut Zoning, plan: &Plan) {
+    if !plan.linked {
+        return;
+    }
     let ids: Option<Vec<LatticeId>> = plan
         .bands
         .iter()
@@ -163,8 +166,13 @@ impl FacePlans {
         if let Some(&k) = self.face_of.get(&h) {
             return Some(k);
         }
-        let face = faces::walk(roads, h)?;
+        let mut face = faces::walk(roads, h)?;
         let k = faces::key(&face);
+        // From its key, so its plan does not depend on where the walk began
+        // (a block whose sides tie for the longest).
+        if let Some(at) = face.iter().position(|&x| x == k) {
+            face.rotate_left(at);
+        }
         for &x in &face {
             self.face_of.insert(x, k);
         }
@@ -175,6 +183,49 @@ impl FacePlans {
 
     pub(super) fn plan_of(&self, h: Half) -> Option<&Plan> {
         self.plans.get(self.face_of.get(&h)?)?.1.as_ref()
+    }
+
+    /// Is every side of face `k` as planned (`ok`)? A face laid out by an
+    /// older build, which planned a face from wherever its walk began,
+    /// may be on the plan from another of its pieces: when all its sides
+    /// are on one such plan, that plan is kept for it and its blocks stay
+    /// as they are (#118).
+    pub(super) fn as_laid(
+        &mut self,
+        roads: &RoadNetwork,
+        k: Half,
+        depth: i32,
+        ok: impl Fn(SegmentId, Side, Option<&Plan>) -> bool,
+    ) -> bool {
+        let Some((face, plan)) = self.plans.get(&k) else {
+            return false;
+        };
+        if face.iter().all(|&h| ok(h.0, faces::side_of(h), plan.as_ref())) {
+            return true;
+        }
+        if plan.is_none() {
+            return false;
+        }
+        let face = face.clone();
+        for alt in faces::plans_from_any_start(roads, &face, depth) {
+            if self.plans[&k].1.as_ref() == Some(&alt) {
+                continue;
+            }
+            if face.iter().all(|&h| ok(h.0, faces::side_of(h), Some(&alt))) {
+                if let Some(e) = self.plans.get_mut(&k) {
+                    e.1 = Some(alt);
+                }
+                return true;
+            }
+        }
+        // A face an older build kept on its roads' own lattices (#136).
+        if faces::kept_by_old_rule(roads, &face, depth) && face.iter().all(|&h| ok(h.0, faces::side_of(h), None)) {
+            if let Some(e) = self.plans.get_mut(&k) {
+                e.1 = None;
+            }
+            return true;
+        }
+        false
     }
 }
 
@@ -234,6 +285,13 @@ pub(super) fn close_over_faces(
                 continue;
             }
             let Some(k) = fp.visit(roads, h, depth) else { continue };
+            // A face none of whose roads changed keeps its blocks when
+            // they are on a plan of it (see `FacePlans::as_laid`).
+            if fp.plans[&k].0.iter().all(|x| !changed.contains(&x.0))
+                && fp.as_laid(roads, k, depth, |s, sd, p| side_as_planned(z, s, sd, p))
+            {
+                continue;
+            }
             let (face, plan) = &fp.plans[&k];
             for &x in face {
                 if !changed.contains(&x.0) && !side_as_planned(z, x.0, faces::side_of(x), plan.as_ref()) {
@@ -246,25 +304,41 @@ pub(super) fn close_over_faces(
     fp
 }
 
+/// What making an older save's blocks again did: how many roads got new
+/// blocks, how many buildings moved onto the new lots, how many found no
+/// lot and stand where they stood.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Remade {
+    pub(crate) roads: usize,
+    pub(crate) moved: u32,
+    pub(crate) left: u32,
+}
+
 /// Make every block again (an older save's zoning): zones move onto the
 /// new cells, buildings left on cells no block covers any more move onto
-/// the new lots under them where those are free (`growth::reseat`).
-pub(crate) fn renew_all(world: &mut World) {
+/// the new lots under them where those are free (`lots::reseat`).
+pub(crate) fn renew_all(world: &mut World) -> Remade {
     world.zoning.built_for.clear();
     world.zoning.roads_version = world.versions.roads.wrapping_add(1);
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::lots::reseat(world);
+    let (moved, left) = crate::lots::reseat(world);
     world.cache.forget_zoning();
+    Remade {
+        roads: world.roads.segments.len(),
+        moved,
+        left,
+    }
 }
 
-/// After loading a save: find the block grids again (strips under the
-/// blocks of straight roads; not stored), then make the blocks of every
-/// face whose grid is not as planned again (a save from before block
-/// grids): zones move onto the new cells, buildings onto the new lots
-/// under them where those are free. Returns how many segments were redone.
-pub(crate) fn derive_faces(world: &mut World) -> usize {
+/// After loading a save from before extension block 18: find the block
+/// grids again (strips under the blocks of straight roads), then make the
+/// blocks of every face that is not as laid out again (a save from before
+/// block grids; a face an older build laid out from another of its pieces
+/// is as laid, `FacePlans::as_laid`): zones move onto the new cells,
+/// buildings onto the new lots under them where those are free.
+pub(crate) fn derive_faces(world: &mut World) -> Remade {
     let z = &mut world.zoning;
     let marks: BTreeSet<LatticeId> = z
         .blocks
@@ -279,17 +353,55 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
         })
         .map(|b| b.lattice)
         .collect();
-    z.face_lattices = marks;
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
     let mut fp = FacePlans::default();
+    for (s, _) in world.roads.segments.iter() {
+        for side in [Side::Right, Side::Left] {
+            fp.visit(&world.roads, faces::half(s, side), depth);
+        }
+    }
+    // And the strips of the plans (a block whose sides are all curved has
+    // no straight road under its strips).
+    let mut marks = marks;
+    let mut strips: BTreeMap<(i32, usize, [u32; 4]), Vec<LatticeId>> = BTreeMap::new();
+    for (id, l) in z.lattices() {
+        if let Some(st) = &l.strip {
+            strips.entry(strip_key(st)).or_default().push(id);
+        }
+    }
+    for (_, plan) in fp.plans.values() {
+        for band in plan.iter().flat_map(|p| p.bands.iter()) {
+            for &id in strips.get(&strip_key(band)).into_iter().flatten() {
+                if z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(band) {
+                    marks.insert(id);
+                }
+            }
+        }
+    }
+    z.face_lattices = marks;
     let mut redo: BTreeSet<SegmentId> = BTreeSet::new();
     let lookup = Lookup::new(&world.zoning);
+    let z = &world.zoning;
+    let ok = |s: SegmentId, side: Side, plan: Option<&Plan>| lookup.side_as_planned(z, s, side, plan);
+    let mut seen: BTreeSet<Half> = BTreeSet::new();
     for (s, _) in world.roads.segments.iter() {
         for side in [Side::Right, Side::Left] {
             let h = faces::half(s, side);
-            fp.visit(&world.roads, h, depth);
-            if !lookup.side_as_planned(&world.zoning, s, side, fp.plan_of(h)) {
-                redo.insert(s);
+            let Some(k) = fp.visit(&world.roads, h, depth) else {
+                if !ok(s, side, None) {
+                    redo.insert(s);
+                }
+                continue;
+            };
+            // Each face once: as laid, or the sides that are not as
+            // planned are made again.
+            if !seen.insert(k) || fp.as_laid(&world.roads, k, depth, ok) {
+                continue;
+            }
+            for &x in &fp.plans[&k].0 {
+                if !ok(x.0, faces::side_of(x), fp.plan_of(x)) {
+                    redo.insert(x.0);
+                }
             }
         }
     }
@@ -300,7 +412,7 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
         }
     }
     if redo.is_empty() {
-        return 0;
+        return Remade::default();
     }
     for s in &redo {
         world.zoning.built_for.remove(s);
@@ -309,7 +421,11 @@ pub(crate) fn derive_faces(world: &mut World) -> usize {
     let doomed = sync(world);
     world.cache.forget_zoning();
     crate::growth::remove_buildings(world, &doomed);
-    crate::lots::reseat(world);
+    let (moved, left) = crate::lots::reseat(world);
     world.cache.forget_zoning();
-    redo.len()
+    Remade {
+        roads: redo.len(),
+        moved,
+        left,
+    }
 }

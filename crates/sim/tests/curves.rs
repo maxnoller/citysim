@@ -184,37 +184,44 @@ fn where_rows_of_two_roads_meet_the_cell_nearer_its_road_keeps_the_land() {
 }
 
 #[test]
-fn a_rotated_grid_of_whole_cell_blocks_is_one_lattice() {
+fn a_rotated_grid_of_whole_cell_blocks_is_a_grid_a_block() {
     let mut w = world();
     let th = 13f32.to_radians();
     let (u, v) = ([th.cos(), th.sin()], [-th.sin(), th.cos()]);
     let o = [700.0, 900.0];
     let g = |i: f32, j: f32| [o[0] + (u[0] * i + v[0] * j) * 8.0, o[1] + (u[1] * i + v[1] * j) * 8.0];
-    for j in [0.0, 9.0, 18.0] {
-        build(&mut w, Curve::straight(g(0.0, j), g(27.0, j)));
+    // Centre lines 9.5 cells apart: 8 whole cells between 6 m reserves.
+    for j in [0.0, 9.5, 19.0] {
+        build(&mut w, Curve::straight(g(0.0, j), g(28.5, j)));
     }
-    for i in [0.0, 9.0, 18.0, 27.0] {
-        build(&mut w, Curve::straight(g(i, 0.0), g(i, 18.0)));
+    for i in [0.0, 9.5, 19.0, 28.5] {
+        build(&mut w, Curve::straight(g(i, 0.0), g(i, 19.0)));
     }
-    let stub = w.roads.nodes[w.roads.entry.unwrap()].segments[0];
-    let lattices: Vec<LatticeId> = w
-        .zoning
-        .blocks
-        .iter()
-        .filter(|b| b.segment != stub)
-        .map(|b| b.lattice)
-        .collect();
-    assert!(lattices.iter().all(|l| *l == lattices[0]), "{lattices:?}");
-    // The 8 cells between two streets are all zoneable (six-row blocks
-    // from both sides meet), nothing contested.
+    // The 8 cells between two streets are one grid the four streets round
+    // them share (a street 12 m wide puts its two sides a cell and a half
+    // apart, so each block has its own), all zoneable (six-row blocks from
+    // both sides meet), nothing contested.
+    for (bi, bj) in [(4.75, 4.75), (14.25, 4.75), (4.75, 14.25)] {
+        let p = g(bi, bj);
+        let mut lats: Vec<LatticeId> = w
+            .zoning
+            .blocks
+            .iter()
+            .filter(|b| w.zoning.block_corners(b).is_some_and(|q| zoning::in_quad(&q, p)))
+            .map(|b| b.lattice)
+            .collect();
+        lats.dedup();
+        assert_eq!(lats.len(), 1, "{lats:?}");
+        assert!(w.zoning.is_block_grid(lats[0]));
+    }
     let all = usable(&w);
     assert!(
         w.zoning
             .cells()
             .all(|(_, x)| x.blocked != Some(zoning::Blocked::Contested))
     );
-    let block = zoning::fill_area(&w, g(4.5, 4.5), 6000);
-    assert_eq!(block.len(), 64, "a 9x9 block holds 8x8 cells");
+    let block = zoning::fill_area(&w, g(4.75, 4.75), 6000);
+    assert_eq!(block.len(), 64, "the block holds 8x8 cells");
     assert!(all.len() >= 64 * 6);
 }
 
@@ -377,18 +384,17 @@ fn a_version_6_town_with_curves_loads_onto_strips() {
         w.step();
     }
     w.check_invariants().unwrap();
-    // The buildings of the old town keep their places (their densities are
-    // the old rules'; new buildings grow at today's).
+    // Every building of the old town still stands, on its new lot, its
+    // road connected (#121: 13 of them were cut off from the highway and
+    // abandoned at the first midnight), and keeps its places (their
+    // densities are the old rules'; new buildings grow at today's).
     for (id, before) in room_before {
-        if let Some(now) = room(&w, id) {
-            assert!(now >= before, "{id:?}: {now} places after two days, {before} before");
-        }
+        let now = room(&w, id).unwrap_or_else(|| panic!("{id:?} was abandoned"));
+        assert!(now >= before, "{id:?}: {now} places after two days, {before} before");
     }
-    // (Some of the old town's buildings are cut off from the highway after
-    // the load and abandoned after a day; the rest keep their residents.)
     assert!(
-        w.stats.population >= pop * 3 / 4,
-        "{} residents after two days",
+        w.stats.population >= pop,
+        "{} residents after two days, {pop} before",
         w.stats.population
     );
     // New lots along the curves are offered to growth at once: zone the

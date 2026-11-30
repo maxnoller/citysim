@@ -372,7 +372,7 @@ pub(crate) fn restore(world: &mut World, rings: &[(NodeId, RoundaboutSize)]) {
         let Some(old) = world.traffic.junction_states.remove(n) else {
             continue;
         };
-        let mut fresh = crate::junction::build_state(&world.roads, &world.traffic.junction_states, n, Some(&old));
+        let mut fresh = crate::junction::build_saved_state(&world.roads, &world.traffic.junction_states, n, Some(&old));
         fresh.queue = old.queue;
         fresh.signal = old.signal;
         world.traffic.junction_states.insert(n, fresh);

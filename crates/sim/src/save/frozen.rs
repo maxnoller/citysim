@@ -55,6 +55,8 @@ impl RoadNetworkFrozen {
             );
             let mut seg = RoadSegment::with_curve(s.a, s.b, s.kind, crate::Curve::straight(pa, pb), serial, s.load);
             serial += 1;
+            // Laid out on the cell grid, one row per road.
+            seg.legacy_reserve = true;
             // Keep the stored capacity (equal for straight lattice roads).
             if s.capacity.iter().all(|c| c.is_finite() && *c > 0.0) {
                 seg.capacity = s.capacity;
@@ -66,6 +68,7 @@ impl RoadNetworkFrozen {
             segments,
             entry: self.entry,
             next_serial: serial,
+            old_reserves: false,
         }
     }
 
