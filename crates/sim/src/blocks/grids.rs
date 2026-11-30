@@ -20,6 +20,9 @@ pub(super) fn face_lattice(z: &mut Zoning, st: &Strip) -> LatticeId {
 
 /// Link the bands of a planned grid that exist (see `BandLink`).
 pub(super) fn link_bands(z: &mut Zoning, plan: &Plan) {
+    if !plan.linked {
+        return;
+    }
     let ids: Option<Vec<LatticeId>> = plan
         .bands
         .iter()
@@ -163,8 +166,13 @@ impl FacePlans {
         if let Some(&k) = self.face_of.get(&h) {
             return Some(k);
         }
-        let face = faces::walk(roads, h)?;
+        let mut face = faces::walk(roads, h)?;
         let k = faces::key(&face);
+        // From its key, so its plan does not depend on where the walk began
+        // (a block whose sides tie for the longest).
+        if let Some(at) = face.iter().position(|&x| x == k) {
+            face.rotate_left(at);
+        }
         for &x in &face {
             self.face_of.insert(x, k);
         }
@@ -345,9 +353,32 @@ pub(crate) fn derive_faces(world: &mut World) -> Remade {
         })
         .map(|b| b.lattice)
         .collect();
-    z.face_lattices = marks;
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
     let mut fp = FacePlans::default();
+    for (s, _) in world.roads.segments.iter() {
+        for side in [Side::Right, Side::Left] {
+            fp.visit(&world.roads, faces::half(s, side), depth);
+        }
+    }
+    // And the strips of the plans (a block whose sides are all curved has
+    // no straight road under its strips).
+    let mut marks = marks;
+    let mut strips: BTreeMap<(i32, usize, [u32; 4]), Vec<LatticeId>> = BTreeMap::new();
+    for (id, l) in z.lattices() {
+        if let Some(st) = &l.strip {
+            strips.entry(strip_key(st)).or_default().push(id);
+        }
+    }
+    for (_, plan) in fp.plans.values() {
+        for band in plan.iter().flat_map(|p| p.bands.iter()) {
+            for &id in strips.get(&strip_key(band)).into_iter().flatten() {
+                if z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(band) {
+                    marks.insert(id);
+                }
+            }
+        }
+    }
+    z.face_lattices = marks;
     let mut redo: BTreeSet<SegmentId> = BTreeSet::new();
     let lookup = Lookup::new(&world.zoning);
     let z = &world.zoning;

@@ -271,6 +271,48 @@ fn street_spot(w: &World, curved: bool) -> Option<([f32; 2], [f32; 2])> {
         })
 }
 
+/// The straight street near the town's middle with the most homes an avenue would take down (#35): the two ends of
+/// the stretch the upgrade tool drags over (all but its ends).
+fn homes_street(w: &World) -> Option<([f32; 2], [f32; 2])> {
+    let s = sim(w);
+    let f = town_focus(w);
+    s.roads
+        .segments
+        .values()
+        .filter(|g| g.kind == RoadKind::Street && g.curve.is_straight() && g.length > 60.0)
+        .filter(|g| dist(g.curve.point_at(g.length * 0.5, 0.0), f) < 700.0)
+        .map(|g| {
+            let n = s
+                .buildings_in_reserve(&g.curve, RoadKind::Avenue)
+                .into_iter()
+                .filter(|&b| s.buildings[b].has_homes())
+                .count();
+            (n, g)
+        })
+        .filter(|(n, _)| *n > 0)
+        .max_by_key(|(n, g)| (*n, (g.length * 10.0) as i64))
+        .map(|(_, g)| {
+            (
+                g.curve.point_at(g.length * 0.15, 0.0),
+                g.curve.point_at(g.length * 0.85, 0.0),
+            )
+        })
+}
+
+fn mid(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+}
+
+/// A steeper, closer look than `look`.
+fn look_close(w: &mut World, p: [f32; 2], distance: f32) {
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(p, 0.0),
+        yaw: 0.35,
+        pitch: 1.0,
+        distance,
+    });
+}
+
 /// A home near the town's middle with a straight piece of `kind` that could be built from the road in front of it
 /// out through its lot: the point on the road and the direction to the home.
 fn home_front(w: &World, kind: RoadKind) -> Option<([f32; 2], [f32; 2])> {
@@ -903,6 +945,45 @@ fn steps() -> Vec<Step> {
                 press(w, c.point_at(len * 0.25, 0.0));
                 point(w, Some(c.point_at(len * 0.8, 0.0)));
                 look(w, c.point_at(len * 0.5, 0.0), 300.0);
+            },
+        },
+        // A lived-in street upgraded to an avenue: its preview marks the
+        // homes within the avenue's wider reserve (#35), then the result.
+        Step {
+            name: "road-upgrade-homes",
+            wait: 5.0,
+            setup: |w| {
+                reset(w);
+                let Some((a, b)) = homes_street(w) else { return };
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+                w.resource_mut::<ToolModes>().road = RoadMode::Upgrade;
+                *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+                press(w, a);
+                point(w, Some(b));
+                look_close(w, mid(a, b), 150.0);
+            },
+        },
+        Step {
+            name: "road-upgrade-homes-done",
+            wait: 6.0,
+            setup: |w| {
+                reset(w);
+                let Some((a, b)) = homes_street(w) else { return };
+                let s = sim(w);
+                let Some((seg, _, _)) = s.roads.nearest_segment(mid(a, b), 2.0) else {
+                    return;
+                };
+                let (from_m, to_m) = (s.roads.segments[seg].nearest(a).0, s.roads.segments[seg].nearest(b).0);
+                build_now(
+                    w,
+                    &[Command::Clearing(Box::new(Command::SetRoadKind {
+                        segment: seg,
+                        from_m: from_m.min(to_m),
+                        to_m: from_m.max(to_m),
+                        kind: RoadKind::Avenue,
+                    }))],
+                );
+                look_close(w, mid(a, b), 150.0);
             },
         },
         Step {

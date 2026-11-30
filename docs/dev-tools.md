@@ -170,9 +170,11 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
-  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-grid-avenues`,
-  `zone-grid-streets` (a 3 x 3 grid built on open land and the zone tool over it; `CITYSIM_SHOT_GRID=spacing,degrees`,
-  100 and 45; `CITYSIM_SHOT_ZONE_FIRST=1` builds the first road and zones beside it before the rest), `zone-fill-new-world`
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `road-upgrade-homes`,
+  `road-upgrade-homes-done` (the straight street with the most homes an avenue would take down, being upgraded: the
+  marked homes; then the avenue built), `zone-grid-avenues`, `zone-grid-streets` (a 3 x 3 grid built on open land
+  and the zone tool over it; `CITYSIM_SHOT_GRID=spacing,degrees`, 100 and 45; `CITYSIM_SHOT_ZONE_FIRST=1` builds the
+  first road and zones beside it before the rest), `zone-fill-new-world`
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.
@@ -508,7 +510,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `day out.mp4 [s]` (a town through a day; `CITYSIM_TOPDOWN_POP` 5,000, `CITYSIM_TOPDOWN_LAYOUT=hierarchy`,
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
   `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
-  and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
+  acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
+  lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
+  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
   HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
   file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`

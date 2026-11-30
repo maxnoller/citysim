@@ -17,6 +17,46 @@ pub(super) fn under_road(ctx: &Ctx, l: &Lattice, i: i32, j: i32, scratch: &mut V
     })
 }
 
+/// Does the way from `p` straight to its own road `own` (the nearest point
+/// of its centre line) cross another road's centre line? A block's rows
+/// never reach across another road: beyond it the land is that road's (or
+/// its block's, #136).
+pub(super) fn across_a_road(ctx: &Ctx, world: &World, own: SegmentId, p: [f32; 2], scratch: &mut Vec<u32>) -> bool {
+    let Some(seg) = world.roads.segments.get(own) else {
+        return false;
+    };
+    let foot = seg.nearest(p).2;
+    // Stop short of the road (a cross street ends on it at a junction).
+    let d = geom::sub(foot, p);
+    let l = libm::sqrtf(geom::dot(d, d));
+    if l < 1.0 {
+        return false;
+    }
+    let q = [foot[0] - d[0] / l, foot[1] - d[1] / l];
+    let (lo, hi) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);
+    ctx.roads.query(lo, hi, scratch);
+    scratch.iter().any(|&k| {
+        let (owner, pts) = &ctx.owners[k as usize];
+        if *owner == Some(own) {
+            return false;
+        }
+        let (_, _, plo, phi) = &ctx.polys[k as usize];
+        if plo[0] > hi[0] || phi[0] < lo[0] || plo[1] > hi[1] || phi[1] < lo[1] {
+            return false;
+        }
+        pts.windows(2).any(|w| segments_cross(p, q, w[0], w[1]))
+    })
+}
+
+/// Do the segments `a0..a1` and `b0..b1` cross (properly)?
+fn segments_cross(a0: [f32; 2], a1: [f32; 2], b0: [f32; 2], b1: [f32; 2]) -> bool {
+    let d1 = geom::cross(geom::sub(a1, a0), geom::sub(b0, a0));
+    let d2 = geom::cross(geom::sub(a1, a0), geom::sub(b1, a0));
+    let d3 = geom::cross(geom::sub(b1, b0), geom::sub(a0, b0));
+    let d4 = geom::cross(geom::sub(b1, b0), geom::sub(a1, b0));
+    (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0) && d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0
+}
+
 /// Recompute every cell whose centre lies in one of the boxes (after
 /// buildings changed there, for example).
 pub(crate) fn refresh_boxes(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
@@ -50,6 +90,12 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
             z.band_links.remove(&LatticeId(k as u16));
         }
     }
+    // A block grid no block is on any more (its cells kept their zones) is
+    // a plain lattice, as a load finds it.
+    z.face_lattices
+        .retain(|id| used.get(id.0 as usize).copied().unwrap_or(false));
+    z.band_links
+        .retain(|id, _| used.get(id.0 as usize).copied().unwrap_or(false));
     while z.lattices.len() > 1 && z.lattices.last().is_some_and(|l| l.is_none()) {
         z.lattices.pop();
     }
@@ -134,12 +180,16 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     let _cells = crate::prof::span("resolve.cells");
     let mut results: Vec<(CellRef, New)> = Vec::with_capacity(cand.len());
     let mut s2: Vec<u32> = Vec::new();
+    let mut s3: Vec<u32> = Vec::new();
     for &c in &cand {
         let l = z.lattice(c.lattice).expect("lattice");
         let centre = l.cell_center(c.i, c.j);
         ctx.blocks.query(centre, centre, &mut scratch);
         let mut covered = false;
         let mut fronts = 0u8;
+        // Whether any of its blocks' roads is reached without crossing
+        // another road.
+        let mut reached = false;
         // Who keeps a place where cells of two lattices overlap: the cell
         // nearer its own road (fewer rows from it), then the older road.
         let mut prio = (i32::MAX, u64::MAX, SegmentId::default(), u32::MAX);
@@ -147,6 +197,9 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             let b = &z.blocks[k as usize];
             if b.contains(c) {
                 covered = true;
+                if !reached && !across_a_road(&ctx, world, b.segment, centre, &mut s2) {
+                    reached = true;
+                }
                 prio = prio.min((b.depth_of(c), b.priority.0, b.segment, b.priority.1));
                 if b.in_front_row(c) {
                     fronts |= facing_bit(b.front);
@@ -159,6 +212,9 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
         if covered || has_building {
             if road_at(c, &mut s2) {
                 blocked = Some(Blocked::Road);
+            } else if covered && !reached && !has_building {
+                // Beyond another road from its own: that road's land.
+                blocked = Some(Blocked::Contested);
             } else if !has_building {
                 let sq = square(l, c.i, c.j, SHRINK);
                 let (lo, hi) = bounds_of(&sq);
@@ -184,16 +240,26 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                             continue;
                         }
                         let bl = z.lattice(b.lattice).expect("lattice");
-                        let loc: Vec<[f32; 2]> = sq.iter().map(|&p| bl.local(p)).collect();
-                        let (llo, lhi) = bounds_of(&loc);
-                        let (i0, i1) = (
-                            (libm::floorf(llo[0]) as i32).max(b.min[0]),
-                            (libm::floorf(lhi[0]) as i32).min(b.max[0]),
-                        );
-                        let (j0, j1) = (
-                            (libm::floorf(llo[1]) as i32).max(b.min[1]),
-                            (libm::floorf(lhi[1]) as i32).min(b.max[1]),
-                        );
+                        // The block's cells that can overlap: on a straight
+                        // lattice by its coordinates; on a strip (whose
+                        // inverse is not trusted far from its kerb or where
+                        // its columns lean) every cell, by its bounds.
+                        let ((i0, i1), (j0, j1)) = if bl.is_strip() {
+                            ((b.min[0], b.max[0]), (b.min[1], b.max[1]))
+                        } else {
+                            let loc: Vec<[f32; 2]> = sq.iter().map(|&p| bl.local(p)).collect();
+                            let (llo, lhi) = bounds_of(&loc);
+                            (
+                                (
+                                    (libm::floorf(llo[0]) as i32).max(b.min[0]),
+                                    (libm::floorf(lhi[0]) as i32).min(b.max[0]),
+                                ),
+                                (
+                                    (libm::floorf(llo[1]) as i32).max(b.min[1]),
+                                    (libm::floorf(lhi[1]) as i32).min(b.max[1]),
+                                ),
+                            )
+                        };
                         for j in j0..=j1 {
                             for i in i0..=i1 {
                                 let oc = CellRef::new(b.lattice, i, j);
@@ -201,7 +267,14 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                                     continue;
                                 }
                                 let other = square(bl, i, j, SHRINK);
-                                if quads_overlap(&sq, &other) && !road_at(oc, &mut s2) {
+                                let (olo, ohi) = bounds_of(&other);
+                                if olo[0] > hi[0] || ohi[0] < lo[0] || olo[1] > hi[1] || ohi[1] < lo[1] {
+                                    continue;
+                                }
+                                if quads_overlap(&sq, &other)
+                                    && !road_at(oc, &mut s2)
+                                    && !across_a_road(&ctx, world, b.segment, bl.cell_center(i, j), &mut s3)
+                                {
                                     blocked = Some(Blocked::Contested);
                                     break 'outer;
                                 }

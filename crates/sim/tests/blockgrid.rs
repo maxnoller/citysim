@@ -445,8 +445,8 @@ fn a_square_block_drawn_in_any_order_loads_as_it_was() {
     }
 }
 
-/// A plain grid of streets or avenues, straight on or turned 45 degrees,
-/// blocks a whole number of cells across or not, drawn by hand (each corner
+/// A plain grid of streets or avenues, straight on or turned (17, 45, 63.5
+/// degrees), blocks a whole number of cells across or any distance apart, drawn by hand (each corner
 /// a few centimetres off): every block is one grid, nothing overlaps, and
 /// zoning along its roads at every depth (1, 2, 4 rows, the block) zones
 /// only that grid's cells (#136: whole-cell blocks kept each road's own
@@ -455,8 +455,9 @@ fn a_square_block_drawn_in_any_order_loads_as_it_was() {
 fn a_grid_of_square_blocks_is_one_grid_a_block_at_every_depth() {
     let mut rng = Lcg(136);
     for kind in [RoadKind::Street, RoadKind::Avenue] {
-        for deg in [0.0f32, 45.0, 17.0] {
-            for spacing in [64.0f32, 72.0, 96.0, 100.0] {
+        for deg in [0.0f32, 45.0, 17.0, 63.5] {
+            // Whole cells between kerbs or not (blocks any distance apart).
+            for spacing in [64.0f32, 72.0, 96.0, 100.0, 58.3, 77.7, 91.1, 117.9] {
                 for depth in [1, 2, 4, 6] {
                     let mut w = world();
                     w.economy.money = i64::MAX / 4;

@@ -162,7 +162,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             }
         }
         if seg.curve.is_straight() {
-            for d in drafts(&seg.curve, depth) {
+            for d in drafts(&seg.curve, depth, seg.reserve()) {
                 if gridded[usize::from(d.side == Side::Left)] {
                     continue;
                 }
