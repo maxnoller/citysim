@@ -74,6 +74,8 @@ pub struct PersonVisual {
     far: bool,
     /// Drawn pose this frame (for the selection ring and the camera).
     pub drawn: Vec3,
+    /// Drawn behind where it stands (walking to its place in a queue).
+    catching: bool,
 }
 
 /// A person's state at one sample.
@@ -167,11 +169,28 @@ fn sample_people(
                 let prev = vis.poses[2].0.1;
                 let d = wrap_angle(now.0.1 - prev);
                 now.0.1 = prev + d.clamp(-TURN_PER_SAMPLE, TURN_PER_SAMPLE);
+                // In a queue at a kerb people shuffle to their place, which
+                // the simulation moves four ticks' worth at a time: drawn,
+                // they walk there at their pace.
+                // (Until the drawn point has caught up: no hop on stepping
+                // off.)
+                if now.1 || vis.poses[2].1 || vis.catching {
+                    let (from, to) = (vis.poses[2].0.0, now.0.0);
+                    let step = from.distance(to);
+                    vis.catching = step > QUEUE_STEP_M;
+                    if vis.catching {
+                        now.0.0 = from + (to - from) * (QUEUE_STEP_M / step);
+                    }
+                }
                 [vis.poses[1], vis.poses[2], now]
             };
         }
     }
 }
+
+/// Most a figure waiting at a kerb is drawn moving in a tick (a little over
+/// walking pace), metres.
+const QUEUE_STEP_M: f32 = 0.12;
 
 /// Most a figure on foot turns from one sample (a tick) to the next,
 /// radians: a right angle in about four ticks.
@@ -245,6 +264,7 @@ fn sync_people(
                         shown: None,
                         far: false,
                         drawn: Vec3::new(now.0.0.x, now.0.3, now.0.0.y),
+                        catching: false,
                     },
                     Mesh3d(models.mesh(build, STAND, false)),
                     MeshMaterial3d(mats.lit.clone()),

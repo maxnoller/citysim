@@ -448,7 +448,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   `KERB_PARK_DWELL_S` and then becomes a parked car in the same place.
 - **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
   them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand where the sim
-  puts them (in rows behind it, so they step off from there without a hop); a figure turns at most
+  puts them (in rows behind it, so they step off from there without a hop; drawn, they move to their place in the
+  queue at most `QUEUE_STEP_M`, 0.12 m, a tick, where the sim moves them four ticks' worth at a time, and catch up
+  before they are drawn at the sim's point again); a figure turns at most
   `TURN_PER_SAMPLE` (0.4 rad) a tick, so round a corner's short legs it swings rather than snaps; children walk
   beside the adult. People out on a square (`walk::people_on_squares`, looked at every 10 ticks, `people::square_people`)
   sit on the bench seats and café chairs the square is drawn with (`squares::seats`: their own cell's, else the
