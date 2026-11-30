@@ -71,8 +71,10 @@ What the tools do:
   - R switches street / avenue while drawing.
 - **Upgrade**: click a road for the stretch between junctions, or drag along it for a part. It becomes the chosen
   kind.
-- **Junctions** (J): a click switches a junction's control, or builds a roundabout with the drawer's "Ring" size
-  (`ToolOptions::ring_brush`, `UiAction::RingBrush`: mini, small, compact, medium, large, grand).
+- **Junctions** (J, a mode of the Roads tab: there is no Junctions tab, #135): a click switches a junction's control
+  (the drawer's "Control" row), or builds a roundabout with its "Ring" size (`ToolOptions::ring_brush`,
+  `UiAction::RingBrush`: mini, small, compact, medium, large, grand), also where two roads join (a bend, a straight
+  joint, the highway's end: `pick::node_near` with `joints`); a two-road joint's control cannot change, and says why.
   - Ring previews are checked on the frame (`World::preview`), cached until the node, size or world changes.
   - A click made while a plan is still going out in parts waits for its last part (`ToolState::junction_wait`, the
     simulation held).
@@ -256,8 +258,8 @@ What the tools do:
   - system buttons top right.
 - `toasts.rs` slides short messages in at the left edge under the city plate. `tooltip.rs` is one shared tooltip:
   name and key, a description, a price.
-- `tray/`, the drawer standing on the bar: pages for roads, zones, junctions, services and maps (`pages.rs`; the
-  bulldozer has none). The services page has a group switch (power, water and sewage, parking;
+- `tray/`, the drawer standing on the bar: pages for roads (its junction mode a page of its own, titled Roads, with the
+  same Shape row: `shape_row`), zones, services and maps (`pages.rs`; the bulldozer has none). The services page has a group switch (power, water and sewage, parking;
   `ToolOptions::service_group`), a card per building of the group with its price (a lock and the residents it waits
   for until the town is big enough, `TrayLock`), the Turn button, and the group's supply, demand and buildings going
   without (parking: car parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and pedestrian streets (key R cycles them while
@@ -297,7 +299,7 @@ What the tools do:
 
 | key | does |
 |---|---|
-| I, R, Z, J | Inspect; road (again: street / avenue); zone (cycles R / C / I / de-zone); junctions |
+| I, R, Z, J | Inspect; road (again: street / avenue); zone (cycles R / C / I / de-zone); the road tool's junction mode |
 | V, R | Services: place the last building of the catalogue (again: off); while placing, R turns it |
 | B | bulldozer on, and off back to the tool before |
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |

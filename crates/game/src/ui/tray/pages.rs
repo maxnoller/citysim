@@ -1,4 +1,4 @@
-//! The pages of the drawer: roads, zones, junctions, services, maps.
+//! The pages of the drawer: roads (its junction mode a page of its own), zones, services, maps.
 
 use super::*;
 
@@ -73,77 +73,7 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
         });
         tray_rule(pg);
         options(pg, |o| {
-            opt_row(o, fonts, "Shape", |r| {
-                spawn_segments(
-                    r,
-                    fonts,
-                    &[
-                        (
-                            UiAction::RoadMode(RoadMode::Straight),
-                            Some(icon::SLASH),
-                            "Straight",
-                            Some(
-                                Tooltip::new(
-                                    "Straight",
-                                    "Click (or drag) from point to point; pieces chain into one road. Enter or \
-                                     double-click builds.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Curve),
-                            Some(icon::SPLINE),
-                            "Curve",
-                            Some(
-                                Tooltip::new(
-                                    "Curve",
-                                    "Three clicks: the start, the corner where the two directions meet, the end.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Continuous),
-                            Some(icon::ROUTE),
-                            "Chain",
-                            Some(
-                                Tooltip::new(
-                                    "Continuous",
-                                    "Click along the way: every piece leaves the last one smoothly.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Grid),
-                            Some(icon::GRID),
-                            "Grid",
-                            Some(
-                                Tooltip::new(
-                                    "Street grid",
-                                    "Three clicks: a corner, the width, the length. Any angle, blocks of the \
-                                     chosen size.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Upgrade),
-                            Some(icon::UPGRADE),
-                            "Upgrade",
-                            Some(
-                                Tooltip::new(
-                                    "Change road type",
-                                    "Click a road for the stretch between junctions, or drag along it, to make it \
-                                     the chosen type.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                    ],
-                );
-            });
+            shape_row(o, fonts);
             opt_row(o, fonts, "Snap", |r| {
                 r.spawn(layout(Node::default())).with_children(|g| {
                     for (i, (rule, text, title, desc)) in [
@@ -436,12 +366,104 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
     });
 }
 
+/// The road tool's modes: the shapes a road is drawn in, changing a road's
+/// type, and junctions (control and roundabouts) (#135: one Roads tab).
+fn shape_row(o: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    opt_row(o, fonts, "Shape", |r| {
+        spawn_segments(
+            r,
+            fonts,
+            &[
+                (
+                    UiAction::RoadMode(RoadMode::Straight),
+                    Some(icon::SLASH),
+                    "Straight",
+                    Some(
+                        Tooltip::new(
+                            "Straight",
+                            "Click (or drag) from point to point; pieces chain into one road. Enter or \
+                             double-click builds.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Curve),
+                    Some(icon::SPLINE),
+                    "Curve",
+                    Some(
+                        Tooltip::new(
+                            "Curve",
+                            "Three clicks: the start, the corner where the two directions meet, the end.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Continuous),
+                    Some(icon::ROUTE),
+                    "Chain",
+                    Some(
+                        Tooltip::new(
+                            "Continuous",
+                            "Click along the way: every piece leaves the last one smoothly.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Grid),
+                    Some(icon::GRID),
+                    "Grid",
+                    Some(
+                        Tooltip::new(
+                            "Street grid",
+                            "Three clicks: a corner, the width, the length. Any angle, blocks of the \
+                             chosen size.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Upgrade),
+                    Some(icon::UPGRADE),
+                    "Upgrade",
+                    Some(
+                        Tooltip::new(
+                            "Change road type",
+                            "Click a road for the stretch between junctions, or drag along it, to make it \
+                             the chosen type.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Junction),
+                    Some(icon::WAYPOINTS),
+                    "Junctions",
+                    Some(
+                        Tooltip::new(
+                            "Junctions and roundabouts",
+                            "Point at a junction, or where two roads join, to see it; click to set its control or \
+                             build a roundabout.",
+                        )
+                        .key("J"),
+                    ),
+                ),
+            ],
+        );
+    });
+}
+
+/// The Roads tab in its junction mode: the modes, how a junction is
+/// controlled, the roundabout sizes and the junction under the cursor.
 pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     page(p, Page::Junction, |pg| {
-        title_block(pg, fonts, "Junctions", "Lights, signs & roundabouts", false);
+        title_block(pg, fonts, "Roads", "Junctions & roundabouts", false);
         tray_rule(pg);
         options(pg, |o| {
-            opt_row(o, fonts, "Click", |r| {
+            shape_row(o, fonts);
+            opt_row(o, fonts, "Control", |r| {
                 use citysim_sim::JunctionSetting as S;
                 spawn_segments(
                     r,
@@ -565,8 +587,9 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             o.spawn((
                 paragraph(
                     fonts,
-                    "Point at a junction of three or more roads to see its phases and queues; click to apply. \
-                     A ring takes the land it needs; Ctrl+Z puts everything back.",
+                    "Point at a junction to see its phases and queues, click to apply. A ring also fits where two \
+                     roads join, and where the highway meets the town; it takes the land it needs. Ctrl+Z puts \
+                     everything back.",
                     t::FONT_BODY,
                     t::W_MEDIUM,
                     t::TEXT_MUTED,

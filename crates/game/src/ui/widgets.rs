@@ -708,7 +708,7 @@ pub struct ActiveCtx<'a> {
 pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
     use super::{CityPage, InfoTray};
     match action {
-        UiAction::Tool(ActiveTool::Road) => *cx.tool == ActiveTool::Road && cx.modes.road != RoadMode::Junction,
+        UiAction::Tool(ActiveTool::Road) => *cx.tool == ActiveTool::Road,
         UiAction::Tool(ActiveTool::Inspect) => {
             *cx.tool == ActiveTool::Inspect && cx.state.tray.is_none() && cx.state.window.is_none()
         }

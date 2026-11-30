@@ -35,7 +35,7 @@ pub(crate) fn build_route_delays(
     let mut out = vec![[0.0f32; 2]; roads.segments.slot_count()];
     for (s, seg) in roads.segments.iter() {
         let wait = |n: NodeId| {
-            let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3) else {
+            let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3 || j.ring.is_some()) else {
                 return 0.0;
             };
             let Some(arm) = j.arm_of(s) else { return 0.0 };
@@ -87,7 +87,10 @@ pub(crate) fn build_route_turns(
     let mut out = vec![Vec::new(); roads.nodes.slot_count()];
     for (n, node) in roads.nodes.iter() {
         let deg = node.segments.len();
-        let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3 && j.arms.len() == deg) else {
+        let Some(j) = states
+            .get(n)
+            .filter(|j| (j.arms.len() >= 3 || j.ring.is_some()) && j.arms.len() == deg)
+        else {
             continue;
         };
         let any_major = j.arms.iter().any(|a| a.major);

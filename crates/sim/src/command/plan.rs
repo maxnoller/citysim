@@ -649,7 +649,7 @@ pub(super) fn plan_roundabout(
             cost: 0,
         });
     };
-    if deg < 3 {
+    if deg < 2 {
         return Err(CommandError::Roundabout(RingProblem::TooFewArms));
     }
     crate::roundabout::fit(&world.roads, &world.traffic.junction_states, node, size)

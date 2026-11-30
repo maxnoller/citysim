@@ -216,7 +216,7 @@ pub(super) fn publish(
         hover.0 = Some(key);
         hover.1 = cursor.and_then(|c| match *tool {
             ActiveTool::Inspect => target_at(w, c, state.radius),
-            _ => junction_near(w, c, state.radius.max(8.0)).map(|(node, pos)| WorldTarget::Junction { node, pos }),
+            _ => node_near(w, c, state.radius.max(8.0), true).map(|(node, pos)| WorldTarget::Junction { node, pos }),
         });
     }
     // The junction tool with a roundabout size: the ring it would build.

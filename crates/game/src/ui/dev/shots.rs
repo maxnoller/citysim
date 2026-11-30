@@ -389,6 +389,43 @@ fn add(a: [f32; 2], b: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] + b[0] * k, a[1] + b[1] * k]
 }
 
+/// A new game with an avenue from the highway's end, the road tool in its
+/// junction mode with the grand ring picked over the joint (`built`: the
+/// ring built, the tool still over it).
+fn gateway_ring(w: &mut World, built: bool) {
+    reset(w);
+    stash_world(w);
+    let mut fresh = citysim_sim::World::new(1);
+    let end = citysim_sim::World::highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    let _ = fresh.apply(Command::BuildCurve {
+        curve: Curve::straight(end, add(end, [1.0, 0.0], 320.0)),
+        kind: RoadKind::Avenue,
+    });
+    let node = fresh.roads.node_at(end);
+    if built && let Some(node) = node {
+        let _ = fresh.apply(Command::SetRoundabout {
+            node,
+            size: Some(citysim_sim::RoundaboutSize::Grand),
+        });
+        for _ in 0..citysim_sim::balance::TICKS_PER_HOUR {
+            fresh.step();
+        }
+    }
+    w.resource_mut::<SimWorld>().replace(fresh);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+    w.resource_mut::<ToolModes>().road = RoadMode::Junction;
+    w.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = Some(citysim_sim::RoundaboutSize::Grand);
+    point(w, Some(end));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(add(end, [1.0, 0.0], 20.0), 0.0),
+        yaw: 0.5,
+        pitch: 0.95,
+        distance: 170.0,
+    });
+}
+
 /// A 3 x 3 grid of `kind` at 45 degrees on open land, 100 m apart, and the
 /// zone tool (rectangle) over its middle (`zone-grid-*`).
 fn zone_grid(w: &mut World, kind: RoadKind) {
@@ -984,6 +1021,58 @@ fn steps() -> Vec<Step> {
                     }))],
                 );
                 look_close(w, mid(a, b), 150.0);
+            },
+        },
+        // #135: the Roads tab in its junction mode with the ring sizes, a
+        // grand roundabout where the highway meets a new game's first road
+        // (being placed, then built), and a ring where two roads join.
+        Step {
+            name: "gateway-ring",
+            wait: 2.5,
+            setup: |w| gateway_ring(w, false),
+        },
+        Step {
+            name: "gateway-ring-built",
+            wait: 3.0,
+            setup: |w| gateway_ring(w, true),
+        },
+        Step {
+            name: "joint-ring",
+            wait: 3.0,
+            setup: |w| {
+                reset(w);
+                let Some(o) = open_land(w, 160.0) else { return };
+                let a = add(o, [-1.0, 0.0], 150.0);
+                let joint = o;
+                let b = add(o, rotate([1.0, 0.0], 35.0), 150.0);
+                build_now(
+                    w,
+                    &[
+                        Command::BuildCurve {
+                            curve: Curve::straight(a, joint),
+                            kind: RoadKind::Avenue,
+                        },
+                        Command::BuildCurve {
+                            curve: Curve::straight(joint, b),
+                            kind: RoadKind::Avenue,
+                        },
+                    ],
+                );
+                let node = sim(w).roads.node_at(joint);
+                if let Some(node) = node {
+                    let mut sim = w.resource_mut::<SimWorld>();
+                    let money = sim.world.economy.money;
+                    sim.world.economy.money = money.max(0) + 1_000_000;
+                    let _ = sim.world.apply(Command::SetRoundabout {
+                        node,
+                        size: Some(citysim_sim::RoundaboutSize::Medium),
+                    });
+                    sim.world.economy.money = money;
+                }
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+                w.resource_mut::<ToolModes>().road = RoadMode::Junction;
+                point(w, Some(joint));
+                look_close(w, joint, 120.0);
             },
         },
         Step {

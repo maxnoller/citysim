@@ -49,7 +49,7 @@ pub fn tool_card(
                 let mut card = Card::new(icon::WAYPOINTS, t::ACCENT);
                 card.title = "Junctions".into();
                 card.rows
-                    .push(Row::line("Point at a junction of three or more roads", Tone::Muted));
+                    .push(Row::line("Point at a junction, or where two roads join", Tone::Muted));
                 card.hint = "Lights or priority signs are chosen automatically".into();
                 return Some(card);
             };

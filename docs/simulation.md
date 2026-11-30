@@ -224,7 +224,8 @@ half): always re-check ids held across frames.
 
 - Every node has one arm per attached segment, in `node.segments` order: `Arm { segment, dir, kind, setback, lanes_in,
   lanes_out, major, opposite }`; `dir` is the curve's tangent at the node. Junction state is kept per node in
-  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms.
+  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms, and for a
+  roundabout where two roads join.
 - An arm's stop line sits `setback` metres from the node. At a junction (three or more arms) it lies
   `JUNCTION_MARGIN_M` (2.5 m) beyond the crossing carriageways, room for the zebra; at a bend `BEND_MARGIN_M` (0.5 m).
   Two pieces meeting at a kink of more than about 1.8° (`BEND_KINK_COS`) get a bend box sized to it. A degree-2 node
@@ -386,7 +387,8 @@ half): always re-check ids held across frames.
   class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
-  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
+  `TooFewArms` (a road's end: a ring needs two arms or more; a bend, a straight joint of two kinds and the highway's
+  end with the first road take one, #135), `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
   `AvenueOnMini` (minis are for streets only),
   `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
   { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
