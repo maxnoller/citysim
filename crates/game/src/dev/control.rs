@@ -626,7 +626,10 @@ fn run(
             let w = &cx.sim.world;
             let hit = w.transit.buses.iter().find_map(|(v, b)| {
                 let veh = w.vehicles.get(v)?;
-                let one_lane = veh.segment.and_then(|s| w.roads.segments.get(s)).is_some_and(|s| s.lane_count() == 1);
+                let one_lane = veh
+                    .segment
+                    .and_then(|s| w.roads.segments.get(s))
+                    .is_some_and(|s| s.lane_count() == 1);
                 let ok = match kind {
                     "bay" => b.state == citysim_sim::transit::BusState::AtStop && b.in_bay,
                     "lane" => {
@@ -642,7 +645,10 @@ fn run(
                                     && veh.progress - o.progress < 22.0
                             })
                     }
-                    "riders" => b.aboard.iter().any(|a| w.transit.riders.get(a.who).is_some_and(|r| r.legs.len() > 1)),
+                    "riders" => b
+                        .aboard
+                        .iter()
+                        .any(|a| w.transit.riders.get(a.who).is_some_and(|r| r.legs.len() > 1)),
                     _ => b.state == citysim_sim::transit::BusState::AtStop,
                 };
                 let rider = b

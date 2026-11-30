@@ -45,7 +45,9 @@ pub(super) fn unseen_words(t: &inspect::TripView) -> &'static str {
              by now"
         }
         TravelMode::NoCar => "Without a car they go by lift or bus: the marker shows where they should be by now",
-        TravelMode::Transit => "Walking to or from a stop where the map shows nobody: the marker shows where they should be by now",
+        TravelMode::Transit => {
+            "Walking to or from a stop where the map shows nobody: the marker shows where they should be by now"
+        }
         _ => {
             "Off screen: the map shows up to 125 cars per 1,000 residents, the rest drive in the same traffic. The \
              marker shows where they should be by now"

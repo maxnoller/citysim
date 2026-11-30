@@ -153,10 +153,9 @@ fn build_stops(world: &World) -> MeshBuilder {
                 shelter(&mut m, k.back, k.dir, -k.out);
             }
             let used = world.transit.lines.values().any(|l| {
-                l.plan
-                    .calls
-                    .iter()
-                    .any(|c| c.stop == s && c.forward == (i == 1) && citysim_sim::transit::bay_room(world, s, c.forward, l.fleet))
+                l.plan.calls.iter().any(|c| {
+                    c.stop == s && c.forward == (i == 1) && citysim_sim::transit::bay_room(world, s, c.forward, l.fleet)
+                })
             });
             if k.bay && st.bay && used {
                 zigzag(&mut m, &k, long * 0.5 + 2.0);
