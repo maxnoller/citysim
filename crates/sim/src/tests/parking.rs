@@ -408,33 +408,48 @@ fn a_household_moving_in_brings_its_car_and_parks_it() {
 /// (they walk there instead), unless walking is not for them today.
 #[test]
 fn nobody_walks_to_their_car_to_drive_round_the_corner() {
-    let mut w = grid_town(30, 2 * DAY + 7 * HOUR);
-    let (mut trips, mut near) = (0, 0);
-    let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
-    for _ in 0..8 * HOUR {
-        w.step();
-        for (&c, t) in &w.parking.trips {
-            if t.leg != Leg::ToCar || !seen.insert(c) {
-                continue;
-            }
-            let Some(x) = w.walking.walkers.get(&c) else { continue };
-            let (Some(from), Some(to)) = (x.from.and_then(|b| w.buildings.get(b)), w.buildings.get(t.to)) else {
-                continue;
-            };
-            let door = crate::walk::door(from);
-            let Some(car) = parking::car_position(&w, c) else {
-                continue;
-            };
-            trips += 1;
-            if geom::dist(door, crate::walk::door(to)) <= geom::dist(door, car) + balance::CAR_AS_FAR_M {
-                near += 1;
-            }
-        }
-    }
-    eprintln!("{near} of {trips}");
-    // (Most cars stand in a garage or on the lot at the door: fewer walks
-    // to a car than there were.)
-    assert!(trips > 5, "{trips} walks to a car");
+    // (Three towns: most cars stand in a garage or on the lot at the door,
+    // so one town makes few walks to a car.)
+    let counts = std::thread::scope(|sc| {
+        let runs: Vec<_> = [30u64, 31, 32]
+            .into_iter()
+            .map(|seed| {
+                sc.spawn(move || {
+                    let mut w = grid_town(seed, 2 * DAY + 7 * HOUR);
+                    let (mut trips, mut near) = (0, 0);
+                    let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
+                    for _ in 0..8 * HOUR {
+                        w.step();
+                        for (&c, t) in &w.parking.trips {
+                            if t.leg != Leg::ToCar || !seen.insert(c) {
+                                continue;
+                            }
+                            let Some(x) = w.walking.walkers.get(&c) else { continue };
+                            let (Some(from), Some(to)) =
+                                (x.from.and_then(|b| w.buildings.get(b)), w.buildings.get(t.to))
+                            else {
+                                continue;
+                            };
+                            let door = crate::walk::door(from);
+                            let Some(car) = parking::car_position(&w, c) else {
+                                continue;
+                            };
+                            trips += 1;
+                            if geom::dist(door, crate::walk::door(to)) <= geom::dist(door, car) + balance::CAR_AS_FAR_M
+                            {
+                                near += 1;
+                            }
+                        }
+                    }
+                    (trips, near)
+                })
+            })
+            .collect();
+        runs.into_iter().map(|h| h.join().expect("a town")).collect::<Vec<_>>()
+    });
+    let (trips, near) = counts.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    eprintln!("{near} of {trips} ({counts:?})");
+    assert!(trips > 8, "{trips} walks to a car");
     assert!(
         (near as f32) < 0.15 * trips as f32,
         "{near} of {trips} drove about as far as their car stood"
@@ -575,4 +590,67 @@ fn cars_follow_where_people_live_and_garages_hold_the_rest() {
     eprintln!("at most {:.1} % of cars out of sight", worst * 100.0);
     assert!(worst < 0.10, "{worst}");
     parking::check(&w).unwrap();
+}
+
+/// A car trip whose departure is cancelled while the car still stands on its space goes on off the map: the car leaves
+/// its space with it, as a trip off the map from the start does, and stands near where they went once they arrive
+/// (#119: it stayed parked in view for the whole trip, then jumped there).
+#[test]
+fn a_cancelled_departure_takes_the_car_out_of_view() {
+    let mut w = grid_town(23, 2 * DAY + 7 * HOUR + HOUR / 2);
+    // Drivers whose car waits on its space to pull out.
+    let mut cancelled = Vec::new();
+    for _ in 0..HOUR {
+        let waiting: Vec<CitizenId> = w
+            .traffic
+            .pending
+            .iter()
+            .filter_map(|d| d.citizen)
+            .filter(|&c| {
+                w.parking.trips.get(&c).is_some_and(|t| {
+                    t.leg != Leg::FromCar && matches!(w.parking.cars.get(&t.car).map(|k| k.at), Some(CarAt::Spot(_)))
+                })
+            })
+            .collect();
+        if let Some(&id) = waiting.first() {
+            // Waited too long: the next departures' turn cancels it.
+            for d in w.traffic.pending.iter_mut().filter(|d| d.citizen == Some(id)) {
+                d.requested_tick = 0;
+            }
+            let car = w.parking.trips[&id].car;
+            w.step();
+            let Location::Travelling(j) = w.citizens[id].location else {
+                continue;
+            };
+            if j.arrive_tick.is_some() && !w.parking.trips.contains_key(&id) {
+                cancelled.push((id, car, j.to));
+            }
+        } else {
+            w.step();
+        }
+        if cancelled.len() >= 3 {
+            break;
+        }
+    }
+    assert!(!cancelled.is_empty(), "no departure was cancelled");
+    for &(id, car, _) in &cancelled {
+        assert_eq!(
+            w.parking.cars[&car].at,
+            CarAt::Away,
+            "{id:?}: the car of a trip gone off the map stays in view"
+        );
+    }
+    // Once they arrive, the car stands near where they went.
+    for _ in 0..4 * HOUR {
+        w.step();
+    }
+    for &(id, car, to) in &cancelled {
+        if matches!(w.citizens.get(id).map(|c| c.location), Some(Location::In(b)) if b == to) {
+            assert!(
+                matches!(w.parking.cars[&car].at, CarAt::Spot(_) | CarAt::Away),
+                "{id:?}: {:?}",
+                w.parking.cars[&car].at
+            );
+        }
+    }
 }

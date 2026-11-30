@@ -68,7 +68,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::GaveUp(_) | TripEnd::Vanished => {
-            car::abandon(world, id);
+            car::abandon_off_map(world, id);
             // The car was taken off the road (stuck too long, or its road
             // was removed): its people make the rest of the way off screen,
             // from where the car was.
@@ -90,7 +90,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::Cancelled => {
-            car::abandon(world, id);
+            car::abandon_off_map(world, id);
             // Could not start in time: off screen, counted as a hopeless
             // commute (the driveway or the network was jammed).
             record_commute(world, id, j.purpose, balance::MAX_DEPARTURE_WAIT_S, true);

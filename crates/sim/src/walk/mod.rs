@@ -254,10 +254,8 @@ pub(crate) fn tick(world: &mut World) {
         if w.state == WalkState::Walking && w.along + step < w.leg_len {
             w.along += step;
             w.walked_m += step;
-            // (Only just past a kerb is the offset off their own.)
-            if w.along < 3.0 {
-                w.ease_offset(base_offset(w.seed), step * 0.5);
-            }
+            // (Past a kerb or a corner the offset is off their own.)
+            w.ease_offset(base_offset(w.seed), step * 0.5);
             w.update_pose();
             continue;
         }
@@ -317,10 +315,20 @@ pub(crate) fn tick(world: &mut World) {
             }
             step -= rem.max(0.0);
             w.walked_m += rem.max(0.0);
+            // Where they stand at the end of the leg, seen from the next:
+            // along it and across it (#120: the sideways offset turned with
+            // the leg, so on a corner's short legs and on reaching a kerb
+            // people jumped sideways). It eases back to their own as they
+            // walk on.
+            w.along = w.leg_len;
+            w.update_pose();
+            let at = w.pos;
             w.leg_start_m += w.leg_len;
             w.leg += 1;
-            w.along = 0.0;
             w.enter_leg();
+            let q = geom::sub(at, w.leg_a);
+            w.along = geom::dot(q, w.leg_d);
+            w.offset = geom::dot(q, crate::junction::right_of(w.leg_d));
             w.state = if w.next_mark == w.leg && (w.leg as usize) + 1 < w.route.pts.len() {
                 WalkState::Waiting
             } else {

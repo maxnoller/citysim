@@ -599,7 +599,9 @@ half): always re-check ids held across frames.
   `KERB_SLOT_ACROSS` (3) abreast `KERB_SLOT_GAP_M` (0.55 m) apart across the crossing's width, further arrivals in rows
   `KERB_ROW_M` (0.5 m) behind, up to `KERB_ROWS` (3) deep and then further along the kerb, those waiting longest at
   the front; they walk to their places and step off from there
-  (`along` below zero while waiting: behind the kerb).
+  (`along` below zero while waiting: behind the kerb). At each new leg of a walk a person keeps the place they stand
+  in: it is measured along and across the new leg (on a corner's short legs and on reaching a kerb nobody jumps
+  sideways), and their own offset comes back as they walk on, half a step sideways per step.
 - Walkers: `world.walking.walkers` (`Walkers`: keyed by the leading citizen; `get`, `iter`, `len`, ...). `Walker {
   party, from, to, route, leg, along, speed, offset, seed, pos, heading, state: WalkState::{Walking, Waiting,
   Crossing}, walked_m, .. }`, `done_m()`, `left_m()`, `ahead()` (the rest of the way from `pos`), `crossing()`.
@@ -701,7 +703,10 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   to the space held near where they are going, parks, and they walk to the door. The walks are drawn for everyone up
   to `CAR_WALK_FULL_POP` (5,000) residents and for a share falling to `CAR_WALK_SHARE_LARGE` (0.3) at
   `CAR_WALK_LARGE_POP` (20,000), the same people each time (the rest reach the car at once): a level of detail like
-  the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive.
+  the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive;
+  so does a car trip that goes off the map on the way (its departure cancelled while the car still stood on its space,
+  its road taken away, the walk to the car finished off screen: `day::car::abandon_off_map`), except a car already
+  parked at the end of the drive.
   Back home, the car stays where it stands, free for the household. Parking's part of the mode choice
   (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
   stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's

@@ -234,7 +234,7 @@ pub(crate) fn move_in(world: &mut World, hid: crate::HouseholdId, driver: Citize
 /// walker or the car is, else the whole way less the time already under
 /// way.
 pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
-    car::abandon(world, id);
+    car::abandon_off_map(world, id);
     let Some(c) = world.citizens.get(id) else { return };
     let Location::Travelling(j) = c.location else { return };
     let at = match j.mode {

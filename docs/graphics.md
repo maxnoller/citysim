@@ -447,7 +447,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   whose place changed are touched, when `world.parking.version` moves. A car pulling into a kerb space stops for
   `KERB_PARK_DWELL_S` and then becomes a parked car in the same place.
 - **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
-  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk
+  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand where the sim
+  puts them (in rows behind it, so they step off from there without a hop); a figure turns at most
+  `TURN_PER_SAMPLE` (0.4 rad) a tick, so round a corner's short legs it swings rather than snaps; children walk
   beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
 - **Order in `GameSet::Render`.** `vehicles::DrawnSet::{Vehicles, People, Traveller}` run chained: cars placed and
   `DrawnPoses::vehicles` published, then people and `DrawnPoses::walkers`, then the route's off-map traveller

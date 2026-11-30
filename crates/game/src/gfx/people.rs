@@ -100,13 +100,9 @@ fn sample(w: &Walker, slot: u8) -> ((Vec2, f32, f32, f32), bool, bool) {
     };
     let hidden = done < DOOR_HIDE_M || left < DOOR_HIDE_M;
     let standing = w.state == WalkState::Waiting;
-    // People waiting at a kerb stand back from it a little, each their own
-    // distance (not all on the corner's one point).
-    let p = if standing {
-        p - dir * (0.15 + 1.3 * (hash(w.seed ^ 0x51DE) % 100) as f32 / 100.0)
-    } else {
-        p
-    };
+    // (People waiting at a kerb stand where the simulation puts them, in
+    // rows behind it: drawn anywhere else they would hop forward when they
+    // step off, #120.)
     ((p, w.heading, w.walked_m, ground), standing, hidden)
 }
 
@@ -161,14 +157,31 @@ fn sample_people(
         if let Ok(mut vis) = q.get_mut(e)
             && let Some(w) = walkers.get(&id)
         {
-            let now = sample(w, slot);
+            let mut now = sample(w, slot);
             vis.poses = if vis.poses[2].0.0.distance(now.0.0) > TELEPORT_M {
                 [now; 3]
             } else {
+                // The figure turns at most `TURN_PER_SAMPLE` a sample: round
+                // a corner's short legs it swings through the turn rather
+                // than snapping to each leg's way (#120).
+                let prev = vis.poses[2].0.1;
+                let d = wrap_angle(now.0.1 - prev);
+                now.0.1 = prev + d.clamp(-TURN_PER_SAMPLE, TURN_PER_SAMPLE);
                 [vis.poses[1], vis.poses[2], now]
             };
         }
     }
+}
+
+/// Most a figure on foot turns from one sample (a tick) to the next,
+/// radians: a right angle in about four ticks.
+const TURN_PER_SAMPLE: f32 = 0.4;
+
+/// An angle in `-pi..=pi`.
+fn wrap_angle(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    let a = a.rem_euclid(t);
+    if a > std::f32::consts::PI { a - t } else { a }
 }
 
 /// Interpolate two samples at `t`.
@@ -435,5 +448,55 @@ fn showcase(mut commands: Commands, models: Res<PeopleModels>, mats: Res<WorldMa
                     .with_scale(Vec3::splat(scale)),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A person is drawn where the simulation has them, walking, waiting at
+    /// a kerb and crossing alike: from tick to tick the drawn point moves no
+    /// further than the person walks (#120: those waiting were drawn up to
+    /// 1.45 m back from their place and hopped forward when they stepped
+    /// off), and the drawn heading turns at most `TURN_PER_SAMPLE` a tick.
+    #[test]
+    fn people_are_drawn_where_they_stand_and_move_smoothly() {
+        let mut w = World::new(31);
+        citysim_sim::scenarios::prebuilt(&mut w, |w| {
+            citysim_sim::scenarios::organic(w);
+        });
+        let ticks = citysim_sim::balance::TICKS_PER_DAY as u64 * 2 + 8 * citysim_sim::balance::TICKS_PER_HOUR as u64;
+        while w.time.tick < ticks - citysim_sim::balance::START_TICK_OF_DAY as u64 {
+            w.step();
+        }
+        let dt = 1.0 / citysim_sim::TICKS_PER_SECOND as f32;
+        let mut last: HashMap<CitizenId, (Vec2, WalkState)> = HashMap::new();
+        let (mut waited, mut stepped_off) = (0, 0);
+        for _ in 0..2 * citysim_sim::balance::TICKS_PER_HOUR {
+            w.step();
+            let mut now = HashMap::new();
+            for (&id, wk) in w.walking.walkers.iter() {
+                let ((p, ..), standing, _) = sample(wk, 0);
+                assert!(
+                    p.distance(Vec2::from(wk.pos)) < 1e-4,
+                    "{id:?} drawn away from where it is"
+                );
+                if let Some(&(q, before)) = last.get(&id) {
+                    let kerb = before == WalkState::Waiting || standing;
+                    let pace = wk.speed * dt * if kerb { 6.0 } else { 1.25 };
+                    assert!(p.distance(q) <= pace + 0.02, "{id:?}: {before:?} -> {:?}", wk.state);
+                    waited += usize::from(standing);
+                    stepped_off += usize::from(before == WalkState::Waiting && wk.state == WalkState::Crossing);
+                }
+                now.insert(id, (p, wk.state));
+            }
+            last = now;
+        }
+        assert!(
+            waited > 100 && stepped_off > 2,
+            "{waited} waits, {stepped_off} stepped off"
+        );
+        assert!((wrap_angle(3.0 * std::f32::consts::PI) - std::f32::consts::PI).abs() < 1e-5);
     }
 }

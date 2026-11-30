@@ -422,3 +422,41 @@ fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
     }
     assert!(crowded > 20, "{crowded} pairs waited together");
 }
+
+/// A person on foot moves smoothly: from tick to tick never further than
+/// their pace (and a little sideways easing), round the short legs of a
+/// corner and from walking to waiting at a kerb to crossing (#120: the
+/// sideways offset was turned with each leg, so on a corner's short legs
+/// people zigzagged and on reaching a kerb they jumped sideways); at a kerb
+/// they walk to their place in the queue a few ticks' pace at a time.
+#[test]
+fn people_on_foot_move_smoothly() {
+    let mut w = organic_at(31, 2, 8);
+    let dt = 1.0 / TICKS_PER_SECOND as f32;
+    let mut last: std::collections::BTreeMap<CitizenId, ([f32; 2], u16, walk::WalkState)> = Default::default();
+    let (mut worst, mut seen, mut legs) = (0.0f32, 0u32, 0u32);
+    let mut worst_at = String::new();
+    for _ in 0..2 * HOUR {
+        w.step();
+        let mut now = std::collections::BTreeMap::new();
+        for (&id, wk) in w.walking.walkers.iter() {
+            if let Some(&(p, leg, state)) = last.get(&id) {
+                let d = ((wk.pos[0] - p[0]).powi(2) + (wk.pos[1] - p[1]).powi(2)).sqrt();
+                // At a kerb: to their place in the queue, every fourth tick.
+                let waiting = state == walk::WalkState::Waiting || wk.state == walk::WalkState::Waiting;
+                let pace = wk.speed * dt * if waiting { 4.0 * 1.5 } else { 1.25 };
+                let excess = d - pace;
+                if excess > worst {
+                    worst = excess;
+                    worst_at = format!("{id:?} leg {leg} -> {} {state:?} -> {:?}: {d:.3} m", wk.leg, wk.state);
+                }
+                seen += 1;
+                legs += u32::from(wk.leg != leg);
+            }
+            now.insert(id, (wk.pos, wk.leg, wk.state));
+        }
+        last = now;
+    }
+    assert!(seen > 10_000 && legs > 500, "{seen} steps, {legs} legs");
+    assert!(worst <= 0.02, "a jump of {worst:.3} m beyond the pace: {worst_at}");
+}
