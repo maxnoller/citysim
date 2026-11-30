@@ -180,8 +180,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             continue;
         }
         // Refresh the destination and check the route still leads there.
-        let to = world.traffic.trips.get(id).map(|t| t.to);
-        let dest = to.and_then(|p| resolve(world, p));
+        let to = world.traffic.trips.get(id).map(|t| (t.to, t.purpose, t.to_building));
+        let household = world.vehicles.get(id).and_then(|v| v.household);
+        let dest = to.and_then(|(p, purpose, b)| super::routing::resolve_end(world, p, purpose, household, b));
         if let Some(t) = world.traffic.trips.get_mut(id) {
             t.dest = dest;
         }

@@ -500,3 +500,37 @@ fn a_pedestrian_street_at_an_avenue_keeps_its_stop_line() {
         .expect("the pedestrian arm");
     assert_eq!(j.lane_hold(ped as u8, 0), balance::STOP_LINE_M);
 }
+
+/// On a pedestrian street's 4 m way a car turning in and one coming out pass
+/// side by side, as they do along the street: a right turn in and a right
+/// turn out, whose paths do not cross, no longer hold each other in the
+/// junction box (#114: with the table's margins every way in and out
+/// conflicted, and the mouth passed one car at a time).
+#[test]
+fn a_car_into_a_pedestrian_street_and_one_out_of_it_pass() {
+    let mut w = World::new(5);
+    build(&mut w, (20, 128), (60, 128), RoadKind::Street).unwrap();
+    build(&mut w, (40, 128), (40, 148), RoadKind::Pedestrian).unwrap();
+    w.step();
+    let n = junction::junction_at(&w, c(40, 128)).expect("a junction");
+    let j = junction::junction(&w, n).expect("its state");
+    let kind = |a: usize| w.roads.segments[j.arms[a].segment].kind;
+    let ped = (0..j.arms.len())
+        .find(|&a| kind(a) == RoadKind::Pedestrian)
+        .expect("the pedestrian arm");
+    let right = |m: &junction::Movement| m.turn == junction::Turn::Right;
+    let mut pairs = 0;
+    for (i, a) in j.movements.iter().enumerate() {
+        for (k, b) in j.movements.iter().enumerate() {
+            if a.to_arm as usize == ped && b.from_arm as usize == ped && right(a) && right(b) {
+                // Car and car, car and van, both ways.
+                for (ta, tb) in [(0, 0), (0, 1), (1, 0)] {
+                    assert!(!j.conflict_for(i, k, ta, tb), "{a:?} and {b:?} ({ta}, {tb})");
+                    assert!(!j.conflict_for(k, i, tb, ta), "{b:?} and {a:?} ({tb}, {ta})");
+                }
+                pairs += 1;
+            }
+        }
+    }
+    assert_eq!(pairs, 1);
+}

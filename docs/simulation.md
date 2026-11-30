@@ -147,6 +147,13 @@ half): always re-check ids held across frames.
   - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
     2 m pavements, $55 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
     (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
+    Who may drive along it to its buildings is decided by a time window (#114, `traffic::routing::may_use_way`): a
+    household's car to or from its home there and people moving in or out always, deliveries from 06:00 to 11:00
+    (`DELIVERY_WINDOW_H`), nobody else. Any other car trip ending on it (`routing::resolve_end`, on departure and at
+    every replan) ends 12 m into the nearest other road at the end nearer its door, where it parks; its people walk
+    the rest. Where its way meets a junction a car turning in and one coming out are checked against each other at
+    their real size, without the conflict tables' margins (`junction::build_tables(movements, ways)`), so the two
+    right turns, whose paths do not cross, pass side by side as they do along the street.
   - Their reserves are their real widths (below). Priority rank 0, like a street.
   - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
     housing, houses, the town centre, shops and squares (no workshops); pedestrian streets the town centre, shops and

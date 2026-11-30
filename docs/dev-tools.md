@@ -448,6 +448,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   at 2.5x on average. Ten avenue cities take ≈8 min on 8 cores (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
   loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
+- `giveups [SCENARIO] [SEED] [DAYS]` (european, 1, 10): grows a scripted town (`organic`, `european`, `hierarchy`,
+  `streets`) and prints the car trips given up by the kind of road they stood on, the ten junctions the most of them
+  waited for, and the cars on pedestrian streets from 12:00 to 17:00 of the last day by why they are there.
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
   a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
   hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest

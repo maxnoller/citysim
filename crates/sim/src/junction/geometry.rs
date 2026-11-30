@@ -644,7 +644,12 @@ pub(crate) fn table_body(tier: u8) -> crate::drive::Body {
 /// box, side by side round a tight bend). Movements from one lane share its
 /// queue and do not conflict. Only products, sums and square roots: the
 /// same on every machine.
-pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)> {
+///
+/// `ways[arm]`: the arm is a pedestrian street's one way (#114). A car
+/// leaving it and one turning into it pass side by side on its 4 m as they
+/// do on the street itself: between those two the bodies are taken at their
+/// real size, without the table's margins.
+pub(crate) fn build_tables(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u128>, Vec<f32>)> {
     let n = movements.len().min(128);
     let bodies = [table_body(0), table_body(1), table_body(2)];
     let sweeps: Vec<[Sweep; 3]> = movements
@@ -652,6 +657,19 @@ pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)>
         .take(n)
         .map(|m| bodies.map(|b| Sweep::of(m, b)))
         .collect();
+    let raw_bodies = [
+        crate::drive::Body::CAR_TABLE,
+        crate::drive::Body::VAN_TABLE,
+        crate::drive::Body::LONG_TABLE,
+    ];
+    let raw: Option<Vec<[Sweep; 3]>> = ways.iter().any(|&w| w).then(|| {
+        movements
+            .iter()
+            .take(n)
+            .map(|m| raw_bodies.map(|b| Sweep::of(m, b)))
+            .collect()
+    });
+    let way = |arm: u8| ways.get(arm as usize).copied().unwrap_or(false);
     let mut tables: Vec<(Vec<u128>, Vec<f32>)> = (0..9).map(|_| (vec![0u128; n], vec![f32::INFINITY; n * n])).collect();
     for i in 0..n {
         let a = &movements[i];
@@ -665,10 +683,15 @@ pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)>
             let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
             let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
+            // In and out of one pedestrian street's way.
+            let mouth =
+                !uturn && ((a.to_arm == b.from_arm && way(a.to_arm)) || (a.from_arm == b.to_arm && way(a.from_arm)));
             for ta in 0..3 {
                 for tb in 0..3 {
-                    let (si, sj) = (&sweeps[i][ta], &sweeps[j][tb]);
-                    let (bi, bj) = (bodies[ta], bodies[tb]);
+                    let (si, sj, bi, bj) = match &raw {
+                        Some(r) if mouth => (&r[i][ta], &r[j][tb], raw_bodies[ta], raw_bodies[tb]),
+                        _ => (&sweeps[i][ta], &sweeps[j][tb], bodies[ta], bodies[tb]),
+                    };
                     let (meet_ij, meet_ji, c) = if same_in && !uturn {
                         // One queue: they meet if a car following onto the
                         // other movement a body length behind could touch

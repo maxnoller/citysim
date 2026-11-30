@@ -37,7 +37,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             ended.push(gone(TripEnd::Cancelled));
             continue;
         }
-        let (Some(from), Some(to)) = (resolve(world, dep.from), resolve(world, dep.to)) else {
+        let (Some(from), Some(to)) = (
+            super::routing::resolve_end(world, dep.from, dep.purpose, dep.household, dep.from_building),
+            super::routing::resolve_end(world, dep.to, dep.purpose, dep.household, dep.to_building),
+        ) else {
             ended.push(gone(TripEnd::NoRoute));
             continue;
         };

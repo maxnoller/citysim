@@ -103,3 +103,6 @@ pub const HIGHWAY_COST_PER_CELL: i64 = 140;
 /// Where a ramp meets the highway it may join at this shallow an angle
 /// (other roads keep `MIN_ARM_ANGLE_DEG`), degrees.
 pub const RAMP_MIN_ANGLE_DEG: f32 = 12.0;
+/// Deliveries may drive along a pedestrian street from this hour to this
+/// one (#114); its residents always, nobody else.
+pub const DELIVERY_WINDOW_H: [f32; 2] = [6.0, 11.0];
