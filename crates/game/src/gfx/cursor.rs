@@ -184,16 +184,18 @@ fn tool_color(tool: ActiveTool) -> Color {
 }
 
 /// `zoning::cell_shape` for the cursor and the zone tool's preview: the
-/// blocks indexed once per roads and zoning version.
+/// blocks indexed once per roads version (blocks change only with the
+/// roads; the cells' zones and buildings are read when a shape is asked
+/// for, so growth does not index them again).
 #[derive(Default)]
 pub struct CellShapes {
-    key: Option<((u64, u64), (u64, u64))>,
+    key: Option<(u64, u64)>,
     shapes: Option<LandShapes>,
 }
 
 impl CellShapes {
     fn refresh(&mut self, sim: &SimWorld) {
-        let key = (sim.key(sim.world.versions.roads), sim.key(sim.world.versions.grid));
+        let key = sim.key(sim.world.versions.roads);
         if self.key != Some(key) {
             self.key = Some(key);
             // One lattice: nothing is cut.

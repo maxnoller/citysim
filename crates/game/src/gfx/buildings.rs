@@ -575,8 +575,12 @@ struct Spawned {
     /// Chunks the world's changes reached since the buildings were last
     /// looked at (only buildings there are checked again).
     dirty: DirtyChunks,
-    /// The chunk each spawned building's lot is in.
+    /// The chunk each spawned building's lot is in, and the other way round.
     at: HashMap<BuildingId, IVec2>,
+    in_chunk: HashMap<IVec2, std::collections::BTreeSet<BuildingId>>,
+    /// Milliseconds a dirty chunk took to look at again, on average (how
+    /// many fit in a frame's share of the rebuild budget).
+    ms_per_chunk: f64,
     /// Each building's doors and driveway mouths (world, sim metres), from
     /// which `BuildingDoors` and `DrivewayMouths` are made.
     marks: HashMap<BuildingId, (Vec<Vec2>, Vec<Vec2>)>,
@@ -823,6 +827,7 @@ fn sync_buildings(
     mut by_chunk: ResMut<BuildingChunks>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
     changes: Res<WorldChanges>,
+    rebuild: Res<super::follow::RebuildBudget>,
 ) {
     let _t = crate::gfx::dev::systimes::time("buildings::sync_buildings");
     use citysim_sim::changes::Kind;
@@ -830,9 +835,13 @@ fn sync_buildings(
         .dirty
         .mark(&changes, &[Kind::Buildings, Kind::Roads], BCHUNK_M, BREACH_M);
     let key = (sim.key(sim.world.versions.buildings), sim.key(sim.world.versions.roads));
-    if spawned.key == Some(key) && !spawned.filling {
+    if spawned.key == Some(key) && !spawned.filling && spawned.dirty.is_empty() {
         return;
     }
+    let share = rebuild.share();
+    let eye = cams
+        .single()
+        .map_or(Vec2::ZERO, |t| Vec2::new(t.translation().x, t.translation().z));
     let reloaded = spawned.key.is_some_and(|((g, _), _)| g != sim.generation);
     spawned.key = Some(key);
     if reloaded {
@@ -847,16 +856,45 @@ fn sync_buildings(
     // Only buildings in chunks a change reached are looked at again (all
     // of them for a new world or a change the log could not place).
     let full = reloaded || fresh || sp.dirty.all;
-    let dirty = std::mem::take(&mut sp.dirty);
+    // This frame's chunks: as many as the rebuild budget's share allows
+    // (by the time a chunk took so far), nearest the camera first; the rest
+    // wait for the next frames.
+    let mut dirty = DirtyChunks::default();
+    let mut done_chunks = 0usize;
+    if full {
+        dirty = std::mem::take(&mut sp.dirty);
+    } else {
+        let mut order: Vec<IVec2> = sp.dirty.chunks().collect();
+        let centre = |c: IVec2| (c.as_vec2() + 0.5) * BCHUNK_M;
+        order.sort_by(|a, b| {
+            centre(*a)
+                .distance_squared(eye)
+                .total_cmp(&centre(*b).distance_squared(eye))
+                .then((a.x, a.y).cmp(&(b.x, b.y)))
+        });
+        let room = (super::follow::REBUILD_MS - rebuild.used_ms()).max(0.0);
+        let n = if rebuild.unlimited() {
+            usize::MAX
+        } else {
+            ((room / sp.ms_per_chunk.max(0.01)) as usize).max(usize::from(share.may_start(0)))
+        };
+        for c in order.into_iter().take(n) {
+            sp.dirty.clear(c);
+            dirty.insert(c);
+            done_chunks += 1;
+        }
+    }
     let chunk = |b: &Building| chunk_of(lot_of(b).c, BCHUNK_M);
     let near = |b: &Building| full || dirty.contains(chunk(b));
     // Each building's fit changes only with the roads or its own lot.
     if sp.edges_key != edges.key {
         sp.edges_key = edges.key;
         // Refit only the buildings near roads that changed.
+        // (This frame's chunks and those still waiting.)
+        let pending = &sp.dirty;
         sp.insets.retain(|id, _| {
             buildings.get(*id).is_some_and(|b| {
-                if !near(b) {
+                if !near(b) && !pending.contains(chunk(b)) {
                     return true;
                 }
                 let lot = lot_of(b);
@@ -885,33 +923,56 @@ fn sync_buildings(
     let tick = world.time.tick;
     let mut rebuilt: Vec<BuildingId> = Vec::new();
     let at = &mut sp.at;
+    let in_chunk = &mut sp.in_chunk;
     let mut gone: Vec<BuildingId> = Vec::new();
-    sp.entities.retain(|id, (e, k, f, i)| {
-        // Out of reach of every change: as it was.
-        if !full && at.get(id).is_some_and(|c| !dirty.contains(*c)) {
-            return true;
-        }
+    // Out of reach of every change: as it was (only the spawned buildings
+    // of this frame's chunks are looked at).
+    let looked: Vec<BuildingId> = if full {
+        sp.entities.keys().copied().collect()
+    } else {
+        let mut v: Vec<BuildingId> = dirty
+            .chunks()
+            .flat_map(|c| in_chunk.get(&c).into_iter().flatten().copied())
+            .collect();
+        // (Spawned before the chunk index: looked at once.)
+        v.extend(sp.entities.keys().filter(|id| !at.contains_key(*id)).copied());
+        v.sort();
+        v.dedup();
+        v
+    };
+    for id in looked {
+        let Some((e, k, f, i)) = sp.entities.get(&id).copied() else {
+            continue;
+        };
+        let id = &id;
         touched.push(*id);
         let keep = buildings
             .get(*id)
-            .is_some_and(|b| !reloaded && model_key(world, b) == *k && pose_key(b) == *f && inset_of(*id, b) == *i);
+            .is_some_and(|b| !reloaded && model_key(world, b) == k && pose_key(b) == f && inset_of(*id, b) == i);
         if !buildings.contains_key(*id) {
             gone.push(*id);
         }
         if !keep
             && !reloaded
             && let Some(b) = buildings.get(*id)
-            && rebuild_shows_site(*k, model_key(world, b))
+            && rebuild_shows_site(k, model_key(world, b))
         {
             rebuilt.push(*id);
         }
         if !keep {
-            commands.entity(*e).remove::<Growing>().insert(Shrinking { start: now });
+            commands.entity(e).remove::<Growing>().insert(Shrinking { start: now });
             index.0.remove(id);
-            at.remove(id);
+            if let Some(c) = at.remove(id)
+                && let Some(set) = in_chunk.get_mut(&c)
+            {
+                set.remove(id);
+                if set.is_empty() {
+                    in_chunk.remove(&c);
+                }
+            }
+            sp.entities.remove(id);
         }
-        keep
-    });
+    }
     for id in rebuilt {
         sp.rebuilt.insert(id, tick);
     }
@@ -949,7 +1010,14 @@ fn sync_buildings(
     }
     touched.extend(missing.iter().map(|(id, _)| *id));
     for (id, b) in &missing {
-        sp.at.insert(*id, chunk(b));
+        let c = chunk(b);
+        if let Some(old) = sp.at.insert(*id, c)
+            && old != c
+            && let Some(set) = sp.in_chunk.get_mut(&old)
+        {
+            set.remove(id);
+        }
+        sp.in_chunk.entry(c).or_default().insert(*id);
     }
     // New models for this frame, generated side by side.
     models.prepare(missing.iter().map(|(_, b)| model_key(world, b)), &mut meshes);
@@ -1077,6 +1145,14 @@ fn sync_buildings(
     mouths.publish();
     if doors_changed {
         doors.version += 1;
+    }
+    if done_chunks > 0 {
+        let per = share.elapsed_ms() / done_chunks as f64;
+        sp.ms_per_chunk = if sp.ms_per_chunk > 0.0 {
+            sp.ms_per_chunk * 0.7 + per * 0.3
+        } else {
+            per
+        };
     }
 }
 
