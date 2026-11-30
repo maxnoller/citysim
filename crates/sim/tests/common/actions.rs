@@ -4,8 +4,6 @@
 //! changed, roundabouts set and removed, junction settings, buildings of
 //! the catalogue placed, zoning of every kind.
 
-use citysim_sim::*;
-
 use super::*;
 
 pub struct ActionRng(pub u64);
