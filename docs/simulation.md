@@ -120,7 +120,7 @@ half): always re-check ids held across frames.
   `half()` its half width (what `buildings_in_reserve` and the cells under a road measure from).
 - `RoadSegment::reserve()`: the kind's, or `Reserve::LEGACY` (4 m each side: a road on the cell lattice takes one row
   of cells, as every road did) for a road of a save from before road widths (`RoadSegment::legacy_reserve`, saved in
-  block 18; a save without it has every road so). Such a road keeps that reserve, and the pieces a split makes of it
+  block 19; a save without it has every road so). Such a road keeps that reserve, and the pieces a split makes of it
   too, until it is rebuilt or changes kind, so an older town loads with exactly the lots it had; a face with such a
   road on it is laid out as before (a grid or per-road lattices, never rows along every side). gfx fits lots clear
   of the drawn road beside these roads only. `World::use_old_reserves()` (tests of the world grid's rules and of the
@@ -882,7 +882,12 @@ for what going without does.
   each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
   cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
   Faces already on whole cells at right angles whose kerbs are half a cell from their centre lines (roads of the old
-  reserve) keep the shared straight lattices; faces wider than 720 m keep per-road lattices.
+  reserve) keep the shared straight lattices; faces wider than 720 m keep per-road lattices. The grids' strips travel
+  in extension block 4 with the other lattices, which lattices are face grids and how their bands join in block 18
+  (older saves find them from the blocks, `blocks::derive_faces`). A face's plan is a pure function of the face: it is
+  read from the face's key (its smallest half-edge), wherever the walk round it began (`faces::plan`); a face none of
+  whose roads changed keeps its blocks when they are on the plan from any of its streets (an older build's,
+  `FacePlans::as_laid`).
 - Every other face (a triangle, a wedge where several streets meet at odd angles, a block with a curved side; #21) is
   built along all its sides (`faces::perimeter`): each side (pieces joined without a corner of 8° or more) gets one
   strip of rows parallel to its kerb, the kerb divided into whole cells; at a corner the columns of the two sides
@@ -892,9 +897,8 @@ for what going without does.
   wider than 13 m, or would leave the block: the sides' rows meet along the lines where they are equally deep, and
   what no row reaches is the block's courtyard (a leftover, drawn green); an acute corner's tip is left to the
   mitre. Loops with no corner (a small ring) and faces with a dead end into them keep per-road strips. These strips
-  are block grids too (`is_block_grid`), without band links. A face is planned from its smallest half-edge, so its
-  plan does not depend on where its walk began; a load accepts a grid an older build planned from another side. The grids' strips travel in extension block 4 with the other
-  lattices; which lattices are face grids is found again on load (`blocks::derive_faces`).
+  are block grids too (`is_block_grid`), without band links. A face with a road of the old reserve on it is laid out
+  as older builds laid it out (a grid or per-road lattices).
 - The grid is stored as strips, one per band of rows between two kerbs along the face's first direction (one band for
   four sides, two for an L): `Zoning::is_block_grid(lattice)`, `Zoning::cell_across(cell, facing)` (the neighbour,
   across two bands the next band's cell; `BandLink { prev, next, rows }`), `Strip::spanning`. A road edit that
@@ -1328,7 +1332,32 @@ for what going without does.
   starting with its own version). Fields added without changing the body's layout are `#[serde(skip)]` in the World's
   types and travel in the block; each block version wraps the one before. Saves without a block load with defaults;
   older builds read newer saves of the same format (trailing bytes are ignored).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 18 (`EXTENSION_VERSION`). Blocks:
+- **The load rule.** For every world W the game can reach, `World::load(&W.save())` is W (`==`), and stepped side by
+  side for two days the two stay one world (equal, and equal save bytes). A load re-derives only what is a pure
+  function of what the file holds; anything a running world builds up step by step travels in the file. A save of an
+  older build is fitted to today's rules on load (below) and from then on is such a W. Held by `tests/load_rule.rs`:
+  random edits of every kind on grown towns with time between them, each world on the way reloaded and the last
+  stepped beside its reload (4 seeds in the ordinary suite, 96 weekly); towns of every scripted layout (weekly); every
+  fixture once loaded. What a load re-derives, and why each holds:
+  - junction states for these roads (`traffic::upgrade_junction_geometry`, then `sync_junctions` for every format):
+    pure functions of the roads and the saved setting, control and signal; a roundabout's geometry is made again from
+    its own arms, and a saved ring is kept unless its own arms refuse it (`roundabout::fit_saved`: the room it leaves
+    its neighbours, roads near it and the sweep between its arms are not asked again; a running town keeps a ring
+    while its own roads stay, even when an edit next door would refuse it now);
+  - the junctions' arc and clearing tables, remembered inputs and the driving tables (built at load as they would be
+    on first use), the road tables and every index in `world.cache`, the lattices' spatial index: pure functions;
+  - which lattices are block grids and how their bands join: saved (block 18); a running town keeps the grid of a block
+    whose roads have gone while buildings stand on it, which no load can find from the blocks;
+  - the walking network (from the roads and rings), the crossings' timers by key, the walkers' routes where the roads
+    changed since they found their way (block 10): the walkers themselves are saved;
+  - parking spaces, their occupancy and the kerb index (`parking`, on first use): from the saved cars and trips;
+  - the statistics the body does not hold (`stats`: workforce, vacant jobs, building counts), as `stats::update`
+    makes them;
+  - only for older saves: zoning laid out again (format 6; format 7 from before block grids), vehicle classes (before
+    block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
+    grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
+    laid, `FacePlans::as_laid`).
+- Format 7 is written (`FORMAT_VERSION`), with extension block 19 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1363,14 +1392,25 @@ for what going without does.
       and the next), every citizen's surroundings and health (bytes of 1/250, in citizen slot order) and the city
       statistics' happiness parts beyond the body's seven (the body's arrays keep seven: `save::seven`). Checked before
       it is put in (`Fields::damage`, `Damage::Fields`). A save without it starts the fields afresh.
-  18. Block 17 plus the roads that keep the reserve of saves from before road widths
+  18. Block 17 plus the block grids: `Zoning::face_lattices` and `Zoning::band_links` (checked by `save::check::grids`:
+      bent lattices of the file, links between them, a sane count of rows). A save without it finds them from the
+      blocks (`blocks::derive_faces`).
+  19. Block 18 plus the roads that keep the reserve of saves from before road widths
       (`RoadSegment::legacy_reserve`, segment ids; checked: each a road of the save, once). A save without it is such a
       save: every road keeps `Reserve::LEGACY`, so it loads with the lots and zones it had.
-- What loads: format 7 with any block 1-14, 16, 17 or 18 (a block older than 6 leaves walks timed off screen); block grids are found
-  again (`blocks::derive_faces`; a format-7 save from before them gets its faces' blocks remade: zones move, buildings
-  move onto the lots under them where free). Format 6 loads with the same body; its zoning is remade
-  (`blocks::renew_all`: zones move onto the new cells, buildings on curves move onto free lots under their front,
-  `growth::reseat`, the rest stay). Formats 4 and 3 decode through frozen types (`save::v4`, `save::v3`, grid-era types
+- What loads: format 7 with any block 1-14 or 16-19 (a block older than 6 leaves walks timed off screen); before block
+  18 the block grids are found again (`blocks::derive_faces`; a face whose blocks are on the plan from any of its
+  streets is as laid; a format-7 save from before block grids gets its faces' blocks remade: zones move onto the new
+  cells, buildings onto the new lots). Format 6 loads with the same body; its zoning is remade (`blocks::renew_all`:
+  zones move onto the new cells). Where zoning is remade, `lots::reseat` lifts every building no block covers any
+  more off the land and puts each, in id order, on the new lot under its front, else the nearest free front-row lot
+  within about a cell along its road (as wide, as deep as fits, at least the built rows); one that fits nowhere stays
+  where it stood. `World::load_with_report(bytes) -> (World, save::LoadReport)` says what a load did to an older save
+  (`roads_rezoned`, `buildings_moved`, `buildings_kept`, `buildings_merged`, `buildings_removed`, `people_generated`,
+  `classes_given`, `walks_timed`; `summary()` is the sentence the game's toast shows, `None` for a save of this
+  build). Every fixture loads with no building kept off a lot, every building and its zoned land kept (within 2.5 %
+  where the zoning is remade, exactly elsewhere) and no building cut off from the highway in two days
+  (`tests/saves.rs::every_fixture_loads_whole_and_plays_two_days`). Formats 4 and 3 decode through frozen types (`save::v4`, `save::v3`, grid-era types
   in `save::frozen`) and get plausible citizens, money, goods and cars on load (`households::adopt`); their clocks
   keep the time of day on the longer day; format-3 second-row buildings merge into the lot in front where possible,
   the rest stay until rebuilt. Format 5 is refused (`LoadError::UnsupportedVersion(5)`), as is anything below 3.
@@ -1385,8 +1425,12 @@ for what going without does.
   `check_sim_invariants` holds, so a world put together by writing fields (tests, tools) must keep them to load. A
   walk the file holds no walker for (a block older than 6) is timed off screen. `tests/damaged_saves.rs` damages
   valid saves of every format and block (flipped bits, truncation, absurd lengths and counts, spliced chunks), loads
-  them and plays those that load: never a panic, an endless loop or a huge allocation. Fixtures in `crates/sim/tests/data/`:
-  `v3_town.citysave`, `curves_v6.citysave`, `hand_blocks_v7.citysave`.
+  them and plays those that load: never a panic, an endless loop or a huge allocation. Fixtures in `crates/sim/tests/data/`, each written
+  by the build of its time (`common::FIXTURES`): `v3_town` (format 3), `grid_town_v4` (the last build of format 4),
+  `curves_v6` (format 6), `hand_blocks_v7` (format 7, block 4, from before block grids), `hand_town_v7_b9`, `_b13`,
+  `_b17` (one hand-drawn town of square blocks drawn street by street, a curve and three zones, with blocks 9, 13 and
+  17). (Format 4 as the first builds of it wrote it, before its layout settled the same day, does not load, on `main`
+  neither.)
 - Derived state is rebuilt on load (junction geometry, walking network, ring geometry, block grids, indices), and the
   state otherwise built on first use is built then too: the junctions' remembered inputs (so the first edit after a
   load rebuilds only the junctions it touches), the driving tables, each junction movement's arc table and clearing

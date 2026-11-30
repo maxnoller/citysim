@@ -371,7 +371,7 @@ pub struct RoadSegment {
     /// Laid out under the reserve of saves from before road widths
     /// ([`Reserve::LEGACY`]): every road of such a save, and the pieces a
     /// split makes of it, until it is rebuilt or changes kind. Saved in
-    /// extension block 18 (absent: every road).
+    /// extension block 19 (absent: every road).
     #[serde(skip)]
     pub legacy_reserve: bool,
 }

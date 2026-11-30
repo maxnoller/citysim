@@ -384,18 +384,17 @@ fn a_version_6_town_with_curves_loads_onto_strips() {
         w.step();
     }
     w.check_invariants().unwrap();
-    // The buildings of the old town keep their places (their densities are
-    // the old rules'; new buildings grow at today's).
+    // Every building of the old town still stands, on its new lot, its
+    // road connected (#121: 13 of them were cut off from the highway and
+    // abandoned at the first midnight), and keeps its places (their
+    // densities are the old rules'; new buildings grow at today's).
     for (id, before) in room_before {
-        if let Some(now) = room(&w, id) {
-            assert!(now >= before, "{id:?}: {now} places after two days, {before} before");
-        }
+        let now = room(&w, id).unwrap_or_else(|| panic!("{id:?} was abandoned"));
+        assert!(now >= before, "{id:?}: {now} places after two days, {before} before");
     }
-    // (Some of the old town's buildings are cut off from the highway after
-    // the load and abandoned after a day; the rest keep their residents.)
     assert!(
-        w.stats.population >= pop * 3 / 4,
-        "{} residents after two days",
+        w.stats.population >= pop,
+        "{} residents after two days, {pop} before",
         w.stats.population
     );
     // New lots along the curves are offered to growth at once: zone the
