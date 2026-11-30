@@ -96,13 +96,14 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
     let mut confirmed = 0;
     // (06:00 to 19:00: parked at work in the morning, home in the evening.)
     for _ in 0..13 * HOUR {
-        let before: Vec<(CitizenId, parking::CarKey, Leg)> =
-            w.parking.trips.iter().map(|(&c, t)| (c, t.car, t.leg)).collect();
+        let before: Vec<(parking::CarKey, CarAt, Option<CitizenId>)> =
+            w.parking.cars.iter().map(|(&k, c)| (k, c.at, c.holder)).collect();
         w.step();
-        for (c, car, leg) in before {
-            // Parked this tick (walking on, or arrived).
-            if matches!(leg, Leg::Searching(_))
-                && !matches!(w.parking.trips.get(&c).map(|t| t.leg), Some(Leg::Searching(_)))
+        for (car, was, holder) in before {
+            // Parked this tick (off the road onto a space, by whatever way
+            // the trip found it).
+            if matches!(was, CarAt::Road(_))
+                && let Some(c) = holder
                 && let Some(CarAt::Spot(s)) = w.parking.cars.get(&car).map(|x| x.at)
             {
                 parked.insert(c, (car, s));
@@ -114,7 +115,14 @@ fn the_car_a_driver_takes_is_the_one_they_parked() {
                 && t.leg == Leg::ToCar
             {
                 assert_eq!(t.car, car, "{c:?} takes their own car");
-                assert_eq!(w.parking.cars[&car].at, CarAt::Spot(s), "where they left it");
+                // Where they left it, unless that space is gone (its
+                // building grew over its car park, the street was split):
+                // then the car was moved to the nearest free space.
+                let at = w.parking.cars[&car].at;
+                assert!(
+                    at == CarAt::Spot(s) || parking::spot_pose(&w, s).is_none(),
+                    "where they left it: {at:?}, not {s:?}"
+                );
                 assert_eq!(w.parking.cars[&car].holder, Some(c));
                 confirmed += 1;
                 parked.remove(&c);

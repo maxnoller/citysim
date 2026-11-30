@@ -282,25 +282,42 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     if n == 0 {
         return false;
     }
-    // A random free candidate: a few random tries (the list also holds
-    // built-up cells), then the next free one after the last try.
-    let mut pick = None;
+    // A few random free candidates (the list also holds built-up cells),
+    // or the next free one after the last try; of those found, the most
+    // desirable land (`land::desirability`).
+    let mut found: Vec<crate::zoning::CellRef> = Vec::new();
     let mut at = 0;
     for _ in 0..24 {
         at = world.rng.below(n as u32) as usize;
         let c = world.cache.candidates_built(z)[at];
-        if free_for(world, c, z) {
-            pick = Some(c);
-            break;
+        if free_for(world, c, z) && !found.contains(&c) {
+            found.push(c);
+            if found.len() >= balance::GROWTH_CHOICES {
+                break;
+            }
         }
     }
     let list = world.cache.candidates_built(z);
-    let Some(c) = pick.or_else(|| (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z))) else {
-        return false;
-    };
+    if found.is_empty()
+        && let Some(c) = (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z))
+    {
+        found.push(c);
+    }
+    // The clearly more desirable first (`balance::GROWTH_CLEARLY_BETTER`;
+    // else in the order drawn); the next if no lot fits there.
+    let mut ranked: Vec<(f32, crate::zoning::CellRef)> = found
+        .iter()
+        .filter_map(|&c| Some((crate::land::desirability_at(world, z, world.zoning.cell_center(c)?), c)))
+        .collect();
+    if ranked.len() > 1 && ranked[1].0 > ranked[0].0 + balance::GROWTH_CLEARLY_BETTER {
+        ranked.swap(0, 1);
+    }
     let zi = zone_index(z);
     let wide = world.rng.below(100) < balance::BIG_FOOTPRINT_PERCENT[zi];
-    let Some(lot) = lots::plan(world, c, z, wide) else {
+    let Some((_, lot)) = ranked
+        .iter()
+        .find_map(|&(_, c)| Some((c, lots::plan(world, c, z, wide)?)))
+    else {
         return false;
     };
     let (footprint, facing) = (lot.footprint, lot.facing);
@@ -355,7 +372,26 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     if eligible.is_empty() {
         return false;
     }
-    let id = eligible[world.rng.below(eligible.len() as u32) as usize];
+    // Those whose land lets them grow (`land::level_allowed`); of a few of
+    // them at random, the most desirable.
+    let eligible: Vec<(BuildingId, f32)> = eligible
+        .into_iter()
+        .map(|id| (id, crate::land::building_desirability(world, id)))
+        .filter(|&(id, d)| crate::land::level_allowed(z, world.buildings[id].level + 1, d))
+        .collect();
+    if eligible.is_empty() {
+        return false;
+    }
+    let mut best: Option<(f32, BuildingId)> = None;
+    for _ in 0..1usize.min(eligible.len()) {
+        let (id, d) = eligible[world.rng.below(eligible.len() as u32) as usize];
+        if best.is_none_or(|(b, _)| d > b) {
+            best = Some((d, id));
+        }
+    }
+    let Some((_, id)) = best else {
+        return false;
+    };
     world.buildings[id].level += 1;
     let (level, fp, facing, old) = {
         let b = &world.buildings[id];

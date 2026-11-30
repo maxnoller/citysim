@@ -51,6 +51,10 @@ pub enum DemoKind {
     /// A European town (`scenarios::european`): a town centre of shops
     /// below flats, housing round it, workshops at the edge.
     European,
+    /// The same town with its works upwind or downwind of the homes
+    /// (`scenarios::works_and_homes`), on its fourth day.
+    WorksUpwind,
+    WorksDownwind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,11 +146,13 @@ impl DevConfig {
             Some("shapes") => Some(DemoKind::Shapes),
             Some("rings") => Some(DemoKind::Rings),
             Some("european") => Some(DemoKind::European),
+            Some("works_upwind") => Some(DemoKind::WorksUpwind),
+            Some("works_downwind") => Some(DemoKind::WorksDownwind),
             Some("models") => Some(DemoKind::Models),
             Some("" | "0") | None => None,
             Some(other) => {
                 eprintln!(
-                    "unknown CITYSIM_DEMO={other:?} (use town, city, hierarchy, organic, shapes, rings, models or jam)"
+                    "unknown CITYSIM_DEMO={other:?} (use town, city, hierarchy, organic, shapes, rings, european, works_upwind, works_downwind, models or jam)"
                 );
                 None
             }
@@ -168,6 +174,9 @@ impl DevConfig {
                     Ok("zones") => crate::shared::OverlayMode::Zones,
                     Ok("traffic") => crate::shared::OverlayMode::Traffic,
                     Ok("parking") => crate::shared::OverlayMode::Parking,
+                    Ok("air") => crate::shared::OverlayMode::Air,
+                    Ok("noise") => crate::shared::OverlayMode::Noise,
+                    Ok("value") => crate::shared::OverlayMode::LandValue,
                     _ => crate::shared::OverlayMode::None,
                 },
             });

@@ -169,7 +169,9 @@ pub(crate) fn ring_exit_held(walking: &Walking, roads: &crate::RoadNetwork, n: N
 /// there, short of that zebra, so the cars behind it are not held by people
 /// it alone has to let across. At signals (`signal`) it waits at the line:
 /// people cross at the start of the green, and a car left in the box when
-/// the green ends would hold the next phase.
+/// the green ends would hold the next phase. So does a car turning right
+/// (the callers pass `signal` for it too): on that tight corner its body
+/// sweeps over the end of the zebra by the kerb before its front reaches it.
 pub(crate) fn blocks_entry(
     walking: &Walking,
     roads: &crate::RoadNetwork,
@@ -479,7 +481,8 @@ pub(super) fn evaluate(world: &mut World, ci: u32) {
 
 /// Car ticks held by people on zebras so far (see `Derived::walk_holds`):
 /// entering at signals, entering elsewhere, in a box, mid-block (people),
-/// mid-block (no room beyond).
+/// mid-block (no room beyond), at signals / elsewhere for the zebra turned
+/// onto, turning right elsewhere for the zebra turned onto.
 pub fn debug_holds(world: &World) -> [u64; 8] {
     world.cache.walk_holds
 }

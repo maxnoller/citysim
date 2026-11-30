@@ -490,6 +490,24 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
             }
         }
     }
+    if let Some(scale) = crate::shared::field_scale(mode) {
+        // Patches of the map's colours, the worst in the middle.
+        for (k, &(_, rgb, _, _)) in scale.stops.iter().enumerate().rev() {
+            let inset = 6.0 + k as f32 * 7.0;
+            road(
+                p,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(inset * 1.6),
+                    right: px(inset * 1.6),
+                    top: px(inset * 0.55),
+                    bottom: px(inset * 0.55),
+                    ..default()
+                },
+                t::alpha(Color::srgb(rgb[0], rgb[1], rgb[2]), 0.9),
+            );
+        }
+    }
     let (h, v) = match mode {
         OverlayMode::Traffic => (t::POSITIVE, t::NEGATIVE),
         OverlayMode::Parking => (t::WARNING, t::POSITIVE),

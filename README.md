@@ -43,6 +43,12 @@ working hours and empty out the city's purse.
   Short trips are walked: people walk the pavements and cross at zebras and with the lights.
   The city window's People page shows the whole city: the age pyramid, households, work, what everyone is doing right
   now, trips by hour, happiness and its reasons, day by day.
+- **Land value and pollution**: works, traffic, bars at night and power stations make smoke and noise; the air drifts
+  with a slowly turning prevailing wind, rows of buildings keep the noise out of courtyards, and the ground under
+  works stays spoilt long after they have gone. Land is worth more near squares, shops, work, the town centre and the
+  river, less in noise and dirt: homes grow and level up on the good land first, rents and taxes follow it, and
+  people living in bad air are unhappier and less healthy. Air, noise and land value maps (H, N, L), smoke that
+  follows the wind and haze over polluted districts; a building's panel says what its land is worth and why.
 - **Money**: taxes per zone (businesses pay on the hours their staff actually work, so jams cost money), road upkeep
   by kind, traffic lights, and city services that cost more per resident as the city grows and densifies. Money comes
   in every hour (a share of yesterday's result) and midnight books the day and settles the rest. The budget
@@ -65,7 +71,7 @@ working hours and empty out the city's purse.
   the buildings on it, nearest first, so a shortage hits the far end of town first. A placed building has its own
   budget (funding 50-150 %), and maps show who is served and who goes without.
 
-Out of scope for this version: terrain height, transit, land value, pollution and audio.
+Out of scope for this version: terrain height, transit and audio.
 
 ## Build and run
 

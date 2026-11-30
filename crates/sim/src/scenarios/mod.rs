@@ -606,6 +606,28 @@ pub fn european(w: &mut World) {
     }
 }
 
+/// The same town with its works upwind or downwind of the homes (pre-built):
+/// the grid of [`town_centre`] on streets (avenues along the middle and
+/// round the edge), town housing in the four middle columns with a square
+/// and a block of shops among them, and one column of works at the west
+/// end (`works_upwind`: the prevailing wind blows from the west) or the
+/// east end, shops in the other. The `land` example's and the pictures'
+/// town, and `tests/land.rs`.
+pub fn works_and_homes(w: &mut World, works_upwind: bool) {
+    let kind = |a: (i32, i32), b: (i32, i32)| {
+        let edge = (a.0 == b.0 && (a.0 == 20 || a.0 == 80)) || (a.1 == b.1 && (a.1 == 113 || a.1 == 143));
+        if edge { RoadKind::Avenue } else { RoadKind::Street }
+    };
+    let (works, shops) = if works_upwind { (0, 5) } else { (5, 0) };
+    grid_town(w, kind, |col, row| match (col, row) {
+        (c, _) if c == works => Zone::Industrial,
+        (c, _) if c == shops => Zone::Commercial,
+        (2, 2) => Zone::Square,
+        (3, 3) => Zone::Commercial,
+        _ => Zone::Residential,
+    });
+}
+
 /// The grid of 6 x 6 blocks (10 x 5 cells) from `x = 20`, `y = 113`, the
 /// avenue along `y = 128` to the highway; the other block edges of
 /// `kind_of(from, to)`; block `(col, row)` zoned `zone(col, row)`.

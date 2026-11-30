@@ -87,6 +87,8 @@ pub fn part_title(p: HappinessPart) -> &'static str {
         HappinessPart::Taxes => "Taxes",
         HappinessPart::Finances => "City services",
         HappinessPart::Housing => "Home",
+        HappinessPart::Surroundings => "Air & noise",
+        HappinessPart::Health => "Health",
     }
 }
 

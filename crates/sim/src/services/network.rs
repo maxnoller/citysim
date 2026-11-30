@@ -27,6 +27,9 @@ pub(crate) struct Link {
     pub(crate) segment: SegmentId,
     pub(crate) from_a: f32,
     pub(crate) comp: u32,
+    /// The building's drive point it was found from (a building that widens
+    /// moves it: found again, as a reload would).
+    pub(crate) at: [f32; 2],
 }
 
 /// No network.
@@ -34,22 +37,22 @@ const NONE: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Net {
-    built: bool,
+    pub(crate) built: bool,
     roads_version: u64,
     buildings_version: u64,
     /// The placed buildings the providers were found among.
     placed: Vec<(BuildingId, Facility)>,
     /// Component of each node, by slot.
-    node_comp: Vec<u32>,
+    pub(crate) node_comp: Vec<u32>,
     entry_comp: u32,
-    links: BTreeMap<BuildingId, Link>,
+    pub(crate) links: BTreeMap<BuildingId, Link>,
     /// Per networked service: road distance of each node (by slot) from the
     /// nearest provider.
-    dist: [Vec<f32>; 3],
+    pub(crate) dist: [Vec<f32>; 3],
     /// Per networked service: its consumers by network, nearest first.
-    order: [Vec<(u32, f32, BuildingId)>; 3],
+    pub(crate) order: [Vec<(u32, f32, BuildingId)>; 3],
     /// Per networked service: placed providers and their network.
-    providers: [Vec<(BuildingId, u32)>; 3],
+    pub(crate) providers: [Vec<(BuildingId, u32)>; 3],
 }
 
 impl Net {
@@ -210,10 +213,11 @@ pub(crate) fn ensure(world: &mut World) {
     // Road connections of new buildings; gone ones dropped.
     net.links.retain(|&b, _| world.buildings.contains_key(b));
     for (id, b) in world.buildings.iter() {
-        if net.links.contains_key(&id) {
+        let p = super::drive_point(b);
+        if net.links.get(&id).is_some_and(|l| l.at == p) {
             continue;
         }
-        let p = super::drive_point(b);
+        net.links.remove(&id);
         if let Some(a) = world.cache.access_near(&world.roads, p)
             && let Some(seg) = world.roads.segments.get(a.segment)
         {
@@ -224,6 +228,7 @@ pub(crate) fn ensure(world: &mut World) {
                     segment: a.segment,
                     from_a: a.from_a,
                     comp,
+                    at: p,
                 },
             );
         }

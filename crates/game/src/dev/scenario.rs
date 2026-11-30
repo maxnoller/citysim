@@ -12,6 +12,9 @@
 //! * `shapes` — gfx's road-shape test town (`shapes`) until ~3,000.
 //! * `rings` — roundabouts of every size (`scenarios::rings`) until ~3,000.
 //! * `european` — a European town (`scenarios::european`) until ~5,000.
+//! * `works_upwind`, `works_downwind` — the same town with its works upwind
+//!   or downwind of the homes (`scenarios::works_and_homes`), to day 3
+//!   (`CITYSIM_DEMO_DAYS`).
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.
 //!
@@ -47,6 +50,7 @@ pub fn focus(kind: DemoKind) -> (Cell, f32) {
         DemoKind::Rings => (Cell::new(62, 128), 820.0),
         DemoKind::Models => (Cell::new(100, 70), 1000.0),
         DemoKind::European => (Cell::new(48, 128), 640.0),
+        DemoKind::WorksUpwind | DemoKind::WorksDownwind => (Cell::new(50, 128), 700.0),
         _ => (Cell::new(45, 128), 560.0),
     }
 }
@@ -60,6 +64,7 @@ pub fn street(kind: DemoKind) -> Cell {
         DemoKind::Rings => Cell::new(86, 116),
         DemoKind::Models => Cell::new(60, 30),
         DemoKind::European => Cell::new(44, 126),
+        DemoKind::WorksUpwind | DemoKind::WorksDownwind => Cell::new(34, 126),
         _ => Cell::new(30, 128),
     }
 }
@@ -100,6 +105,14 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
             let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(5_000);
             scenarios::prebuilt(&mut w, scenarios::european);
             while w.stats.population < target && w.time.day <= MAX_DAYS {
+                w.step();
+            }
+            run_to_hour(&mut w, hour, |_| {});
+        }
+        DemoKind::WorksUpwind | DemoKind::WorksDownwind => {
+            let days = env::<u32>("CITYSIM_DEMO_DAYS").unwrap_or(3);
+            scenarios::prebuilt(&mut w, |w| scenarios::works_and_homes(w, kind == DemoKind::WorksUpwind));
+            while w.time.day < days {
                 w.step();
             }
             run_to_hour(&mut w, hour, |_| {});

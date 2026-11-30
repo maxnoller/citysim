@@ -28,6 +28,9 @@ can measure CPU times of the game's own systems and the simulation, and the dete
     zoning's `blocks::resolve` still scans every block and building for its context;
   - `stats::update` sums every building each tick; the midnight step pays every household (`life::payday`);
   - `drive::step` visits every node for signals and clears arrays sized to every segment slot.
+- The fields (`fields::tick`) cost a fixed slice a tick per 512 m piece that exists (cells) plus one building slot in
+  `FIELD_CYCLE_TICKS` (the buildings' sweep) and the cars every 20 ticks: about 9 µs at 20,000 residents and 25 µs
+  at 180,000. Land far from the town has no piece and costs nothing; nothing in them walks the whole road network.
 - Measure with the scale yardstick (`--example scale`, `docs/dev-tools.md`): it reports a tick, an edit, a preview
   and a load phase by phase at 20,000 to 183,000 residents (356,000 before the European building forms). Compare two
   builds by instructions per step on the same save (`--example step_cost`): wall time on a shared machine swings by

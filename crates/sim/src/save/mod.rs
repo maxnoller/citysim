@@ -65,7 +65,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// vehicles' classes and the cars people at zebras look at next; 16:
 /// version 14 plus the city services (placed buildings, who lacks what,
 /// water in towers, the day's bill). (15 is not written by this build.)
-pub const EXTENSION_VERSION: u32 = 16;
+/// 17: version 16 plus the fields (air, noise, ground, land value) and the
+/// happiness parts that come from them.
+pub const EXTENSION_VERSION: u32 = 17;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -710,6 +712,102 @@ impl ExtensionV16 {
     }
 }
 
+/// Extension block, version 17: version 16 plus the fields (`fields::Fields`:
+/// air, noise, ground pollution and land value, the air being made and the
+/// sources of this cycle and the next), every citizen's happiness with
+/// their surroundings and health (in citizen slot order, as bytes of
+/// 1/250), and the city statistics' parts beyond the body's seven.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV17 {
+    v16: ExtensionV16,
+    fields: crate::fields::Fields,
+    happiness: Vec<[u8; 2]>,
+    avg_parts: Vec<f32>,
+    unhappy_reasons: Vec<u32>,
+    acc_parts: Vec<f64>,
+}
+
+/// A happiness part as the block keeps it.
+fn part_byte(v: f32) -> u8 {
+    libm::roundf(v.clamp(0.0, 1.0) * 250.0) as u8
+}
+
+impl ExtensionV17 {
+    pub(crate) fn of(w: &World) -> ExtensionV17 {
+        let s = &w.people.stats;
+        ExtensionV17 {
+            v16: ExtensionV16::of(w),
+            fields: w.fields.clone(),
+            happiness: w
+                .citizens
+                .values()
+                .map(|c| [part_byte(c.happiness.surroundings), part_byte(c.happiness.health)])
+                .collect(),
+            avg_parts: s.avg_parts[7..].to_vec(),
+            unhappy_reasons: s.unhappy_reasons[7..].to_vec(),
+            acc_parts: w.people.stats_acc.extra_parts().to_vec(),
+        }
+    }
+
+    /// The fields and the happiness parts (the rest is block 16's).
+    fn restore_own(self, w: &mut World) {
+        w.fields = self.fields;
+        if self.happiness.len() == w.citizens.len() {
+            for (c, [s, h]) in w.citizens.values_mut().zip(self.happiness) {
+                c.happiness.surroundings = s as f32 / 250.0;
+                c.happiness.health = h as f32 / 250.0;
+            }
+        }
+        let st = &mut w.people.stats;
+        for (o, v) in st.avg_parts[7..].iter_mut().zip(self.avg_parts) {
+            *o = v;
+        }
+        for (o, v) in st.unhappy_reasons[7..].iter_mut().zip(self.unhappy_reasons) {
+            *o = v;
+        }
+        w.people.stats_acc.set_extra_parts(&self.acc_parts);
+    }
+}
+
+/// Everything of a block of version 16 (returns the walkers' block).
+fn restore_v16(e: ExtensionV16, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+    let ExtensionV16 {
+        v14,
+        services,
+        last_day_lines,
+        day_lines,
+    } = e;
+    let walking = restore_v14(v14, w, walk_redo);
+    ExtensionV16 {
+        v14: ExtensionV14::default(),
+        services,
+        last_day_lines,
+        day_lines,
+    }
+    .restore_own(w);
+    walking
+}
+
+/// Everything of a block of version 14 (returns the walkers' block).
+fn restore_v14(e: ExtensionV14, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+    let ExtensionV14 {
+        v13,
+        classes,
+        walk_lanes,
+        walk_boxed,
+    } = e;
+    let walking = v13.v12.restore(w, walk_redo);
+    v13.parking.restore(w);
+    ExtensionV14 {
+        v13: ExtensionV13::default(),
+        classes,
+        walk_lanes,
+        walk_boxed,
+    }
+    .restore_own(w);
+    walking
+}
+
 /// Saves from before vehicle classes: each vehicle on the road gets the
 /// class its trip would get now.
 fn restore_classes(w: &mut World) {
@@ -785,7 +883,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV16::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -815,7 +913,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         12 => postcard::to_stdvec(&(12u32, ExtensionV12::of(w))).ok(),
         13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
         14 | 15 => postcard::to_stdvec(&(14u32, ExtensionV14::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV16::of(w))).ok(),
+        16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -933,53 +1032,22 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 e.parking.restore(&mut world);
             }
             14 => {
-                let ExtensionV14 {
-                    v13,
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                } = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
-                walking = Some(v13.v12.restore(&mut world, &mut walk_redo));
-                v13.parking.restore(&mut world);
-                ExtensionV14 {
-                    v13: ExtensionV13::default(),
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                }
-                .restore_own(&mut world);
+                let e = postcard::from_bytes::<ExtensionV14>(rest).map_err(bad)?;
+                walking = Some(restore_v14(e, &mut world, &mut walk_redo));
                 classes = true;
             }
             16 => {
-                let ExtensionV16 {
-                    v14,
-                    services,
-                    last_day_lines,
-                    day_lines,
-                } = postcard::from_bytes::<ExtensionV16>(rest).map_err(bad)?;
-                let ExtensionV14 {
-                    v13,
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                } = v14;
-                walking = Some(v13.v12.restore(&mut world, &mut walk_redo));
-                v13.parking.restore(&mut world);
-                ExtensionV14 {
-                    v13: ExtensionV13::default(),
-                    classes: c,
-                    walk_lanes,
-                    walk_boxed,
-                }
-                .restore_own(&mut world);
+                let e = postcard::from_bytes::<ExtensionV16>(rest).map_err(bad)?;
+                walking = Some(restore_v16(e, &mut world, &mut walk_redo));
                 classes = true;
-                ExtensionV16 {
-                    v14: ExtensionV14::default(),
-                    services,
-                    last_day_lines,
-                    day_lines,
-                }
-                .restore_own(&mut world);
+                had_services = true;
+            }
+            17 => {
+                let mut e = postcard::from_bytes::<ExtensionV17>(rest).map_err(bad)?;
+                let v16 = std::mem::take(&mut e.v16);
+                walking = Some(restore_v16(v16, &mut world, &mut walk_redo));
+                e.restore_own(&mut world);
+                classes = true;
                 had_services = true;
             }
             _ => {}
@@ -988,18 +1056,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     if !classes {
         restore_classes(&mut world);
     }
-    if !had_services {
-        // A newer build's placed buildings read through an older block: empty
-        // buildings no zone grows. The town is one without placed buildings.
-        let empty: Vec<BuildingId> = world
-            .buildings
-            .iter()
-            .filter(|(_, b)| b.placed.is_none() && b.uses.iter().all(|u| u.capacity == 0))
-            .map(|(id, _)| id)
-            .collect();
-        if !empty.is_empty() {
-            crate::growth::remove_buildings(&mut world, &empty);
-        }
+    // A newer build's placed buildings read through an older block: empty
+    // buildings no zone grows. The town is one without placed buildings.
+    // (Formats 3 and 4: once their people are adopted, below.)
+    if !had_services && version >= 5 {
+        remove_empty_buildings(&mut world);
     }
     drop(ext);
     {
@@ -1037,6 +1098,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     }
     if version < 5 {
         upgrade_people(&mut world);
+        if !had_services {
+            remove_empty_buildings(&mut world);
+            crate::stats::update(&mut world);
+        }
     }
     // People on foot: the network for these roads, then the walkers under
     // way (older saves: their walks stay timed off screen).
@@ -1155,8 +1220,14 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16 => {
-            let e = postcard::from_bytes::<ExtensionV16>(bytes).map_err(read)?;
+        16 | 17 => {
+            let e = if version == 17 {
+                let e = postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?;
+                check::fields(w, &e.fields, part)?;
+                e.v16
+            } else {
+                postcard::from_bytes::<ExtensionV16>(bytes).map_err(read)?
+            };
             check::services(w, &e.services, part)?;
             let e = e.v14.v13.v12.v11;
             growth_ok(e.acc_houses, part)?;
@@ -1189,6 +1260,20 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
     check::rings(w, &rings, part)?;
     check::walkers(w, &walkers, part)?;
     Ok(())
+}
+
+/// Buildings that hold nothing and are not placed (a placed building read
+/// through a block older than the services'): removed.
+fn remove_empty_buildings(world: &mut World) {
+    let empty: Vec<BuildingId> = world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_none() && b.uses.iter().all(|u| u.capacity == 0))
+        .map(|(id, _)| id)
+        .collect();
+    if !empty.is_empty() {
+        crate::growth::remove_buildings(world, &empty);
+    }
 }
 
 /// Older saves: give their households citizens, stock the shops, recompute
@@ -1253,6 +1338,47 @@ fn upgrade_people(w: &mut World) {
     crate::households::adopt(w);
     crate::inspect::refresh(w);
     crate::stats::update(w);
+}
+
+/// Arrays of the happiness parts, of which the save's body has always held
+/// the first seven (`HappinessPart`): written and read as seven, the rest
+/// left at their default (extension block 15 brings them).
+pub(crate) mod seven {
+    use serde::de::{Error, SeqAccess, Visitor};
+    use serde::ser::SerializeTuple;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    const BODY: usize = 7;
+
+    pub fn serialize<S: Serializer, T: Serialize, const N: usize>(v: &[T; N], s: S) -> Result<S::Ok, S::Error> {
+        let mut t = s.serialize_tuple(BODY)?;
+        for x in v.iter().take(BODY) {
+            t.serialize_element(x)?;
+        }
+        t.end()
+    }
+
+    pub fn deserialize<'de, D, T, const N: usize>(d: D) -> Result<[T; N], D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de> + Default + Copy,
+    {
+        struct V<T, const N: usize>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de> + Default + Copy, const N: usize> Visitor<'de> for V<T, N> {
+            type Value = [T; N];
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{BODY} values")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<[T; N], A::Error> {
+                let mut out = [T::default(); N];
+                for (k, o) in out.iter_mut().enumerate().take(BODY) {
+                    *o = seq.next_element()?.ok_or_else(|| A::Error::invalid_length(k, &self))?;
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_tuple(BODY, V::<T, N>(std::marker::PhantomData))
+    }
 }
 
 #[cfg(test)]
@@ -1358,6 +1484,31 @@ mod tests {
         let old: World = postcard::from_bytes(&body_only(&w)[8..]).unwrap();
         assert_eq!(old.buildings[id].zone, crate::Zone::Residential);
         assert_eq!(old.zoning.cell(cell).unwrap().zone, Some(crate::Zone::Residential));
+    }
+
+    #[test]
+    fn fields_round_trip_and_damaged_fields_are_refused() {
+        let w = town();
+        assert!(w.fields.pieces().count() > 0);
+        let loaded = load(&save(&w)).unwrap();
+        assert!(loaded.fields == w.fields);
+        // A piece cut short, then a grid of another size: refused, naming
+        // the fields.
+        for cut in [true, false] {
+            let mut e = ExtensionV17::of(&w);
+            if cut {
+                let p = e.fields.pieces.iter_mut().flatten().next().unwrap();
+                p.layers.truncate(10);
+            } else {
+                e.fields.side += 1;
+            }
+            let mut bytes = body_only(&w);
+            bytes.extend_from_slice(&postcard::to_stdvec(&(EXTENSION_VERSION, e)).unwrap());
+            match load(&bytes) {
+                Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Fields, "{c}"),
+                other => panic!("{:?}", other.map(|_| ())),
+            }
+        }
     }
 
     #[test]

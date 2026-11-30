@@ -213,10 +213,11 @@ fn over_the_vehicle_budget_a_car_trip_happens_off_screen() {
 /// Start a car trip of `id` to `to` and step until the car is on the road
 /// (after the walk to it; a start the busy street did not let through
 /// within `MAX_DEPARTURE_WAIT_S` goes off screen: try again from home, the
-/// car parked near it).
+/// car parked near it; on the town's main road at the rush that can take a
+/// few in-game hours).
 fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
     let home = w.households[w.citizens[id].household].home;
-    for _ in 0..5 {
+    for _ in 0..16 {
         let now = w.time.tick;
         w.citizens[id].has_car = false;
         people::set_place(w, id, Activity::Home, Location::In(home), now + DAY);
@@ -239,6 +240,10 @@ fn drive_off(w: &mut World, id: CitizenId, to: BuildingId) -> crate::VehicleId {
 #[test]
 fn people_stay_in_the_car_until_it_arrives() {
     let mut w = town(33);
+    // (In the morning: a shop found shut at night sends the shopper home.)
+    while w.time.hour() < 9.0 || w.time.hour() > 12.0 {
+        w.step();
+    }
     let (id, _, far) = driver_at_home(&mut w);
     let v = drive_off(&mut w, id, far);
     let due = journey(&w, id).due_tick;
@@ -611,14 +616,15 @@ fn no_road_is_looked_for_far_off_the_map() {
 /// foot on the map without a walker (#113: the long fuzz found it).
 #[test]
 fn a_walk_that_goes_off_screen_takes_its_party_along() {
-    let mut w = town(31);
-    let (id, near, _) = driver_at_home_where(&mut w, true);
-    let hid = w.citizens[id].household;
-    let other = w.households[hid]
-        .citizens
-        .iter()
-        .copied()
-        .find(|&m| m != id)
+    // (A town whose walker nearest a shop lives with someone.)
+    let (mut w, id, near, other) = (31..41)
+        .find_map(|seed| {
+            let mut w = town(seed);
+            let (id, near, _) = driver_at_home_where(&mut w, true);
+            let hid = w.citizens[id].household;
+            let other = w.households[hid].citizens.iter().copied().find(|&m| m != id)?;
+            Some((w, id, near, other))
+        })
         .expect("a household of two or more");
     day::go(&mut w, id, near, TripPurpose::Shopping, &[other]);
     assert_eq!(journey(&w, id).mode, TravelMode::Walking);

@@ -133,6 +133,8 @@ enum ShowWhen {
     ZonesMap,
     ParkingMap,
     NoMap,
+    /// The air, noise or land value map is shown.
+    FieldMap(OverlayMode),
     JunctionHovered,
     NoJunctionHovered,
     ServiceGroup(citysim_sim::services::Group),
@@ -160,6 +162,8 @@ enum TrayLabel {
     JunctionHint,
     MapFigure(usize, bool),
     ZoneCount(Zone),
+    /// Where the wind comes from and how strong it is.
+    Wind,
     /// A catalogue card's price, or the residents it waits for.
     FacilityPrice(citysim_sim::Facility),
 }

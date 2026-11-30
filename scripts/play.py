@@ -190,7 +190,9 @@ def tool():
 def select_tool(name):
     """name: road, bulldoze, inspect, zone-r, zone-c, zone-i, dezone."""
     keys = {"road": "r", "bulldoze": "b", "inspect": "i"}
-    for _ in range(6):
+    # (Z cycles through every zone tool: houses, town housing, town centre,
+    # shops, industry, squares, dezone.)
+    for _ in range(12):
         cur = tool()
         if cur == name:
             return

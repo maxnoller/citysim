@@ -73,6 +73,10 @@ pub struct World {
     /// (see [`crate::parking`]; travels in save extension block 10).
     #[serde(skip)]
     pub parking: crate::parking::Parking,
+    /// Air, noise and ground pollution and land value over the map (see
+    /// [`crate::fields`]; travels in save extension block 15).
+    #[serde(skip)]
+    pub fields: crate::fields::Fields,
     /// City services: who lacks what, the networks, water in towers, the
     /// day's bill (see [`crate::services`]; travels in save extension block
     /// 16).
@@ -108,6 +112,7 @@ impl World {
             zoning: crate::Zoning::default(),
             walking: Default::default(),
             parking: Default::default(),
+            fields: Default::default(),
             services: Default::default(),
             cache: Derived::default(),
         };
@@ -333,6 +338,8 @@ impl World {
             let _p = span("step.parking_tick");
             crate::day::parking_tick(self);
         }
+        // Air, noise, ground and land value: a slice of the map each tick.
+        crate::fields::tick(self);
         let _p = span("step.stats");
         stats::update(self);
     }

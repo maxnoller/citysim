@@ -315,6 +315,7 @@ fn payday_conserves_money_wages_tax_and_rent() {
     let mut w = town(7, 2);
     let before: Vec<(HouseholdId, i64, crate::Ledger)> =
         w.households.iter().map(|(id, h)| (id, h.money, h.ledger)).collect();
+    let property = life::property_tax(&w);
     let tax = life::payday(&mut w);
     let mut tax_sum = 0;
     for (id, money, ledger) in before {
@@ -338,7 +339,9 @@ fn payday_conserves_money_wages_tax_and_rent() {
         assert_eq!(t, people::tax_on(want, w.economy.tax_rate));
         tax_sum += t;
     }
-    assert_eq!(tax, tax_sum, "the city gets exactly what households paid");
+    // (The property tax on homes is the landlords', out of the rents.)
+    assert!(property > 0);
+    assert_eq!(tax, tax_sum + property, "the city gets exactly what households paid");
     assert!(tax > 0);
 }
 

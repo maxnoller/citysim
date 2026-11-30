@@ -137,13 +137,14 @@ pub(crate) fn arrivals(world: &mut World) {
         let w = arrival_weights(world);
         let kind = HouseholdKind::ALL[pick(world, &w)];
         let mut ages = arrival_ages(world, kind, u32::MAX);
-        // A home it fits in (the one with the least missing room of a few:
-        // the first that fits).
+        // A home it fits in (the one with the least missing room of a few,
+        // the better land breaking ties: `land::desirability`).
         let n = ages.len() as u32;
         let room = |b: &crate::Building| b.home_capacity().saturating_sub(b.residents() + reserve(b));
-        let home = crate::day::pick_home(world, 1, None, 0.0, |_, _, b| {
+        let home = crate::day::pick_home(world, 1, None, 0.0, |w, _, b| {
             let r = room(b);
-            (r > 0).then(|| n.saturating_sub(r) as f32)
+            let worse = 1.0 - crate::land::desirability_at(w, b.zone, crate::land::spot_of(b));
+            (r > 0).then(|| n.saturating_sub(r) as f32 + balance::NEWCOMER_VALUE_WEIGHT * worse)
         });
         let Some(home) = home else {
             world.growth.move_in_acc = 0.0;

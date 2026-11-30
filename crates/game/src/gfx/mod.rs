@@ -13,6 +13,7 @@ mod city_material;
 mod cursor;
 mod daynight;
 mod dev;
+mod fields;
 mod follow;
 mod greens;
 mod guides;
@@ -59,7 +60,7 @@ pub struct GfxPlugin;
 
 impl Plugin for GfxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(squares::SquaresPlugin);
+        app.add_plugins((squares::SquaresPlugin, fields::FieldsPlugin));
         app.add_plugins((
             city_material::CityMaterialPlugin,
             scene::ScenePlugin,
