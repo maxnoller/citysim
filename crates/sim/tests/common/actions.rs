@@ -295,7 +295,7 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
 
 /// A line command: a new line over a few points, a line's route anew, its service, a bay, a line removed.
 pub fn transit_command(w: &World, r: &mut ActionRng) -> Option<Command> {
-    use citysim_sim::transit::{Fleet, PointRef, StopRef, TransitCommand as T};
+    use citysim_sim::transit::{Fleet, PointRef, StopRef, TrackKind, TransitCommand as T};
     let lines: Vec<LineId> = w.transit.lines.keys().collect();
     let stops: Vec<StopId> = w.transit.stops.keys().collect();
     let pick_line = |r: &mut ActionRng| (!lines.is_empty()).then(|| lines[r.below(lines.len())]);
@@ -322,16 +322,43 @@ pub fn transit_command(w: &World, r: &mut ActionRng) -> Option<Command> {
             })
             .collect()
     };
-    Some(Command::Transit(match r.below(6) {
+    let road_points = |r: &mut ActionRng| -> Vec<[f32; 2]> {
+        (0..2 + r.below(2))
+            .map(|_| match segment(w, r) {
+                Some(s) => {
+                    let seg = &w.roads.segments[s];
+                    seg.pose(seg.length * r.f(), 0.0).pos
+                }
+                None => point(w, r),
+            })
+            .collect()
+    };
+    Some(Command::Transit(match r.below(8) {
         0 | 1 => T::SetLine {
             line: None,
             points: points(r),
             looped: r.chance(0.4),
+            fleet: Fleet::Bus,
         },
         2 => T::SetLine {
             line: Some(pick_line(r)?),
             points: points(r),
             looped: r.chance(0.4),
+            fleet: Fleet::Bus,
+        },
+        6 => T::LayTrack {
+            points: road_points(r),
+            kind: match r.below(3) {
+                0 => None,
+                1 => Some(TrackKind::Street),
+                _ => Some(TrackKind::Reserved),
+            },
+        },
+        7 => T::SetLine {
+            line: None,
+            points: points(r),
+            looped: r.chance(0.4),
+            fleet: Fleet::Tram,
         },
         3 => T::SetService {
             line: pick_line(r)?,

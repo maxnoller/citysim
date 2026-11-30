@@ -1,9 +1,11 @@
 //! The scripted cities' public transport player: a depot near the highway, then lines laid over the town as a
-//! sensible player would (stops about every `STOP_SPACING_M` on the streets and avenues, lines across the town in
-//! bands east-west and north-south, so they cross and people can change), vehicles added where they run full and
-//! taken off where they run empty. Every change goes through commands.
+//! sensible player would (stops about every `STOP_SPACING_M` on the streets and avenues, lines across the town
+//! through its centre, so they cross and people can change), vehicles added where they run full and taken off where
+//! they run empty. Once it can afford it, the busiest of those lines becomes a tram line: track along it (a
+//! reserved strip on avenues, in the street elsewhere), a tram depot near the highway with track to the line.
+//! Every change goes through commands.
 
-use crate::transit::{Fleet, LineId, PointRef, StopRef, TransitCommand};
+use crate::transit::{Fleet, LineId, PointRef, StopRef, TrackKind, TransitCommand};
 use crate::{Command, Facility, RoadKind, World, balance, geom};
 
 /// Stops about this far apart, metres.
@@ -12,6 +14,10 @@ pub const STOP_SPACING_M: f32 = 180.0;
 pub const STOP_GAP_M: f32 = 230.0;
 /// Bands of lines this wide, metres.
 pub const BAND_M: f32 = 420.0;
+/// A tram line stops about this often, metres.
+pub const TRAM_STOP_GAP_M: f32 = 320.0;
+/// The player lays a tram line once it has this much money (track, a depot, trams).
+pub const TRAM_MONEY: i64 = 260_000;
 
 /// Places for stops on the roads: the middle of every street and avenue long enough for one, then about one every
 /// `spacing` metres of those (the first found in position order).
@@ -128,6 +134,11 @@ pub fn draw_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
 
 /// [`draw_line`], or line `line`'s route anew through `stops` (it keeps its buses).
 pub fn draw_line_as(w: &mut World, line: Option<LineId>, stops: &[[f32; 2]]) -> Option<LineId> {
+    draw_fleet(w, line, stops, Fleet::Bus)
+}
+
+/// [`draw_line_as`] for a new line of `fleet`.
+pub fn draw_fleet(w: &mut World, line: Option<LineId>, stops: &[[f32; 2]], fleet: Fleet) -> Option<LineId> {
     let mut pts: Vec<[f32; 2]> = stops.to_vec();
     for _ in 0..stops.len() {
         if pts.len() < 3 {
@@ -142,10 +153,14 @@ pub fn draw_line_as(w: &mut World, line: Option<LineId>, stops: &[[f32; 2]]) -> 
             line,
             points,
             looped: false,
+            fleet,
         });
         match w.apply(cmd) {
             Ok(_) => return line.or_else(|| w.transit.lines.keys().find(|k| !before.contains(k))),
             Err(crate::CommandError::Transit(crate::transit::LineProblem::NoWay { to, .. })) => {
+                pts.remove((to as usize).min(pts.len() - 1));
+            }
+            Err(crate::CommandError::Transit(crate::transit::LineProblem::NoTrack { to, .. })) => {
                 pts.remove((to as usize).min(pts.len() - 1));
             }
             Err(crate::CommandError::Transit(crate::transit::LineProblem::BadStop { point, .. })) => {
@@ -192,10 +207,154 @@ pub fn densify(stops: &[[f32; 2]], pool: &[[f32; 2]], spacing: f32) -> Vec<[f32;
 
 /// A depot near the highway, if the town has none.
 pub fn ensure_depot(w: &mut World) -> bool {
-    if !crate::transit::depots(w).is_empty() {
+    if !crate::transit::depots(w, crate::transit::Fleet::Bus).is_empty() {
         return true;
     }
     matches!(super::place_near_highway(w, Facility::BusDepot), Ok(true))
+}
+
+/// Track along `stops` (a reserved strip on avenues), a tram depot near an end of it joined to the nearer end by
+/// track in the street, and a tram line through the stops. The line, if all of it could be made.
+pub fn make_tram_line(w: &mut World, stops: &[[f32; 2]]) -> Option<LineId> {
+    if stops.len() < 3 {
+        return None;
+    }
+    let lay = |w: &mut World, points: Vec<[f32; 2]>, kind: TrackKind| {
+        let r = w.apply(Command::Transit(TransitCommand::LayTrack {
+            points,
+            kind: Some(kind),
+        }));
+        matches!(
+            r,
+            Ok(_)
+                | Err(crate::CommandError::Transit(
+                    crate::transit::LineProblem::NothingToChange
+                ))
+        )
+    };
+    if !lay(w, stops.to_vec(), TrackKind::Reserved) {
+        return None;
+    }
+    // The depot near an end of the line (the town's edge), off the highway.
+    if crate::transit::depots(w, Fleet::Tram).is_empty()
+        && !matches!(
+            super::utilities::place_near(w, Facility::TramDepot, stops[0], 400.0),
+            Ok(true)
+        )
+        && !matches!(
+            super::utilities::place_near(w, Facility::TramDepot, stops[stops.len() - 1], 400.0),
+            Ok(true)
+        )
+    {
+        return None;
+    }
+    let depot = crate::transit::depots(w, Fleet::Tram).into_iter().next()?;
+    // Where the depot's drive meets its road.
+    let drive = crate::services::drive_point(w.buildings.get(depot)?);
+    let at = w.cache.access_near(&w.roads, drive)?;
+    let gate = w.roads.segments.get(at.segment)?.pose(at.from_a, 0.0).pos;
+    let end = *[stops[0], stops[stops.len() - 1]]
+        .iter()
+        .min_by(|a, b| geom::dist(**a, gate).total_cmp(&geom::dist(**b, gate)))?;
+    if !lay(w, vec![gate, end], TrackKind::Street) {
+        return None;
+    }
+    draw_fleet(w, None, stops, Fleet::Tram)
+}
+
+/// The tram's way across the town: along the straight run of avenues nearest the centre, carried on straight along
+/// whatever road follows at each end (a kilometre at least), else straight across from one end of `layout` to the
+/// other; its stops from `pool` on that way, about `gap` metres apart, in order.
+pub fn tram_corridor(w: &World, layout: &[[f32; 2]], pool: &[[f32; 2]], centre: [f32; 2], gap: f32) -> Vec<[f32; 2]> {
+    // The avenue run through the avenue piece nearest the centre, straight on at each end.
+    let mut run: Vec<crate::SegmentId> = Vec::new();
+    let start = w
+        .roads
+        .segments
+        .iter()
+        .filter(|(id, s)| s.kind == RoadKind::Avenue && w.cache_connected(*id))
+        .min_by(|a, b| {
+            let d = |s: &crate::RoadSegment| geom::dist(s.pose(s.length * 0.5, 0.0).pos, centre);
+            d(a.1).total_cmp(&d(b.1)).then(a.0.cmp(&b.0))
+        })
+        .map(|(id, _)| id);
+    if let Some(s0) = start {
+        run.push(s0);
+        let s = &w.roads.segments[s0];
+        for end in [s.a, s.b] {
+            let (mut at, mut came) = (end, s0);
+            while let Some(node) = w.roads.nodes.get(at) {
+                let next = node.segments.iter().copied().find(|&x| {
+                    x != came
+                        && !run.contains(&x)
+                        && w.cache_connected(x)
+                        && w.roads.segments.get(x).is_some_and(|q| {
+                            let (da, db) = (w.roads.segments[came].dir_from(at), q.dir_from(at));
+                            q.kind != RoadKind::Highway && da[0] * db[0] + da[1] * db[1] < -0.94
+                        })
+                });
+                let Some(x) = next else { break };
+                run.push(x);
+                at = w.roads.segments[x].other(at);
+                came = x;
+            }
+        }
+    }
+    let run_len: f32 = run.iter().map(|&s| w.roads.segments[s].length).sum();
+    let (a, b, on): ([f32; 2], [f32; 2], Box<dyn Fn([f32; 2]) -> bool>) = if run_len >= 1000.0 {
+        let ends: Vec<[f32; 2]> = run
+            .iter()
+            .flat_map(|&s| {
+                let q = &w.roads.segments[s];
+                [w.roads.nodes[q.a].pos, w.roads.nodes[q.b].pos]
+            })
+            .collect();
+        // The two ends farthest apart.
+        let mut best = (0.0, ends[0], ends[0]);
+        for &p in &ends {
+            for &q in &ends {
+                if geom::dist(p, q) > best.0 {
+                    best = (geom::dist(p, q), p, q);
+                }
+            }
+        }
+        let run2 = run.clone();
+        (
+            best.1,
+            best.2,
+            Box::new(move |p: [f32; 2]| {
+                w.roads
+                    .nearest_segment(p, 4.0)
+                    .is_some_and(|(s, _, _)| run2.contains(&s))
+            }),
+        )
+    } else {
+        let (Some(&a), Some(&b)) = (layout.first(), layout.last()) else {
+            return Vec::new();
+        };
+        (a, b, Box::new(|_: [f32; 2]| true))
+    };
+    let len = geom::dist(a, b).max(1.0);
+    let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    let mut cand: Vec<(f32, [f32; 2])> = pool
+        .iter()
+        .filter_map(|&p| {
+            let v = [p[0] - a[0], p[1] - a[1]];
+            let along = v[0] * d[0] + v[1] * d[1];
+            let side = (v[0] * d[1] - v[1] * d[0]).abs();
+            (along > -20.0 && along < len + 20.0 && side < 40.0 && on(p)).then_some((along, p))
+        })
+        .collect();
+    cand.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    let mut last = f32::NEG_INFINITY;
+    for (along, p) in cand {
+        if along - last >= gap {
+            out.push(p);
+            last = along;
+        }
+    }
+    out
 }
 
 /// What the transit player does (`keep_transit`).
@@ -205,6 +364,8 @@ pub struct TransitPlayer {
     laid_at: u32,
     /// Day the vehicles were last looked at.
     tuned_day: u32,
+    /// Trams too: the first line across the centre becomes a tram line once there is money for it.
+    pub trams: bool,
 }
 
 impl TransitPlayer {
@@ -233,13 +394,32 @@ impl TransitPlayer {
     fn lay_out(&mut self, w: &mut World) -> usize {
         w.cache.ensure_roads(&w.roads, w.versions.roads);
         // The lines there are run on new routes (keeping their buses); new ones are opened, ones left over go.
-        let mut old: Vec<LineId> = w.transit.lines.keys().collect();
+        // (A tram line stays as it is: its track is laid.)
+        let mut old: Vec<LineId> = w
+            .transit
+            .lines
+            .iter()
+            .filter(|(_, l)| !l.fleet.is_tram())
+            .map(|(id, _)| id)
+            .collect();
         old.reverse();
+        let mut tram = w.transit.lines.values().any(|l| l.fleet.is_tram()) || !self.trams;
         let stops = stop_places(w, STOP_SPACING_M);
         let pool = stop_places(w, 60.0);
         let mut n = 0;
         let centre = town_centre(w);
-        for layout in radial_layouts(&stops, centre) {
+        let mut layouts = radial_layouts(&stops, centre);
+        // The longest first: the tram's, once there is money for track along it.
+        layouts.sort_by(|a, b| b.len().cmp(&a.len()));
+        for layout in layouts {
+            if !tram && w.economy.money > TRAM_MONEY {
+                tram = true;
+                let way = tram_corridor(w, &layout, &pool, centre, TRAM_STOP_GAP_M);
+                if make_tram_line(w, &way).is_some() {
+                    n += 1;
+                    continue;
+                }
+            }
             let layout = densify(&layout, &pool, STOP_GAP_M);
             let line = old.pop();
             if draw_line_as(w, line, &layout).is_some() {

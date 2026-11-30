@@ -133,12 +133,14 @@ pub struct TransitLines {
     pub running: i64,
     /// The depots' upkeep at their funding.
     pub depots: i64,
+    /// Keeping the tram track (`balance::TRACK_UPKEEP_PER_M`).
+    pub track: i64,
 }
 
 impl TransitLines {
     /// What running the lines cost (`Budget::transit_costs`).
     pub fn costs(&self) -> i64 {
-        self.running + self.depots
+        self.running + self.depots + self.track
     }
 }
 
@@ -524,7 +526,7 @@ pub fn service_lines(world: &World) -> ServiceLines {
     for b in world.buildings.values() {
         let Some(p) = b.placed else { continue };
         // (Depots are public transport's: `transit_lines`.)
-        if p.facility == crate::Facility::BusDepot {
+        if matches!(p.facility, crate::Facility::BusDepot | crate::Facility::TramDepot) {
             continue;
         }
         let k = p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index();
@@ -546,13 +548,18 @@ pub fn transit_lines(world: &World) -> TransitLines {
     let depots = world
         .buildings
         .values()
-        .filter_map(|b| b.placed.filter(|p| p.facility == crate::Facility::BusDepot))
+        .filter_map(|b| {
+            b.placed
+                .filter(|p| matches!(p.facility, crate::Facility::BusDepot | crate::Facility::TramDepot))
+        })
         .map(|p| p.upkeep())
         .sum();
+    let metres: f64 = world.transit.tracks.values().map(|t| t.length as f64).sum();
     TransitLines {
         fares: t.fares.round() as i64,
         running: t.running.round() as i64,
         depots,
+        track: libm::round(metres * balance::TRACK_UPKEEP_PER_M) as i64,
     }
 }
 

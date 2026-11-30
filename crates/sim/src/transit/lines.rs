@@ -26,13 +26,15 @@ pub enum PointRef {
 /// The commands that draw and run lines (`Command::Transit`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TransitCommand {
-    /// A new line (`line: None`) or a line's stops and route anew (stops moved, added or removed, rerouted).
+    /// A new line (`line: None`) of `fleet`, or a line's stops and route anew (stops moved, added or removed,
+    /// rerouted; it keeps its own fleet).
     SetLine {
         line: Option<LineId>,
         points: Vec<PointRef>,
         looped: bool,
+        fleet: Fleet,
     },
-    /// How a line runs: vehicles, fare (cents), fleet, colour.
+    /// How a line runs: vehicles, fare (cents), fleet (buses of either size; a tram line stays one), colour.
     SetService {
         line: LineId,
         vehicles: u8,
@@ -48,6 +50,12 @@ pub enum TransitCommand {
         stop: StopId,
         bay: bool,
     },
+    /// Tram track along the roads from point to point (the shortest way between each two; `track`): laid as
+    /// `kind` (a reserved strip only on avenues, in the street elsewhere), or lifted (`None`).
+    LayTrack {
+        points: Vec<[f32; 2]>,
+        kind: Option<TrackKind>,
+    },
 }
 
 /// Why a stop cannot be where the player put it.
@@ -59,6 +67,8 @@ pub enum StopWhy {
     Highway,
     /// On a pedestrian street (buses keep off them).
     Pedestrian,
+    /// Off the track (a tram line's stops and points are on track).
+    NoTrack,
     /// Too close to a junction.
     Junction,
 }
@@ -82,16 +92,28 @@ pub enum LineProblem {
         at: [f32; 2],
         pedestrian: bool,
     },
+    /// No track joins two points of a tram line.
+    NoTrack {
+        from: u16,
+        to: u16,
+        at: [f32; 2],
+    },
     NoSuchLine,
     NoSuchStop,
     /// Out of range: vehicles, fare or colour.
     BadService,
+    /// A bus line cannot become a tram line, nor a tram line a bus line (draw the line anew).
+    OtherFleet,
+    /// The track is already as asked.
+    NothingToChange,
 }
 
 impl LineProblem {
     pub fn at(&self) -> Option<[f32; 2]> {
         match *self {
-            LineProblem::BadStop { at, .. } | LineProblem::NoWay { at, .. } => Some(at),
+            LineProblem::BadStop { at, .. } | LineProblem::NoWay { at, .. } | LineProblem::NoTrack { at, .. } => {
+                Some(at)
+            }
             _ => None,
         }
     }
@@ -110,13 +132,17 @@ impl fmt::Display for LineProblem {
                     StopWhy::Highway => "no stops on the highway",
                     StopWhy::Pedestrian => "buses keep off pedestrian streets",
                     StopWhy::Junction => "too close to the junction",
+                    StopWhy::NoTrack => "a tram line runs on track",
                 }
             ),
             LineProblem::NoWay { pedestrian: true, .. } => write!(f, "the only way is a pedestrian street"),
             LineProblem::NoWay { .. } => write!(f, "no road joins these stops"),
+            LineProblem::NoTrack { .. } => write!(f, "no track joins these stops"),
             LineProblem::NoSuchLine => write!(f, "no such line"),
             LineProblem::NoSuchStop => write!(f, "no such stop"),
             LineProblem::BadService => write!(f, "out of range"),
+            LineProblem::OtherFleet => write!(f, "a tram line stays a tram line"),
+            LineProblem::NothingToChange => write!(f, "the track is already so"),
         }
     }
 }
@@ -154,6 +180,8 @@ pub(crate) struct LineDraft {
     pub cost: i64,
     /// Vehicles a new line starts with.
     pub vehicles: u8,
+    /// What it runs (the line's own when it is changed).
+    pub fleet: Fleet,
 }
 
 /// The shape of a stop's road at a point: where a stop may stand on it.
@@ -163,7 +191,8 @@ pub(crate) fn stop_room(world: &World, segment: SegmentId, from_a: f32, fleet: F
     };
     match seg.kind {
         RoadKind::Highway => return Err(StopWhy::Highway),
-        k if !fleet.may_use(k) => return Err(StopWhy::Pedestrian),
+        _ if fleet.is_tram() && !world.transit.tracks.contains_key(&segment) => return Err(StopWhy::NoTrack),
+        k if !fleet.may_use(&world.transit.tracks, segment, k) => return Err(StopWhy::Pedestrian),
         _ => {}
     }
     let clear = |n| crate::junction::setback(world, n, segment) + balance::STOP_CLEAR_M;
@@ -177,7 +206,7 @@ pub(crate) fn stop_room(world: &World, segment: SegmentId, from_a: f32, fleet: F
 pub(crate) fn road_at(world: &World, pos: [f32; 2], fleet: Fleet) -> Option<(SegmentId, f32, [f32; 2])> {
     let (s, d, _) = world.roads.nearest_segment(pos, balance::STOP_SNAP_M)?;
     let seg = &world.roads.segments[s];
-    if !fleet.may_use(seg.kind) && seg.kind != RoadKind::Pedestrian {
+    if !fleet.is_tram() && !fleet.may_use(&world.transit.tracks, s, seg.kind) && seg.kind != RoadKind::Pedestrian {
         return None;
     }
     Some((s, d, seg.pose(d, 0.0).pos))
@@ -205,16 +234,17 @@ fn stop_near(world: &World, segment: SegmentId, from_a: f32) -> Option<StopId> {
 }
 
 /// Check a `SetLine`: find every point on the roads, the direction each is served in and the route of every leg
-/// (see the module docs of `transit`). The fleet is the line's own, or a bus for a new line.
+/// (see the module docs of `transit`). The fleet is the line's own, or `fleet` for a new line.
 pub(crate) fn draft(
     world: &World,
     line: Option<LineId>,
     points: &[PointRef],
     looped: bool,
+    fleet: Fleet,
 ) -> Result<LineDraft, LineProblem> {
     let fleet = match line {
         Some(l) => world.transit.lines.get(l).ok_or(LineProblem::NoSuchLine)?.fleet,
-        None => Fleet::Bus,
+        None => fleet,
     };
     let stops = points.iter().filter(|p| matches!(p, PointRef::Stop(_))).count();
     if stops < 2 {
@@ -284,11 +314,15 @@ pub(crate) fn draft(
                     at: pos,
                     why: StopWhy::NoRoad,
                 })?;
-                if !fleet.may_use(world.roads.segments[s].kind) {
+                if !fleet.may_use(&world.transit.tracks, s, world.roads.segments[s].kind) {
                     return Err(LineProblem::BadStop {
                         point: i,
                         at,
-                        why: StopWhy::Pedestrian,
+                        why: if fleet.is_tram() {
+                            StopWhy::NoTrack
+                        } else {
+                            StopWhy::Pedestrian
+                        },
                     });
                 }
                 spots.push(Spot {
@@ -341,11 +375,20 @@ pub(crate) fn draft(
                     ok = false;
                     if problem.is_none() {
                         let (a, b) = (round[j].0.pos, round[next].0.pos);
-                        problem = Some(LineProblem::NoWay {
-                            from: round[j].1,
-                            to: round[next].1,
-                            at: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
-                            pedestrian: pedestrian_way(world, &round[j].0, dirs[j], &round[next].0, dirs[next]),
+                        let at = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                        problem = Some(if fleet.is_tram() {
+                            LineProblem::NoTrack {
+                                from: round[j].1,
+                                to: round[next].1,
+                                at,
+                            }
+                        } else {
+                            LineProblem::NoWay {
+                                from: round[j].1,
+                                to: round[next].1,
+                                at,
+                                pedestrian: pedestrian_way(world, &round[j].0, dirs[j], &round[next].0, dirs[next]),
+                            }
                         });
                     }
                 }
@@ -389,6 +432,7 @@ pub(crate) fn draft(
         cut,
         cost,
         vehicles,
+        fleet,
     })
 }
 
@@ -400,7 +444,7 @@ fn pedestrian_way(world: &World, a: &Spot, da: bool, b: &Spot, db: bool) -> bool
     ) else {
         return false;
     };
-    route::way_between(&world.roads, from, to, Fleet::Bus).is_none()
+    route::way_between(world, from, to, Fleet::Bus).is_none()
         && route::way_between_any(&world.roads, from, to).is_some()
 }
 
@@ -418,7 +462,7 @@ fn directions(world: &World, round: &[(Spot, u16)], fleet: Fleet) -> (Vec<bool>,
         for (da, row) in w.iter_mut().enumerate() {
             for (db, cell) in row.iter_mut().enumerate() {
                 *cell = match (at(k, da), at(next, db)) {
-                    (Some(f), Some(t)) => route::way_between(&world.roads, f, t, fleet),
+                    (Some(f), Some(t)) => route::way_between(world, f, t, fleet),
                     _ => None,
                 };
             }
@@ -478,6 +522,7 @@ pub(crate) fn timetable(legs: &[Leg]) -> (Vec<f32>, f32) {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TransitPlan {
     Line(Box<LineDraft>),
+    Track(Box<track::TrackDraft>),
     Service {
         line: LineId,
         vehicles: u8,
@@ -500,6 +545,7 @@ impl TransitPlan {
             TransitPlan::Line(d) => d.cost,
             TransitPlan::Service { cost, .. } | TransitPlan::Bay { cost, .. } => *cost,
             TransitPlan::Remove(_) => 0,
+            TransitPlan::Track(d) => d.cost,
         }
     }
 }
@@ -507,8 +553,14 @@ impl TransitPlan {
 /// Check a transit command (the same check for `preview` and `apply`).
 pub(crate) fn plan(world: &World, cmd: &TransitCommand) -> Result<TransitPlan, LineProblem> {
     match cmd {
-        TransitCommand::SetLine { line, points, looped } => {
-            draft(world, *line, points, *looped).map(|d| TransitPlan::Line(Box::new(d)))
+        TransitCommand::SetLine {
+            line,
+            points,
+            looped,
+            fleet,
+        } => draft(world, *line, points, *looped, *fleet).map(|d| TransitPlan::Line(Box::new(d))),
+        TransitCommand::LayTrack { points, kind } => {
+            track::draft_track(world, points, *kind).map(|d| TransitPlan::Track(Box::new(d)))
         }
         &TransitCommand::SetService {
             line,
@@ -520,6 +572,9 @@ pub(crate) fn plan(world: &World, cmd: &TransitCommand) -> Result<TransitPlan, L
             let l = world.transit.lines.get(line).ok_or(LineProblem::NoSuchLine)?;
             if vehicles > balance::MAX_LINE_VEHICLES || fare > balance::MAX_FARE_CENTS || colour >= LINE_COLOURS {
                 return Err(LineProblem::BadService);
+            }
+            if fleet.is_tram() != l.fleet.is_tram() {
+                return Err(LineProblem::OtherFleet);
             }
             let more = if fleet == l.fleet {
                 vehicles.saturating_sub(l.vehicles)
@@ -584,6 +639,7 @@ pub(crate) fn execute(world: &mut World, plan: TransitPlan) {
             }
             stops_changed(world);
         }
+        TransitPlan::Track(d) => track::lay_track(world, &d),
     }
 }
 
@@ -650,7 +706,7 @@ fn set_line(world: &mut World, d: LineDraft) {
                 looped: d.looped,
                 vehicles: d.vehicles,
                 fare: balance::DEFAULT_FARE_CENTS,
-                fleet: Fleet::Bus,
+                fleet: d.fleet,
                 plan,
                 today: LineDay {
                     peak_call: u16::MAX,
@@ -734,6 +790,7 @@ pub(crate) fn replanned(world: &mut World, line: LineId, old: &LinePlan) {
 /// roads again, lines whose legs or stops were touched are planned again; what cannot be mended is cut, and the
 /// player is told. Only the stops and lines on changed roads are looked at (`table::Cache` indexes them).
 pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::RoadChange>) {
+    track::follow_roads(world, change);
     if world.transit.lines.is_empty() && world.transit.stops.is_empty() {
         return;
     }
@@ -819,6 +876,16 @@ pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::R
             }
         }
     }
+    replan_lines(world, lines);
+    if !lost.is_empty() {
+        drop_unused_stops(world);
+    }
+    stops_changed(world);
+}
+
+/// Plan these lines again where their plans no longer hold (on the roads and, for trams, on track): re-routed,
+/// mended, or cut where there is no way; the player is told.
+fn replan_lines(world: &mut World, lines: std::collections::BTreeSet<LineId>) {
     for l in lines {
         let Some(line) = world.transit.lines.get(l) else {
             continue;
@@ -872,13 +939,18 @@ pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::R
                 // Not runnable: every leg that uses a road that went is cut; it waits for the roads to be mended.
                 let at = p.at().unwrap_or([0.0; 2]);
                 let line = &mut world.transit.lines[l];
-                let roads = &world.roads;
+                let (roads, tracks) = (&world.roads, &world.transit.tracks);
+                let tram = line.fleet.is_tram();
                 let mut cut: Vec<u16> = line
                     .plan
                     .legs
                     .iter()
                     .enumerate()
-                    .filter(|(_, leg)| leg.route.iter().any(|s| !roads.segments.contains_key(*s)))
+                    .filter(|(_, leg)| {
+                        leg.route
+                            .iter()
+                            .any(|s| !roads.segments.contains_key(*s) || tram && !tracks.contains_key(s))
+                    })
                     .map(|(i, _)| i as u16)
                     .collect();
                 if cut.is_empty() {
@@ -898,15 +970,33 @@ pub(crate) fn roads_changed(world: &mut World, change: Option<&crate::derived::R
             }
         }
     }
-    if !lost.is_empty() {
-        drop_unused_stops(world);
-    }
+}
+
+/// Track was lifted from `pieces`: the tram lines over them are planned again (or cut).
+pub(crate) fn replan_tram_lines(world: &mut World, pieces: &[SegmentId]) {
+    let lines: std::collections::BTreeSet<LineId> = world
+        .transit
+        .lines
+        .iter()
+        .filter(|(_, l)| {
+            l.fleet.is_tram()
+                && (l
+                    .plan
+                    .legs
+                    .iter()
+                    .any(|leg| leg.route.iter().any(|s| pieces.contains(s)))
+                    || l.stops()
+                        .any(|st| world.transit.stops.get(st).is_some_and(|x| pieces.contains(&x.segment))))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    replan_lines(world, lines);
     stops_changed(world);
 }
 
 /// A line's plan for these points now, keeping its stops (no new ones are made).
 fn replan_points(world: &World, line: LineId, points: &[PointRef], looped: bool) -> Result<LinePlan, LineProblem> {
-    let d = draft(world, Some(line), points, looped)?;
+    let d = draft(world, Some(line), points, looped, Fleet::Bus)?;
     let calls = d
         .calls
         .iter()
@@ -990,6 +1080,18 @@ pub(crate) fn plan_holds(world: &World, line: &Line) -> bool {
         return false;
     }
     let roads = &world.roads;
+    // A tram line's stops and legs on track.
+    if line.fleet.is_tram() {
+        let on = |s: &SegmentId| world.transit.tracks.contains_key(s);
+        if !p.legs.iter().all(|l| l.route.iter().all(on))
+            || !p
+                .calls
+                .iter()
+                .all(|c| world.transit.stops.get(c.stop).is_some_and(|s| on(&s.segment)))
+        {
+            return false;
+        }
+    }
     for (i, leg) in p.legs.iter().enumerate() {
         let (a, b) = (p.calls[i], p.calls[(i + 1) % n]);
         let (Some(sa), Some(sb)) = (world.transit.stops.get(a.stop), world.transit.stops.get(b.stop)) else {

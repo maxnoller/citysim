@@ -133,6 +133,8 @@ pub enum Facility {
     Garage,
     /// Where a town's buses start and end their day (`transit`): a city needs one before its first line runs.
     BusDepot,
+    /// Where the trams start and end their day: a shed over tracks, reached by track (`transit::track`).
+    TramDepot,
 }
 
 /// One entry of the catalogue.
@@ -182,7 +184,7 @@ const POWER_DEPOT: &[(Service, f32)] = &[(Service::Power, 0.15)];
 const NOTHING: &[(Service, f32)] = &[];
 
 /// The catalogue, in drawer order.
-pub const CATALOGUE: [Spec; 12] = [
+pub const CATALOGUE: [Spec; 13] = [
     Spec {
         facility: Facility::GasPlant,
         name: "Gas power station",
@@ -411,10 +413,29 @@ pub const CATALOGUE: [Spec; 12] = [
         unlock: 0,
         storeys: 1,
     },
+    Spec {
+        facility: Facility::TramDepot,
+        name: "Tram depot",
+        blurb: "A shed over tracks for the trams: tram lines send their trams out from here, by track",
+        group: Group::Transit,
+        size: [5, 4],
+        door: 0.15,
+        access: 0.5,
+        price: 14_000,
+        upkeep: 300,
+        provides: None,
+        needs: POWER_DEPOT,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 1,
+    },
 ];
 
 impl Facility {
-    pub const ALL: [Facility; 12] = [
+    pub const ALL: [Facility; 13] = [
         Facility::GasPlant,
         Facility::WindTurbine,
         Facility::SolarField,
@@ -427,6 +448,7 @@ impl Facility {
         Facility::CarPark,
         Facility::Garage,
         Facility::BusDepot,
+        Facility::TramDepot,
     ];
 
     /// Its catalogue entry.

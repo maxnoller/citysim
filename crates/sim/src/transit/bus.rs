@@ -9,17 +9,17 @@ use crate::traffic::{Place, Trip, TripPurpose, Vehicle, secs_to_ticks};
 /// The lane index of a bay: beside the single lane of a street (never a lane cars use: streets have one each way).
 pub const BAY_LANE: u8 = 1;
 
-/// Is this a depot?
-pub fn is_depot(b: &crate::Building) -> bool {
-    b.placed.is_some_and(|p| p.facility == crate::Facility::BusDepot)
+/// Is this a depot for `fleet` (a bus depot for buses, a tram depot for trams)?
+pub fn is_depot(b: &crate::Building, fleet: Fleet) -> bool {
+    b.placed.is_some_and(|p| p.facility == fleet.depot())
 }
 
-/// The depots, by id (looked up when a vehicle is sent out: placed buildings are few).
-pub fn depots(world: &World) -> Vec<BuildingId> {
+/// The depots for `fleet`, by id (looked up when a vehicle is sent out: placed buildings are few).
+pub fn depots(world: &World, fleet: Fleet) -> Vec<BuildingId> {
     world
         .buildings
         .iter()
-        .filter(|(_, b)| is_depot(b))
+        .filter(|(_, b)| is_depot(b, fleet))
         .map(|(id, _)| id)
         .collect()
 }
@@ -49,7 +49,8 @@ pub(super) fn tick(world: &mut World) {
         return;
     }
     let ids: Vec<LineId> = world.transit.lines.keys().collect();
-    let mut depots_cache: Option<Vec<BuildingId>> = None;
+    // Bus depots and tram depots.
+    let mut depots_cache: [Option<Vec<BuildingId>>; 2] = [None, None];
     for l in ids {
         let line = &world.transit.lines[l];
         let running = line.plan.cut.is_empty() && !line.plan.calls.is_empty();
@@ -76,7 +77,8 @@ pub(super) fn tick(world: &mut World) {
         if now.saturating_sub(line.dispatched) < gap {
             continue;
         }
-        let depots = depots_cache.get_or_insert_with(|| depots(world));
+        let fleet = line.fleet;
+        let depots = depots_cache[usize::from(fleet.is_tram())].get_or_insert_with(|| depots(world, fleet));
         if depots.is_empty() {
             let (number, first) = (line.number, line.plan.calls.first().map(|c| c.stop));
             if !world
@@ -192,7 +194,7 @@ fn dispatch(world: &mut World, line: LineId, depots: &[BuildingId], start: u16) 
             let Some(from) = route::At::on(&world.roads, a.segment, a.from_a, fwd) else {
                 continue;
             };
-            if let Some(w) = route::way_between(&world.roads, from, target, fleet)
+            if let Some(w) = route::way_between(world, from, target, fleet)
                 && best.as_ref().is_none_or(|b| w.secs < b.0)
             {
                 best = Some((w.secs, d, a, fwd, w));
@@ -277,7 +279,7 @@ pub fn bay_room(world: &World, s: StopId, forward: bool, fleet: Fleet) -> bool {
     let Some(seg) = world.roads.segments.get(st.segment) else {
         return false;
     };
-    if !matches!(seg.kind, crate::RoadKind::Street | crate::RoadKind::Narrow) {
+    if fleet.is_tram() || !matches!(seg.kind, crate::RoadKind::Street | crate::RoadKind::Narrow) {
         return false;
     }
     let need = fleet.class().dims()[0] * 0.5 + balance::BAY_EXTRA_M * 0.5;
@@ -432,7 +434,7 @@ fn leave(world: &mut World, id: VehicleId) {
                     progress: v.progress,
                 };
                 let target = route::At::on(&world.roads, to.segment, to.from_a, call.forward)?;
-                route::way_between(&world.roads, from, target, fleet)
+                route::way_between(world, from, target, fleet)
             })
             .map(|w| w.route)
     };
@@ -481,6 +483,11 @@ fn lane_clear_behind(world: &World, id: VehicleId) -> bool {
 /// Send vehicle `id` back to its depot (or the nearest): its riders get off at the next stop... none are left
 /// aboard: they go on without.
 pub(crate) fn send_home(world: &mut World, id: VehicleId) {
+    // (The line may be gone: the vehicle tells which depot.)
+    let fleet = match world.vehicles.get(id).map(|v| v.class) {
+        Some(VehicleClass::Tram) => Fleet::Tram,
+        _ => Fleet::Bus,
+    };
     let Some(b) = world.transit.buses.get(id).cloned() else {
         return;
     };
@@ -506,8 +513,8 @@ pub(crate) fn send_home(world: &mut World, id: VehicleId) {
     }
     let depot = b
         .depot
-        .filter(|d| world.buildings.get(*d).is_some_and(is_depot))
-        .or_else(|| depots(world).first().copied());
+        .filter(|d| world.buildings.get(*d).is_some_and(|x| is_depot(x, fleet)))
+        .or_else(|| depots(world, fleet).first().copied());
     let target = depot.and_then(|d| depot_access(world, d).map(|a| (d, a)));
     let Some((d, a)) = target else {
         despawn(world, id);

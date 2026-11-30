@@ -88,6 +88,7 @@ fn main() {
                 line: None,
                 points,
                 looped: false,
+                fleet: transit::Fleet::Bus,
             }));
             println!("layout of {}: {:?}", l.len(), r.map(|p| p.cost));
             println!("  drawn: {:?}", scenarios::transit::draw_line(&mut w, &l));

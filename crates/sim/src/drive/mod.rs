@@ -224,6 +224,13 @@ pub fn lane_offset(kind: crate::RoadKind, lane: u8, shift: f32) -> f32 {
     }
 }
 
+/// The lane a tram runs in on a road of `kind` (`transit::track`): the inner
+/// lane where there are two each way (on a reserved strip, cars keep out of
+/// it), else the only one.
+pub fn tram_lane(kind: crate::RoadKind) -> u8 {
+    if kind.lane_count() >= 2 { 1 } else { 0 }
+}
+
 /// Where a vehicle stands in a bay at a stop: in the parking lane beside the
 /// carriageway, metres right of the centre line.
 pub fn bay_offset(kind: crate::RoadKind) -> f32 {

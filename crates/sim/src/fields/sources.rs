@@ -23,6 +23,8 @@ pub fn class_emission(c: VehicleClass) -> ClassEmission {
         VehicleClass::LongLorry => (4.0, 8.0),
         VehicleClass::Bus => (3.0, 6.0),
         VehicleClass::ArticBus => (3.6, 6.5),
+        // Electric: no exhaust here; the wheels on the rails, the bell.
+        VehicleClass::Tram => (0.0, 4.0),
     };
     ClassEmission { air, noise_db }
 }
@@ -47,7 +49,7 @@ pub(crate) fn car(c: VehicleClass, speed: f32, energy: f32) -> (f32, f32) {
 
 /// Sound energy of each class at the reference speed (`VehicleClass::ALL`
 /// order).
-fn class_energy() -> [f32; 8] {
+fn class_energy() -> [f32; 9] {
     VehicleClass::ALL.map(|c| libm::powf(10.0, (balance::NOISE_CAR_DB + class_emission(c).noise_db) / 10.0))
 }
 

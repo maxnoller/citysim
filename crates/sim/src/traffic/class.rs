@@ -27,10 +27,12 @@ pub enum VehicleClass {
     Bus,
     /// An 18 m articulated bus.
     ArticBus,
+    /// A 30 m tram (on track only, `transit::track`).
+    Tram,
 }
 
 impl VehicleClass {
-    pub const ALL: [VehicleClass; 8] = [
+    pub const ALL: [VehicleClass; 9] = [
         VehicleClass::Compact,
         VehicleClass::Car,
         VehicleClass::Estate,
@@ -39,6 +41,7 @@ impl VehicleClass {
         VehicleClass::LongLorry,
         VehicleClass::Bus,
         VehicleClass::ArticBus,
+        VehicleClass::Tram,
     ];
 
     fn index(self) -> usize {
@@ -68,7 +71,12 @@ impl VehicleClass {
 
     /// A line's vehicle (`transit`).
     pub fn is_transit(self) -> bool {
-        matches!(self, VehicleClass::Bus | VehicleClass::ArticBus)
+        matches!(self, VehicleClass::Bus | VehicleClass::ArticBus | VehicleClass::Tram)
+    }
+
+    /// A tram: it keeps to its track's lane (`drive::tram_lane`) and is given priority at signals.
+    pub fn is_tram(self) -> bool {
+        self == VehicleClass::Tram
     }
 
     /// Lower-case name for the interface.
@@ -82,6 +90,7 @@ impl VehicleClass {
             VehicleClass::LongLorry => "long lorry",
             VehicleClass::Bus => "bus",
             VehicleClass::ArticBus => "articulated bus",
+            VehicleClass::Tram => "tram",
         }
     }
 }

@@ -4,16 +4,26 @@
 //! they look on screen, so they compare with a drive as in life.
 
 /// People a vehicle carries, seated and standing, by fleet (`transit::Fleet`: a 12 m bus, an 18 m articulated
-/// bus).
-pub const FLEET_CAPACITY: [u16; 2] = [80, 125];
+/// bus, a 30 m tram: three buses' worth).
+pub const FLEET_CAPACITY: [u16; 3] = [80, 125, 240];
 /// What a vehicle costs to run for an in-game hour in service (driver, fuel, wear), dollars, by fleet. A bus in
 /// service all day costs about `24 *` this; the depot's upkeep is apart (`services::CATALOGUE`). (On the
 /// compressed day a bus makes about one round of a line a day: costed by what it carries in that time, not by a
 /// real bus's hours.)
-pub const FLEET_COST_PER_HOUR: [f32; 2] = [3.0, 4.2];
+pub const FLEET_COST_PER_HOUR: [f32; 3] = [3.0, 4.2, 6.6];
 /// What a new vehicle costs when a line gets one more (refunded by undo, not when a line gives one back), dollars,
 /// by fleet.
-pub const FLEET_PRICE: [i64; 2] = [900, 1_300];
+pub const FLEET_PRICE: [i64; 3] = [900, 1_300, 3_400];
+/// What track costs to lay, dollars a metre (`transit::TrackKind`: in the street, a reserved strip with its kerbs
+/// and grass). Lifting it is free and refunds nothing.
+pub const TRACK_PRICE_PER_M: [f64; 2] = [45.0, 70.0];
+/// What track costs to keep (the rails, the wire), dollars a metre a day, on the transit budget line.
+pub const TRACK_UPKEEP_PER_M: f64 = 0.04;
+/// Height of the contact wire over the rails, metres (the drawing; the pantograph reaches it).
+pub const TRAM_WIRE_HEIGHT_M: f32 = 5.6;
+/// A tram within detection of a signal: the green that serves it is held this much longer than the phase's
+/// longest, seconds; a red against it ends as soon as the running phase's shortest green is over.
+pub const TRAM_PRIORITY_EXTEND_S: f32 = 12.0;
 /// What a stop costs to set up (a pole, a shelter, a timetable), dollars; a bay costs more.
 pub const STOP_PRICE: i64 = 150;
 pub const BAY_PRICE: i64 = 450;

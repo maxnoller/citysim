@@ -42,20 +42,31 @@ pub(crate) struct Way {
     pub secs: f32,
 }
 
-/// The quickest way from `from` to `to` for `fleet` (see the module docs).
-pub(crate) fn way_between(roads: &RoadNetwork, from: At, to: At, fleet: Fleet) -> Option<Way> {
-    search(roads, from, to, &|k| fleet.may_use(k))
+/// The quickest way from `from` to `to` for `fleet` (see the module docs): a tram's on track only.
+pub(crate) fn way_between(world: &crate::World, from: At, to: At, fleet: Fleet) -> Option<Way> {
+    let tracks = &world.transit.tracks;
+    search(&world.roads, from, to, &|s, k| fleet.may_use(tracks, s, k))
 }
 
 /// ... on any road but the highway's stub end (to tell the player a pedestrian street is in the way).
 pub(crate) fn way_between_any(roads: &RoadNetwork, from: At, to: At) -> Option<Way> {
-    search(roads, from, to, &|_| true)
+    search(roads, from, to, &|_, _| true)
 }
 
-fn search(roads: &RoadNetwork, from: At, to: At, may: &dyn Fn(crate::RoadKind) -> bool) -> Option<Way> {
+/// ... on the pieces `may` allows.
+pub(crate) fn way_on(
+    roads: &RoadNetwork,
+    from: At,
+    to: At,
+    may: &dyn Fn(SegmentId, crate::RoadKind) -> bool,
+) -> Option<Way> {
+    search(roads, from, to, may)
+}
+
+fn search(roads: &RoadNetwork, from: At, to: At, may: &dyn Fn(SegmentId, crate::RoadKind) -> bool) -> Option<Way> {
     let fs = roads.segments.get(from.segment)?;
     let ts = roads.segments.get(to.segment)?;
-    if !may(fs.kind) || !may(ts.kind) {
+    if !may(from.segment, fs.kind) || !may(to.segment, ts.kind) {
         return None;
     }
     let speed = |s: &crate::RoadSegment| s.speed_limit.max(1.0);
@@ -103,7 +114,7 @@ fn search(roads: &RoadNetwork, from: At, to: At, may: &dyn Fn(crate::RoadKind) -
         }
         for &s in &node.segments {
             let Some(seg) = roads.segments.get(s) else { continue };
-            if !may(seg.kind) || s == to.segment && u == entry {
+            if !may(s, seg.kind) || s == to.segment && u == entry {
                 continue;
             }
             let v = if seg.a == u { seg.b } else { seg.a };

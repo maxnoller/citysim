@@ -1,5 +1,5 @@
-//! Public transport: lines the player draws over the roads, stops on the kerb, a depot, buses as real vehicles in
-//! traffic, and the people who ride them.
+//! Public transport: lines the player draws over the roads, stops on the kerb, a depot, buses and trams as real
+//! vehicles in traffic, and the people who ride them.
 //!
 //! * **Stops** ([`Stop`]) stand on a road at a point (re-found on the road after a road edit); a line calls at a
 //!   stop on the side of the road its direction of travel has (traffic drives on the right), so a stop served both
@@ -7,7 +7,7 @@
 //!   the bus pulls into a bay there; else it stops in its lane and the cars behind wait. Kerb parking keeps clear of
 //!   every stop.
 //! * **Lines** ([`Line`]): the stops in order, closed into a loop or run there and back, a number, a colour, a fleet
-//!   (12 m buses or 18 m articulated ones), how many vehicles and the fare. Its plan ([`LinePlan`]) is worked out
+//!   (12 m buses, 18 m articulated ones or 30 m trams), how many vehicles and the fare. Its plan ([`LinePlan`]) is worked out
 //!   when the line or the roads under it change and kept: the calls (each stop with the direction it is served
 //!   in), the route of every leg between calls along the roads and the timetable's run times. A road edit re-plans
 //!   only the lines whose legs or stops it touched (`roads_changed`); a leg without a way is cut and the player is
@@ -16,6 +16,9 @@
 //!   same rules as every car, with a trip to the next stop. They leave the depot one at a time until the line has
 //!   its number, pull in at each stop, open the doors for a time that grows with the people getting on and off,
 //!   wait when well ahead of the timetable, and go on; in traffic they get late and bunch.
+//! * **Trams** run the same lines on track ([`track`]): laid along a road piece in the street (sharing a lane with
+//!   cars) or on a reserved strip in an avenue's middle (cars keep off it), from a tram depot, with priority at
+//!   signals. A tram line's legs keep to track; lifting track under one re-plans or cuts it.
 //! * **Riders** ([`Rider`]): a citizen who chose the ride (`day::mode`, through [`offer`]) walks to the stop (on
 //!   the map, or timed like any walk out of the drawn share), waits in the stop's queue, boards the first vehicle of
 //!   their line with room, gets off at their stop (changes once at most) and walks on. A full vehicle leaves people
@@ -39,6 +42,7 @@ mod lines;
 mod ride;
 mod route;
 mod table;
+mod track;
 mod undo;
 mod view;
 
@@ -48,6 +52,7 @@ pub use lines::*;
 pub use ride::*;
 pub(crate) use route::*;
 pub use table::Cover;
+pub use track::*;
 pub use undo::TransitBack;
 pub(crate) use undo::*;
 pub use view::*;
@@ -67,10 +72,12 @@ pub enum Fleet {
     Bus,
     /// An 18 m articulated bus.
     Articulated,
+    /// A 30 m tram, on track only.
+    Tram,
 }
 
 impl Fleet {
-    pub const ALL: [Fleet; 2] = [Fleet::Bus, Fleet::Articulated];
+    pub const ALL: [Fleet; 3] = [Fleet::Bus, Fleet::Articulated, Fleet::Tram];
 
     fn index(self) -> usize {
         self as usize
@@ -81,6 +88,7 @@ impl Fleet {
         match self {
             Fleet::Bus => VehicleClass::Bus,
             Fleet::Articulated => VehicleClass::ArticBus,
+            Fleet::Tram => VehicleClass::Tram,
         }
     }
 
@@ -104,12 +112,30 @@ impl Fleet {
         match self {
             Fleet::Bus => "bus",
             Fleet::Articulated => "articulated bus",
+            Fleet::Tram => "tram",
         }
     }
 
-    /// May it drive along a road of `kind`? (Buses keep off pedestrian streets.)
-    pub fn may_use(self, kind: crate::RoadKind) -> bool {
-        !kind.pedestrian()
+    /// A tram (on track, from a tram depot).
+    pub fn is_tram(self) -> bool {
+        self == Fleet::Tram
+    }
+
+    /// May it run along road piece `s` of `kind`? Buses keep off pedestrian streets; trams run where there is
+    /// track (pedestrian streets too).
+    pub fn may_use(self, tracks: &Tracks, s: SegmentId, kind: crate::RoadKind) -> bool {
+        match self {
+            Fleet::Tram => tracks.contains_key(&s),
+            _ => !kind.pedestrian(),
+        }
+    }
+
+    /// The depot its vehicles come from.
+    pub fn depot(self) -> crate::Facility {
+        match self {
+            Fleet::Tram => crate::Facility::TramDepot,
+            _ => crate::Facility::BusDepot,
+        }
     }
 }
 
@@ -415,7 +441,9 @@ pub struct Transit {
     pub riders: SideTable<CitizenId, Rider>,
     /// Workers whose last trip to work was a ride (they plan their departure by it).
     pub commuters: SideTable<CitizenId, ()>,
-    /// Bumped whenever a stop or a line changes (renderers, the trip tables).
+    /// Tram track by road piece (`track`).
+    pub tracks: Tracks,
+    /// Bumped whenever a stop, a line or track changes (renderers, the trip tables).
     pub version: u64,
     pub today: TransitDay,
     pub yesterday: TransitDay,
@@ -445,6 +473,7 @@ impl Transit {
         let mut t = Transit {
             stops: self.stops.clone(),
             lines: self.lines.clone(),
+            tracks: self.tracks.clone(),
             version: self.version,
             ..Transit::default()
         };
@@ -492,6 +521,7 @@ pub(crate) fn tick(world: &mut World) {
 /// a rider riding that vehicle (and the other way round); every line vehicle is on the road with a trip.
 pub fn check(world: &World) -> Result<(), String> {
     use crate::citizens::{Location, TravelMode};
+    track::check_tracks(world)?;
     let t = &world.transit;
     for (c, r) in t.riders.iter() {
         let ok = world.citizens.get(c).is_some_and(|x| {

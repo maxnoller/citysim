@@ -1,5 +1,5 @@
-//! Taking a line command back exactly (`undo::EditRecord`): the stops and lines as they were (ids, the ids to come,
-//! points, plans, service), while what lives on them (people waiting, today's figures, the vehicles) stays as it is
+//! Taking a line command back exactly (`undo::EditRecord`): the stops, lines and track as they were (ids, the ids
+//! to come, points, plans, service, the track by piece), while what lives on them (people waiting, today's figures, the vehicles) stays as it is
 //! now; riders and vehicles whose calls are gone go on without.
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,8 @@ use crate::idmap::Changes;
 pub struct TransitBack {
     stops: Changes<Stop>,
     lines: Changes<Line>,
+    /// The track before and after, when it changed (a few hundred pieces at most: kept whole).
+    tracks: Option<Box<(Tracks, Tracks)>>,
 }
 
 fn same_stop(a: &Stop, b: &Stop) -> bool {
@@ -30,12 +32,15 @@ fn same_line(a: &Line, b: &Line) -> bool {
 pub(crate) fn back_of(before: &Transit, after: &Transit) -> Option<TransitBack> {
     let stops = crate::IdMap::changes(&before.stops, &after.stops, same_stop);
     let lines = crate::IdMap::changes(&before.lines, &after.lines, same_line);
-    (!stops.is_empty() || !lines.is_empty()).then_some(TransitBack { stops, lines })
+    let tracks = (before.tracks != after.tracks).then(|| Box::new((before.tracks.clone(), after.tracks.clone())));
+    (!stops.is_empty() || !lines.is_empty() || tracks.is_some()).then_some(TransitBack { stops, lines, tracks })
 }
 
 /// Are the stops and lines still as the action left them?
 pub(crate) fn holds(world: &World, b: &TransitBack) -> bool {
-    world.transit.stops.holds(&b.stops, same_stop, false) && world.transit.lines.holds(&b.lines, same_line, false)
+    world.transit.stops.holds(&b.stops, same_stop, false)
+        && world.transit.lines.holds(&b.lines, same_line, false)
+        && b.tracks.as_ref().is_none_or(|t| world.transit.tracks == t.1)
 }
 
 /// Put the stops and lines back as they were before the action.
@@ -49,6 +54,9 @@ pub(crate) fn put_back(world: &mut World, b: &TransitBack) {
         .collect();
     t.stops.put_back(&b.stops);
     t.lines.put_back(&b.lines);
+    if let Some(tr) = &b.tracks {
+        t.tracks = tr.0.clone();
+    }
     // What lives on them stays as it is now (nobody waits at a stop put back).
     for s in t.stops.values_mut() {
         s.queue.clear();
