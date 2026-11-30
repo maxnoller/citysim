@@ -16,6 +16,10 @@ pub fn person_position(world: &World, id: CitizenId) -> Option<[f32; 2]> {
     {
         return Some(p);
     }
+    // On a bus or at a stop.
+    if let Some(p) = citysim_sim::transit::where_is(world, id) {
+        return Some(p);
+    }
     let v = inspect::citizen(world, id)?;
     if let Some(t) = v.trip {
         return match t.vehicle.and_then(|c| world.vehicles.get(c)) {
@@ -41,6 +45,7 @@ pub(super) fn unseen_words(t: &inspect::TripView) -> &'static str {
              by now"
         }
         TravelMode::NoCar => "Without a car they go by lift or bus: the marker shows where they should be by now",
+        TravelMode::Transit => "Walking to or from a stop where the map shows nobody: the marker shows where they should be by now",
         _ => {
             "Off screen: the map shows up to 125 cars per 1,000 residents, the rest drive in the same traffic. The \
              marker shows where they should be by now"
@@ -227,7 +232,10 @@ pub(super) fn route_section(
     let to = dest
         .building
         .map_or("The highway".to_string(), |b| building_name(world, b));
-    let km = (!r.points.is_empty()).then(|| crate::ui::readout::metres(crate::ui::route::path_length(&r.points)));
+    // (No length when nothing is drawn: a bus rider's way is the line's.)
+    let km = Some(crate::ui::route::path_length(&r.points))
+        .filter(|&m| m >= 1.0)
+        .map(crate::ui::readout::metres);
     let mut sec;
     match (trip, r.state) {
         (Some(t), _) => {
@@ -341,7 +349,9 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         // (On foot to or from their car, or about to pull out: on the map.)
         let car_steps = citysim_sim::parking::stage(world, id)
             .is_some_and(|s| s != citysim_sim::parking::CarStage::Driving)
-            || citysim_sim::walk::walker_of(world, id).is_some();
+            || citysim_sim::walk::walker_of(world, id).is_some()
+            // (On a bus, or waiting at a stop: on the map.)
+            || citysim_sim::transit::where_is(world, id).is_some();
         if trip_unseen(world, &t) && !car_steps {
             sec.line("", unseen_words(&t), Tone::Muted);
         }
