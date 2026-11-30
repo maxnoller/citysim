@@ -55,10 +55,6 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
     s
 }
 
-/// After the first street and zoning, the first building appears within a
-/// minute at 1x and the first residents shortly after, whether the player
-/// zones at once or after looking around for a few minutes.
-
 /// The longest a scripted player waits for money (real seconds at 2.5x),
 /// in every test that plays one. The longest wait is the stretch where it
 /// saves for the power station, pump or treatment works its peaks need
@@ -68,6 +64,10 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
 /// densities a block also costs more road than it did.
 /// Seven minutes covers ten seeds of both players.
 const LONGEST_MONEY_WAIT_S: f64 = 420.0;
+
+/// After the first street and zoning, the first building appears within a
+/// minute at 1x and the first residents shortly after, whether the player
+/// zones at once or after looking around for a few minutes.
 #[test]
 fn a_new_town_comes_alive_within_a_minute() {
     for seed in [1, 2, 3, 7] {
