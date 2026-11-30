@@ -389,6 +389,12 @@ pub(crate) fn sync_junctions(world: &mut World) {
             shrunk.push((node.pos, before.dims().reserve_r()));
         }
     }
+    // (Junctions whose node went: what follows the junctions forgets them.)
+    for (n, _) in states.iter() {
+        if !roads.nodes.contains_key(n) {
+            world.cache.touched.pending_nodes.push(n);
+        }
+    }
     states.retain_keys(|n| roads.nodes.contains_key(n));
     inputs.retain_keys(|n| roads.nodes.contains_key(n));
     let mut rebuilt = Vec::new();
@@ -401,7 +407,13 @@ pub(crate) fn sync_junctions(world: &mut World) {
             && j.ring.is_none()
             && inputs.get(n).is_some_and(|i| i.matches(roads, n))
         {
+            let control = j.control;
             junction::rebuild_unchanged(j);
+            if j.control != control {
+                // (Its control re-resolved: what follows the junctions
+                // looks at it again.)
+                world.cache.touched.pending_nodes.push(n);
+            }
             continue;
         }
         let old = states.remove(n);

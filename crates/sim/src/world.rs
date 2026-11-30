@@ -508,6 +508,7 @@ impl World {
     pub fn check_derived(&self) -> Result<(), String> {
         crate::parking::check_index(self)?;
         self.cache.check_zoning(&self.zoning)?;
+        crate::drive::check_tables(self)?;
         let net = &self.walking.net;
         if net.is_built() && net.roads_version == self.versions.roads {
             net.same_as(&crate::walk::build(self))?;

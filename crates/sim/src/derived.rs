@@ -143,6 +143,10 @@ pub(crate) struct Derived {
     /// The routing heuristic's bound for the roads, built with
     /// `route_delay`.
     pub(crate) route_bound: crate::path::Bound,
+    /// What the route bound is made of (`path::Speeds`).
+    pub(crate) route_speeds: crate::path::Speeds,
+    /// Where the driving tables are in what road edits touched.
+    pub(crate) tables_touch: crate::changes::TouchCursor,
     places_key: Option<(u64, usize)>,
     /// Buildings with homes, with a shop floor and that make goods, in slot
     /// order (the pools destinations are drawn from), for
