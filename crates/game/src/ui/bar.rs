@@ -1152,7 +1152,8 @@ fn compact_bar(
         }
     }
     for mut n in &mut slots {
-        let w = px(if c { 62.0 } else { t::SLOT_W });
+        // (Nine slots in the room eight of 62 px had.)
+        let w = px(if c { 54.0 } else { t::SLOT_W });
         if n.width != w {
             n.width = w;
         }

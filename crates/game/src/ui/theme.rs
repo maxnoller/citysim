@@ -174,7 +174,7 @@ pub const LW: f32 = 2.0;
 /// Height of the bottom bar.
 pub const BAR_H: f32 = 92.0;
 /// Tool slot size (the active one is `SLOT_ACTIVE_H` tall).
-pub const SLOT_W: f32 = 76.0;
+pub const SLOT_W: f32 = 70.0;
 pub const SLOT_H: f32 = 74.0;
 pub const SLOT_ACTIVE_H: f32 = 84.0;
 /// Height of the build tray standing on the bar.
@@ -196,7 +196,7 @@ pub const DESIGN_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 pub const MIN_LAYOUT: Vec2 = Vec2::new(1380.0, 700.0);
 /// Below this logical width the bar and the drawer compact (day strip and labels go; `tray::compact_tray`). The
 /// wide bar with four demand meters and the wide zones page need about 1,780.
-pub const COMPACT_W: f32 = 1800.0;
+pub const COMPACT_W: f32 = 1880.0;
 
 // Spacing steps.
 pub const S2: f32 = 4.0;

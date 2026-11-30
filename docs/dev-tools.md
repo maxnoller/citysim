@@ -145,7 +145,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
   district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
   `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
-  `power-budget`, `road-curve`, `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
+  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), `road-curve`,
+  `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
@@ -262,6 +263,7 @@ about 0.3 s in release: record long flights in pieces of about 400 frames. Join 
 | `CITYSIM_RECORD_PAUSE` | `a,b`: paused from a to b seconds | - |
 | `CITYSIM_RECORD_SAVE` | `0`: write no frames (measurements only) | on |
 | `CITYSIM_RECORD_UI` | `1`: the HUD in the frames | off |
+| `CITYSIM_RECORD_OVERLAY` | `zones`, `traffic`, `parking`, `power`, `water` or `sewage`: that map over the recording | none |
 | `CITYSIM_RECORD_LOG` | per-frame CSV of the follow marks and camera focus (below) | - |
 | `CITYSIM_RECORD_FOLLOW_DIST` | camera distance once following (m) | 70 |
 | `CITYSIM_RECORD_SECONDS` | seconds recorded from the start of a follow | 15 |

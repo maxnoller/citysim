@@ -11,7 +11,9 @@ poses) in [`dev-tools.md`](dev-tools.md). Dev tooling that drives gfx internals 
 `GfxPlugin` (`gfx/mod.rs`) adds one plugin per thing drawn. Drawing runs in `GameSet::Render`; camera control runs
 in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `SimStep`.
 
-- `water`: the river west of the map, its banks, the motorway bridge and quays.
+- `water`: the river west of the map, its banks, the motorway bridge and quays; below each outfall letting untreated
+  sewage in (`world.services.river`) a brown plume on the water, downstream (south), longer and darker the more goes
+  in.
 - `scene`: sky dome, countryside ground into the fog, map boundary, sun and fill light, the per-camera look (tone
   mapping, fog, shadows, AO, anti-aliasing) by `GraphicsQuality`, `WorldMaterials`, the quality switch.
 - `daynight`: sun, moon, sky, fog, ambient and stars from the sim's time of day; the city material's night inputs.

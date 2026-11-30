@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 pub use catalogue::{CATALOGUE, Facility, Group, RIVER_SITE_M, Reach, Service, Site, Spec};
 pub(crate) use effects::{can_upgrade, home_comfort, open_for_customers};
-pub use effects::{day_curve, demand_penalty, need, sun, wind};
+pub use effects::{day_curve, demand_penalty, need, sun, water_curve, wind};
 pub use place::{PlaceProblem, Plot, in_the_way, layout, plot, snap};
 pub(crate) use place::{place, plan_place};
 
