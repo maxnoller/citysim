@@ -35,6 +35,7 @@ not (
   | test(=disconnected_islands)
   | test(=many_damaged_saves_load_or_are_refused)
   | test(=economy_books_taxes_and_upkeep_daily)
+  | test(=edited_towns_load_as_they_were_saved)
   | test(=enormous_dead_end_tree)
   | test(=fuzz_a_busy_city_through_rush_hour)
   | test(=nobody_is_run_over_on_a_zebra)

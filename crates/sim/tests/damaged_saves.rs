@@ -186,12 +186,9 @@ fn sources(rich: &World) -> Vec<Source> {
         }
         out.push(Source { name, bytes, ext_at });
     };
-    add("v3 fixture".into(), include_bytes!("data/v3_town.citysave").to_vec());
-    add("v6 fixture".into(), include_bytes!("data/curves_v6.citysave").to_vec());
-    add(
-        "v7 fixture".into(),
-        include_bytes!("data/hand_blocks_v7.citysave").to_vec(),
-    );
+    for name in FIXTURES {
+        add(format!("fixture {name}"), fixture(name));
+    }
     let grid = grid_town();
     add("v3 town".into(), save::v3::save_as_v3(&grid));
     add("v4 town".into(), save::v4::save_as_v4(&grid));

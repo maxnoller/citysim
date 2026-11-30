@@ -358,27 +358,42 @@ fn fuzz_commands_and_steps_keep_the_world_consistent() {
     }
 }
 
-#[test]
-#[ignore = "long: run with --ignored --release"]
-fn fuzz_long() {
-    for seed in 100..112 {
-        let (w, _) = fuzz(
-            FuzzOpts {
-                seed,
-                ticks: 10 * DAY,
-                check: true,
-                full_every: 400,
-                reload_permille: 20,
-                legacy_permille: 0,
-                calm_until: 0,
-                wipe_at: None,
-            },
-            &[],
-        );
-        sanity(&w);
-        check_full(&w);
-    }
+/// One test per seed for the long runs (ignored: run weekly by
+/// `.github/workflows/fuzz.yml`, release profile), so they run side by
+/// side and a failure names its seed.
+macro_rules! long_seeds {
+    ($run:ident: $($name:ident = $seed:expr),* $(,)?) => {$(
+        #[test]
+        #[ignore = "long: run with --run-ignored ignored-only --release (weekly workflow)"]
+        fn $name() {
+            $run($seed);
+        }
+    )*};
 }
+
+fn fuzz_long(seed: u64) {
+    let (w, _) = fuzz(
+        FuzzOpts {
+            seed,
+            ticks: 10 * DAY,
+            check: true,
+            full_every: 400,
+            reload_permille: 20,
+            legacy_permille: 0,
+            calm_until: 0,
+            wipe_at: None,
+        },
+        &[],
+    );
+    sanity(&w);
+    check_full(&w);
+}
+
+long_seeds!(fuzz_long:
+    fuzz_long_100 = 100, fuzz_long_101 = 101, fuzz_long_102 = 102, fuzz_long_103 = 103,
+    fuzz_long_104 = 104, fuzz_long_105 = 105, fuzz_long_106 = 106, fuzz_long_107 = 107,
+    fuzz_long_108 = 108, fuzz_long_109 = 109, fuzz_long_110 = 110, fuzz_long_111 = 111,
+);
 
 fn checkpoints(seed: u64, ticks: u64, n: usize) -> Vec<u64> {
     let mut r = Rng::new(seed ^ 0xC0FFEE);
@@ -430,38 +445,38 @@ fn fuzz_is_deterministic_and_save_load_keeps_lockstep() {
     assert_eq!(a.save(), c.save());
 }
 
-#[test]
-#[ignore = "long: run with --ignored --release"]
-fn fuzz_determinism_long() {
-    for seed in [21, 22, 23] {
-        let ticks = 6 * DAY;
-        let cps = checkpoints(seed, ticks, 20);
-        let opts = FuzzOpts {
-            seed,
-            ticks,
-            check: false,
-            full_every: 0,
-            reload_permille: 0,
+fn fuzz_determinism_long(seed: u64) {
+    let ticks = 6 * DAY;
+    let cps = checkpoints(seed, ticks, 20);
+    let opts = FuzzOpts {
+        seed,
+        ticks,
+        check: false,
+        full_every: 0,
+        reload_permille: 0,
+        legacy_permille: 0,
+        calm_until: 0,
+        wipe_at: None,
+    };
+    let (_, sa) = fuzz(opts, &cps);
+    let (_, sb) = fuzz(opts, &cps);
+    let (_, sc) = fuzz(
+        FuzzOpts {
+            reload_permille: 200,
             legacy_permille: 0,
-            calm_until: 0,
-            wipe_at: None,
-        };
-        let (_, sa) = fuzz(opts, &cps);
-        let (_, sb) = fuzz(opts, &cps);
-        let (_, sc) = fuzz(
-            FuzzOpts {
-                reload_permille: 200,
-                legacy_permille: 0,
-                ..opts
-            },
-            &cps,
-        );
-        for i in 0..cps.len() {
-            assert!(sa[i] == sb[i], "seed {seed}: diverged by tick {}", cps[i]);
-            assert!(sa[i] == sc[i], "seed {seed}: save/load diverged by tick {}", cps[i]);
-        }
+            ..opts
+        },
+        &cps,
+    );
+    for i in 0..cps.len() {
+        assert!(sa[i] == sb[i], "seed {seed}: diverged by tick {}", cps[i]);
+        assert!(sa[i] == sc[i], "seed {seed}: save/load diverged by tick {}", cps[i]);
     }
 }
+
+long_seeds!(fuzz_determinism_long:
+    fuzz_determinism_long_21 = 21, fuzz_determinism_long_22 = 22, fuzz_determinism_long_23 = 23,
+);
 
 /// A grown city (several hundred households) torn at by random edits right
 /// through the morning rush, checked after every command.
@@ -532,26 +547,31 @@ fn busy_city_save_load_lockstep() {
     assert!(a == b, "{}", common::diff(&a, &b));
 }
 
-#[test]
-#[ignore = "long: run with --ignored --release"]
-fn fuzz_busy_cities_long() {
-    for seed in 200..216 {
-        let (w, _) = fuzz(
-            FuzzOpts {
-                seed,
-                ticks: 6 * DAY,
-                check: true,
-                full_every: 200,
-                reload_permille: 30,
-                legacy_permille: 0,
-                calm_until: 2 * DAY + seed % 8 * HOUR,
-                wipe_at: None,
-            },
-            &[],
-        );
-        sanity(&w);
-    }
+fn fuzz_busy_cities_long(seed: u64) {
+    let (w, _) = fuzz(
+        FuzzOpts {
+            seed,
+            ticks: 6 * DAY,
+            check: true,
+            full_every: 200,
+            reload_permille: 30,
+            legacy_permille: 0,
+            calm_until: 2 * DAY + seed % 8 * HOUR,
+            wipe_at: None,
+        },
+        &[],
+    );
+    sanity(&w);
 }
+
+long_seeds!(fuzz_busy_cities_long:
+    fuzz_busy_cities_long_200 = 200, fuzz_busy_cities_long_201 = 201, fuzz_busy_cities_long_202 = 202,
+    fuzz_busy_cities_long_203 = 203, fuzz_busy_cities_long_204 = 204, fuzz_busy_cities_long_205 = 205,
+    fuzz_busy_cities_long_206 = 206, fuzz_busy_cities_long_207 = 207, fuzz_busy_cities_long_208 = 208,
+    fuzz_busy_cities_long_209 = 209, fuzz_busy_cities_long_210 = 210, fuzz_busy_cities_long_211 = 211,
+    fuzz_busy_cities_long_212 = 212, fuzz_busy_cities_long_213 = 213, fuzz_busy_cities_long_214 = 214,
+    fuzz_busy_cities_long_215 = 215,
+);
 
 /// The long busy-city fuzz in short, always run: a grown city torn at by
 /// random edits through the afternoon, bulldozed whole, and torn at again,

@@ -60,10 +60,15 @@ Where the code lives:
   `-P quick` leaves out the tests that take 10 s or more in a debug build (grown cities, long fuzz runs). Add a new
   slow test to the `quick` profile's filter. Tests with a wall-clock limit run alone. A test is reported as slow
   after 60 s but never killed. `cargo test` still runs everything, as CI does.
-- The long fuzz runs (`tests/fuzz.rs`: `fuzz_long`, `fuzz_determinism_long`, `fuzz_busy_cities_long`) are ignored
-  tests: `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz)'`
-  (≈1 min on 8 cores). Run them after a change to saves, parking, walking or the bulldozer. Their short version,
-  `fuzz_a_busy_city_with_reloads`, is in the ordinary suite.
+- The long searches are ignored tests, one per seed (`tests/fuzz.rs`: `fuzz_long_100`..`111`,
+  `fuzz_determinism_long_21`..`23`, `fuzz_busy_cities_long_200`..`215`; `tests/load_rule.rs`:
+  `edited_towns_load_as_they_were_saved_long`, `scripted_towns_load_as_they_were_saved`):
+  `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz) |
+  binary(load_rule)'` (≈6 min on 4 cores, the load-rule search the longest; the fuzz alone ≈1.5 min). Run them after
+  a change to saves, zoning, parking, walking or the bulldozer. `.github/workflows/fuzz.yml` runs them every Monday and
+  on demand (Actions, "Long fuzz", "Run workflow"), apart from the pull-request CI. Their short versions
+  (`fuzz_a_busy_city_with_reloads`, `edited_towns_load_as_they_were_saved`) are in the ordinary suite.
+  `LOAD_RULE_SEED=n` replays one load-rule search, `LOAD_RULE_DUMP=dir` writes the last save it checked there.
 
 ## Demo towns: `CITYSIM_DEMO`
 
