@@ -389,6 +389,65 @@ fn add(a: [f32; 2], b: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] + b[0] * k, a[1] + b[1] * k]
 }
 
+/// A 3 x 3 grid of `kind` at 45 degrees on open land, 100 m apart, and the
+/// zone tool (rectangle) over its middle (`zone-grid-*`).
+fn zone_grid(w: &mut World, kind: RoadKind) {
+    reset(w);
+    let Some(o) = open_land(w, 180.0) else { return };
+    // `CITYSIM_SHOT_GRID=spacing,degrees` (100, 45).
+    let g: Vec<f32> = std::env::var("CITYSIM_SHOT_GRID")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    let (spacing, deg) = (g.first().copied().unwrap_or(100.0), g.get(1).copied().unwrap_or(45.0));
+    let (u, v) = (rotate([1.0, 0.0], deg), rotate([0.0, 1.0], deg));
+    let p = |i: f32, j: f32| add(add(o, u, (i - 1.0) * spacing), v, (j - 1.0) * spacing);
+    let mut cmds = Vec::new();
+    for k in 0..3 {
+        let k = k as f32;
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(p(0.0, k), p(2.0, k)),
+            kind,
+        });
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(p(k, 0.0), p(k, 2.0)),
+            kind,
+        });
+    }
+    // Joined to the town so the land is zoneable.
+    if let Some((s, _, _)) = sim(w).roads.nearest_segment(o, 2000.0) {
+        let q = sim(w).roads.segments[s].nearest(p(0.0, 0.0)).2;
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(q, p(0.0, 0.0)),
+            kind: RoadKind::Street,
+        });
+    }
+    // `CITYSIM_SHOT_ZONE_FIRST=1`: as a player might, the first road built
+    // and the land along it zoned before the rest of the grid.
+    if std::env::var("CITYSIM_SHOT_ZONE_FIRST").is_ok() {
+        let first = cmds.remove(0);
+        let link = cmds.pop();
+        build_now(w, &[first]);
+        let quad = [p(-0.2, -0.6), p(2.2, -0.6), p(2.2, 0.6), p(-0.2, 0.6)];
+        let _ = w.resource_mut::<SimWorld>().world.apply(Command::ZoneArea {
+            quad,
+            zone: Some(Zone::Residential),
+        });
+        cmds.extend(link);
+    }
+    build_now(w, &cmds);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Residential));
+    w.resource_mut::<ToolModes>().zone = ZoneMode::Marquee;
+    point(w, Some(add(o, [1.0, 0.0], 20.0)));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(o, 0.0),
+        yaw: 0.6,
+        pitch: 0.85,
+        distance: 230.0,
+    });
+}
+
 /// A gently curved street built across open land (kept for `reset`).
 fn new_curve(w: &mut World) -> Option<Curve> {
     let o = open_land(w, 130.0)?;
@@ -1097,6 +1156,19 @@ fn steps() -> Vec<Step> {
                 point(w, Some(add(mid.pos, right_of(mid.dir), 10.0)));
                 look(w, mid.pos, 300.0);
             },
+        },
+        // A grid of avenues at 45 degrees, square blocks 100 m apart, the zone
+        // tool over it: the zoneable land drawn faint, cell by cell (#136);
+        // `zone-grid-streets` the same with streets.
+        Step {
+            name: "zone-grid-avenues",
+            wait: 2.5,
+            setup: |w| zone_grid(w, RoadKind::Avenue),
+        },
+        Step {
+            name: "zone-grid-streets",
+            wait: 2.5,
+            setup: |w| zone_grid(w, RoadKind::Street),
         },
         Step {
             name: "zone-fill",

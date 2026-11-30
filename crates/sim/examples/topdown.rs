@@ -1450,6 +1450,106 @@ fn lot_sheet(out: &str, days: u32) {
     ffmpeg_png(&cv, out);
 }
 
+// ------------------------------------------------------------ grid check ----
+
+/// `gridcheck out.png [spacing]`: square blocks between roads at right
+/// angles (#136): grids of avenues and of streets, straight on and at 45
+/// degrees, 3 x 3 roads `spacing` metres apart (100), every usable cell
+/// zoned, one panel each with cells by lattice; counts of contested cells
+/// and of overlapping usable cells.
+fn grid_check(out: &str, spacing: f32) {
+    let panels: [(&str, RoadKind, f32, [f32; 2]); 4] = [
+        ("AVENUES, STRAIGHT", RoadKind::Avenue, 0.0, [400.0, 600.0]),
+        ("AVENUES, 45 DEG", RoadKind::Avenue, 45.0, [1100.0, 600.0]),
+        ("STREETS, STRAIGHT", RoadKind::Street, 0.0, [400.0, 1450.0]),
+        ("STREETS, 45 DEG", RoadKind::Street, 45.0, [1100.0, 1450.0]),
+    ];
+    let mut w = World::new(3);
+    w.economy.money = i64::MAX / 4;
+    // `CITYSIM_TOPDOWN_FIRST=1`: a straight road across each panel's middle
+    // built and its land zoned first (a player's first road), the grid
+    // drawn over it afterwards.
+    if std::env::var("CITYSIM_TOPDOWN_FIRST").is_ok() {
+        for &(_, kind, deg, o) in &panels {
+            // Beside the grid, just outside it (a straight grid: below its
+            // last road; one at 45 degrees: across its lower corner's land).
+            let y = if deg == 0.0 {
+                o[1] + spacing * 2.0 + 22.0
+            } else {
+                o[1] + spacing * 2.83 + 18.0
+            };
+            build(
+                &mut w,
+                Curve::straight([o[0] - spacing * 1.4, y], [o[0] + spacing * 2.4, y]),
+                kind,
+            );
+        }
+        let cells: Vec<CellRef> = w.zoning.cells().filter(|(_, c)| c.usable()).map(|(c, _)| c).collect();
+        let _ = w.apply(Command::ZoneCells {
+            cells,
+            zone: Some(Zone::Residential),
+        });
+    }
+    for &(_, kind, deg, o) in &panels {
+        let th = deg.to_radians();
+        let (u, v) = ([libm::cosf(th), libm::sinf(th)], [-libm::sinf(th), libm::cosf(th)]);
+        let p = |i: f32, j: f32| {
+            [
+                o[0] + (u[0] * i + v[0] * j) * spacing,
+                o[1] + (u[1] * i + v[1] * j) * spacing,
+            ]
+        };
+        for k in 0..3 {
+            let k = k as f32;
+            build(&mut w, Curve::straight(p(0.0, k), p(2.0, k)), kind);
+        }
+        for k in 0..3 {
+            let k = k as f32;
+            build(&mut w, Curve::straight(p(k, 0.0), p(k, 2.0)), kind);
+        }
+    }
+    let cells: Vec<CellRef> = w.zoning.cells().filter(|(_, c)| c.usable()).map(|(c, _)| c).collect();
+    let _ = w.apply(Command::ZoneCells {
+        cells,
+        zone: Some(Zone::Residential),
+    });
+    let (pw, ph) = (700usize, 700usize);
+    let mut cv = Canvas::new(pw * 2, ph * 2 + 64, GRASS);
+    for (k, &(name, _, _, o)) in panels.iter().enumerate() {
+        let c = [o[0] + spacing * 0.0, o[1] + spacing * 1.0];
+        let c = if k % 2 == 1 {
+            [o[0], o[1] + spacing * 1.9]
+        } else {
+            [o[0] + spacing, o[1] + spacing * 1.3]
+        };
+        let view = View::centred(c, pw - 6, ph - 6, (pw as f32 - 6.0) / (spacing * 2.6));
+        let mut a = Canvas::new(pw - 6, ph - 6, GRASS);
+        draw_cells(&mut a, &w, &view, true);
+        draw_world_opts(&mut a, &w, &view, false, false);
+        a.text(6, 6, name, 2, [250, 250, 250]);
+        cv.blit(&a, (k % 2) * pw + 3, (k / 2) * ph + 67);
+    }
+    // Usable cells of different lattices overlapping (`check_invariants`).
+    let overlap = match w.check_invariants() {
+        Ok(()) => "NONE".to_string(),
+        Err(e) => e,
+    };
+    let n = |f: &dyn Fn(&ZoneCell) -> bool| w.zoning.cells().filter(|(_, c)| f(c)).count();
+    let title = std::env::var("CITYSIM_TOPDOWN_TITLE").unwrap_or_else(|_| "SQUARE BLOCKS".into());
+    header(
+        &mut cv,
+        &format!("{title}: CELLS BY LATTICE (RED CONTESTED, GREY UNDER ROAD), BLOCKS {spacing} M"),
+        &format!(
+            "{} LATTICES. CELLS {} USABLE, {} CONTESTED. OVERLAP: {}",
+            w.zoning.lattices().count(),
+            n(&|c| c.usable()),
+            n(&|c| c.blocked == Some(Blocked::Contested)),
+            overlap
+        ),
+    );
+    ffmpeg_png(&cv, out);
+}
+
 // ------------------------------------------------------------ zone bed ----
 
 /// Cell coordinates (integer = centre) to metres.
@@ -2488,6 +2588,7 @@ fn main() {
         "curve" => curve_sheet(&out),
         "junctions" => junction_sheet(&out),
         "blocks" => blocks_sheet(&out),
+        "gridcheck" => grid_check(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100.0)),
         "lotsheet" => lot_sheet(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(4)),
         "lattices" => lattice_sheet(&out),
         "queue" => queue_sheet(&out),
