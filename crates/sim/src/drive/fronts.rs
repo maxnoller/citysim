@@ -165,9 +165,13 @@ pub(super) fn call_signals(
         .collect();
     // A vehicle with its lights on in a front's lane, within twice the
     // detection range: its arm gets the green (`junction::tick_signal`).
+    let any_siren = vehicles.values().any(|v| v.siren);
     let sirens: Vec<bool> = fronts
         .iter()
         .map(|f| {
+            if !any_siren {
+                return false;
+            }
             let (k, p, _) = cars[f.idx];
             let stop = p + f.d_line;
             cars[f.idx..]
