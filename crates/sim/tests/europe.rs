@@ -69,10 +69,20 @@ fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
         } else {
             GridPlayer::new(&Zone::APART)
         };
-        grow(p, 5, 6_000, 12)
+        let mut w = grow(p, 5, 6_000, 12);
+        // The delay over the next day, hour by hour (a moment's figure
+        // swings with the hour the town reached its size).
+        let mut sum = 0.0;
+        for _ in 0..24 {
+            for _ in 0..HOUR {
+                w.step();
+            }
+            sum += traffic::delay_factor(&w);
+        }
+        (w, sum / 24.0)
     });
-    let (ave, st) = (&towns[0], &towns[1]);
-    let (a, s) = (traffic::delay_factor(ave), traffic::delay_factor(st));
+    let ((ave, a), (st, s)) = (&towns[0], &towns[1]);
+    let (a, s) = (*a, *s);
     eprintln!(
         "at {} and {} residents: trip time over free flow {a:.2} with avenues, {s:.2} on streets only",
         ave.stats.population, st.stats.population

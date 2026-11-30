@@ -13,9 +13,9 @@ fn main() {
             .collect();
         println!("line {} {:?}: {}", l.number, id, pts.join(" "));
     }
-    if let Ok(out) = std::env::var("AS_BLOCK18") {
+    if let Ok(out) = std::env::var("AS_BLOCK19") {
         // The same world as a build before public transport writes it (for comparing builds).
-        std::fs::write(out, save::save_with_extension(&w, 7, 18)).expect("write");
+        std::fs::write(out, save::save_with_extension(&w, 7, 19)).expect("write");
         return;
     }
     if std::env::var("OFFERS").is_ok() {

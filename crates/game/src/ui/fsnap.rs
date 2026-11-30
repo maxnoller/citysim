@@ -822,10 +822,15 @@ mod tests {
             parallel: false,
             ..SnapOptions::default()
         };
-        // Beside the street, near lot cells of lattice 0: a cell centre.
+        // Beside the street, near lot cells: a cell centre of a lattice there.
         let s = snap(&w, None, [241.0, 1043.0], 6.0, &opts);
         assert_eq!(s.target, SnapTarget::Grid, "{s:?}");
-        assert!((s.point[0] / 8.0 - 0.5).fract().abs() < 1e-3, "{:?}", s.point);
+        let on_centre = lattices_near(&w, [241.0, 1043.0], 24.0).into_iter().any(|l| {
+            let lat = w.zoning.lattice(l).unwrap();
+            let (i, j) = lat.cell_of(s.point);
+            dist(lat.cell_center(i, j), s.point) < 1e-3
+        });
+        assert!(on_centre, "{:?}", s.point);
     }
 
     #[test]

@@ -900,17 +900,23 @@ mod tests {
     fn an_upgrade_is_refunded_by_undo() {
         let mut w = grown();
         let money = w.economy.money;
+        // A street lined with grown buildings: an avenue is wider, so the
+        // upgrade takes those in its reserve down (#35).
         let c = w
             .roads
             .segments
             .values()
-            .find(|s| s.kind == RoadKind::Street && s.length > 30.0)
+            .filter(|s| s.kind == RoadKind::Street && s.length > 30.0)
+            .find(|s| {
+                let r = w.buildings_in_reserve(&s.curve, RoadKind::Avenue);
+                !r.is_empty() && r.iter().all(|&b| w.buildings[b].gives_way_to_roads())
+            })
             .map(|s| s.curve)
             .unwrap();
         let (rec, e) = commit(&mut w, &[Op::Kind(c, RoadKind::Avenue)]);
         assert!(
-            e.cost > 0 && e.buildings().is_empty(),
-            "every kind keeps the same reserve"
+            e.cost > 0 && !e.buildings().is_empty(),
+            "an avenue takes the land it needs"
         );
         assert_eq!(kind_along(&w, &c), Some(RoadKind::Avenue));
         take_back(&mut w, &rec);

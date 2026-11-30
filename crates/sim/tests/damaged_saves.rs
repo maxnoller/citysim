@@ -147,7 +147,7 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
-        if block >= 19 {
+        if block >= 20 {
             // A depot and a line: buses, stops, people waiting and riding.
             assert!(scenarios::transit::ensure_depot(w), "a depot");
             w.cache_roads();
