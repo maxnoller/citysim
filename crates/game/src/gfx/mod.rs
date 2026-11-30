@@ -13,6 +13,7 @@ mod building_svc;
 mod building_town;
 mod building_work;
 mod buildings;
+mod bus_gen;
 mod camera;
 mod city_material;
 mod cursor;
@@ -49,6 +50,7 @@ mod scene;
 mod signals;
 mod smoke;
 mod squares;
+mod transit;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
@@ -103,6 +105,7 @@ impl Plugin for GfxPlugin {
             people::PeoplePlugin,
         ));
         app.add_plugins(water::WaterPlugin);
+        app.add_plugins(transit::TransitGfxPlugin);
     }
 }
 

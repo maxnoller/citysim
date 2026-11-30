@@ -21,6 +21,9 @@
 //!
 //! `CITYSIM_DEMO_POP=n` overrides the population target, `CITYSIM_DEMO_HOUR=h`
 //! the time of day the fast-forward stops at (default 08:00, morning rush).
+//! `CITYSIM_DEMO_TRANSIT=1`: once grown, the scripted transit player lays
+//! out lines over the town (`scenarios::transit`) and it runs on for
+//! `CITYSIM_DEMO_TRANSIT_HOURS` (default 30) more hours before the stop.
 //!
 //! A built world is cached as a save (`~/.cache/citysim/demos`, shared by all
 //! checkouts) and loaded in well under a second next time, until the
@@ -174,6 +177,22 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
             run_to_hour(&mut w, hour, |w| player.act(w));
         }
     }
+    if env::<u32>("CITYSIM_DEMO_TRANSIT") == Some(1) {
+        let mut tp = scenarios::transit::TransitPlayer::default();
+        w.economy.money = w.economy.money.max(80_000);
+        let lines = tp.act(&mut w, 0, 0);
+        let hours = env::<u32>("CITYSIM_DEMO_TRANSIT_HOURS").unwrap_or(30);
+        let until = w.time.tick + hours as u64 * balance::TICKS_PER_HOUR as u64;
+        while w.time.tick < until {
+            w.step();
+        }
+        run_to_hour(&mut w, hour, |_| {});
+        info!(
+            "dev scenario {kind:?}: {lines} lines, {} buses, {} waiting",
+            w.transit.buses.values().count(),
+            w.transit.stops.values().map(|s| s.queue.len()).sum::<usize>()
+        );
+    }
     info!(
         "dev scenario {kind:?}: day {} {:05.2}h, {} residents, {} buildings, {} cars, built in {:.1} s",
         w.time.day,
@@ -258,10 +277,12 @@ fn cached_build(kind: DemoKind, seed: u64) -> World {
         return build(kind, seed);
     };
     let name = format!(
-        "{kind:?}-seed{seed}-pop{}-hour{}-avenues{}-sim{}.citysave",
+        "{kind:?}-seed{seed}-pop{}-hour{}-avenues{}-transit{}{}-sim{}.citysave",
         std::env::var("CITYSIM_DEMO_POP").unwrap_or_default(),
         std::env::var("CITYSIM_DEMO_HOUR").unwrap_or_default(),
         std::env::var("CITYSIM_DEMO_AVENUES").unwrap_or_default(),
+        std::env::var("CITYSIM_DEMO_TRANSIT").unwrap_or_default(),
+        std::env::var("CITYSIM_DEMO_TRANSIT_HOURS").unwrap_or_default(),
         env!("CITYSIM_SIM_FINGERPRINT"),
     );
     let path = dir.join(&name);

@@ -101,7 +101,14 @@ fn seed_of(colours: [Color; 3], kind: u32) -> u32 {
 /// Extrude a side profile in (x, y), star-shaped from its first point and
 /// counter-clockwise seen from +z, between `z0` and `z1`; `around(i)` is
 /// the colour of the face along edge `i`.
-fn extrude(m: &mut MeshBuilder, prof: &[Vec2], z0: f32, z1: f32, side: Color, around: &dyn Fn(usize) -> Color) {
+pub(super) fn extrude(
+    m: &mut MeshBuilder,
+    prof: &[Vec2],
+    z0: f32,
+    z1: f32,
+    side: Color,
+    around: &dyn Fn(usize) -> Color,
+) {
     let n = prof.len();
     let p = |i: usize, z: f32| Vec3::new(prof[i].x, prof[i].y, z);
     for i in 1..n - 1 {
@@ -116,7 +123,7 @@ fn extrude(m: &mut MeshBuilder, prof: &[Vec2], z0: f32, z1: f32, side: Color, ar
 
 /// A quad on a side of the vehicle (`s` = +1 the +z side, -1 the other),
 /// facing out, from `x0..x1` and `y0..y1` at distance `z` from the middle.
-fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
+pub(super) fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
     m.quad_facing(
         [
             Vec3::new(x0, y0, s * z),
@@ -131,7 +138,7 @@ fn side_quad(m: &mut MeshBuilder, s: f32, z: f32, (x0, x1): (f32, f32), (y0, y1)
 
 /// A quad across the vehicle at `x` facing `sgn * x`, from `z0..z1` and
 /// `y0..y1`.
-fn end_quad(m: &mut MeshBuilder, x: f32, sgn: f32, (z0, z1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
+pub(super) fn end_quad(m: &mut MeshBuilder, x: f32, sgn: f32, (z0, z1): (f32, f32), (y0, y1): (f32, f32), col: Color) {
     m.quad_facing(
         [
             Vec3::new(x, y0, z0),

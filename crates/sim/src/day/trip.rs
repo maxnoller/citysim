@@ -57,7 +57,12 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     let hid = world.citizens[id].household;
     let from = ask.from;
     let (fp, tp) = (pos_of(world, from), pos_of(world, Some(to)));
-    let Choice { mode, walk, free_s } = choice;
+    let Choice {
+        mode,
+        walk,
+        free_s,
+        ride,
+    } = choice;
     // A car trip is a car on the road when it is one of the car share's
     // (`traffic::drawn_driver`, `drawn_lunch`) and the budget allows.
     let lunch = purpose == TripPurpose::Leisure && midday_visit(world.time.hour());
@@ -77,7 +82,8 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
         && world.walking.walkers.len() < crate::walk::walker_budget(world)
         && !world.walking.walkers.contains_key(&id);
     let offmap = offmap_s(world, mode, free_s);
-    let arrive_tick = if walked || visible {
+    let riding = mode == TravelMode::Transit && ride.is_some();
+    let arrive_tick = if walked || visible || riding {
         None
     } else {
         Some(now + secs_to_ticks(offmap))
@@ -90,7 +96,10 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     } else {
         secs_to_ticks(offmap)
     };
-    let due_tick = arrive_tick.unwrap_or(now + expected);
+    let due_tick = match &ride {
+        Some(o) if riding => now + secs_to_ticks(o.time_s),
+        _ => arrive_tick.unwrap_or(now + expected),
+    };
     let journey = Journey {
         purpose,
         from,
@@ -118,6 +127,9 @@ pub(crate) fn depart(world: &mut World, ask: &Ask<'_>, choice: Choice) {
     people::count_trip(world, purpose);
     people::count_mode(world, mode);
     crate::walk::count_trip(world, mode == TravelMode::Walking);
+    if riding && let Some(o) = &ride {
+        crate::transit::start(world, id, from, to, o);
+    }
     if walked && let Some(route) = walk {
         // Children walk along with them (car-sharing riders do not: below).
         let party: Vec<CitizenId> = if purpose == TripPurpose::ToWork {
@@ -234,6 +246,11 @@ pub(crate) fn move_in(world: &mut World, hid: crate::HouseholdId, driver: Citize
 /// walker or the car is, else the whole way less the time already under
 /// way.
 pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
+    if world.transit.riders.get(id).is_some() {
+        // A ride goes on off the map from where the rider is.
+        crate::transit::give_up(world, id);
+        return;
+    }
     car::abandon(world, id);
     let Some(c) = world.citizens.get(id) else { return };
     let Location::Travelling(j) = c.location else { return };
@@ -241,7 +258,7 @@ pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
         TravelMode::Walking => crate::walk::walker_of(world, id).map(|(_, w)| w.pos),
         _ => j.vehicle.and_then(|v| world.vehicles.get(v)).map(|v| v.pos),
     };
-    let mode = if j.mode == TravelMode::Passenger {
+    let mode = if matches!(j.mode, TravelMode::Passenger | TravelMode::Transit) {
         TravelMode::NoCar
     } else {
         j.mode
@@ -252,11 +269,7 @@ pub(crate) fn continue_off_screen(world: &mut World, id: CitizenId) {
         vehicle: None,
         arrive_tick: Some(t),
         due_tick: j.due_tick.max(t),
-        mode: if j.mode == TravelMode::Passenger {
-            TravelMode::NoCar
-        } else {
-            j.mode
-        },
+        mode,
         driver: None,
         ..j
     };

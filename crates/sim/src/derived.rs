@@ -227,6 +227,12 @@ impl Derived {
         (version, roads.nodes.slot_count(), roads.segments.len())
     }
 
+    /// Is node `n` on the same connected piece of road as the highway entry
+    /// (as of the last `ensure_roads`)?
+    pub(crate) fn node_reached(&self, n: NodeId) -> bool {
+        self.node_connected.get(key_index(n)).copied().unwrap_or(false)
+    }
+
     /// Rebuild the road index and connectivity if the road graph changed.
     pub fn ensure_roads(&mut self, roads: &RoadNetwork, version: u64) {
         let key = Self::roads_key(roads, version);

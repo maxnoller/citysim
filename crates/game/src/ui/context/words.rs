@@ -49,9 +49,11 @@ pub fn error_text(e: &CommandError) -> String {
         CommandError::NoSuchReceipt => "There's nothing to refund".into(),
         CommandError::CannotUndo(p) => match p {
             citysim_sim::UndoProblem::RoadsChanged => "the roads have changed since".into(),
+            citysim_sim::UndoProblem::LinesChanged => "the lines have changed since".into(),
             citysim_sim::UndoProblem::Nothing => "there's nothing to take back".into(),
         },
         CommandError::CannotPlace(p) => place_problem_text(p),
+        CommandError::Transit(p) => line_problem_text(p),
     }
 }
 
@@ -279,3 +281,23 @@ pub fn hours_text(ticks: u64) -> String {
 /// Speed cars crawl below on a jammed road (shared/display.rs: ~12 km/h at
 /// `CONGESTION_JAM`).
 pub const JAM_CRAWL_MPS: f32 = 12.0 / 3.6;
+
+/// Why a line cannot be drawn as asked, for the cursor card.
+pub fn line_problem_text(p: &citysim_sim::transit::LineProblem) -> String {
+    use citysim_sim::transit::{LineProblem as P, StopWhy as W};
+    match p {
+        P::TooFewStops => "Click on the roads for the line's stops: it needs two at least".into(),
+        P::TooManyStops => "Too many stops for one line".into(),
+        P::BadStop { why, .. } => match why {
+            W::NoRoad => "A stop goes on a street or an avenue".into(),
+            W::Highway => "No stops on the highway".into(),
+            W::Pedestrian => "Buses keep off pedestrian streets".into(),
+            W::Junction => "Too close to the junction: a stop needs room before the stop line".into(),
+        },
+        P::NoWay { pedestrian: true, .. } => "The only road between these stops is a pedestrian street".into(),
+        P::NoWay { .. } => "No road joins these two stops".into(),
+        P::NoSuchLine => "That line is gone".into(),
+        P::NoSuchStop => "That stop is gone".into(),
+        P::BadService => "Out of range".into(),
+    }
+}

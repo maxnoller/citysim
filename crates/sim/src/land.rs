@@ -53,11 +53,15 @@ pub struct Hooks {
 }
 
 impl Hooks {
-    /// Coverage at a position by what is not built yet (schools, public
-    /// transport: nothing provides any; the utilities' coverage is the
-    /// fields' `Served` layer).
-    pub fn at(_pos: [f32; 2]) -> Hooks {
-        Hooks::default()
+    /// Coverage at a position by what the fields do not hold: public
+    /// transport (`transit::coverage`, from the stops and how often a vehicle
+    /// calls); schools: nothing provides any yet. (The utilities' coverage is
+    /// the fields' `Served` layer.)
+    pub fn at(cover: &crate::transit::Cover, pos: [f32; 2]) -> Hooks {
+        Hooks {
+            transit: cover.at(pos),
+            ..Hooks::default()
+        }
     }
 }
 
@@ -134,7 +138,7 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
         foul: foul_at(&world.services.river, pos),
         hooks: Hooks {
             services: f.at(Layer::Served, pos),
-            ..Hooks::at(pos)
+            ..Hooks::at(&crate::transit::cover(world), pos)
         },
     }
 }

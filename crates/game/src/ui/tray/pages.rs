@@ -978,6 +978,10 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             "Water from the river or wells, towers for the peaks, sewage taken away and cleaned.",
                         ),
                         Group::Parking => (icon::PARKING, "Car parks and garages for districts with full kerbs."),
+                        Group::Transit => (
+                            icon::BUS,
+                            "A depot for the buses: lines send their vehicles out from it.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1050,5 +1054,6 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Outfall => "Outfall",
         F::CarPark => "Car park",
         F::Garage => "Garage",
+        F::BusDepot => "Depot",
     }
 }

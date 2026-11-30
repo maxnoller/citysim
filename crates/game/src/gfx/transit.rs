@@ -1,0 +1,277 @@
+//! Public transport on the map (`citysim_sim::transit`): every stop's pole with the round "H" sign and a timetable
+//! case at the kerb and its glass shelter at the back of the pavement, on each side of the road a line serves it,
+//! the yellow zigzag where a bus pulls into a bay; the people waiting at the stops near the camera, standing by the
+//! shelter (the sim keeps them as counts in a queue: up to `MAX_SHOWN` per side are drawn, each as themselves).
+//!
+//! The stops' mesh is made again when the stops, lines or roads change (`Transit::version`, `versions.roads`): a
+//! town has a few hundred stops at most, a few milliseconds of work spread over nothing (it happens on a click).
+
+use bevy::mesh::MeshTag;
+use bevy::prelude::*;
+use citysim_sim::transit::{StopId, stop_sides};
+use citysim_sim::{RoadKind, World};
+
+use super::mesh_util::{MeshBuilder, add_gpu};
+use super::people::{PeopleModels, looks};
+use super::person_gen::STAND;
+use super::road_geom::{ROAD_Y, WALK_Y, shelter};
+use super::scene::WorldMaterials;
+use crate::shared::{GameSet, SimWorld, WorldCamera};
+
+/// People drawn waiting per side of a stop, at most, and how far from the camera.
+const MAX_SHOWN: usize = 14;
+const SHOW_M: f32 = 260.0;
+/// Figures in the pool (reused).
+const POOL: usize = 240;
+
+const CASE: Color = Color::srgb(0.88, 0.88, 0.86);
+const ZIGZAG: Color = Color::srgb(0.93, 0.76, 0.16);
+
+pub struct TransitGfxPlugin;
+
+impl Plugin for TransitGfxPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<StopsMesh>()
+            .add_systems(Update, (stops_mesh, waiting_people).chain().in_set(GameSet::Render));
+    }
+}
+
+#[derive(Resource, Default)]
+struct StopsMesh {
+    key: Option<(u64, u64, u64)>,
+    entity: Option<Entity>,
+    figures: Vec<Entity>,
+}
+
+/// A stop's place on one side of its road: the kerb point, the back of the pavement, the direction of travel.
+pub struct Kerb {
+    pub kerb: Vec2,
+    pub back: Vec2,
+    pub dir: Vec2,
+    /// Out from the road (towards the pavement's back).
+    pub out: Vec2,
+    /// The parking lane is there (a bay).
+    pub bay: bool,
+}
+
+/// Where stop `s` stands on side `forward` of its road (`a -> b` travel: its right-hand kerb).
+pub fn kerb_of(world: &World, s: StopId, forward: bool) -> Option<Kerb> {
+    let st = world.transit.stops.get(s)?;
+    let seg = world.roads.segments.get(st.segment)?;
+    let t = st.from_a.clamp(0.0, seg.length);
+    let bays = citysim_sim::parking::kerb_bays(world, st.segment);
+    let out_m = citysim_sim::parking::bay_out(&bays[usize::from(forward)], t);
+    let h = seg.kind.half_width_m() + out_m;
+    let pave = citysim_sim::walk::pavement_m(seg.kind);
+    let sign = if forward { 1.0 } else { -1.0 };
+    let p0 = seg.pose(t, 0.0);
+    let d = Vec2::new(p0.dir[0], p0.dir[1]) * sign;
+    let out = Vec2::new(-d.y, d.x);
+    let centre = Vec2::new(p0.pos[0], p0.pos[1]);
+    Some(Kerb {
+        kerb: centre + out * (h + 0.35),
+        back: centre + out * (h + pave - 0.12),
+        dir: d,
+        out,
+        bay: out_m > 0.5,
+    })
+}
+
+fn lift(p: Vec2, y: f32) -> Vec3 {
+    Vec3::new(p.x, y, p.y)
+}
+
+/// The stop's pole at the kerb: the round "H" sign read along the road, a timetable case below.
+fn pole(m: &mut MeshBuilder, at: Vec2, along: Vec2) {
+    let base = lift(at, WALK_Y);
+    super::road_geom::signs::on_pole(m, base, -along, super::road_geom::signs::bus_stop);
+    let yaw = (-along.y).atan2(along.x);
+    m.detail_only(|m| {
+        m.box_yaw(
+            base + Vec3::new(0.0, 1.25, 0.0) + lift(-along * 0.06, 0.0),
+            Vec3::new(0.06, 0.55, 0.42),
+            yaw,
+            CASE,
+            CASE,
+        );
+    });
+}
+
+/// A yellow zigzag along a bay, `half` metres either side of the stop, in the parking lane beside the kerb.
+fn zigzag(m: &mut MeshBuilder, kerb: &Kerb, half: f32) {
+    let y = ROAD_Y + 0.012;
+    let mid = kerb.kerb - kerb.out * (0.35 + 1.0);
+    let n = ((2.0 * half) / 1.6).round().max(2.0) as i32;
+    let w = 0.09;
+    let pts: Vec<Vec2> = (0..=n)
+        .map(|k| {
+            let t = -half + 2.0 * half * k as f32 / n as f32;
+            let o = if k % 2 == 0 { 0.75 } else { -0.75 };
+            mid + kerb.dir * t + kerb.out * o
+        })
+        .collect();
+    for p in pts.windows(2) {
+        let (a, b) = (p[0], p[1]);
+        let d = (b - a).normalize_or_zero();
+        let s = Vec2::new(-d.y, d.x) * w;
+        m.quad_facing(
+            [lift(a - s, y), lift(b - s, y), lift(b + s, y), lift(a + s, y)],
+            Vec3::Y,
+            ZIGZAG,
+        );
+    }
+}
+
+fn build_stops(world: &World) -> MeshBuilder {
+    let mut m = MeshBuilder::new();
+    for (s, st) in world.transit.stops.iter() {
+        let sides = stop_sides(world, s);
+        let long = world
+            .transit
+            .lines
+            .values()
+            .filter(|l| l.stops().any(|x| x == s))
+            .map(|l| l.fleet.class().dims()[0])
+            .fold(12.0f32, f32::max);
+        let kind = world.roads.segments.get(st.segment).map(|x| x.kind);
+        for (i, &served) in sides.iter().enumerate() {
+            if !served {
+                continue;
+            }
+            let Some(k) = kerb_of(world, s, i == 1) else { continue };
+            // The sign where the bus's front door stops, the shelter behind the middle.
+            pole(&mut m, k.kerb + k.dir * (long * 0.5 - 1.0), k.dir);
+            if kind != Some(RoadKind::Narrow) {
+                shelter(&mut m, k.back, k.dir, -k.out);
+            }
+            if k.bay && st.bay {
+                zigzag(&mut m, &k, long * 0.5 + 2.0);
+            }
+        }
+    }
+    m
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stops_mesh(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    mut state: ResMut<StopsMesh>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mats: Option<Res<WorldMaterials>>,
+) {
+    let Some(mats) = mats else { return };
+    let w = &sim.world;
+    let key = (sim.generation, w.transit.version, w.versions.roads);
+    if state.key == Some(key) {
+        return;
+    }
+    state.key = Some(key);
+    if let Some(e) = state.entity.take() {
+        commands.entity(e).despawn();
+    }
+    if w.transit.stops.is_empty() {
+        return;
+    }
+    let m = build_stops(w);
+    if m.is_empty() {
+        return;
+    }
+    let handle = add_gpu(&mut meshes, m.build_gpu());
+    let e = commands
+        .spawn((Mesh3d(handle), MeshMaterial3d(mats.lit.clone()), Transform::IDENTITY))
+        .id();
+    state.entity = Some(e);
+}
+
+/// The people waiting at the stops near the camera, standing by the shelter in a loose group facing the road.
+fn waiting_people(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    models: Option<Res<PeopleModels>>,
+    mats: Option<Res<WorldMaterials>>,
+    mut state: ResMut<StopsMesh>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
+    mut q: Query<(&mut Transform, &mut Mesh3d, &mut MeshTag, &mut Visibility)>,
+) {
+    let (Some(models), Some(mats)) = (models, mats) else {
+        return;
+    };
+    let w = &sim.world;
+    let cam = cams.single().map_or(Vec3::ZERO, |c| c.translation());
+    let cam2 = Vec2::new(cam.x, cam.z);
+    let mut want: Vec<(Vec3, f32, usize, f32, u32)> = Vec::new();
+    if !w.transit.stops.is_empty() {
+        let mut near: Vec<(f32, StopId)> = w
+            .transit
+            .stops
+            .iter()
+            .filter(|(_, s)| !s.queue.is_empty())
+            .map(|(id, s)| (Vec2::new(s.pos[0], s.pos[1]).distance(cam2), id))
+            .filter(|(d, _)| *d < SHOW_M + cam.y.max(0.0) * 0.5)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, s) in near {
+            let st = &w.transit.stops[s];
+            for side in [false, true] {
+                let Some(k) = kerb_of(w, s, side) else { continue };
+                let mut n = 0;
+                for q in st.queue.iter().filter(|q| q.forward == side) {
+                    if n >= MAX_SHOWN || want.len() >= POOL {
+                        break;
+                    }
+                    let (seed, stage) = w
+                        .citizens
+                        .get(q.who)
+                        .map_or((n as u32, citysim_sim::LifeStage::Adult), |c| (c.seed, c.stage));
+                    let (build, scale, tag) = looks(seed, stage);
+                    // A loose group along the pavement behind the kerb, the first by the shelter.
+                    let row = (n / 5) as f32;
+                    let col = (n % 5) as f32 - 2.0;
+                    let jitter = ((seed >> 3) % 100) as f32 / 100.0 - 0.5;
+                    let p = (k.kerb + k.back) * 0.5 + k.dir * (col * 0.85 + jitter * 0.3) + k.out * (row * 0.6 - 0.3);
+                    let face = (-k.out + k.dir * jitter * 0.6).normalize_or_zero();
+                    let yaw = (-face.y).atan2(face.x);
+                    want.push((Vec3::new(p.x, WALK_Y, p.y), yaw, build, scale, tag));
+                    n += 1;
+                }
+            }
+        }
+    }
+    while state.figures.len() < want.len().min(POOL) {
+        let e = commands
+            .spawn((
+                Mesh3d(models.mesh(0, STAND, false)),
+                MeshMaterial3d(mats.lit.clone()),
+                MeshTag::new(0),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+            ))
+            .id();
+        state.figures.push(e);
+    }
+    for (i, &e) in state.figures.iter().enumerate() {
+        let Ok((mut t, mut mesh, mut tag, mut vis)) = q.get_mut(e) else {
+            continue;
+        };
+        match want.get(i) {
+            Some(&(p, yaw, build, scale, tg)) => {
+                let far = p.distance(cam) > 130.0;
+                let h = models.mesh(build, STAND, far);
+                if mesh.0 != h {
+                    mesh.0 = h;
+                }
+                *t = Transform::from_translation(p)
+                    .with_rotation(Quat::from_rotation_y(yaw))
+                    .with_scale(Vec3::splat(scale));
+                if tag.value != tg {
+                    *tag = MeshTag::new(tg);
+                }
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}

@@ -509,7 +509,10 @@ pub(crate) fn seek(world: &mut World, id: CitizenId) {
 /// Count a citizen's trip started now by how it is made (passengers are
 /// not counted: they ride in a trip counted for its driver).
 pub(crate) fn count_mode(world: &mut World, mode: TravelMode) {
-    world.people.modes_today[mode as usize] += 1;
+    // (Rides are counted by `transit`: `TransitDay::trips`.)
+    if let Some(n) = world.people.modes_today.get_mut(mode.index()) {
+        *n += 1;
+    }
 }
 
 pub(crate) fn count_trip(world: &mut World, purpose: TripPurpose) {
@@ -629,7 +632,9 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
                 if c.activity != Activity::Travelling {
                     return Err(format!("{id:?} on a trip but {:?}", c.activity));
                 }
-                if let Some(v) = j.vehicle {
+                if j.mode == TravelMode::Transit {
+                    // A ride: `transit::check` (its vehicle is a line's).
+                } else if let Some(v) = j.vehicle {
                     let driver = if j.mode == TravelMode::Passenger {
                         j.driver
                     } else {
@@ -645,7 +650,10 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
                     if crate::walk::walker_of(world, id).is_none() {
                         return Err(format!("{id:?} walks without a walker"));
                     }
-                } else if j.vehicle.is_none() && j.arrive_tick.is_none() && j.mode != TravelMode::Passenger {
+                } else if j.vehicle.is_none()
+                    && j.arrive_tick.is_none()
+                    && !matches!(j.mode, TravelMode::Passenger | TravelMode::Transit)
+                {
                     let waiting = world.traffic.pending.iter().any(|d| d.citizen == Some(id))
                         // Walking to or from their car.
                         || (crate::parking::on_foot(world, id) && world.walking.walkers.contains_key(&id));

@@ -101,16 +101,18 @@ pub enum Group {
     Power,
     Water,
     Parking,
+    Transit,
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Power, Group::Water, Group::Parking];
+    pub const ALL: [Group; 4] = [Group::Power, Group::Water, Group::Parking, Group::Transit];
 
     pub fn name(self) -> &'static str {
         match self {
             Group::Power => "Power",
             Group::Water => "Water & sewage",
             Group::Parking => "Parking",
+            Group::Transit => "Public transport",
         }
     }
 }
@@ -129,6 +131,8 @@ pub enum Facility {
     Outfall,
     CarPark,
     Garage,
+    /// Where a town's buses start and end their day (`transit`): a city needs one before its first line runs.
+    BusDepot,
 }
 
 /// One entry of the catalogue.
@@ -174,10 +178,11 @@ pub struct Spec {
 const POWER_SMALL: &[(Service, f32)] = &[(Service::Power, 0.05)];
 const POWER_PUMP: &[(Service, f32)] = &[(Service::Power, 0.4)];
 const POWER_WORKS: &[(Service, f32)] = &[(Service::Power, 0.6)];
+const POWER_DEPOT: &[(Service, f32)] = &[(Service::Power, 0.15)];
 const NOTHING: &[(Service, f32)] = &[];
 
 /// The catalogue, in drawer order.
-pub const CATALOGUE: [Spec; 11] = [
+pub const CATALOGUE: [Spec; 12] = [
     Spec {
         facility: Facility::GasPlant,
         name: "Gas power station",
@@ -387,10 +392,29 @@ pub const CATALOGUE: [Spec; 11] = [
         unlock: 3_000,
         storeys: 4,
     },
+    Spec {
+        facility: Facility::BusDepot,
+        name: "Bus depot",
+        blurb: "Garages and a yard for the buses: lines send their vehicles out from here",
+        group: Group::Transit,
+        size: [4, 4],
+        door: 0.15,
+        access: 0.6,
+        price: 9_000,
+        upkeep: 220,
+        provides: None,
+        needs: POWER_DEPOT,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 1,
+    },
 ];
 
 impl Facility {
-    pub const ALL: [Facility; 11] = [
+    pub const ALL: [Facility; 12] = [
         Facility::GasPlant,
         Facility::WindTurbine,
         Facility::SolarField,
@@ -402,6 +426,7 @@ impl Facility {
         Facility::Outfall,
         Facility::CarPark,
         Facility::Garage,
+        Facility::BusDepot,
     ];
 
     /// Its catalogue entry.

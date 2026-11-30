@@ -66,8 +66,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// version 14 plus the city services (placed buildings, who lacks what,
 /// water in towers, the day's bill). (15 is not written by this build.)
 /// 17: version 16 plus the fields (air, noise, ground, land value) and the
-/// happiness parts that come from them.
-pub const EXTENSION_VERSION: u32 = 17;
+/// happiness parts that come from them. 18: version 17 plus public transport
+/// (stops, lines, their vehicles and riders, the day's fares and costs).
+pub const EXTENSION_VERSION: u32 = 18;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -100,6 +101,8 @@ impl From<BudgetRecord> for Budget {
             road_upkeep: b.road_upkeep,
             services: b.services,
             services_income: 0,
+            transit_fares: 0,
+            transit_costs: 0,
         }
     }
 }
@@ -769,6 +772,67 @@ impl ExtensionV17 {
     }
 }
 
+/// Extension block, version 18: version 17 plus public transport
+/// (`transit::Transit`: stops, lines, the line vehicles and the riders), the
+/// riders' journeys as they are (the body writes a ride as a trip without a
+/// car arriving when due: the citizen, when it arrives, the vehicle they
+/// are on), and the transit budget lines of yesterday and of every booked
+/// day. Saves without it are cities without lines.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV18 {
+    v17: ExtensionV17,
+    transit: crate::transit::Transit,
+    rides: Vec<(crate::CitizenId, Option<u64>, Option<crate::VehicleId>)>,
+    last_day: crate::economy::TransitLines,
+    days: Vec<crate::economy::TransitLines>,
+}
+
+impl ExtensionV18 {
+    pub(crate) fn of(w: &World) -> ExtensionV18 {
+        ExtensionV18 {
+            v17: ExtensionV17::of(w),
+            transit: w.transit.clone(),
+            rides: w
+                .citizens
+                .iter()
+                .filter_map(|(id, c)| match c.location {
+                    crate::Location::Travelling(j) if j.mode == crate::TravelMode::Transit => {
+                        Some((id, j.arrive_tick, j.vehicle))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            last_day: w.economy.last_day_costs.transit,
+            days: w.economy.history.iter().map(|d| d.transit).collect(),
+        }
+    }
+
+    /// Public transport (the rest is block 17's).
+    fn restore_own(self, w: &mut World) {
+        w.transit = self.transit;
+        w.transit.cache.clear();
+        for (id, arrive, vehicle) in self.rides {
+            if let Some(c) = w.citizens.get_mut(id)
+                && let crate::Location::Travelling(j) = &mut c.location
+            {
+                j.mode = crate::TravelMode::Transit;
+                j.arrive_tick = arrive;
+                j.vehicle = vehicle;
+            }
+        }
+        let fix = |b: &mut crate::Budget, l: &crate::economy::TransitLines| {
+            b.transit_fares = l.fares;
+            b.transit_costs = l.costs();
+        };
+        w.economy.last_day_costs.transit = self.last_day;
+        fix(&mut w.economy.last_day, &self.last_day);
+        for (d, l) in w.economy.history.iter_mut().zip(self.days) {
+            d.transit = l;
+            fix(&mut d.budget, &l);
+        }
+    }
+}
+
 /// Everything of a block of version 16 (returns the walkers' block).
 fn restore_v16(e: ExtensionV16, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
     let ExtensionV16 {
@@ -883,7 +947,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV18::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -914,7 +978,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
         14 | 15 => postcard::to_stdvec(&(14u32, ExtensionV14::of(w))).ok(),
         16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(w))).ok(),
+        17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV18::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -1046,6 +1111,16 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 let mut e = postcard::from_bytes::<ExtensionV17>(rest).map_err(bad)?;
                 let v16 = std::mem::take(&mut e.v16);
                 walking = Some(restore_v16(v16, &mut world, &mut walk_redo));
+                e.restore_own(&mut world);
+                classes = true;
+                had_services = true;
+            }
+            18 => {
+                let mut e = postcard::from_bytes::<ExtensionV18>(rest).map_err(bad)?;
+                let mut v17 = std::mem::take(&mut e.v17);
+                let v16 = std::mem::take(&mut v17.v16);
+                walking = Some(restore_v16(v16, &mut world, &mut walk_redo));
+                v17.restore_own(&mut world);
                 e.restore_own(&mut world);
                 classes = true;
                 had_services = true;
@@ -1220,9 +1295,15 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16 | 17 => {
-            let e = if version == 17 {
-                let e = postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?;
+        16..=18 => {
+            let e = if version >= 17 {
+                let e = if version == 18 {
+                    let e = postcard::from_bytes::<ExtensionV18>(bytes).map_err(read)?;
+                    check::transit(w, &e.transit, &e.rides, part)?;
+                    e.v17
+                } else {
+                    postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?
+                };
                 check::fields(w, &e.fields, part)?;
                 e.v16
             } else {
@@ -1503,7 +1584,7 @@ mod tests {
                 e.fields.side += 1;
             }
             let mut bytes = body_only(&w);
-            bytes.extend_from_slice(&postcard::to_stdvec(&(EXTENSION_VERSION, e)).unwrap());
+            bytes.extend_from_slice(&postcard::to_stdvec(&(17u32, e)).unwrap());
             match load(&bytes) {
                 Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Fields, "{c}"),
                 other => panic!("{:?}", other.map(|_| ())),

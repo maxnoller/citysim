@@ -186,17 +186,102 @@ pub enum TravelMode {
     /// partners).
     Passenger,
     /// No car available: the trip happens off screen and takes
-    /// `balance::CARLESS_TIME_FACTOR` times as long (a lift, a bus, a long
-    /// walk; transit is not modelled, short trips are walked: `Walking`).
+    /// `balance::CARLESS_TIME_FACTOR` times as long (a lift, a long way
+    /// round; short trips are walked: `Walking`, lines ridden: `Transit`).
     NoCar,
     /// A short trip on foot (within `balance::WALK_MAX_M`): walked on the
     /// map along the pavements while the walker budget allows
     /// (`walk::walker_budget`), else timed off screen at walking pace.
     Walking,
+    /// By public transport (`crate::transit`): to the stop on foot, a wait,
+    /// a ride (a change at most), on foot to the door. The save's body writes
+    /// it as a trip without a car arriving when due (an older build reads
+    /// it so); extension block 18 says what it is.
+    Transit,
+}
+
+impl TravelMode {
+    /// Index into per-mode counts (`People::modes_today` holds the first
+    /// four; rides are counted by `transit`).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// How the save's body writes a travel mode: the four an older build knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum ModeInBody {
+    Driving,
+    Passenger,
+    NoCar,
+    Walking,
+}
+
+/// A [`Journey`] as the save's body writes it (the same layout; a ride is a
+/// trip without a car arriving when due).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct JourneyInBody {
+    purpose: TripPurpose,
+    from: Option<BuildingId>,
+    to: BuildingId,
+    mode: ModeInBody,
+    driver: Option<CitizenId>,
+    vehicle: Option<VehicleId>,
+    departed_tick: u64,
+    arrive_tick: Option<u64>,
+    due_tick: u64,
+}
+
+impl From<Journey> for JourneyInBody {
+    fn from(j: Journey) -> Self {
+        let ride = j.mode == TravelMode::Transit;
+        JourneyInBody {
+            purpose: j.purpose,
+            from: j.from,
+            to: j.to,
+            mode: match j.mode {
+                TravelMode::Driving => ModeInBody::Driving,
+                TravelMode::Passenger => ModeInBody::Passenger,
+                TravelMode::NoCar | TravelMode::Transit => ModeInBody::NoCar,
+                TravelMode::Walking => ModeInBody::Walking,
+            },
+            driver: j.driver,
+            vehicle: if ride { None } else { j.vehicle },
+            departed_tick: j.departed_tick,
+            arrive_tick: if ride {
+                Some(j.arrive_tick.unwrap_or(j.due_tick))
+            } else {
+                j.arrive_tick
+            },
+            due_tick: j.due_tick,
+        }
+    }
+}
+
+impl From<JourneyInBody> for Journey {
+    fn from(j: JourneyInBody) -> Self {
+        Journey {
+            purpose: j.purpose,
+            from: j.from,
+            to: j.to,
+            mode: match j.mode {
+                ModeInBody::Driving => TravelMode::Driving,
+                ModeInBody::Passenger => TravelMode::Passenger,
+                ModeInBody::NoCar => TravelMode::NoCar,
+                ModeInBody::Walking => TravelMode::Walking,
+            },
+            driver: j.driver,
+            vehicle: j.vehicle,
+            departed_tick: j.departed_tick,
+            arrive_tick: j.arrive_tick,
+            due_tick: j.due_tick,
+        }
+    }
 }
 
 /// A trip in progress.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(into = "JourneyInBody", from = "JourneyInBody")]
 pub struct Journey {
     pub purpose: TripPurpose,
     /// Building the trip started at; `None` when arriving from outside the

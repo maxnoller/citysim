@@ -81,6 +81,7 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
                 TravelMode::Passenger => "Riding",
                 TravelMode::NoCar => "Getting a lift",
                 TravelMode::Walking => "Walking",
+                TravelMode::Transit => "By bus",
             };
             format!(
                 "{how} {} · {} so far",
@@ -158,6 +159,7 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView, who: Option<Citizen
         TravelMode::Passenger => "Riding",
         TravelMode::NoCar => "Getting a lift",
         TravelMode::Walking => "Walking",
+        TravelMode::Transit => "By bus",
     };
     let done = now.saturating_sub(t.departed_tick);
     let late = now > t.expected_tick;

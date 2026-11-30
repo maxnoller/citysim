@@ -14,7 +14,7 @@ fn who(world: &World, id: CitizenId) -> u64 {
 }
 
 /// Are this driver's walks to and from the car drawn (`CAR_WALK_*`)?
-fn walks_drawn(world: &World, id: CitizenId) -> bool {
+pub(crate) fn walks_drawn(world: &World, id: CitizenId) -> bool {
     let pop = world.stats.population;
     let share = if pop <= balance::CAR_WALK_FULL_POP {
         1.0

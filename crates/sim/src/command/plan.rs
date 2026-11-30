@@ -62,6 +62,7 @@ pub(crate) enum Plan {
         building: BuildingId,
         percent: u8,
     },
+    Transit(crate::transit::TransitPlan),
 }
 
 pub(super) fn cells_m(m: f32) -> u32 {
@@ -207,6 +208,11 @@ impl Plan {
                 }
             }
             Plan::Funding { .. } => Preview::default(),
+            Plan::Transit(t) => Preview {
+                cost: t.cost(),
+                line: crate::transit::line_preview(world, t),
+                ..Preview::default()
+            },
         }
     }
 }
@@ -402,6 +408,11 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 return Err(CommandError::CannotPlace(crate::services::PlaceProblem::BadFunding));
             }
             Ok(Plan::Funding { building, percent })
+        }
+        Command::Transit(t) => {
+            let p = crate::transit::plan(world, t).map_err(CommandError::Transit)?;
+            afford(world, p.cost())?;
+            Ok(Plan::Transit(p))
         }
     }
 }

@@ -44,6 +44,7 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use citysim_sim::Place;
 
 use super::building_gen::Lod;
+use super::bus_gen;
 use super::city_material::TAG_BRAKE;
 use super::lorry_gen;
 use super::mesh_util::add_gpu;
@@ -96,6 +97,9 @@ pub(super) enum VModel {
     /// An articulated lorry (trailer, livery), at the bus's length when
     /// `long`.
     Lorry { kind: u8, livery: u8, long: bool },
+    /// A line's bus (`bus_gen`): articulated or not, the line number it
+    /// shows (only the near model draws it).
+    Bus { artic: bool, number: u16 },
 }
 
 impl VModel {
@@ -107,6 +111,8 @@ impl VModel {
             VModel::Delivery { .. } => (lorry_gen::TRUCK_LEN, lorry_gen::TRUCK_WIDTH),
             VModel::Lorry { long: false, .. } => (lorry_gen::LORRY_LEN, lorry_gen::LORRY_WIDTH),
             VModel::Lorry { long: true, .. } => (lorry_gen::BUS_LEN, lorry_gen::BUS_WIDTH),
+            VModel::Bus { artic: false, .. } => bus_gen::BUS_SIZE,
+            VModel::Bus { artic: true, .. } => bus_gen::ARTIC_SIZE,
         }
     }
 
@@ -116,6 +122,7 @@ impl VModel {
         match self {
             VModel::Car { shape, paint, .. } => VModel::Car { shape, paint, plate: 0 },
             VModel::Van { livery, .. } => VModel::Van { livery, firm: 0 },
+            VModel::Bus { artic, .. } => VModel::Bus { artic, number: 0 },
             m => m,
         }
     }
@@ -140,6 +147,7 @@ impl VModel {
                 let (len, w) = self.size();
                 lorry_gen::articulated(len, w, a, b, c, kind as u32, lod)
             }
+            VModel::Bus { artic, number } => bus_gen::bus_model(artic, number, lod),
         }
     }
 
@@ -185,7 +193,11 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
     let h = hash(v.seed ^ 0x2C1B_3C6D);
     let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
     match v.class {
-        C::LongLorry | C::Bus => {
+        C::Bus | C::ArticBus => VModel::Bus {
+            artic: v.class == C::ArticBus,
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
+        C::LongLorry => {
             // Exports leave in anything; imports come curtained, boxed or in
             // a container.
             let export = trip.is_some_and(|t| t.to == Place::Entry);
@@ -197,7 +209,7 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             VModel::Lorry {
                 kind: kind as u8,
                 livery: ((h / 8) as usize % lorry_gen::LORRY_LIVERIES.len()) as u8,
-                long: v.class == C::Bus,
+                long: false,
             }
         }
         C::Lorry => VModel::Delivery {
