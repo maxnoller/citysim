@@ -104,9 +104,11 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                 let (llo, lhi) = bounds_of(&loc);
                 let (i0, i1) = (libm::floorf(llo[0]) as i32 - 1, libm::ceilf(lhi[0]) as i32 + 1);
                 let (j0, j1) = (libm::floorf(llo[1]) as i32 - 1, libm::ceilf(lhi[1]) as i32 + 1);
-                for (&(i, j), _) in l.cells.range((i0, i32::MIN)..=(i1, i32::MAX)) {
-                    if j >= j0 && j <= j1 && mask.contains(l.cell_center(i, j)) {
-                        cand.push(CellRef::new(id, i, j));
+                for i in i0..=i1 {
+                    for (&(i, j), _) in l.cells.range((i, j0)..=(i, j1)) {
+                        if mask.contains(l.cell_center(i, j)) {
+                            cand.push(CellRef::new(id, i, j));
+                        }
                     }
                 }
             }
@@ -128,8 +130,14 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
         fronts: u8,
         blocked: Option<Blocked>,
     }
-    cand.sort_unstable();
+    let _sort = crate::prof::span("resolve.sort");
+    // (By one integer key: the order of `CellRef`'s fields.)
+    let key = |c: &CellRef| {
+        (c.lattice.0 as u128) << 64 | ((c.i as u32 ^ 0x8000_0000) as u128) << 32 | (c.j as u32 ^ 0x8000_0000) as u128
+    };
+    cand.sort_unstable_by_key(key);
     cand.dedup();
+    drop(_sort);
     drop(cand_span);
     let _cells = crate::prof::span("resolve.cells");
     let mut results: Vec<(CellRef, New)> = Vec::with_capacity(cand.len());
@@ -220,6 +228,8 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             },
         ));
     }
+    drop(_cells);
+    let _apply = crate::prof::span("resolve.apply");
     // Apply.
     let mut doomed: Vec<BuildingId> = Vec::new();
     let mut created: Vec<CellRef> = Vec::new();
@@ -262,6 +272,8 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     // road went) hands it over; a contested one (a nearer road's rows took
     // the place) keeps it too, for when it is usable again. Zoning
     // survives road edits.
+    drop(_apply);
+    let _created = crate::prof::span("resolve.created");
     for c in created {
         let Some(p) = zm.cell_center(c) else { continue };
         if !zm.cell(c).is_some_and(|x| x.usable() && x.zone.is_none()) {

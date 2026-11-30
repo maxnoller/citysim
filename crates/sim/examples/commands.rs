@@ -245,6 +245,17 @@ fn main() {
         } else {
             println!("  no street to build");
         }
+        if std::env::var("CITYSIM_COMMANDS_LOOP").is_ok_and(|v| v == "grid") {
+            // For a profiler: the grid alone, 20 times.
+            let cmds = grid(&w, c).expect("a site for the grid");
+            for _ in 0..20 {
+                let mut x = w.clone();
+                for c in &cmds {
+                    let _ = x.apply(c.clone());
+                }
+            }
+            return;
+        }
         if let Some(cmds) = grid(&w, c) {
             let (_, p, t, after) = best(&w, 3, |x| {
                 for c in &cmds {

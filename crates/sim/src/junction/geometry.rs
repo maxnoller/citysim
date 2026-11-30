@@ -508,6 +508,68 @@ pub(crate) struct Sweep {
     chunks: Vec<([f32; 2], [f32; 2])>,
     /// The box round all the centres.
     centres: ([f32; 2], [f32; 2]),
+    /// The body the poses are of, and per run of [`CHUNK`] poses a box
+    /// along the run round every body in it (`Obb`).
+    body: crate::drive::Body,
+    obbs: Vec<Obb>,
+}
+
+/// A box round the bodies of a run of poses, along the direction of its
+/// middle pose: `u`, its normal `n`, and the bodies' extent along each
+/// (`[min, max]` of the corners' projections).
+#[derive(Debug, Clone, Copy)]
+struct Obb {
+    u: [f32; 2],
+    n: [f32; 2],
+    along: [f32; 2],
+    across: [f32; 2],
+}
+
+/// How far apart a body and a run's box must be along an axis before the
+/// run is skipped: far beyond rounding, so every pair in it would test as
+/// apart too (two rectangles a gap `g` apart are at least `g / sqrt(2)`
+/// apart along one of their own sides' normals, which the pair test tries).
+const OBB_GAP_M: f32 = 0.05;
+
+impl Obb {
+    fn of(poses: &[(f32, [f32; 2], [f32; 2])], body: crate::drive::Body) -> Obb {
+        let mid = poses[poses.len() / 2].2;
+        let u = geom::unit_or(mid, [1.0, 0.0]);
+        let n = [-u[1], u[0]];
+        let mut along = [f32::INFINITY, f32::NEG_INFINITY];
+        let mut across = [f32::INFINITY, f32::NEG_INFINITY];
+        for &(_, c, d) in poses {
+            let r = [-d[1], d[0]];
+            for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                let p = [
+                    c[0] + d[0] * body.half_len * a + r[0] * body.half_w * b,
+                    c[1] + d[1] * body.half_len * a + r[1] * body.half_w * b,
+                ];
+                let (x, y) = (geom::dot(p, u), geom::dot(p, n));
+                along = [along[0].min(x), along[1].max(x)];
+                across = [across[0].min(y), across[1].max(y)];
+            }
+        }
+        Obb { u, n, along, across }
+    }
+
+    /// Is the box `(c, d, hl, hw)` clearly apart from this one?
+    fn apart(&self, c: [f32; 2], d: [f32; 2], hl: f32, hw: f32) -> bool {
+        let r = [-d[1], d[0]];
+        for axis in [d, r, self.u, self.n] {
+            let mid = geom::dot(c, axis);
+            let ext = hl * geom::dot(d, axis).abs() + hw * geom::dot(r, axis).abs();
+            let (pu, pn) = (geom::dot(self.u, axis), geom::dot(self.n, axis));
+            let xs = [self.along[0] * pu, self.along[1] * pu];
+            let ys = [self.across[0] * pn, self.across[1] * pn];
+            let lo = xs[0].min(xs[1]) + ys[0].min(ys[1]);
+            let hi = xs[0].max(xs[1]) + ys[0].max(ys[1]);
+            if mid - ext > hi + OBB_GAP_M || mid + ext < lo - OBB_GAP_M {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// Poses per run of [`Sweep::chunks`].
@@ -570,12 +632,22 @@ impl Sweep {
         }
         let chunks = poses.chunks(CHUNK).map(centre_box).collect();
         let centres = centre_box(&poses);
+        let finite = poses
+            .iter()
+            .all(|(s, c, d)| s.is_finite() && c.iter().chain(d).all(|v| v.is_finite()));
+        let obbs = if finite {
+            poses.chunks(CHUNK).map(|p| Obb::of(p, body)).collect()
+        } else {
+            Vec::new()
+        };
         Sweep {
             poses,
             min,
             max,
             chunks,
             centres,
+            body,
+            obbs,
         }
     }
 
@@ -585,13 +657,18 @@ impl Sweep {
     /// only hold for centres closer than the square root of `reach2`. Runs
     /// of `o`'s poses no such centre reaches, or all too far along, are
     /// skipped: the answer is that of trying every pair.
+    /// `me`: the body at this sweep's poses (a run of `o`'s whose box
+    /// is clearly apart from it is skipped, when `o`'s boxes are of the
+    /// body `meets` tries there: `them`).
     fn last_where(
         &self,
         o: &Sweep,
         behind: f32,
         reach2: f32,
+        (me, them): (crate::drive::Body, crate::drive::Body),
         meets: impl Fn((f32, [f32; 2], [f32; 2]), (f32, [f32; 2], [f32; 2])) -> bool,
     ) -> Option<usize> {
+        let obbs = (o.body == them && o.obbs.len() == o.chunks.len()).then_some(&o.obbs);
         // Skipped only clearly beyond the reach: rounding in the distance
         // of a pair (computed as the pair test does) cannot bring it back.
         let skip = reach2 * 1.001 + 1e-3;
@@ -609,6 +686,11 @@ impl Sweep {
                     return false;
                 }
                 if box_d2(c, b) > skip {
+                    continue;
+                }
+                if let Some(obbs) = obbs
+                    && obbs[ci].apart(c, p.2, me.half_len, me.half_w)
+                {
                     continue;
                 }
                 let end = (start + CHUNK).min(o.poses.len());
@@ -648,7 +730,7 @@ impl Sweep {
                 + (them.half_len * them.half_len + them.half_w * them.half_w).sqrt();
             r * r
         };
-        self.last_where(o, behind, reach, |(s, c, d), (so, q, e)| {
+        self.last_where(o, behind, reach, (me, them), |(s, c, d), (so, q, e)| {
             let t = geom::sub(q, c);
             (behind.is_infinite() || so <= s - behind)
                 && geom::dot(t, t) < reach
@@ -665,7 +747,7 @@ impl Sweep {
         }
         let (hl, hw) = (body.half_len, body.half_w);
         let reach = 4.0 * (hl * hl + hw * hw);
-        self.last_where(o, behind, reach, |(s, c, d), (so, q, e)| {
+        self.last_where(o, behind, reach, (body, body), |(s, c, d), (so, q, e)| {
             let t = geom::sub(q, c);
             (behind.is_infinite() || so <= s - behind)
                 && geom::dot(t, t) < reach
