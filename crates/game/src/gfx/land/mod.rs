@@ -157,7 +157,10 @@ mod tests {
             }
             let e = RoadEdges::new(&w);
             for (chunk, keep) in [
-                (256.0f32, (|z: &citysim_sim::zoning::ZoneCell| z.zone.is_some()) as fn(&_) -> bool),
+                (
+                    256.0f32,
+                    (|z: &citysim_sim::zoning::ZoneCell| z.zone.is_some()) as fn(&_) -> bool,
+                ),
                 (128.0, |z| z.zone.is_some() && z.building.is_none()),
             ] {
                 let mut fits = FitCache::default();

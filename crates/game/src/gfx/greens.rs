@@ -196,7 +196,14 @@ fn update_greens(
     let share = rebuild.as_deref().map(|r| r.share());
     let mut changed = false;
     if state.key != Some(key) {
-        changed |= follow_roads(&mut state, &sim, key, layout.as_deref(), changes.as_deref(), &mut commands);
+        changed |= follow_roads(
+            &mut state,
+            &sim,
+            key,
+            layout.as_deref(),
+            changes.as_deref(),
+            &mut commands,
+        );
     }
     // The parks of new faces, as many as the budget allows (at least one).
     let mut n = 0;
