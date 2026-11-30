@@ -531,6 +531,9 @@ struct HighlightState {
         (u64, u64),
         (u64, u64),
         Option<JunctionControl>,
+        // The highlighted and doomed buildings' entities (a chunk drawn
+        // merged has none; one coming into the camera's band gets new ones).
+        u64,
     )>,
     copies: Vec<Entity>,
 }
@@ -559,6 +562,20 @@ fn draw_highlight(
         Some(WorldTarget::Junction { node, .. }) => junction::junction_control(world, *node),
         _ => None,
     };
+    let entities = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let entity_of = |id: &citysim_sim::BuildingId| index.0.get(id).and_then(|d| d.entity);
+        for t in [&hl.selected, &hl.hovered] {
+            if let Some(WorldTarget::Building(id)) = t {
+                entity_of(id).hash(&mut h);
+            }
+        }
+        for id in &hl.doomed_buildings {
+            entity_of(id).hash(&mut h);
+        }
+        h.finish()
+    };
     let key = (
         hl.clone(),
         *tool,
@@ -566,6 +583,7 @@ fn draw_highlight(
         sim.key(world.versions.buildings),
         sim.key(world.versions.roads),
         control,
+        entities,
     );
     if state.key.as_ref() == Some(&key) {
         return;
@@ -596,20 +614,24 @@ fn draw_highlight(
                 let Some(b) = world.buildings.get(*id) else { continue };
                 let pts = b.corners().map(Vec2::from);
                 outline(&mut m, &pts, if selected { 0.55 } else { 0.4 }, y, col);
-                if let Some(&(parent, key, model_tf)) = index.0.get(id) {
-                    let (detail, _) = models.get(key, &mut meshes);
-                    let mut tf = model_tf;
+                if let Some(d) = index.0.get(id) {
+                    let (detail, _) = models.get(d.key, &mut meshes);
+                    let mut tf = d.model_tf;
                     tf.scale *= Vec3::new(1.015, 1.01, 1.015);
+                    // Under the building's entity (it follows its growing);
+                    // where it has none (drawn merged), where it stands.
                     let copy = commands
                         .spawn((
                             HighlightCopy,
                             Mesh3d(detail),
                             MeshMaterial3d(mats.glow.clone()),
-                            tf,
+                            if d.entity.is_some() { tf } else { d.tf * tf },
                             NotShadowCaster,
                         ))
                         .id();
-                    attach_copy(&mut commands, copy, parent);
+                    if let Some(parent) = d.entity {
+                        attach_copy(&mut commands, copy, parent);
+                    }
                     state.copies.push(copy);
                 }
             }
@@ -700,20 +722,22 @@ fn draw_highlight(
                 lin(palette::TOOL_BAD.with_alpha(0.9)),
             );
         }
-        if let Some(&(parent, key, model_tf)) = index.0.get(id) {
-            let (detail, _) = models.get(key, &mut meshes);
-            let mut tf = model_tf;
+        if let Some(d) = index.0.get(id) {
+            let (detail, _) = models.get(d.key, &mut meshes);
+            let mut tf = d.model_tf;
             tf.scale *= Vec3::new(1.015, 1.01, 1.015);
             let copy = commands
                 .spawn((
                     HighlightCopy,
                     Mesh3d(detail),
                     MeshMaterial3d(mats.doom.clone()),
-                    tf,
+                    if d.entity.is_some() { tf } else { d.tf * tf },
                     NotShadowCaster,
                 ))
                 .id();
-            attach_copy(&mut commands, copy, parent);
+            if let Some(parent) = d.entity {
+                attach_copy(&mut commands, copy, parent);
+            }
             state.copies.push(copy);
         }
     }

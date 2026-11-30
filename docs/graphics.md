@@ -217,9 +217,34 @@ z-fight. Tests live in files of their own:
   at `LOD_DISTANCE` (430-470 m). `lod_tests.rs` checks the pairs and their bands.
 - LOD uses `VisibilityRange`, whose cross-fade dither is measured from the entity origin: a mesh's origin must be
   near its geometry.
+- **Merged far meshes** (`merged.rs`; the first half of `docs/scale.md`'s drawing plan). Bevy's main thread walks
+  every entity with a mesh each frame (visibility, visibility ranges, extraction, batching), so the many small things
+  are entities only near the camera. Buildings (`buildings::BAND`) and parked cars (`parked::BAND`) are kept in 64 m
+  chunks; a chunk whose nearest point is within the band (buildings: `LOD_DISTANCE.end` + 50 m in, + 90 m out;
+  parked cars: the middle / distant fade's end + 40 m in, + 80 m out) is drawn as entities, each with shared meshes
+  (they batch) and its own cross-fades as before; beyond, where every one of them shows its distant model anyway,
+  the chunk is one entity holding those distant models merged (`MergedBuildings`, "Buildings merged"; `MergedParked`,
+  "Parked cars merged"). A chunk switches in one frame and looks the same either way. What an entity carried per
+  instance is baked into the merged vertices: the windows' lit share hashed from the model's origin
+  (`merged::window_hash`, in the window vertices' alpha) and a building without power (its glow tags plus
+  `merged::DARK_KIND`). Building sites stay entities wherever they are; a building growing in or shrinking out far
+  away is not animated. Merged building meshes are redone from the change log's chunks (and power changes) in the
+  shared rebuild budget, from the distant models' geometry kept on the CPU (`BuildingModels`); parked cars' chunks
+  within `parked::MERGE_MS` a frame, and only within `parked::KEEP_M` of the camera (beyond the cut-off nothing is
+  drawn). Coming into the band, at most `FILL_PER_FRAME` buildings and 400 parked cars become entities a frame,
+  nearest first. Without a camera (tests) every chunk is drawn as entities.
+- **Model meshes are let go when unused** (`buildings::evict_models`, every 2 s): the middle and distant meshes of
+  models no building drawn as an entity has (their geometry stays on the CPU and is uploaded again), and the near
+  meshes of models no building within the near reach plus 150 m has had for `NEAR_KEEP_S` (60 s), keeping at most
+  `NEAR_KEPT` (300), the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model ever
+  made stayed on the GPU.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).
   People: detailed up to 130 m (back at 120 m), simple beyond, nobody beyond 420 m. Yards: near (everything) and far
   (ground, boundaries, trees). Trees: two levels, switching at 600-650 m.
+- Small street furniture (benches, bins, bollards, cycle stands, advertising columns, parking signs, manholes,
+  gratings) is a road chunk's second mesh ("Road furniture"), local to the chunk centre and faded out at 240-280 m
+  from it (`roads::SMALL_RANGE`): within about 150 m of the camera all of it is drawn, beyond about 370 m none.
+  Street trees, lamps, signals, signs at junctions and bus shelters stay in the chunk's mesh at every distance.
 - Building, site and vehicle meshes are GPU-only (`MeshBuilder::build_gpu` + `mesh_util::add_gpu`): Bevy drops the
   CPU copy once uploaded and keeps the bounds. Read their triangles and bytes with `mesh_util::mesh_triangles` and
   `mesh_bytes` (noted by `add_gpu`).
@@ -297,7 +322,8 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   - What the quality (`furniture`) thins: Low keeps only markings, manholes, gratings, lamps, signs and bus stops;
     Medium adds about half the benches, bins, cycle stands, advertising columns and bollards; High all of them and
     the trees (avenue trees in grates every 14 m, a pedestrian street's small trees). All of it is part of the road
-    chunk's one mesh: no sign or lamp is a draw call of its own.
+    chunk's two meshes (the small things in the second, drawn near the camera only, below): no sign or lamp is a
+    draw call of its own.
   - `signs.rs`: continental signs as flat vertex-coloured polygons on a grey pole (`on_pole`, a `Plate` per sign,
     lettering from `glyphs`): give way, priority road, the 30 zone, the pedestrian zone, parking, the bus stop. The
     sim has no stop signs and no one-way streets, so neither is drawn.

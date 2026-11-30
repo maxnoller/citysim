@@ -10,7 +10,10 @@ use super::*;
 /// bollards and, along avenues, street trees in grates (`furniture` 0..1
 /// thins them out: graphics quality). Kept clear of the junction cuts and
 /// of the lamps.
-pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
+///
+/// Small things (manholes, gratings, parking signs, benches, bins, cycle stands, bollards, advertising columns) go into
+/// `small`, which is drawn near the camera only (`roads`); street trees and bus shelters into `m`.
+pub fn road_detail(m: &mut MeshBuilder, small: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     let f = &s.frame;
     let (t0, t1) = (s.s_a + 1.5, s.len() - s.s_b - 1.5);
     if t1 - t0 < 4.0 {
@@ -20,7 +23,7 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     let h = st.h;
     let mut rng = crate::gfx::noise::Stream::new(seg_seed(s));
     if st.paved {
-        paved_detail(m, s, furniture);
+        paved_detail(m, small, s, furniture);
         return;
     }
     // Patches of newer and older asphalt are the shader's (`Glow::Asphalt`);
@@ -49,8 +52,8 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
                 .map(|k| lift(c + Vec2::from_angle(k as f32 / 8.0 * TAU) * r, y))
                 .collect()
         };
-        m.fan_up(lift(c, ROAD_Y + 0.008), &ring(0.42, ROAD_Y + 0.008), rim);
-        m.fan_up(lift(c, ROAD_Y + 0.009), &ring(0.34, ROAD_Y + 0.009), lid);
+        small.fan_up(lift(c, ROAD_Y + 0.008), &ring(0.42, ROAD_Y + 0.008), rim);
+        small.fan_up(lift(c, ROAD_Y + 0.009), &ring(0.34, ROAD_Y + 0.009), lid);
         t += rng.range(22.0, 38.0);
     }
     if st.walk > 0.0 {
@@ -61,11 +64,11 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
         while t < t1 - 1.0 {
             for side in [1.0f32, -1.0] {
                 let (a, b) = (side * (h - 0.36), side * (h - 0.04));
-                strip(m, f, t, t + 0.55, a.min(b), a.max(b), ROAD_Y + 0.006, frame);
+                strip(small, f, t, t + 0.55, a.min(b), a.max(b), ROAD_Y + 0.006, frame);
                 let (a, b) = (side * (h - 0.31), side * (h - 0.09));
                 for k in 0..3 {
                     let s = t + 0.06 + k as f32 * 0.15;
-                    strip(m, f, s, s + 0.1, a.min(b), a.max(b), ROAD_Y + 0.007, grate);
+                    strip(small, f, s, s + 0.1, a.min(b), a.max(b), ROAD_Y + 0.007, grate);
                 }
             }
             t += 24.0;
@@ -75,7 +78,7 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
         return;
     }
     // Signs are drawn at every quality: parking by each run of kerb bays.
-    parking_signs(m, s);
+    parking_signs(small, s);
     let stop = bus_stop(s);
     if let Some(b) = &stop {
         bus_shelter(m, s, b);
@@ -124,6 +127,7 @@ pub fn road_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
             // Facing the road: towards -side * n.
             let face = -n * side;
             let y = WALK_Y;
+            let m = &mut *small;
             if roll < 0.4 {
                 // Bench and a bin beside it.
                 bench(m, lift(p, y), face);
@@ -432,16 +436,10 @@ pub fn lamp_arm(m: &mut MeshBuilder, base: Vec2, tip: Vec2, style: LampStyle) {
 pub fn light_pool(m: &mut MeshBuilder, p: Vec2, r: f32, y: f32, color: Color) {
     let c = lin(color);
     let with_a = |a: f32| [c[0] * a, c[1] * a, c[2] * a, a];
-    let rings = [
-        (0.0f32, 1.0f32),
-        (0.18, 0.9),
-        (0.36, 0.68),
-        (0.54, 0.42),
-        (0.72, 0.2),
-        (0.86, 0.07),
-        (1.0, 0.0),
-    ];
-    let seg = 16;
+    // (Four rings of twelve: the falloff of the six of sixteen it had
+    // within a few per cent, at half the triangles; every lamp has one.)
+    let rings = [(0.0f32, 1.0f32), (0.3, 0.78), (0.6, 0.4), (0.82, 0.12), (1.0, 0.0)];
+    let seg = 12;
     let at = |k: usize, i: usize| {
         let ang = i as f32 / seg as f32 * TAU;
         lift(p + Vec2::new(ang.cos(), ang.sin()) * r * rings[k].0, y)
@@ -656,7 +654,7 @@ fn off_side(s: &SegLayout) -> f32 {
 
 /// Furniture of a pedestrian street (`furniture` 0..1 thins it out): along both paved sides benches facing the
 /// way, litter bins, cycle stands and small trees in grates, clear of the lanterns and the shops' doors.
-fn paved_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
+fn paved_detail(m: &mut MeshBuilder, small: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
     if furniture <= 0.0 {
         return;
     }
@@ -677,12 +675,12 @@ fn paved_detail(m: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
             let face = -perp(d) * side;
             let y = WALK_Y;
             if roll < 0.35 {
-                bench(m, lift(p, y), face);
-                litter_bin(m, lift(p + d * 1.2, y));
+                bench(small, lift(p, y), face);
+                litter_bin(small, lift(p + d * 1.2, y));
             } else if roll < 0.5 {
-                bike_stands(m, lift(p, y), d, 4);
+                bike_stands(small, lift(p, y), d, 4);
             } else if roll < 0.65 {
-                litter_bin(m, lift(p, y));
+                litter_bin(small, lift(p, y));
             } else if furniture > 0.6 {
                 tree_grate(m, p, d);
                 let canopy = rng.pick(&palette::CANOPIES);

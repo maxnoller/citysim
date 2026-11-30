@@ -308,7 +308,9 @@ mod tests {
         }
         for s in &l.segs {
             mesh_segment(&mut m, s);
-            road_detail(&mut m, s, 1.0);
+            let mut small = MeshBuilder::new();
+            road_detail(&mut m, &mut small, s, 1.0);
+            m.append(&small, Vec3::ZERO, 0.0, Vec3::ONE, [1.0; 4]);
         }
         m
     }

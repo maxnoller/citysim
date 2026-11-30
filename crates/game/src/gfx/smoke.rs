@@ -80,8 +80,8 @@ fn animate(
         let mut pts: Vec<(f32, Vec3, f32)> = Vec::new();
         if *quality != GraphicsQuality::Low {
             let world = &sim.world;
-            for (&id, &(parent, key, model_tf)) in index.0.iter() {
-                let local = models.emitters(key);
+            for (&id, d) in index.0.iter() {
+                let local = models.emitters(d.key);
                 if local.is_empty() {
                     continue;
                 }
@@ -92,9 +92,13 @@ fn animate(
                     continue;
                 }
                 let busy = (staff / jobs).clamp(0.15, 1.0);
-                let Ok(g) = parents.get(parent) else { continue };
+                // (Where its entity is now, growing; else where it stands.)
+                let g = d
+                    .entity
+                    .and_then(|e| parents.get(e).ok())
+                    .map_or(d.tf, |g| g.compute_transform());
                 for &p in local {
-                    let w = g.transform_point(model_tf.transform_point(p));
+                    let w = g.transform_point(d.model_tf.transform_point(p));
                     let d = w.distance(cam);
                     if d < RANGE {
                         pts.push((d, w, busy));

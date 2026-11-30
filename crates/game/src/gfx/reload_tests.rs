@@ -171,6 +171,7 @@ fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
         let n = name.as_str();
         if ![
             "Roads",
+            "Road furniture",
             "Lamp light",
             "Zones",
             "Yards",

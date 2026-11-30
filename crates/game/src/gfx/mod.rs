@@ -29,6 +29,7 @@ mod loading;
 mod lorry_gen;
 mod lot_props;
 mod lots;
+mod merged;
 mod mesh_util;
 mod motion;
 mod names;

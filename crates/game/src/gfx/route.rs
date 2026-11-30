@@ -694,6 +694,9 @@ fn route_mesh(world: &citysim_sim::World, route: &RouteView, shape: &RouteShape,
 struct Drawn {
     /// The glowing copy of the destination building and which one it is.
     copy: Option<(Entity, BuildingId)>,
+    /// The destination building's entity it was made for (none while its
+    /// chunk is drawn merged).
+    entity: Option<Entity>,
     buildings: Option<(u64, u64)>,
     /// Width factor the mesh was built for.
     k: f32,
@@ -727,43 +730,53 @@ fn draw_route(
         .map(|c| (c.translation().y / 110.0).clamp(1.0, 5.0))
         .unwrap_or(1.0);
     let k = (k * 4.0).round() / 4.0;
-    if !route.is_changed() && drawn.buildings == Some(key) && drawn.k == k {
+    let dest_entity = route
+        .destination
+        .and_then(|d| d.building)
+        .and_then(|b| index.0.get(&b))
+        .and_then(|d| d.entity);
+    if !route.is_changed() && drawn.buildings == Some(key) && drawn.k == k && drawn.entity == dest_entity {
         return;
     }
+    drawn.entity = dest_entity;
     drawn.k = k;
     // The destination building glows (re-made when buildings were rebuilt).
     let dest = route
         .destination
         .and_then(|d| d.building)
         .filter(|_| route.state != RouteState::None);
-    if drawn.copy.map(|c| c.1) != dest || drawn.buildings != Some(key) {
+    if drawn.copy.map(|c| c.1) != dest || drawn.buildings != Some(key) || drawn.entity != dest_entity {
         if let Some((c, _)) = drawn.copy.take() {
             commands.entity(c).try_despawn();
         }
         if let Some(b) = dest
-            && let Some(&(parent, model, model_tf)) = index.0.get(&b)
+            && let Some(d) = index.0.get(&b).copied()
         {
-            let (detail, _) = models.get(model, &mut meshes);
-            let mut tf = model_tf;
+            let (detail, _) = models.get(d.key, &mut meshes);
+            let mut tf = d.model_tf;
             tf.scale *= Vec3::new(1.02, 1.012, 1.02);
+            // Under the building's entity; where it has none (drawn
+            // merged), where it stands.
             let copy = commands
                 .spawn((
                     RouteGlow,
                     Mesh3d(detail),
                     MeshMaterial3d(mats.glow.clone()),
-                    tf,
+                    if d.entity.is_some() { tf } else { d.tf * tf },
                     NotShadowCaster,
                 ))
                 .id();
-            commands.queue(move |world: &mut World| {
-                if world.get_entity(parent).is_ok() {
-                    if let Ok(mut c) = world.get_entity_mut(copy) {
-                        c.insert(ChildOf(parent));
+            if let Some(parent) = d.entity {
+                commands.queue(move |world: &mut World| {
+                    if world.get_entity(parent).is_ok() {
+                        if let Ok(mut c) = world.get_entity_mut(copy) {
+                            c.insert(ChildOf(parent));
+                        }
+                    } else if let Ok(c) = world.get_entity_mut(copy) {
+                        c.despawn();
                     }
-                } else if let Ok(c) = world.get_entity_mut(copy) {
-                    c.despawn();
-                }
-            });
+                });
+            }
             drawn.copy = Some((copy, b));
         }
     }

@@ -124,8 +124,8 @@ fn near_and_middle_models_cross_fade_instead_of_swapping() {
         .fold(Vec2::ZERO, |a, b| a + b)
         / w.buildings.len().max(1) as f32;
     let mut app = app(w, GraphicsQuality::High);
-    // Far away: middle models only.
-    camera_at(&mut app, Vec3::new(centre.x + 900.0, 60.0, centre.y));
+    // Further out (but in the band drawn as entities): middle models only.
+    camera_at(&mut app, Vec3::new(centre.x + 400.0, 60.0, centre.y));
     settle(&mut app);
     let fade = near_fade(GraphicsQuality::High);
     let (with, without) = pairs(&mut app, fade.clone());
@@ -145,9 +145,74 @@ fn near_and_middle_models_cross_fade_instead_of_swapping() {
     *app.world_mut().resource_mut::<GraphicsQuality>() = GraphicsQuality::Low;
     settle(&mut app);
     assert_eq!(pairs(&mut app, None).0, 0);
-    // Back far away at High: taken out again.
+    // Back further out at High: taken out again.
     *app.world_mut().resource_mut::<GraphicsQuality>() = GraphicsQuality::High;
-    camera_at(&mut app, Vec3::new(centre.x + 900.0, 60.0, centre.y));
+    camera_at(&mut app, Vec3::new(centre.x + 400.0, 60.0, centre.y));
     settle(&mut app);
     assert_eq!(pairs(&mut app, near_fade(GraphicsQuality::High)).0, 0);
+}
+
+/// (Building entities drawn, merged chunk entities shown, their triangles.)
+fn drawn(app: &mut App) -> (usize, usize, usize) {
+    let w = app.world_mut();
+    let buildings = w
+        .query_filtered::<(), With<super::buildings::BuildingVisual>>()
+        .iter(w)
+        .count();
+    let mut q = w.query_filtered::<(&Mesh3d, &Visibility), With<super::buildings::MergedBuildings>>();
+    let meshes = w.resource::<Assets<Mesh>>();
+    let (mut merged, mut tris) = (0, 0);
+    for (m, v) in q.iter(w) {
+        if *v != Visibility::Hidden {
+            merged += 1;
+            tris += meshes
+                .get(&m.0)
+                .map_or(0, |mesh| super::mesh_util::mesh_triangles(m.0.id(), mesh));
+        }
+    }
+    (buildings, merged, tris)
+}
+
+#[test]
+fn far_chunks_are_one_merged_mesh_of_the_distant_models_and_come_back_as_entities() {
+    let w = town();
+    let n = w.buildings.len();
+    let centre = w
+        .buildings
+        .values()
+        .map(|b| Vec2::from(b.center()))
+        .fold(Vec2::ZERO, |a, b| a + b)
+        / n.max(1) as f32;
+    let mut app = app(w, GraphicsQuality::High);
+    camera_at(&mut app, Vec3::new(centre.x, 60.0, centre.y));
+    settle(&mut app);
+    let (near, merged, _) = drawn(&mut app);
+    assert_eq!((near, merged), (n, 0), "near the camera every building is an entity");
+    // Far away: no building entity, the chunks merged, holding exactly the
+    // distant models the entities would show.
+    camera_at(&mut app, Vec3::new(centre.x + 1500.0, 300.0, centre.y));
+    settle(&mut app);
+    let (far, merged, tris) = drawn(&mut app);
+    assert_eq!(far, 0);
+    assert!(merged > 0);
+    let want: usize = {
+        let w = app.world_mut();
+        let keys: Vec<_> = {
+            let sim = w.resource::<SimWorld>();
+            sim.world
+                .buildings
+                .values()
+                .map(|b| super::buildings::model_key(&sim.world, b))
+                .collect()
+        };
+        keys.into_iter()
+            .map(|k| super::building_gen::generate(k, super::building_gen::Lod::Far).triangle_count())
+            .sum()
+    };
+    assert_eq!(tris, want);
+    // Back: entities again, the merged meshes hidden.
+    camera_at(&mut app, Vec3::new(centre.x, 60.0, centre.y));
+    settle(&mut app);
+    assert_eq!(drawn(&mut app).0, n);
+    assert_eq!(drawn(&mut app).1, 0);
 }

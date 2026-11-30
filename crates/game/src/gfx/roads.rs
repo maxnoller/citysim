@@ -27,7 +27,16 @@ struct RoadChunks {
     /// mesh entities (`None` while that mesh would be empty: Bevy warns
     /// about meshes without vertices).
     chunks: HashMap<IVec2, (u64, Option<Entity>, Option<Entity>)>,
+    /// Per chunk: the small street furniture's entity (drawn near the
+    /// camera only, `SMALL_RANGE`; its mesh is local to the chunk centre).
+    small: HashMap<IVec2, Entity>,
 }
+
+/// Where a road chunk's small street furniture (benches, bins, bollards,
+/// cycle stands, columns, parking signs, manholes, gratings: a few pixels
+/// beyond) fades out, metres from the chunk's centre: everything of it
+/// within about 150 m of the camera is drawn, nothing beyond about 370 m.
+const SMALL_RANGE: std::ops::Range<f32> = 240.0..280.0;
 
 /// Additive material of the street lamps' light pools; its brightness
 /// follows the night (set by `daynight`).
@@ -209,6 +218,9 @@ fn rebuild_roads(
                 commands.entity(e).despawn();
             }
         }
+        if let Some(e) = state.small.remove(&c) {
+            commands.entity(e).despawn();
+        }
     }
     // A quality switch shares the frame's re-mesh budget with the trees;
     // an edit's chunks share the frame's rebuild budget with the other
@@ -231,6 +243,7 @@ fn rebuild_roads(
             break;
         }
         let mut m = MeshBuilder::new();
+        let mut small = MeshBuilder::new();
         let mut glow = MeshBuilder::new();
         for &i in nodes.get(&c).map(Vec::as_slice).unwrap_or(&[]) {
             road_geom::mesh_node(&mut m, &layout.nodes[i]);
@@ -242,12 +255,47 @@ fn rebuild_roads(
         }
         for &i in segs.get(&c).map(Vec::as_slice).unwrap_or(&[]) {
             road_geom::mesh_segment(&mut m, &layout.segs[i]);
-            road_geom::road_detail(&mut m, &layout.segs[i], furniture);
+            road_geom::road_detail(&mut m, &mut small, &layout.segs[i], furniture);
             for (_, tip) in road_geom::lamp_spots(&layout.segs[i]) {
                 road_geom::light_pool(&mut glow, tip, POOL_R, road_geom::WALK_Y + 0.025, Color::WHITE);
             }
         }
         rebuilt += 1;
+        // The small furniture, local to the chunk centre (the fade is
+        // measured from the entity's origin).
+        let centre = Vec3::new((c.x as f32 + 0.5) * CHUNK, 0.0, (c.y as f32 + 0.5) * CHUNK);
+        small.translate(-centre);
+        match (state.small.get(&c).copied(), small.is_empty()) {
+            (Some(ent), false) => {
+                commands
+                    .entity(ent)
+                    .insert((Mesh3d(meshes.add(small.build())), Visibility::Inherited));
+            }
+            (None, false) => {
+                state.small.insert(
+                    c,
+                    commands
+                        .spawn((
+                            Name::new(format!("Road furniture {c}")),
+                            Mesh3d(meshes.add(small.build())),
+                            MeshMaterial3d(mats.lit.clone()),
+                            Transform::from_translation(centre),
+                            Visibility::Inherited,
+                            bevy::camera::visibility::VisibilityRange {
+                                start_margin: 0.0..0.0,
+                                end_margin: SMALL_RANGE,
+                                use_aabb: false,
+                            },
+                        ))
+                        .id(),
+                );
+            }
+            // Hidden, never without its mesh (see `cursor.rs`).
+            (Some(ent), true) => {
+                commands.entity(ent).insert(Visibility::Hidden);
+            }
+            (None, true) => {}
+        }
         let (h, e, g) = state.chunks.entry(c).or_insert((hash, None, None));
         *h = hash;
         // A chunk can hold a node without a surface of its own, and most

@@ -93,7 +93,8 @@ fn drawn_entity(app: &App, id: BuildingId) -> Entity {
         .0
         .get(&id)
         .expect("building drawn")
-        .0
+        .entity
+        .expect("drawn as an entity (no camera: every chunk is)")
 }
 
 #[test]

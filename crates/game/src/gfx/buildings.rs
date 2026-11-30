@@ -34,39 +34,61 @@ pub const SITE_TICKS: u64 = 3 * citysim_sim::balance::TICKS_PER_HOUR as u64;
 /// Camera distance (m) where buildings cross-fade to their distant model.
 pub const LOD_DISTANCE: std::ops::Range<f32> = 430.0..470.0;
 
-/// A building's models: the near one only once a building of this key has
-/// come close to the camera (most never do), the middle and distant ones
-/// from the start.
-#[derive(Clone)]
+/// A building's models on the GPU: the near one only once a building of this
+/// key has come close to the camera (most never do), the middle and distant
+/// ones while a building drawn as an entity uses them (`evict_models` lets go
+/// of the others; they come back from their geometry kept on the CPU).
+#[derive(Clone, Default)]
 struct Models {
     near: Option<Handle<Mesh>>,
-    mid: Handle<Mesh>,
-    far: Handle<Mesh>,
+    mid: Option<Handle<Mesh>>,
+    far: Option<Handle<Mesh>>,
 }
 
-/// Cache of generated building models per key. The meshes live on the GPU
-/// only (`MeshBuilder::build_gpu`).
+type Geometry = std::sync::Arc<super::mesh_util::MeshBuilder>;
+
+/// Cache of generated building models per key: their geometry (on the CPU,
+/// for the merged far meshes and to upload again) and their meshes (GPU
+/// only, `MeshBuilder::build_gpu`).
 #[derive(Resource, Default)]
 pub struct BuildingModels {
     meshes: HashMap<ModelKey, Models>,
+    mid_cpu: HashMap<ModelKey, Geometry>,
+    far_cpu: HashMap<ModelKey, Geometry>,
     emitters: HashMap<ModelKey, Vec<Vec3>>,
     driveways: HashMap<ModelKey, Vec<(f32, f32)>>,
     doors: HashMap<ModelKey, Vec<Vec2>>,
     sites: HashMap<(ModelKey, u8), Handle<Mesh>>,
+    /// When each near model was last used near the camera (seconds).
+    near_seen: HashMap<ModelKey, f32>,
 }
 
-/// One generated model: middle and distant meshes, smoke emitters and
-/// driveways.
-type Generated = (ModelKey, [Mesh; 2], Vec<Vec3>, Vec<(f32, f32)>, Vec<Vec2>);
+/// Near models are kept this long after a building of their key was last
+/// near the camera (zooming out and back in finds them made), and at most
+/// this many (the most recently used).
+const NEAR_KEEP_S: f32 = 60.0;
+const NEAR_KEPT: usize = 300;
+
+/// One generated model: middle and distant geometry, smoke emitters,
+/// driveways and doors.
+type Generated = (ModelKey, Geometry, Geometry, Vec<Vec3>, Vec<(f32, f32)>, Vec<Vec2>);
 
 fn generate_pair(key: ModelKey) -> Generated {
     let mut mid = building_gen::generate(key, Lod::Mid);
     let emitters = std::mem::take(&mut mid.emitters);
     let driveways = std::mem::take(&mut mid.driveways);
     let doors = mid.doors.iter().map(|p| Vec2::new(p.x, p.z)).collect();
+    mid.doors.clear();
+    mid.spots.clear();
+    let mut far = building_gen::generate(key, Lod::Far);
+    far.emitters.clear();
+    far.driveways.clear();
+    far.doors.clear();
+    far.spots.clear();
     (
         key,
-        [mid.build_gpu(), building_gen::generate(key, Lod::Far).build_gpu()],
+        std::sync::Arc::new(mid),
+        std::sync::Arc::new(far),
         emitters,
         driveways,
         doors,
@@ -106,25 +128,20 @@ impl BuildingModels {
 
     /// Generate the middle and distant models of `keys` not yet cached,
     /// side by side (a loaded city needs hundreds at once).
-    pub fn prepare(&mut self, keys: impl IntoIterator<Item = ModelKey>, meshes: &mut Assets<Mesh>) {
-        let mut todo: Vec<ModelKey> = keys.into_iter().filter(|k| !self.meshes.contains_key(k)).collect();
+    pub fn prepare(&mut self, keys: impl IntoIterator<Item = ModelKey>, _meshes: &mut Assets<Mesh>) {
+        let mut todo: Vec<ModelKey> = keys.into_iter().filter(|k| !self.far_cpu.contains_key(k)).collect();
         todo.sort_by_key(|k| (k.kind as u8, k.form as u8, k.cells, k.level, k.variant));
         todo.dedup();
         if todo.is_empty() {
             return;
         }
-        for (key, [mid, far], emitters, driveways, doors) in in_parallel(todo, generate_pair) {
+        for (key, mid, far, emitters, driveways, doors) in in_parallel(todo, generate_pair) {
+            self.mid_cpu.insert(key, mid);
+            self.far_cpu.insert(key, far);
             self.emitters.insert(key, emitters);
             self.driveways.insert(key, driveways);
             self.doors.insert(key, doors);
-            self.meshes.insert(
-                key,
-                Models {
-                    near: None,
-                    mid: add_gpu(meshes, mid),
-                    far: add_gpu(meshes, far),
-                },
-            );
+            self.meshes.entry(key).or_default();
         }
     }
 
@@ -155,8 +172,51 @@ impl BuildingModels {
     /// The (middle, distant) models of `key`.
     pub fn get(&mut self, key: ModelKey, meshes: &mut Assets<Mesh>) -> (Handle<Mesh>, Handle<Mesh>) {
         self.prepare([key], meshes);
-        let m = &self.meshes[&key];
-        (m.mid.clone(), m.far.clone())
+        let upload = |g: &Geometry, meshes: &mut Assets<Mesh>| add_gpu(meshes, g.as_ref().clone().build_gpu());
+        let m = self.meshes.entry(key).or_default();
+        let mid = m.mid.get_or_insert_with(|| upload(&self.mid_cpu[&key], meshes)).clone();
+        let far = m.far.get_or_insert_with(|| upload(&self.far_cpu[&key], meshes)).clone();
+        (mid, far)
+    }
+
+    /// Let go of the meshes of models no building drawn as an entity uses
+    /// (`used`), and of near models no building near the camera has had for
+    /// `NEAR_KEEP_S` (`near_used` now; at most `NEAR_KEPT`, the most recently
+    /// used): the entities hold their own handles, so what is shown stays.
+    fn evict(
+        &mut self,
+        used: &std::collections::HashSet<ModelKey>,
+        near_used: &std::collections::HashSet<ModelKey>,
+        now: f32,
+    ) {
+        for k in near_used {
+            self.near_seen.insert(*k, now);
+        }
+        let mut kept: Vec<(f32, ModelKey)> = Vec::new();
+        for (k, m) in self.meshes.iter_mut() {
+            if !used.contains(k) {
+                m.mid = None;
+                m.far = None;
+            }
+            if m.near.is_some() {
+                let seen = self.near_seen.get(k).copied().unwrap_or(f32::NEG_INFINITY);
+                if now - seen > NEAR_KEEP_S {
+                    m.near = None;
+                } else {
+                    kept.push((seen, *k));
+                }
+            }
+        }
+        if kept.len() > NEAR_KEPT {
+            kept.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, k) in &kept[NEAR_KEPT..] {
+                if let Some(m) = self.meshes.get_mut(k) {
+                    m.near = None;
+                }
+            }
+        }
+        self.near_seen
+            .retain(|k, _| self.meshes.get(k).is_some_and(|m| m.near.is_some()));
     }
 
     /// Driveway x ranges at the lot front, in model space (after `get`).
@@ -168,6 +228,11 @@ impl BuildingModels {
     /// `get`.
     pub fn doors(&self, key: ModelKey) -> &[Vec2] {
         self.doors.get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The distant model's geometry (after `get`).
+    fn far_model(&self, key: ModelKey) -> Option<std::sync::Arc<super::mesh_util::MeshBuilder>> {
+        self.far_cpu.get(&key).cloned()
     }
 
     /// Chimney tops that smoke, in model space (after `get`).
@@ -344,13 +409,62 @@ fn swap_near(
     }
 }
 
+/// Seconds between two looks at which models' meshes are still used.
+const EVICT_EVERY_S: f32 = 2.0;
+/// Near models are kept for buildings this much beyond the distance where
+/// they are put in (a camera moving to and fro does not make them again).
+const NEAR_KEEP_M: f32 = 150.0;
+
+/// Every `EVICT_EVERY_S`, let go of the meshes of models nothing near the
+/// camera uses (`BuildingModels::evict`): the middle and distant meshes of
+/// keys no building drawn as an entity has, the near meshes of keys no
+/// building within reach of the near band has. Their geometry stays on the
+/// CPU (the near model is made again when needed).
+fn evict_models(
+    time: Res<Time<Real>>,
+    applied: Option<Res<QualityApplied>>,
+    requested: Res<GraphicsQuality>,
+    spawned: Res<Spawned>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
+    mut models: ResMut<BuildingModels>,
+    mut since: Local<f32>,
+) {
+    *since += time.delta_secs();
+    if *since < EVICT_EVERY_S {
+        return;
+    }
+    *since = 0.0;
+    let eye = cams.single().ok().map(GlobalTransform::translation);
+    let reach = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested))
+        .map_or(0.0, |f| f.end + NEAR_DROP + NEAR_KEEP_M);
+    let mut used = std::collections::HashSet::new();
+    let mut near_used = std::collections::HashSet::new();
+    for d in spawned.entities.values().filter(|d| d.entity.is_some()) {
+        used.insert(d.key);
+        if eye.is_none_or(|e| d.tf.translation.distance(e) < reach) {
+            near_used.insert(d.key);
+        }
+    }
+    models.evict(&used, &near_used, time.elapsed_secs());
+}
+
 #[derive(Component)]
 pub(super) struct BuildingVisual;
 
-/// Drawn building per sim building: (parent entity, model key, model child
-/// transform). Highlights draw over these.
+/// A building as drawn: its entity (none while its chunk is drawn merged,
+/// far from the camera), its model, the model's transform under the entity
+/// and the entity's own.
+#[derive(Clone, Copy, Debug)]
+pub struct DrawnBuilding {
+    pub entity: Option<Entity>,
+    pub key: ModelKey,
+    pub model_tf: Transform,
+    pub tf: Transform,
+}
+
+/// Drawn building per sim building. Highlights draw over these.
 #[derive(Resource, Default)]
-pub struct BuildingEntities(pub HashMap<BuildingId, (Entity, ModelKey, Transform)>);
+pub struct BuildingEntities(pub HashMap<BuildingId, DrawnBuilding>);
 
 /// Where driveways meet the road side (sim metres): street furniture keeps
 /// clear of them. `version` changes whenever the set changes.
@@ -427,10 +541,63 @@ pub(super) struct Shrinking {
     start: f32,
 }
 
+/// One building as drawn (see [`DrawnBuilding`]).
+#[derive(Clone, Copy)]
+struct Drawn {
+    entity: Option<Entity>,
+    key: ModelKey,
+    pose: [u32; 3],
+    inset: Inset,
+    tf: Transform,
+    model_tf: Transform,
+    /// Its entity shows a building site (sites are entities wherever they
+    /// are; they are few).
+    site: bool,
+}
+
+impl Drawn {
+    fn public(&self) -> DrawnBuilding {
+        DrawnBuilding {
+            entity: self.entity,
+            key: self.key,
+            model_tf: self.model_tf,
+            tf: self.tf,
+        }
+    }
+}
+
+/// A chunk of buildings (`BCHUNK_M`): drawn as entities near the camera,
+/// as one merged mesh of their distant models beyond (`merged`).
 #[derive(Default)]
+struct BandChunk {
+    /// Drawn as entities (else merged).
+    entities: bool,
+    members: Vec<BuildingId>,
+    /// The merged mesh's entity and the hash of what it holds.
+    merged: Option<Entity>,
+    merged_hash: Option<u64>,
+}
+
+/// Where buildings are drawn as entities: chunks whose nearest point is
+/// within `enter` of the camera (until beyond `leave`). Beyond, every
+/// building is past the middle / distant cross-fade (`LOD_DISTANCE`), so
+/// the merged distant models are exactly what the entities would show.
+const BAND: super::merged::Band = super::merged::Band {
+    size: BCHUNK_M,
+    enter: LOD_DISTANCE.end + 50.0,
+    leave: LOD_DISTANCE.end + 90.0,
+};
+
+#[derive(Resource, Default)]
 struct Spawned {
     key: Option<((u64, u64), (u64, u64))>,
-    entities: HashMap<BuildingId, (Entity, ModelKey, [u32; 3], Inset)>,
+    entities: HashMap<BuildingId, Drawn>,
+    /// Chunks with buildings, by `BCHUNK_M` chunk.
+    bands: HashMap<IVec2, BandChunk>,
+    /// Chunks whose merged mesh may be out of date.
+    stale: std::collections::HashSet<IVec2>,
+    /// Buildings without power (their models stay dark at night).
+    dark: std::collections::HashSet<BuildingId>,
     /// Roads key the fitted lots were made for.
     edges_key: Option<(u64, u64)>,
     /// Fitted lot per building (and the pose it was fitted for).
@@ -519,6 +686,7 @@ impl Plugin for BuildingsPlugin {
     fn build(&self, app: &mut App) {
         crate::gfx::follow::needed(app);
         app.init_resource::<BuildingModels>()
+            .init_resource::<Spawned>()
             .init_resource::<BuildingEntities>()
             .init_resource::<DrivewayMouths>()
             .init_resource::<BuildingDoors>()
@@ -528,10 +696,14 @@ impl Plugin for BuildingsPlugin {
                     sync_buildings
                         .in_set(BuildingsSync)
                         .in_set(super::follow::Rebuild::Buildings),
-                    advance_sites,
+                    advance_sites.in_set(BuildingsSync),
+                    band_buildings
+                        .in_set(BuildingsSync)
+                        .in_set(super::follow::Rebuild::Buildings),
                     animate_buildings,
                     swap_near,
                     brownout,
+                    evict_models,
                 )
                     .chain()
                     .in_set(GameSet::Render)
@@ -675,6 +847,57 @@ pub fn placement(b: &Building, inset: Inset) -> (Transform, Transform) {
     (tf, model_tf)
 }
 
+impl Spawned {
+    /// Note `id` as standing in chunk `c` (its merged mesh is redone).
+    fn join(&mut self, id: BuildingId, c: IVec2, eye: Option<Vec3>) {
+        let ch = self.bands.entry(c).or_insert_with(|| BandChunk {
+            entities: BAND.entities(eye, c, false),
+            ..default()
+        });
+        ch.members.push(id);
+        self.at.insert(id, c);
+        self.stale.insert(c);
+    }
+
+    /// `id` is no longer drawn where it was.
+    fn part(&mut self, id: BuildingId) {
+        if let Some(c) = self.at.remove(&id) {
+            if let Some(ch) = self.bands.get_mut(&c) {
+                ch.members.retain(|m| *m != id);
+            }
+            self.stale.insert(c);
+        }
+    }
+
+    /// Is chunk `c` drawn as entities?
+    fn as_entities(&self, c: IVec2) -> bool {
+        self.bands.get(&c).is_none_or(|ch| ch.entities)
+    }
+}
+
+/// Spawn a finished building's entity (its models under it).
+fn spawn_building(
+    commands: &mut Commands,
+    models: &mut BuildingModels,
+    meshes: &mut Assets<Mesh>,
+    mats: &WorldMaterials,
+    d: &Drawn,
+    grow: Option<f32>,
+) -> Entity {
+    let handles = models.get(d.key, meshes);
+    let mut ec = commands.spawn((BuildingVisual, Visibility::default()));
+    ec.with_children(|p| spawn_models(p, d.model_tf, d.key, &handles, mats));
+    match grow {
+        Some(now) => {
+            ec.insert((d.tf.with_scale(Vec3::new(0.9, 0.01, 0.9)), Growing { start: now }));
+        }
+        None => {
+            ec.insert(d.tf);
+        }
+    }
+    ec.id()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_buildings(
     mut commands: Commands,
@@ -683,7 +906,7 @@ fn sync_buildings(
     mats: Res<WorldMaterials>,
     mut models: ResMut<BuildingModels>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut spawned: Local<Spawned>,
+    mut spawned: ResMut<Spawned>,
     mut index: ResMut<BuildingEntities>,
     edges: Res<RoadEdges>,
     mut mouths: ResMut<DrivewayMouths>,
@@ -711,6 +934,7 @@ fn sync_buildings(
     let now = time.elapsed_secs();
     let world = &sim.world;
     let buildings = &world.buildings;
+    let eye = cams.single().ok().map(GlobalTransform::translation);
     // Only buildings in chunks a change reached are looked at again (all
     // of them for a new world or a change the log could not place).
     let full = reloaded || fresh || sp.dirty.all;
@@ -751,34 +975,49 @@ fn sync_buildings(
     };
     let tick = world.time.tick;
     let mut rebuilt: Vec<BuildingId> = Vec::new();
-    let at = &mut sp.at;
     let mut gone: Vec<BuildingId> = Vec::new();
-    sp.entities.retain(|id, (e, k, f, i)| {
-        // Out of reach of every change: as it was.
-        if !full && at.get(id).is_some_and(|c| !dirty.contains(*c)) {
-            return true;
+    let mut dropped: Vec<(BuildingId, Option<Entity>)> = Vec::new();
+    {
+        let at = &sp.at;
+        sp.entities.retain(|id, d| {
+            // Out of reach of every change: as it was.
+            if !full && at.get(id).is_some_and(|c| !dirty.contains(*c)) {
+                return true;
+            }
+            touched.push(*id);
+            let keep = buildings.get(*id).is_some_and(|b| {
+                !reloaded && model_key(world, b) == d.key && pose_key(b) == d.pose && inset_of(*id, b) == d.inset
+            });
+            if !buildings.contains_key(*id) {
+                gone.push(*id);
+            }
+            if !keep
+                && !reloaded
+                && let Some(b) = buildings.get(*id)
+                && rebuild_shows_site(d.key, model_key(world, b))
+            {
+                rebuilt.push(*id);
+            }
+            if !keep {
+                dropped.push((*id, d.entity));
+            }
+            keep
+        });
+    }
+    for (id, entity) in dropped {
+        // Near the camera it shrinks out; a merged one is just left out of
+        // its chunk's mesh.
+        let shown = sp.at.get(&id).is_none_or(|c| sp.as_entities(*c));
+        if let Some(e) = entity {
+            if shown && !reloaded {
+                commands.entity(e).remove::<Growing>().insert(Shrinking { start: now });
+            } else {
+                commands.entity(e).despawn();
+            }
         }
-        touched.push(*id);
-        let keep = buildings
-            .get(*id)
-            .is_some_and(|b| !reloaded && model_key(world, b) == *k && pose_key(b) == *f && inset_of(*id, b) == *i);
-        if !buildings.contains_key(*id) {
-            gone.push(*id);
-        }
-        if !keep
-            && !reloaded
-            && let Some(b) = buildings.get(*id)
-            && rebuild_shows_site(*k, model_key(world, b))
-        {
-            rebuilt.push(*id);
-        }
-        if !keep {
-            commands.entity(*e).remove::<Growing>().insert(Shrinking { start: now });
-            index.0.remove(id);
-            at.remove(id);
-        }
-        keep
-    });
+        index.0.remove(&id);
+        sp.part(id);
+    }
     for id in rebuilt {
         sp.rebuilt.insert(id, tick);
     }
@@ -788,23 +1027,31 @@ fn sync_buildings(
         .iter()
         .filter(|(id, b)| near(b) && !sp.entities.contains_key(id))
         .collect();
+    for (_, b) in &missing {
+        let c = chunk(b);
+        sp.bands.entry(c).or_insert_with(|| BandChunk {
+            entities: BAND.entities(eye, c, false),
+            ..default()
+        });
+    }
     if fresh {
-        let eye = cams
-            .single()
-            .map_or(Vec2::ZERO, |t| Vec2::new(t.translation().x, t.translation().z));
-        missing.sort_by(|a, b| {
-            let d = |b: &Building| Vec2::from(b.center()).distance_squared(eye);
+        // A loaded world: the buildings drawn as entities spawn
+        // `FILL_PER_FRAME` a frame, nearest the camera first; those drawn
+        // merged need no entity and all join their chunks at once.
+        let flat = eye.map_or(Vec2::ZERO, |e| Vec2::new(e.x, e.z));
+        let (mut ents, merged): (Vec<_>, Vec<_>) = missing.into_iter().partition(|(_, b)| sp.as_entities(chunk(b)));
+        ents.sort_by(|a, b| {
+            let d = |b: &Building| Vec2::from(b.center()).distance_squared(flat);
             d(a.1).total_cmp(&d(b.1))
         });
-        if missing.len() <= FILL_PER_FRAME {
+        if ents.len() <= FILL_PER_FRAME {
             sp.filling = false;
         }
-        missing.truncate(FILL_PER_FRAME);
+        ents.truncate(FILL_PER_FRAME);
+        missing = merged;
+        missing.extend(ents);
     }
     touched.extend(missing.iter().map(|(id, _)| *id));
-    for (id, b) in &missing {
-        sp.at.insert(*id, chunk(b));
-    }
     // New models for this frame, generated side by side.
     models.prepare(missing.iter().map(|(_, b)| model_key(world, b)), &mut meshes);
     for (id, b) in missing {
@@ -816,6 +1063,16 @@ fn sync_buildings(
         let (tf, model_tf) = placement(b, inset);
         let start = sp.rebuilt.get(&id).copied().unwrap_or(b.created_tick);
         let age = world.time.tick.saturating_sub(start);
+        let c = chunk(b);
+        let mut d = Drawn {
+            entity: None,
+            key: mk,
+            pose: pose_key(b),
+            inset,
+            tf,
+            model_tf,
+            site: false,
+        };
         // (A placed building stands at once: the player's own, working from the click.)
         if !fresh
             && !b.is_placed()
@@ -837,20 +1094,21 @@ fn sync_buildings(
             ec.with_children(|p| {
                 p.spawn((model_tf, Mesh3d(mesh), MeshMaterial3d(mats.lit.clone())));
             });
-            index.0.insert(id, (ec.id(), mk, model_tf));
-            sp.entities.insert(id, (ec.id(), mk, pose_key(b), inset));
-            continue;
+            d.entity = Some(ec.id());
+            d.site = true;
+        } else if sp.as_entities(c) {
+            d.entity = Some(spawn_building(
+                &mut commands,
+                &mut models,
+                &mut meshes,
+                &mats,
+                &d,
+                young.then_some(now),
+            ));
         }
-        let handles = models.get(mk, &mut meshes);
-        let mut ec = commands.spawn((BuildingVisual, Visibility::default()));
-        ec.with_children(|p| spawn_models(p, model_tf, mk, &handles, &mats));
-        if young {
-            ec.insert((tf.with_scale(Vec3::new(0.9, 0.01, 0.9)), Growing { start: now }));
-        } else {
-            ec.insert(tf);
-        }
-        index.0.insert(id, (ec.id(), mk, model_tf));
-        sp.entities.insert(id, (ec.id(), mk, pose_key(b), inset));
+        index.0.insert(id, d.public());
+        sp.entities.insert(id, d);
+        sp.join(id, c, eye);
     }
     for id in gone {
         insets.remove(&id);
@@ -871,13 +1129,14 @@ fn sync_buildings(
     };
     let mut marks_changed = full;
     for id in ids {
-        let Some(((_, key, _, inset), b)) = sp.entities.get(&id).zip(buildings.get(id)) else {
+        let Some((d, b)) = sp.entities.get(&id).zip(buildings.get(id)) else {
             marks_changed |= sp.marks.remove(&id).is_some();
             continue;
         };
+        let (key, inset) = (d.key, d.inset);
         let lot = lot_of(b);
         let ds: Vec<Vec2> = models
-            .doors(*key)
+            .doors(key)
             .iter()
             .map(|d| {
                 lot.world(Vec2::new(
@@ -887,7 +1146,7 @@ fn sync_buildings(
             })
             .collect();
         let ms: Vec<Vec2> = models
-            .driveways(*key)
+            .driveways(key)
             .iter()
             .map(|&(x0, x1)| {
                 let x = (x0 + x1) * 0.5;
@@ -924,7 +1183,7 @@ fn sync_buildings(
 }
 
 /// Move building sites on: foundations -> frame -> the finished building
-/// (which then grows in).
+/// (which then grows in; in a chunk drawn merged it joins the merged mesh).
 #[allow(clippy::too_many_arguments)]
 fn advance_sites(
     mut commands: Commands,
@@ -933,6 +1192,8 @@ fn advance_sites(
     mats: Res<WorldMaterials>,
     mut models: ResMut<BuildingModels>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut spawned: ResMut<Spawned>,
+    mut index: ResMut<BuildingEntities>,
     mut sites: Query<(Entity, &mut Site, &mut Transform, &Children), Without<Shrinking>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("buildings::advance_sites");
@@ -958,6 +1219,22 @@ fn advance_sites(
                 });
             }
             None => {
+                let sp = &mut *spawned;
+                let merged = sp.at.get(&site.id).is_some_and(|c| !sp.as_entities(*c));
+                if let Some(d) = sp.entities.get_mut(&site.id) {
+                    d.site = false;
+                    if merged {
+                        d.entity = None;
+                    }
+                    index.0.insert(site.id, d.public());
+                }
+                if let Some(c) = sp.at.get(&site.id).copied() {
+                    sp.stale.insert(c);
+                }
+                if merged {
+                    commands.entity(e).despawn();
+                    continue;
+                }
                 let handles = models.get(site.key, &mut meshes);
                 tf.scale = Vec3::new(0.9, 0.01, 0.9);
                 commands
@@ -969,6 +1246,242 @@ fn advance_sites(
                     .with_children(|p| spawn_models(p, model_tf, site.key, &handles, &mats));
             }
         }
+    }
+}
+
+/// Buildings spawned per frame for chunks coming into the camera's band.
+const BAND_SPAWN_PER_FRAME: usize = FILL_PER_FRAME;
+
+/// What a chunk's merged mesh holds: its finished buildings' models,
+/// places and power (in a fixed order).
+fn merged_hash(sp: &Spawned, ch: &BandChunk) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut ids: Vec<BuildingId> = ch.members.clone();
+    ids.sort();
+    for id in ids {
+        let Some(d) = sp.entities.get(&id).filter(|d| !d.site) else {
+            continue;
+        };
+        id.hash(&mut h);
+        d.key.hash(&mut h);
+        for v in [d.tf.translation, d.model_tf.translation, d.model_tf.scale] {
+            v.to_array().map(f32::to_bits).hash(&mut h);
+        }
+        d.tf.rotation.to_array().map(f32::to_bits).hash(&mut h);
+        sp.dark.contains(&id).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The merged mesh of a chunk's finished buildings' distant models (local
+/// to the chunk's centre), or none if it has none.
+fn merged_mesh(sp: &Spawned, ch: &BandChunk, models: &BuildingModels, c: IVec2) -> Option<Mesh> {
+    let centre = super::merged::chunk_centre(c, BCHUNK_M);
+    let to_local = Transform::from_translation(-centre);
+    let mut out = super::mesh_util::MeshBuilder::new();
+    let mut ids: Vec<BuildingId> = ch.members.clone();
+    ids.sort();
+    for id in ids {
+        let Some(d) = sp.entities.get(&id).filter(|d| !d.site) else {
+            continue;
+        };
+        let Some(model) = models.far_model(d.key) else { continue };
+        let world = d.tf * d.model_tf;
+        super::merged::append(
+            &mut out,
+            &model,
+            (to_local * world).compute_affine(),
+            world.translation,
+            sp.dark.contains(&id),
+        );
+    }
+    (!out.is_empty()).then(|| out.build_gpu())
+}
+
+/// The merged far meshes' entities.
+#[derive(Component)]
+pub(super) struct MergedBuildings;
+
+/// Draw each chunk of buildings as entities near the camera and as one
+/// merged mesh beyond (`BAND`), switching in one frame when the camera
+/// moves; keep the merged meshes up to date with what changed (in the
+/// frame's rebuild budget).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn band_buildings(
+    mut commands: Commands,
+    mats: Res<WorldMaterials>,
+    mut models: ResMut<BuildingModels>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut spawned: ResMut<Spawned>,
+    mut index: ResMut<BuildingEntities>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
+    growing: Query<(), Or<(With<Growing>, With<Shrinking>)>>,
+    budget: Res<super::follow::RebuildBudget>,
+) {
+    let _t = crate::gfx::dev::systimes::time("buildings::band_buildings");
+    let share = budget.share();
+    let eye = cams.single().ok().map(GlobalTransform::translation);
+    let sp = &mut *spawned;
+    sp.bands.retain(|c, ch| {
+        if ch.members.is_empty() {
+            if let Some(e) = ch.merged {
+                commands.entity(e).despawn();
+            }
+            sp.stale.remove(c);
+            return false;
+        }
+        true
+    });
+    // Chunks to change over, nearest first.
+    let mut turn: Vec<(f32, IVec2, bool)> = sp
+        .bands
+        .iter()
+        .filter_map(|(c, ch)| {
+            let want = BAND.entities(eye, *c, ch.entities);
+            (want != ch.entities).then(|| {
+                let d = eye.map_or(0.0, |e| super::merged::chunk_distance(e, *c, BCHUNK_M));
+                (d, *c, want)
+            })
+        })
+        .collect();
+    turn.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut spawned_now = 0;
+    let mut built = 0;
+    for (_, c, want) in turn {
+        if want {
+            // Into the band: its buildings become entities (the merged
+            // mesh hides once they all are).
+            let members = sp.bands[&c].members.clone();
+            let mut all = true;
+            for id in members {
+                let Some(d) = sp.entities.get(&id).copied() else {
+                    continue;
+                };
+                if d.entity.is_some() {
+                    continue;
+                }
+                if spawned_now >= BAND_SPAWN_PER_FRAME {
+                    all = false;
+                    break;
+                }
+                let e = spawn_building(&mut commands, &mut models, &mut meshes, &mats, &d, None);
+                spawned_now += 1;
+                if let Some(d) = sp.entities.get_mut(&id) {
+                    d.entity = Some(e);
+                    index.0.insert(id, d.public());
+                }
+            }
+            if all {
+                let ch = sp.bands.get_mut(&c).expect("chunk");
+                ch.entities = true;
+                if let Some(e) = ch.merged {
+                    commands.entity(e).insert(Visibility::Hidden);
+                }
+            }
+        } else {
+            // Out of the band: once its merged mesh is up to date, the
+            // finished buildings' entities go (sites stay; a building still
+            // growing or shrinking finishes first).
+            if sp.bands[&c].members.iter().any(|id| {
+                sp.entities
+                    .get(id)
+                    .and_then(|d| d.entity)
+                    .is_some_and(|e| growing.contains(e))
+            }) {
+                continue;
+            }
+            if sp.stale.contains(&c) || sp.bands[&c].merged_hash.is_none() {
+                if built > 0 && !share.may_start(built) {
+                    continue;
+                }
+                rebuild_merged(&mut commands, sp, &models, &mut meshes, &mats, c, false);
+                built += 1;
+            }
+            let members = sp.bands[&c].members.clone();
+            for id in members {
+                if let Some(d) = sp.entities.get_mut(&id)
+                    && !d.site
+                    && let Some(e) = d.entity.take()
+                {
+                    commands.entity(e).despawn();
+                    index.0.insert(id, d.public());
+                }
+            }
+            let ch = sp.bands.get_mut(&c).expect("chunk");
+            ch.entities = false;
+            if let Some(e) = ch.merged {
+                commands.entity(e).insert(Visibility::Inherited);
+            }
+        }
+    }
+    // Merged meshes of chunks something changed in (drawn merged now: the
+    // others are redone when they leave the band).
+    let mut stale: Vec<IVec2> = sp
+        .stale
+        .iter()
+        .copied()
+        .filter(|c| sp.bands.get(c).is_some_and(|ch| !ch.entities))
+        .collect();
+    stale.sort_by_key(|c| (c.y, c.x));
+    for c in stale {
+        if !share.may_start(built) {
+            break;
+        }
+        rebuild_merged(&mut commands, sp, &models, &mut meshes, &mats, c, true);
+        built += 1;
+    }
+}
+
+/// Bring chunk `c`'s merged mesh up to date (`show`: and show it).
+fn rebuild_merged(
+    commands: &mut Commands,
+    sp: &mut Spawned,
+    models: &BuildingModels,
+    meshes: &mut Assets<Mesh>,
+    mats: &WorldMaterials,
+    c: IVec2,
+    show: bool,
+) {
+    sp.stale.remove(&c);
+    let Some(ch) = sp.bands.get(&c) else { return };
+    let hash = merged_hash(sp, ch);
+    if ch.merged_hash == Some(hash) {
+        return;
+    }
+    let mesh = merged_mesh(sp, ch, models, c);
+    let ch = sp.bands.get_mut(&c).expect("chunk");
+    ch.merged_hash = Some(hash);
+    let vis = if show && mesh.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    match (mesh, ch.merged) {
+        (Some(m), Some(e)) => {
+            commands
+                .entity(e)
+                .insert((Mesh3d(super::mesh_util::add_gpu(meshes, m)), vis));
+        }
+        (Some(m), None) => {
+            ch.merged = Some(
+                commands
+                    .spawn((
+                        Name::new("Buildings merged"),
+                        MergedBuildings,
+                        Mesh3d(super::mesh_util::add_gpu(meshes, m)),
+                        MeshMaterial3d(mats.lit.clone()),
+                        Transform::from_translation(super::merged::chunk_centre(c, BCHUNK_M)),
+                        vis,
+                    ))
+                    .id(),
+            );
+        }
+        // Nothing finished in it: hidden (never remove `Mesh3d`).
+        (None, Some(e)) => {
+            commands.entity(e).insert(Visibility::Hidden);
+        }
+        (None, None) => {}
     }
 }
 
@@ -1014,15 +1527,17 @@ fn animate_buildings(
 pub const TAG_DARK: u32 = 2;
 
 /// Buildings that go without power: their models (middle, far and near, however often they are rebuilt) carry
-/// `TAG_DARK`; the others none. Only the buildings whose state changed, or whose entities are new, are touched.
+/// `TAG_DARK`; the others none; a merged chunk's mesh is redone with theirs dark (`merged::DARK_KIND`). Only the
+/// buildings whose state changed, or whose entities are new, are touched.
 #[allow(clippy::too_many_arguments)]
 fn brownout(
     mut commands: Commands,
     sim: Res<SimWorld>,
     entities: Res<BuildingEntities>,
+    mut spawned: ResMut<Spawned>,
     children: Query<&Children>,
     tags: Query<Option<&bevy::mesh::MeshTag>>,
-    mut dark: Local<HashMap<BuildingId, Entity>>,
+    mut dark: Local<HashMap<BuildingId, Option<Entity>>>,
     mut last: Local<Option<(u64, u64)>>,
     mut frames: Local<u32>,
 ) {
@@ -1034,10 +1549,10 @@ fn brownout(
         return;
     }
     *last = Some(key);
-    let mut now: HashMap<BuildingId, Entity> = HashMap::new();
+    let mut now: HashMap<BuildingId, Option<Entity>> = HashMap::new();
     for id in w.services.short_of(citysim_sim::Service::Power) {
-        if let Some(&(e, _, _)) = entities.0.get(&id) {
-            now.insert(id, e);
+        if let Some(d) = entities.0.get(&id) {
+            now.insert(id, d.entity);
         }
     }
     let set = |commands: &mut Commands, root: Entity, on: bool| {
@@ -1050,13 +1565,24 @@ fn brownout(
             }
         }
     };
-    for (id, &e) in dark.iter() {
-        if now.get(id) != Some(&e) {
-            set(&mut commands, e, false);
+    for (id, e) in dark.iter() {
+        if now.get(id) != Some(e)
+            && let Some(e) = e
+        {
+            set(&mut commands, *e, false);
         }
     }
-    for &e in now.values() {
-        set(&mut commands, e, true);
+    for e in now.values().flatten() {
+        set(&mut commands, *e, true);
+    }
+    // Merged chunks whose buildings' power changed.
+    let sp = &mut *spawned;
+    let was = std::mem::take(&mut sp.dark);
+    sp.dark = now.keys().copied().collect();
+    for id in was.symmetric_difference(&sp.dark) {
+        if let Some(c) = sp.at.get(id) {
+            sp.stale.insert(*c);
+        }
     }
     *dark = now;
 }

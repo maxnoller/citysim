@@ -544,7 +544,14 @@ fn fragment(
 
     var glow = vec3<f32>(0.0);
 @if(VERTEX_UVS_A) {
-    let kind = u32(in.uv.x + 0.5);
+    var kind = u32(in.uv.x + 0.5);
+    // A merged distant model of a building without power
+    // (`gfx::merged::DARK_KIND`): its lights stay dark, as `TAG_DARK` does.
+    var dark = (get_tag(in.instance_index) >> 1u) & 1u;
+    if kind >= 64u {
+        kind = kind - 64u;
+        dark = 1u;
+    }
     let base = pbr_input.material.base_color.rgb;
     if kind >= 20u && kind <= 24u {
         let k = surface_pattern(kind, wp, normalize(in.world_normal), fw);
@@ -560,8 +567,10 @@ fn fragment(
         let day = 1.0 - city.night;
         pbr_input.material.base_color = vec4<f32>(mix(base, sky, (0.45 * fres + 0.12 * sheen) * day), 1.0);
         // Window: lit share varies per building (hash of the model origin).
+        // (A merged model carries its own origin's hash in the alpha:
+        // `gfx::merged::window_hash`.)
         let o = get_world_from_local(in.instance_index)[3].xyz;
-        let hb = hash21(floor(o.xz * 0.37) + vec2<f32>(3.1, 7.7));
+        let hb = select(hash21(floor(o.xz * 0.37) + vec2<f32>(3.1, 7.7)), ca, ca < 0.999);
         let share = clamp(city.windows * (0.3 + 1.4 * hb), 0.0, 0.92);
         let r = fract(in.uv.y * 7.31 + hb * 3.17);
         if r < share {
@@ -658,7 +667,7 @@ fn fragment(
     // A building without power (`MeshTag` bit 1, `buildings::TAG_DARK`):
     // its windows, shop fronts, signs and lamps stay dark.
     if kind == 1u || kind == 2u || kind == 5u || kind == 7u || kind == 9u {
-        glow = glow * (1.0 - f32((get_tag(in.instance_index) >> 1u) & 1u));
+        glow = glow * (1.0 - f32(dark));
     }
     pbr_input.material.emissive = vec4<f32>(glow, 0.0);
 
