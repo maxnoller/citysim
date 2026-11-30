@@ -31,6 +31,7 @@ mod furniture;
 mod junction_mesh;
 mod layout;
 mod segment_mesh;
+pub mod signs;
 pub mod surface;
 pub use furniture::*;
 pub use junction_mesh::*;
@@ -392,6 +393,9 @@ mod tests {
                         ROAD_Y + 0.009,
                         WALK_Y + 0.005,
                         WALK_Y + 0.02,
+                        // Tree grates: the soil and the iron over it.
+                        WALK_Y + 0.006,
+                        WALK_Y + 0.01,
                     ]
                     .iter()
                     .any(|l| (y - l).abs() < 1e-4)

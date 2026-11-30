@@ -493,7 +493,9 @@ fn a_space_held_at_a_building_that_went_is_let_go() {
 fn cars_follow_where_people_live_and_garages_hold_the_rest() {
     // Cars per household by where it lives, in the European town.
     let mut e = World::new(31);
-    scenarios::prebuilt(&mut e, scenarios::european);
+    scenarios::prebuilt(&mut e, |w| {
+        scenarios::european(w);
+    });
     while e.time.tick < 3 * DAY {
         e.step();
     }

@@ -3,7 +3,9 @@
 //! on the drawn body every frame; once the camera has glided onto it the
 //! followed body holds still in the camera's view at 1x, and at 12x stays
 //! within a box round the centre while the view changes speed far more
-//! gently than the body (issue 59). A glide onto a far target starts
+//! gently than the body (issue 59); round a car's or a person's turns at
+//! the normal zoom (in six towns) the view's velocity and acceleration
+//! change gently from frame to frame. A glide onto a far target starts
 //! without a jolt.
 
 use std::time::Duration;
@@ -25,7 +27,12 @@ fn town() -> World {
     // (Seed 6: in the towns of seeds 3 and 4 a car followed at 12x through a
     // hold makes the view change speed by three quarters of the car's change
     // in a frame, over `check_smooth`'s half; reported, not fixed here.)
-    let mut w = World::new(6);
+    town_of(6)
+}
+
+/// A town of about a thousand people grown from `seed`, at the morning rush.
+fn town_of(seed: u64) -> World {
+    let mut w = World::new(seed);
     let mut player = citysim_sim::scenarios::GridPlayer::new(&[Zone::Residential, Zone::Commercial, Zone::Industrial]);
     while w.stats.population < 1_000 && w.time.day < 30 {
         player.act(&mut w);
@@ -353,8 +360,9 @@ fn check_smooth(what: &str, sm: Smooth) {
 #[test]
 fn a_followed_car_holds_still_with_its_marks_on_it() {
     // (At 3x and up a car may arrive within a few seconds: then the next
-    // one is followed, and each gets its glide in first.)
-    for (speed, frames, pause) in [(0, 400, 200..260), (3, 1500, 0..0)] {
+    // one is followed, and each gets its glide in first: 2,400 frames leave
+    // enough followed after the glides however the town grew.)
+    for (speed, frames, pause) in [(0, 400, 200..260), (3, 2400, 0..0)] {
         let (checked, mark, moved, smooth) = follow(speed, frames, pause, false);
         println!("speed {speed}: {checked} frames, marks {mark:.5} m off, body moved {moved:.5} m in view");
         assert!(checked > 100, "speed {speed}: only {checked} frames followed");
@@ -479,4 +487,277 @@ fn a_plan_holding_the_sim_stops_cars_and_people_without_a_jump() {
             steps.free
         );
     }
+}
+
+/// How a followed car's (or person's) turns at 12x look at the normal follow zoom
+/// (70 m), over the frames round each turn (the drawn heading turning 60
+/// degrees or more within half a second): the largest change of the body's
+/// and the view's velocity from one frame to the next (m/s), the largest
+/// change of the view's acceleration (m/s2 from one frame to the next), the
+/// largest frame-to-frame movement of the body on a 1920x1080 screen (px),
+/// and the furthest the body was outside its box (m, any frame).
+#[derive(Default, Debug, Clone, Copy)]
+struct Turns {
+    turns: usize,
+    body_dv: f32,
+    focus_dv: f32,
+    focus_da: f32,
+    screen_move_px: f32,
+    outside_box: f32,
+}
+
+/// A followed car's frame: body, drawn heading, camera focus, body on screen (px).
+type TurnFrame = (Vec3, f32, Vec3, Vec2);
+
+/// `turns_at_12x` in towns grown from each of `seeds`, side by side: each
+/// town's figures (printed), and the worst of each over all of them.
+fn turns_at_12x_in(seeds: &[u64], frames: usize, foot: bool) -> Turns {
+    let each: Vec<Turns> = std::thread::scope(|s| {
+        let runs: Vec<_> = seeds
+            .iter()
+            .map(|&seed| s.spawn(move || turns_at_12x(town_of(seed), frames, foot)))
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().expect("a town's run panicked"))
+            .collect()
+    });
+    let mut out = Turns::default();
+    for (seed, t) in seeds.iter().zip(&each) {
+        println!(
+            "  town {seed}: {} turns, view dv {:.1} m/s, view da {:.0} m/s2, {:.1} px, {:.2} m outside",
+            t.turns, t.focus_dv, t.focus_da, t.screen_move_px, t.outside_box
+        );
+        out.turns += t.turns;
+        out.body_dv = out.body_dv.max(t.body_dv);
+        out.focus_dv = out.focus_dv.max(t.focus_dv);
+        out.focus_da = out.focus_da.max(t.focus_da);
+        out.screen_move_px = out.screen_move_px.max(t.screen_move_px);
+        out.outside_box = out.outside_box.max(t.outside_box);
+    }
+    out
+}
+
+/// Follow cars (or people on foot) in `town` one after another at 12x for `frames` frames of 1/60 s,
+/// the camera 70 m away.
+fn turns_at_12x(town: World, frames: usize, foot: bool) -> Turns {
+    const DT: f32 = 1.0 / 60.0;
+    const DISTANCE: f32 = 70.0;
+    // Frames after a follow starts that belong to the glide in.
+    const GLIDE: usize = 180;
+    // Frames either side of one whose heading is compared, and frames round
+    // a turn that are measured.
+    const SPAN: usize = 15;
+    const ROUND: usize = 30;
+    let mut app = app(town);
+    app.world_mut().resource_mut::<SimClock>().speed = 3;
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)));
+    for _ in 0..30 {
+        app.update();
+    }
+    {
+        let world = app.world_mut();
+        let mut q = world.query::<&mut super::camera::CameraRig>();
+        let mut rig = q.single_mut(world).expect("rig");
+        let rig = &mut *rig;
+        for pose in [&mut rig.current, &mut rig.target] {
+            pose.distance = DISTANCE;
+            pose.pitch = super::camera::auto_pitch(DISTANCE);
+        }
+    }
+    let mut runs: Vec<Vec<TurnFrame>> = Vec::new();
+    let mut i = 0;
+    while i < frames {
+        let w = &app.world().resource::<SimWorld>().world;
+        let who = if foot {
+            w.walking
+                .walkers
+                .iter()
+                .filter(|(_, x)| x.done_m() > 2.0)
+                .max_by(|a, b| a.1.left_m().total_cmp(&b.1.left_m()))
+                .map(|(c, _)| Who::Foot(*c))
+        } else {
+            w.vehicles
+                .iter()
+                .filter(|(_, v)| v.speed > 3.0)
+                .max_by_key(|(_, v)| v.route.len())
+                .map(|(id, _)| Who::Car(id))
+        };
+        let Some(who) = who else {
+            app.update();
+            i += 1;
+            continue;
+        };
+        let mut run: Vec<TurnFrame> = Vec::new();
+        while i < frames {
+            i += 1;
+            let world = app.world_mut();
+            let sw = &world.resource::<SimWorld>().world;
+            let (focus, target, on) = match who {
+                Who::Car(id) => (
+                    sw.vehicles.get(id).map(|v| citysim_sim::drive::vehicle_pose(sw, v).0),
+                    WorldTarget::Vehicle(id),
+                    FollowOn::Vehicle(id),
+                ),
+                Who::Foot(c) => (
+                    citysim_sim::walk::walker_of(sw, c).map(|(_, x)| x.pos),
+                    WorldTarget::Walker(c),
+                    FollowOn::Walker(c),
+                ),
+            };
+            let Some(focus) = focus else { break };
+            world.resource_mut::<WorldHighlight>().selected = Some(target);
+            *world.resource_mut::<CameraFollow>() = CameraFollow { focus: Some(focus), on };
+            app.update();
+            let drawn = app.world().resource::<DrawnPoses>();
+            let (pos, heading) = match who {
+                Who::Car(id) => match drawn.vehicle(id) {
+                    Some(d) => (d.pos, Some(d.heading)),
+                    None => break,
+                },
+                Who::Foot(c) => match drawn.walker(c) {
+                    Some(p) => (p, None),
+                    None => break,
+                },
+            };
+            let body = Vec3::new(pos[0], 0.0, pos[1]);
+            // A figure's heading: the way it moved (else as before).
+            let heading = heading.unwrap_or_else(|| match run.last() {
+                Some(l) if l.0.distance(body) > 1e-3 => (body.z - l.0.z).atan2(body.x - l.0.x),
+                Some(l) => l.1,
+                None => 0.0,
+            });
+            let (focus, _) = rig_focus(&mut app);
+            let v = in_view(&mut app, body);
+            let px = Vec2::new(v.x, v.y) / -v.z / 20f32.to_radians().tan() * 540.0;
+            run.push((body, heading, focus, px));
+        }
+        runs.push(run);
+    }
+    // `CITYSIM_TURNS_CSV=f.csv`: every frame, for a chart.
+    if let Ok(path) = std::env::var("CITYSIM_TURNS_CSV") {
+        let mut csv = String::from("run,frame,body_x,body_z,heading,focus_x,focus_z,screen_x,screen_y\n");
+        for (n, run) in runs.iter().enumerate() {
+            for (k, (b, h, f, s)) in run.iter().enumerate() {
+                csv.push_str(&format!(
+                    "{n},{k},{},{},{h},{},{},{},{}\n",
+                    b.x, b.z, f.x, f.z, s.x, s.y
+                ));
+            }
+        }
+        std::fs::write(path, csv).expect("csv");
+    }
+    let mut out = Turns::default();
+    let box_m = super::camera::smooth_box(DISTANCE);
+    for run in &runs {
+        if run.len() < GLIDE + 2 * SPAN + 3 {
+            continue;
+        }
+        let r = &run[GLIDE..];
+        let turning: Vec<bool> = (0..r.len())
+            .map(|k| {
+                let (a, b) = (k.saturating_sub(SPAN), (k + SPAN).min(r.len() - 1));
+                let d =
+                    (r[b].1 - r[a].1 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                d.abs() >= 60f32.to_radians()
+            })
+            .collect();
+        out.turns += turning.windows(2).filter(|w| w[1] && !w[0]).count() + usize::from(turning[0]);
+        let near = |k: usize| (k.saturating_sub(ROUND)..(k + ROUND).min(r.len())).any(|j| turning[j]);
+        let vel = |j: usize, f: fn(&TurnFrame) -> Vec3| (f(&r[j]) - f(&r[j - 1])) / DT;
+        for k in 3..r.len() {
+            out.outside_box = out.outside_box.max(r[k].0.distance(r[k].2) - box_m);
+            if !near(k) {
+                continue;
+            }
+            let (fv, fv1, fv2) = (vel(k, |x| x.2), vel(k - 1, |x| x.2), vel(k - 2, |x| x.2));
+            let (bv, bv1) = (vel(k, |x| x.0), vel(k - 1, |x| x.0));
+            out.body_dv = out.body_dv.max((bv - bv1).length());
+            out.focus_dv = out.focus_dv.max((fv - fv1).length());
+            out.focus_da = out.focus_da.max(((fv - fv1) - (fv1 - fv2)).length() / DT);
+            out.screen_move_px = out.screen_move_px.max(r[k].3.distance(r[k - 1].3));
+        }
+    }
+    out
+}
+
+/// The towns the turns are measured in, side by side (so the figures do not
+/// hang on a few towns' walks and drives: a change to how towns grow moves
+/// every follow, and three towns let a camera pass by luck). Towns 7, 17
+/// and 23 are ones where a car turning soon after its last turn or a start
+/// pulled the view to the edge of its box.
+const TURN_TOWNS: [u64; 6] = [3, 7, 11, 17, 23, 29];
+
+#[test]
+fn a_followed_cars_turns_at_12x_glide() {
+    let t = turns_at_12x_in(&TURN_TOWNS, 2400, false);
+    println!(
+        "12x at 70 m, {} turns: body velocity changes up to {:.1} m/s a frame, the view's up to {:.1} m/s; the \
+         view's acceleration changes up to {:.0} m/s2 a frame; the body moves up to {:.1} px a frame on screen; \
+         {:.2} m outside the box",
+        t.turns, t.body_dv, t.focus_dv, t.focus_da, t.screen_move_px, t.outside_box
+    );
+    assert!(t.turns >= 4, "only {} turns followed", t.turns);
+    assert!(t.outside_box <= 0.05, "the body left the box by {} m", t.outside_box);
+    // Issue 59: following the body through a spring alone, the view changed
+    // velocity by up to 17.4 m/s and acceleration by up to 767 m/s2 from one
+    // frame to the next round these turns (the spring takes on a turn all at
+    // once); following the mean of the way round the body, it turns before
+    // the body and after it (in towns 3, 11 and 29: 12.4 and 243, against
+    // 12.0 and 277 when the spring took on each frame's velocity unfiltered).
+    // When towns grew differently, the spring taking on the median of that
+    // mean's velocity (a frame late through a turn) let a car pull the view
+    // to the edge of its box, where the clamp kinked it: up to 38.8 and 1723
+    // in these six towns (town 11: 12.6 and 745). Taking on the way's pace at
+    // the body's speed (`Way::pace`): 12.0 and 118; in ten more towns (1, 2,
+    // 4, 5, 6, 8, 9, 10, 12, 42) 12.2 and 257 (town 8: a car braking hard).
+    assert!(
+        t.focus_dv <= 14.0,
+        "the view changed velocity by {} m/s in a frame",
+        t.focus_dv
+    );
+    assert!(
+        t.focus_da <= 400.0,
+        "the view changed acceleration by {} m/s2 in a frame",
+        t.focus_da
+    );
+    // The body's step on screen is set by how fast the fastest followed car
+    // goes at 12x (the view only smooths round it: 42.9 px before the way's
+    // mean came in, 42.8 after), so it moves with the towns, not the camera:
+    // 45.7 px once the town fabric's models moved the doors.
+    assert!(
+        t.screen_move_px <= 50.0,
+        "the body moved {} px in a frame",
+        t.screen_move_px
+    );
+}
+
+#[test]
+fn a_followed_persons_turns_at_12x_glide() {
+    let t = turns_at_12x_in(&TURN_TOWNS, 1200, true);
+    println!(
+        "on foot, 12x at 70 m, {} turns: body velocity changes up to {:.1} m/s a frame, the view's up to {:.1} m/s; \
+         the view's acceleration changes up to {:.0} m/s2 a frame; the figure moves up to {:.1} px a frame on \
+         screen; {:.2} m outside the box",
+        t.turns, t.body_dv, t.focus_dv, t.focus_da, t.screen_move_px, t.outside_box
+    );
+    assert!(t.turns >= 2, "only {} turns followed", t.turns);
+    assert!(t.outside_box <= 0.05, "the figure left the box by {} m", t.outside_box);
+    // Through a spring alone (town 3, before its doors moved): 3.8 m/s and
+    // 169 m/s2. Round the way: 2.7 and 100 over towns 3, 11 and 29. When the
+    // spring took on each frame's velocity unfiltered, a figure's hop at a
+    // kerb (back from it when it stops there, up to it when it crosses, a
+    // metre in a frame) kicked the view: 4.1 and 358 (`camera::median_vel`).
+    // Taking on the way's pace at the median speed: 2.3 and 100 over these
+    // six towns (2.6 and 103 before), 2.5 and 115 in ten more (a figure
+    // stopping dead at a kerb).
+    assert!(
+        t.focus_dv <= 3.3,
+        "the view changed velocity by {} m/s in a frame",
+        t.focus_dv
+    );
+    assert!(
+        t.focus_da <= 120.0,
+        "the view changed acceleration by {} m/s2 in a frame",
+        t.focus_da
+    );
 }

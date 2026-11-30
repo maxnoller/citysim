@@ -132,7 +132,9 @@ fn run(name: &str, seed: u64, days: Option<u32>, hour: u64) -> Report {
         "demo" => scenarios::prebuilt(&mut w, |w| {
             scenarios::rings(w);
         }),
-        "european" => scenarios::prebuilt(&mut w, scenarios::european),
+        "european" => scenarios::prebuilt(&mut w, |w| {
+            scenarios::european(w);
+        }),
         _ => scenarios::prebuilt(&mut w, |w| {
             scenarios::organic(w);
         }),

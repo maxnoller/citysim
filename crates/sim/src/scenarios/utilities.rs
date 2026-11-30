@@ -32,10 +32,26 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
             }
         })
         .unwrap_or(end);
+    // The river flows south: an outfall only below every pump, a pump only
+    // above every outfall (else the town drinks its own sewage).
+    let ys = |of: Facility| {
+        w.buildings
+            .values()
+            .filter(|b| b.placed.is_some_and(|p| p.facility == of))
+            .map(|b| b.center()[1])
+            .collect::<Vec<f32>>()
+    };
+    let (pumps, outfalls) = (ys(Facility::WaterPump), ys(Facility::Outfall));
+    let river_ok = |y: f32| match f {
+        Facility::Outfall => pumps.iter().all(|&p| y > p + 2.0 * crate::CELL_SIZE),
+        Facility::WaterPump => outfalls.iter().all(|&o| y < o - 2.0 * crate::CELL_SIZE),
+        _ => true,
+    };
     let mut cells: Vec<(f32, crate::CellRef)> = w
         .zoning
         .cells()
         .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
+        .filter(|&(c, _)| w.zoning.cell_center(c).is_some_and(|p| river_ok(p[1])))
         .filter_map(|(c, _)| {
             w.zoning
                 .cell_center(c)
@@ -276,7 +292,12 @@ pub fn supply_for_layout(w: &mut World) {
     }
     // Water: pumps upstream for the same town (about 9 residents' worth of water per kW of its power), and an
     // outfall downstream (sewage works open with the town's size).
+    // (The outfall first, as far downstream as it goes: the pumps then go
+    // above it.)
     let water = need * 1000.0 / 0.7 * crate::balance::WATER_M3H_PER_RESIDENT * 1.7;
+    if firm(w, Service::Sewage) < water {
+        let _ = place_toward(w, Facility::Outfall, 1.0);
+    }
     for _ in 0..20 {
         if firm(w, Service::Water) >= water {
             break;
@@ -284,9 +305,6 @@ pub fn supply_for_layout(w: &mut World) {
         if !matches!(place_toward(w, Facility::WaterPump, -1.0), Ok(true)) {
             break;
         }
-    }
-    if firm(w, Service::Sewage) < water {
-        let _ = place_toward(w, Facility::Outfall, 1.0);
     }
     // The pumps run on power.
     let pumps: f32 = w

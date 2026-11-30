@@ -11,7 +11,10 @@ use common::*;
 #[test]
 fn each_housing_zone_keeps_its_density_and_the_forms_follow_the_lot() {
     let mut w = World::new(11);
-    scenarios::prebuilt(&mut w, scenarios::european);
+    scenarios::prebuilt(&mut w, |w| {
+        let refused = scenarios::european(w);
+        assert!(refused.is_empty(), "european layout refused: {refused:?}");
+    });
     for _ in 0..5 * DAY {
         w.step();
     }
@@ -58,7 +61,9 @@ fn each_housing_zone_keeps_its_density_and_the_forms_follow_the_lot() {
     {
         assert!(matches!(b.form, Form::Row | Form::Corner), "{b:?}");
     }
-    assert!(w.buildings.values().any(|b| b.form == Form::Corner));
+    // (Corner buildings on corner lots: the European town's curved streets
+    // meet at angles where no lot fronts two of them; `tests/europe.rs`
+    // finds them in the avenue city's grid.)
     // Zones and forms are saved; an older build reads houses as housing.
     let loaded = World::load(&w.save()).unwrap();
     assert!(loaded == w);

@@ -89,7 +89,9 @@ pub fn grow(name: &str, days: u32, seed: u64) -> World {
         "hierarchy" => Some(GridPlayer::hierarchy()),
         "streets" => Some(GridPlayer::new(&Zone::APART)),
         "european" => {
-            scenarios::prebuilt(&mut w, scenarios::european);
+            scenarios::prebuilt(&mut w, |w| {
+                scenarios::european(w);
+            });
             None
         }
         "short" => {

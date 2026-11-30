@@ -556,7 +556,7 @@ fn courtyard(b: &crate::Building) -> bool {
 }
 
 /// The spaces of the underground garage that comes with building `b` (`balance::GARAGE_PER_CELL` by form and
-/// level). Car parks and multi-storey garages the player places are public spaces of their own (`public_parks`).
+/// level, less the spaces its model draws: the two together are what the building has). Car parks and multi-storey garages the player places are public spaces of their own (`public_parks`).
 pub fn garage_spaces(b: &crate::Building) -> usize {
     // (A building the player placed has the spaces its kind lays out.)
     if b.placed.is_some() {
@@ -571,7 +571,8 @@ pub fn garage_spaces(b: &crate::Building) -> usize {
         _ => return 0,
     };
     let per = balance::GARAGE_PER_CELL[row][(b.level.clamp(1, 3) - 1) as usize];
-    libm::floorf(per * b.footprint.built_area() as f32) as usize
+    // (Less the spaces its model draws: a house's drive or carport counts.)
+    (libm::floorf(per * b.footprint.built_area() as f32) as usize).saturating_sub(crate::walk::building_spots(b).len())
 }
 
 /// Space `k` of building `b`'s lot: those on the lot first, then its garage's (cached).

@@ -52,6 +52,21 @@ pub const LAMP: Color = c(0x5E656B);
 pub const LAMP_GLASS: Color = c(0xF4EED8);
 /// Motorway direction signs.
 pub const SIGN_BLUE: Color = c(0x1F4F9C);
+/// Road signs (continental): the white face, red rims, the priority road's
+/// yellow, black lettering, the grey poles and backs, the bus stop's green.
+pub const SIGN_WHITE: Color = c(0xF1EFE8);
+pub const SIGN_RED: Color = c(0xC8322B);
+pub const SIGN_YELLOW: Color = c(0xF2BE2C);
+pub const SIGN_BLACK: Color = c(0x202225);
+pub const SIGN_POLE: Color = c(0xA9AEB2);
+pub const SIGN_BACK: Color = c(0x8E9396);
+pub const BUS_GREEN: Color = c(0x1F7A4A);
+/// Old-style street lanterns and their posts (dark green-grey cast iron).
+pub const LANTERN: Color = c(0x2F3A36);
+/// Tree grates and bollards: cast iron.
+pub const CAST_IRON: Color = c(0x3A3D40);
+/// Bus shelter glass (opaque in this look: a pale blue-grey).
+pub const SHELTER_GLASS: Color = c(0xA9C3CF);
 /// Red surfacing of cycle tracks.
 pub const CYCLE_TRACK: Color = c(0xA5503F);
 pub const MEDIAN_GRASS: Color = c(0x6E9A4E);
@@ -67,23 +82,6 @@ pub const REED: Color = c(0x7D8A45);
 pub const QUAY_BRICK: Color = c(0x8E5A46);
 
 // ------------------------------------------------------------ houses
-pub const HOUSE_WALLS: [Color; 6] = [
-    c(0xF2E6CF), // cream
-    c(0xF7F1E5), // warm white
-    c(0xEBD9A0), // pale yellow
-    c(0xC9D6B8), // sage
-    c(0xB8CAD6), // dusty blue
-    c(0xE7C4B5), // blush
-];
-/// Clay tiles, red and brown (the town's look; a dark tile for variety).
-pub const HOUSE_ROOFS: [Color; 6] = [
-    c(0xB5553C), // terracotta
-    c(0xA8452F), // red tile
-    c(0x7A5540), // brown
-    c(0x8E3B34), // dark red
-    c(0x5A4A44), // dark brown tile
-    c(0x9C6A48), // clay
-];
 /// Rendered fronts of the town's houses and blocks (the look: German in
 /// its bones): pastel ochre, cream, pink, white, a pale green and a pale
 /// grey-blue for variety. Trim and window surrounds are `STONE`.
@@ -121,6 +119,37 @@ pub const DOORS: [Color; 7] = [
 pub const SHUTTERS: [Color; 5] = [c(0x4F6B4A), c(0x3E5F7A), c(0x7A3530), c(0x5C6670), c(0xE9E1CC)];
 /// Stone for sills, lintels, cornices and copings.
 pub const STONE: Color = c(0xD9D2C2);
+/// Trim of the town's rendered fronts: window surrounds, cornices, string
+/// courses (sandstone, a warm sandstone, a pale stone, white).
+pub const TOWN_TRIMS: [Color; 4] = [c(0xE4D9C0), c(0xD6C29C), c(0xD9D2C2), c(0xF3EEE3)];
+/// Plinths and rusticated ground floors: grey, brown and red sandstone,
+/// granite.
+pub const PLINTHS: [Color; 4] = [c(0xB3A890), c(0xA39078), c(0x9C9A94), c(0xB49882)];
+/// Glass of the town's windows (darker than a shop's: rooms behind).
+pub const TOWN_GLASS: Color = c(0x4E6574);
+/// Shop awnings: muted fabric colours.
+pub const AWNINGS: [Color; 6] = [
+    c(0x2F5A46),
+    c(0x7A2E2A),
+    c(0x2E3F5C),
+    c(0xB38A3E),
+    c(0x5C6168),
+    c(0xA8483A),
+];
+/// Painted shop fronts and fascias: dark green, dark brown, dark blue-grey,
+/// cream, grey, oxblood.
+pub const SHOP_FRONTS: [Color; 6] = [
+    c(0x2E3A33),
+    c(0x4A2E26),
+    c(0x2C3440),
+    c(0xE9E3D3),
+    c(0x6B6E70),
+    c(0x5E2623),
+];
+/// Letters on fascias: gold, cream, black.
+pub const SIGN_INKS: [Color; 3] = [c(0xD9B45A), c(0xF3EBD8), c(0x23262A)];
+/// A pharmacy's green cross.
+pub const PHARMACY_GREEN: Color = c(0x1E9E4A);
 /// Dark metal: gutters, railings, window bars on modern blocks.
 pub const METAL_DARK: Color = c(0x3B4046);
 /// Profiled cladding on works and warehouses.
@@ -173,6 +202,52 @@ pub const TANK: Color = c(0xAEB6BB);
 pub const CRATE: Color = c(0xA47B4F);
 pub const YARD_CONCRETE: Color = c(0xA8A397);
 
+// ------------------------------------------------------------ the edge of town
+// Houses, slab blocks, offices, the discount market and the works.
+/// White and off-white render: most houses at the edge of town.
+pub const EDGE_WHITES: [Color; 4] = [c(0xF5F2EB), c(0xEFEBE2), c(0xF8F6F1), c(0xE8E4DA)];
+/// Pale pastel render for some houses: pale yellow, sand, apricot, sage,
+/// grey, rose.
+pub const EDGE_PASTELS: [Color; 6] = [
+    c(0xF2E4B9),
+    c(0xEBDDC4),
+    c(0xF0D5C0),
+    c(0xDCE3CF),
+    c(0xDCDFDF),
+    c(0xEDD8D3),
+];
+/// Facing brick for a few houses and the works: red-brown, red, dark
+/// red, buff, yellow clinker.
+pub const EDGE_BRICKS: [Color; 5] = [c(0x9A5442), c(0xA4513C), c(0x7E4134), c(0xC4A27E), c(0xD6BE8E)];
+/// Clay and concrete tiles of the houses: red and brown.
+pub const EDGE_ROOFS: [Color; 6] = [
+    c(0xB04A33),
+    c(0xA0402E),
+    c(0x8C3A2B),
+    c(0xB85C3E),
+    c(0x7A4A36),
+    c(0x5F3E33),
+];
+/// Anthracite: modern window frames, garage doors, roof window frames.
+pub const ANTHRACITE: Color = c(0x45494C);
+/// Grey of a plinth (the rendered base of a house).
+pub const PLINTH: Color = c(0x9C9890);
+/// Concrete paving stones of paths and drives.
+pub const PAVERS: Color = c(0xB3ADA2);
+/// Prefabricated panels of a slab block: pale render and concrete tones.
+pub const SLAB_PANELS: [Color; 5] = [c(0xEDE8DC), c(0xE4E0D6), c(0xF1E9D2), c(0xDDE1DC), c(0xE9DCCB)];
+/// Accent bands and loggia backs of a refurbished slab: muted colours.
+pub const SLAB_ACCENTS: [Color; 6] = [
+    c(0x4F86B8),
+    c(0xC8553D),
+    c(0x5E9C6A),
+    c(0xE0A93B),
+    c(0x8A6FA8),
+    c(0x3F8E9A),
+];
+/// Signs of firms: dark blue, dark green, oxblood, anthracite, teal.
+pub const FIRM_SIGNS: [Color; 5] = [c(0x1F3F6E), c(0x23533E), c(0x6E2626), c(0x33373A), c(0x1D5C63)];
+
 // ------------------------------------------------------------ trees
 pub const CANOPIES: [Color; 3] = [c(0x4E8B4A), c(0x5E9C52), c(0x3F7A46)];
 pub const TRUNK: Color = c(0x6B4E36);
@@ -189,32 +264,39 @@ pub const SKY_GLOW: Color = c(0xF6E7C8);
 pub const SUN: Color = c(0xFFF1DC);
 
 // ------------------------------------------------------------ vehicles
-/// Car paints: mostly whites, silvers, greys and black like a real car park,
-/// with a few colours.
+/// Car paints as a European street has them: mostly silver, grey, white,
+/// black and dark blue, some dark red and dark green, a few muted colours,
+/// rare bright ones (`vehicle_gen::paint` gives the shares).
 pub const CAR_BODIES: [Color; 12] = [
-    c(0xF2F1EC), // white
-    c(0xBFC4C8), // silver
-    c(0x5B6269), // grey
-    c(0x2A2D31), // black
-    c(0xD0483D), // red
-    c(0x2F6FB5), // blue
-    c(0x2F5D49), // dark green
-    c(0xD8C9A6), // beige
-    c(0xE6A83E), // amber
-    c(0x8E3B34), // maroon
-    c(0x23365A), // dark blue
-    c(0x7A5C44), // bronze
+    c(0xF0EFEA), // white
+    c(0xBCC1C5), // silver
+    c(0x5A6066), // grey
+    c(0x25282C), // black
+    c(0x22314D), // dark blue
+    c(0x6E2427), // dark red
+    c(0x2C4538), // dark green
+    c(0x3D4651), // anthracite blue-grey
+    c(0x6F8396), // muted steel blue
+    c(0xC4B89A), // beige
+    c(0xB9342B), // bright red
+    c(0xD99A2E), // amber
 ];
 pub const CAR_GLASS: Color = c(0x3E5566);
-/// Delivery trucks: (cab, cargo box, livery stripe).
+/// Delivery lorries and vans: (cab, body, livery band). Plain and muted,
+/// the odd coloured cab.
 pub const TRUCK_LIVERIES: [(Color, Color, Color); 6] = [
-    (c(0xF7F1E5), c(0xF7F1E5), c(0xE0564A)),
-    (c(0x2F8FCB), c(0xE9EEF2), c(0x2F8FCB)),
-    (c(0xE0564A), c(0xF3EFE6), c(0xE0564A)),
-    (c(0x3FA66B), c(0xF7F1E5), c(0xF2B33D)),
-    (c(0xF2B33D), c(0xEBD9A0), c(0x3F4A55)),
-    (c(0x3F4A55), c(0xE9EEF2), c(0x3FA66B)),
+    (c(0xEEEDE8), c(0xEEEDE8), c(0x22314D)),
+    (c(0xEEEDE8), c(0xD9DCDD), c(0x2C5A40)),
+    (c(0x22314D), c(0xEEEDE8), c(0x22314D)),
+    (c(0x7A2A28), c(0xE8E6DF), c(0x5A6066)),
+    (c(0xBCC1C5), c(0xC9CDD0), c(0x8E2E2A)),
+    (c(0xD27A2C), c(0xEEEDE8), c(0x3D4651)),
 ];
+/// Number plates: white, a narrow band at the left in the invented
+/// country's teal with a white emblem, black characters.
+pub const PLATE: Color = c(0xF1F0EA);
+pub const PLATE_BAND: Color = c(0x0F7A6C);
+pub const PLATE_INK: Color = c(0x1B1C1F);
 pub const TYRE: Color = c(0x26282B);
 
 // ------------------------------------------------------------ overlays & tools

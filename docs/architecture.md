@@ -210,7 +210,7 @@ These are resources and messages, each with one writer:
   - zones, lots, yards, greens and trees in chunks;
   - buildings refit only near changed 64 m buckets.
 - **Spreading work over frames.** Large work is spread by per-frame budgets (`QUALITY_REMESH_MS`, `FILL_PER_FRAME`, the fit warm-up).
-- **Models.** They are generated in code (`building_*`, `vehicle_gen`, `person_gen`) in three levels of detail, all drawn with one shared vertex-coloured `CityMaterial`.
+- **Models.** They are generated in code (`building_*`, `vehicle_gen`, `lorry_gen`, `person_gen`) in three levels of detail, all drawn with one shared vertex-coloured `CityMaterial`.
 - **Moving things.** Cars and people on foot are sampled after every fixed update and drawn at one continuous moment one update behind (`vehicles::DrawClock`).
 
 #### ui
@@ -399,7 +399,7 @@ Behaviour does not change: the pinned checksum, the headless CSVs, the save byte
 - **Spatial indices for previews and zoning lookups.** They are the right next step for a bigger map. They must reproduce today's tie-breaks (lowest slot, first found) exactly, and are best done with a perf goal and the checksum as the judge, not inside a pure refactor.
 - **The cost of every road edit:** re-planning every car, rebuilding the walking network, re-routing walkers. This is the same kind of change: the structure now has one place for it (`World::after_edit`, `walk::ensure_net`), but making it incremental changes RNG order and results.
 - **gfx's per-module caches.** Turning them into one dependency graph or chunk framework would change mesh order and therefore pixels. Shared helpers come first; one graph is a follow-up with picture comparisons.
-- **The model generators** (`building_*`, `vehicle_gen`, `person_gen`). They are large but one-concern, and their random draw order is the look.
+- **The model generators** (`building_*`, `vehicle_gen`, `lorry_gen`, `person_gen`). They are large but one-concern, and their random draw order is the look.
 
 ### Where the project is going, and what the structure must allow
 

@@ -78,7 +78,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a grid town with a town centre (shops below, flats above) in the middle, narrow streets between avenues (ends near 2,400) | 2,000 |
+| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market and the west and east gates (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
@@ -128,13 +128,26 @@ cursor, so nothing is hovered: states with hover or tools need `CITYSIM_UI_SHOTS
 
 `dev/sheet.rs` lays it out and names the views; `gfx/dev/model_sheet.rs` draws it. On an empty map with a small
 signalled junction (avenues and a street, so lamps, signals and road furniture show): every building kind, level and
-lot size in 8 seeds, once per level of detail; every vehicle (near, mid and far, half of them braking); trees and
-bushes; props; building sites. Models skip `VisibilityRange`, so every level shows at any distance. The world is held
-paused so nothing moves between shots.
+lot size in 8 seeds, once per level of detail, and the forms the zones' defaults do not show (houses, pairs, the
+slab block); every vehicle (near, mid and far, half of them braking); trees and bushes; props; building sites; the
+street furniture on a strip of pavement (the continental signs, a near-side signal, the lamps by road kind, bollards,
+cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross). Models skip
+`VisibilityRange`, so every level shows at any distance. The world is held paused so nothing moves between shots.
 
-Named still views: `sheet`, `res`, `com`, `ind`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w i1 i1w i2 i2w`
-(`w` = the wide lot), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`. A `-mid` or `-far`
-suffix on a building view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
+Town streets west of the others (`sheet::TOWN_STREETS`) show the town fabric as it stands in a town: six streets, each
+two sides of joined buildings facing each other (town terraces L1-L3, block rows L1 and L3, town centre houses L1-L3,
+shop rows L1-L2, free-standing shops L2), rows ending in a corner building at both ends; town centre and shop streets
+front a pedestrian street (cafés' tables out).
+
+Named still views: `sheet`, `res`, `com`, `ind`, `town`, one row `r1 r1w r2 r2w r3 r3w c1 c1w c2 c2w c3 c3w m1 m1w m2
+m2w m3 m3w i1 i1w i2 i2w` (`w` = the wide lot; `m` the town centre), `t1`..`t6` (the town streets, from the street;
+from above at `-mid`/`-far`), `cars`, `cars-close`, `trucks`, `green`, `props`, `sites`, `junction`, `furniture` (the
+furniture row) and `fur-NAME`, a close view of one piece (`give-way priority zone-30 pedestrian-zone parking signal
+mast arm-lamp lantern bollards bike-stands bench tree-grate bus-stop fountain market-cross`). The edge of town's
+forms have a block of their own south of the kinds' (`sheet::EDGE_ROWS`, the levels of detail side by side): `edge`
+(the block), the houses zone's detached houses `h1s h1 h2 h2w h3 h3w h3s` and pairs `s1 s1w s2 s2w s3 s3w` (the digit
+is the level; `s` after it a one-cell lot) and the slab block `slab slabw`. A `-mid` or `-far` suffix on a building
+view shows that level of detail. Take at most about 30 shots per run (the 120 s budget).
 
 ## UI captures: `CITYSIM_UI_SHOTS`
 
@@ -213,7 +226,9 @@ Scripts (`gfx/dev/bench_script.rs`):
 
 - `quality`: one view, the quality switched ten times (every pair of levels both ways), each time waiting until
   `scene::QualityApplied` and one more second. Per switch: frames and ms until applied, the worst frame, frames over
-  33 / 50 ms.
+  33 / 50 ms, pipelines created (`new_pipelines`) and those created once it had applied (`pipelines_after_applied`,
+  each described in `late_pipelines` and the log: label, MSAA, depth and target format, shader defs). A prepared
+  switch should create none.
 - `actions`: during the camera path, a fixed round of player actions through real commands, resources and keys:
   build a street out of the city, zone along it, put a junction on signals, each overlay, day to night and back, the
   city window (keys U, P, Esc; needs the `ui` feature), select a car, 12x for a while, a fast zoom from street level
@@ -485,7 +500,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   (the zoning test bed, 6 days), `video out.mp4 [s]` (the avenue at the morning rush; `CITYSIM_TOPDOWN_POP`, 6,000),
   `day out.mp4 [s]` (a town through a day; `CITYSIM_TOPDOWN_POP` 5,000, `CITYSIM_TOPDOWN_LAYOUT=hierarchy`,
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
-  `organic [days]`, `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
+  and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
