@@ -735,7 +735,7 @@ pub(crate) fn transit(
             if !t
                 .riders
                 .get(q.who)
-                .is_some_and(|r| r.stage == crate::transit::RideStage::Waiting)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Waiting && r.at == Some(id))
             {
                 return bad(format!("stop {id:?}: {:?} waits but is not a rider waiting", q.who));
             }

@@ -97,17 +97,11 @@ pub(crate) fn mend(world: &mut World) {
             .iter()
             .copied()
             .filter(|w| {
-                world.transit.riders.get(w.who).is_some_and(|r| {
-                    r.stage == RideStage::Waiting
-                        && r.current().is_some_and(|l| {
-                            world
-                                .transit
-                                .lines
-                                .get(l.line)
-                                .and_then(|x| x.plan.calls.get(l.board as usize))
-                                .is_some_and(|c| c.stop == s)
-                        })
-                })
+                world
+                    .transit
+                    .riders
+                    .get(w.who)
+                    .is_some_and(|r| r.stage == RideStage::Waiting && r.at == Some(s))
             })
             .collect();
         let dropped: Vec<CitizenId> = world.transit.stops[s]

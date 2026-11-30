@@ -31,6 +31,7 @@ pub(crate) fn start(world: &mut World, id: CitizenId, from: Option<BuildingId>, 
             leg: 0,
             stage: RideStage::ToStop,
             since: now,
+            at: None,
         },
     );
     let Some(first) = offer.legs.first().copied() else {
@@ -179,6 +180,7 @@ fn join_queue(world: &mut World, id: CitizenId) {
     if let Some(r) = world.transit.riders.get_mut(id) {
         r.stage = RideStage::Waiting;
         r.since = now;
+        r.at = Some(call.stop);
     }
     let p = patience(world, leg.line);
     set_until(world, id, now + p);
@@ -243,6 +245,7 @@ pub(crate) fn exchange(world: &mut World, v: VehicleId, line: LineId, call: u16)
         if let Some(r) = world.transit.riders.get_mut(who) {
             r.stage = RideStage::Riding(v);
             r.since = now;
+            r.at = None;
         }
         if let Some(b) = world.transit.buses.get_mut(v) {
             b.aboard.push(Aboard { who, alight });
@@ -411,9 +414,7 @@ fn remove_from_queues(world: &mut World, id: CitizenId) {
     };
     match r.stage {
         RideStage::Waiting => {
-            if let Some(c) = r.current().and_then(|l| call_of(world, l.line, l.board))
-                && let Some(s) = world.transit.stops.get_mut(c.stop)
-            {
+            if let Some(s) = r.at.and_then(|s| world.transit.stops.get_mut(s)) {
                 s.queue.retain(|w| w.who != id);
             }
         }

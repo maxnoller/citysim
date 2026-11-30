@@ -352,6 +352,8 @@ pub struct Rider {
     pub stage: RideStage,
     /// When the current stage began (tick).
     pub since: u64,
+    /// The stop whose queue they are in (while waiting).
+    pub at: Option<StopId>,
 }
 
 impl Rider {
@@ -500,10 +502,7 @@ pub fn check(world: &World) -> Result<(), String> {
         }
         match r.stage {
             RideStage::Waiting => {
-                let at = r
-                    .current()
-                    .and_then(|l| t.lines.get(l.line)?.plan.calls.get(l.board as usize).copied())
-                    .and_then(|call| t.stops.get(call.stop));
+                let at = r.at.and_then(|s| t.stops.get(s));
                 if !at.is_some_and(|s| s.queue.iter().any(|w| w.who == c)) {
                     return Err(format!("rider {c:?} waits but is in no queue"));
                 }
@@ -525,7 +524,7 @@ pub fn check(world: &World) -> Result<(), String> {
     }
     for (s, st) in t.stops.iter() {
         for w in &st.queue {
-            if !t.riders.get(w.who).is_some_and(|r| r.stage == RideStage::Waiting) {
+            if !t.riders.get(w.who).is_some_and(|r| r.stage == RideStage::Waiting && r.at == Some(s)) {
                 return Err(format!("{:?} in the queue at {s:?} is not waiting", w.who));
             }
         }

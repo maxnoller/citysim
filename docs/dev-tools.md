@@ -112,7 +112,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value\|+transit];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |
@@ -121,7 +121,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 A view is `wide`, `street` or `close` (the demo's autoshot presets), a pose `x,z,yaw,pitch,dist` (as
 `CITYSIM_GFX_POSE`), a model-sheet view name, or `trip:movein|moveout|lorry|delivery` (close behind a vehicle on such
 a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking), `trip:bus`
-(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:stop` (the stop
+(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:lane` (one stopped in its lane on a street, a car waiting behind it), `trip:stop` (the stop
 with most people waiting). The time of
 day is the demo's (`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
 

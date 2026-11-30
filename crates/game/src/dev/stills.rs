@@ -68,6 +68,7 @@ fn parse_list(s: &str) -> Vec<Still> {
                 Some((v, "air")) => (v, OverlayMode::Air),
                 Some((v, "noise")) => (v, OverlayMode::Noise),
                 Some((v, "value")) => (v, OverlayMode::LandValue),
+                Some((v, "transit")) => (v, OverlayMode::Transit),
                 Some((v, o)) => {
                     error!("stills: unknown overlay {o:?} in {entry:?} (zones, traffic or parking)");
                     (v, OverlayMode::None)
@@ -209,7 +210,7 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
             distance: 18.0,
         });
     }
-    if kind == "bus" || kind == "bay" {
+    if kind == "bus" || kind == "bay" || kind == "lane" {
         // A line's bus at a stop where people wait on its side (or in a bay), from the pavement behind them.
         let mut pick: Option<(usize, [f32; 2], f32)> = None;
         for (v, b) in world.transit.buses.iter() {
@@ -217,6 +218,24 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
                 continue;
             }
             let Some(veh) = world.vehicles.get(v) else { continue };
+            // In its lane on a street with a car waiting behind it.
+            if kind == "lane" {
+                let one_lane = veh
+                    .segment
+                    .and_then(|s| world.roads.segments.get(s))
+                    .is_some_and(|s| s.lane_count() == 1);
+                let held = world.vehicles.values().any(|o| {
+                    o.segment == veh.segment
+                        && o.forward == veh.forward
+                        && o.lane == 0
+                        && o.speed < 0.5
+                        && o.progress < veh.progress
+                        && veh.progress - o.progress < 20.0
+                });
+                if b.in_bay || !one_lane || !held {
+                    continue;
+                }
+            }
             let Some(call) = world
                 .transit
                 .lines
