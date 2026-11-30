@@ -10,6 +10,31 @@ pub(crate) fn fit(
     n: NodeId,
     size: RoundaboutSize,
 ) -> Result<Vec<RingArm>, RingProblem> {
+    fit_with(roads, states, n, size, true)
+}
+
+/// The arms of a ring a saved town holds (a load): its own arms decide, as
+/// in [`fit`]; the room it leaves its neighbours, the roads near it and the
+/// sweep between its arms are not asked again. A running town builds a
+/// ring only where all of it holds and keeps it while its own roads stay
+/// as they are, even when an edit next door would refuse it now; the load
+/// keeps it too.
+pub(crate) fn fit_saved(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, crate::junction::JunctionState>,
+    n: NodeId,
+    size: RoundaboutSize,
+) -> Result<Vec<RingArm>, RingProblem> {
+    fit_with(roads, states, n, size, false)
+}
+
+fn fit_with(
+    roads: &RoadNetwork,
+    states: &crate::side::SideTable<NodeId, crate::junction::JunctionState>,
+    n: NodeId,
+    size: RoundaboutSize,
+    strict: bool,
+) -> Result<Vec<RingArm>, RingProblem> {
     let node = roads.nodes.get(n).ok_or(RingProblem::TooFewArms)?;
     let deg = node.segments.len();
     if deg < 3 {
@@ -53,7 +78,7 @@ pub(crate) fn fit(
             });
         let far_degree = roads.nodes[other].segments.len();
         let need = balance::RING_MIN_ARM_M + if far_degree >= 3 { far_setback } else { 0.0 };
-        if seg.length - setback < need {
+        if strict && seg.length - setback < need {
             return Err(RingProblem::NeighbourTooClose { at: far_at });
         }
         let pose = seg.pose_dir(seg.a == n, setback, 0.0);
@@ -64,6 +89,9 @@ pub(crate) fn fit(
             angle: angle_of(c, pose.pos),
             splitter: size != RoundaboutSize::Mini,
         });
+    }
+    if !strict {
+        return Ok(arms);
     }
     // Roads that are not arms must keep off the ring's land.
     for (s, seg) in roads.segments.iter() {

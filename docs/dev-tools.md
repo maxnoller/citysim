@@ -60,10 +60,15 @@ Where the code lives:
   `-P quick` leaves out the tests that take 10 s or more in a debug build (grown cities, long fuzz runs). Add a new
   slow test to the `quick` profile's filter. Tests with a wall-clock limit run alone. A test is reported as slow
   after 60 s but never killed. `cargo test` still runs everything, as CI does.
-- The long fuzz runs (`tests/fuzz.rs`: `fuzz_long`, `fuzz_determinism_long`, `fuzz_busy_cities_long`) are ignored
-  tests: `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz)'`
-  (≈1 min on 8 cores). Run them after a change to saves, parking, walking or the bulldozer. Their short version,
-  `fuzz_a_busy_city_with_reloads`, is in the ordinary suite.
+- The long searches are ignored tests, one per seed (`tests/fuzz.rs`: `fuzz_long_100`..`111`,
+  `fuzz_determinism_long_21`..`23`, `fuzz_busy_cities_long_200`..`215`; `tests/load_rule.rs`:
+  `edited_towns_load_as_they_were_saved_long`, `scripted_towns_load_as_they_were_saved`):
+  `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz) |
+  binary(load_rule)'` (≈6 min on 4 cores, the load-rule search the longest; the fuzz alone ≈1.5 min). Run them after
+  a change to saves, zoning, parking, walking or the bulldozer. `.github/workflows/fuzz.yml` runs them every Monday and
+  on demand (Actions, "Long fuzz", "Run workflow"), apart from the pull-request CI. Their short versions
+  (`fuzz_a_busy_city_with_reloads`, `edited_towns_load_as_they_were_saved`) are in the ordinary suite.
+  `LOAD_RULE_SEED=n` replays one load-rule search, `LOAD_RULE_DUMP=dir` writes the last save it checked there.
 
 ## Demo towns: `CITYSIM_DEMO`
 
@@ -502,7 +507,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
   `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
   and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
-  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
+  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
+  HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
+  file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
 - `clearprobe SAVE [N]` (debug build is fine): roads through grown buildings in a saved city and what each takes
