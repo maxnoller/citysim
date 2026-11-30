@@ -231,6 +231,7 @@ pub(super) fn update_conditions(
             ShowWhen::ZonesMap => *overlay == OverlayMode::Zones,
             ShowWhen::ParkingMap => *overlay == OverlayMode::Parking,
             ShowWhen::NoMap => *overlay == OverlayMode::None,
+            ShowWhen::FieldMap(m) => *overlay == *m,
             ShowWhen::JunctionHovered => hovered_junction,
             ShowWhen::NoJunctionHovered => !hovered_junction,
             ShowWhen::ServiceGroup(g) => opts.service_group == *g,
@@ -341,7 +342,13 @@ pub(super) fn update_maps(
         s.buildings_mixed,
         (smooth.0 * 100.0) as u32,
         (citysim_sim::traffic::delay_factor(&sim.world) * 100.0) as u32,
-        sim.world.services.version,
+        sim.world.services.version
+            ^ if overlay.field().is_some() {
+                // (The land figures move slowly: a few times a minute.)
+                sim.world.time.tick / 200
+            } else {
+                0
+            },
     );
     if *last == Some(key) {
         return;
@@ -377,6 +384,35 @@ pub(super) fn update_maps(
                 ("Looking for a space", format::group(p.searching as u64)),
             ]
         }
+        OverlayMode::Air | OverlayMode::Noise | OverlayMode::LandValue => {
+            let l = citysim_sim::inspect::land_summary(&sim.world);
+            match *overlay {
+                OverlayMode::Air => [
+                    ("In dirty air", pct(l.residents_bad_air)),
+                    ("Worst at a home", format!("{:.0}", l.worst_air)),
+                    ("In noise", pct(l.residents_noisy)),
+                    ("Declining homes", format::group(l.declining_homes as u64)),
+                ],
+                OverlayMode::Noise => [
+                    ("In noise", pct(l.residents_noisy)),
+                    ("In dirty air", pct(l.residents_bad_air)),
+                    (
+                        "Homes' land",
+                        format!("${}/m\u{b2}", format::group(l.home_price_m2 as u64)),
+                    ),
+                    ("Declining homes", format::group(l.declining_homes as u64)),
+                ],
+                _ => [
+                    (
+                        "Homes' land",
+                        format!("${}/m\u{b2}", format::group(l.home_price_m2 as u64)),
+                    ),
+                    ("Value", citysim_sim::inspect::value_band(l.home_value).to_string()),
+                    ("Declining homes", format::group(l.declining_homes as u64)),
+                    ("In dirty air", pct(l.residents_bad_air)),
+                ],
+            }
+        }
         OverlayMode::Service(sv) => {
             let n = citysim_sim::services::totals(&sim.world, sv);
             [
@@ -410,6 +446,15 @@ pub(super) fn update_maps(
                 let (c, v) = &figs[*i];
                 if *cap { c.to_uppercase() } else { v.clone() }
             }
+            TrayLabel::Wind => {
+                let w = citysim_sim::fields::wind(&sim.world);
+                format!(
+                    "Wind from the {}, {:.0} m/s: smoke drifts {}",
+                    compass(w.toward_rad + std::f32::consts::PI),
+                    w.speed_mps,
+                    compass_word(w.toward_rad)
+                )
+            }
             TrayLabel::ZoneCount(z) => {
                 let n = match z {
                     Zone::Mixed => s.buildings_mixed,
@@ -427,6 +472,37 @@ pub(super) fn update_maps(
             text.0 = v;
         }
     }
+}
+
+/// The compass point of a heading in sim axes (the map's +y is south: the
+/// camera looks north along -y by default).
+fn compass(rad: f32) -> &'static str {
+    // Sim +x is east, sim +y is south.
+    let deg = (-rad.to_degrees()).rem_euclid(360.0);
+    const POINTS: [&str; 16] = [
+        "east",
+        "east-north-east",
+        "north-east",
+        "north-north-east",
+        "north",
+        "north-north-west",
+        "north-west",
+        "west-north-west",
+        "west",
+        "west-south-west",
+        "south-west",
+        "south-south-west",
+        "south",
+        "south-south-east",
+        "south-east",
+        "east-south-east",
+    ];
+    POINTS[((deg / 22.5).round() as usize) % 16]
+}
+
+/// "east", "north-east" ... as where something drifts to.
+fn compass_word(rad: f32) -> &'static str {
+    compass(rad)
 }
 
 /// The locks over the catalogue's pictures: shown while the town is smaller than the building's milestone.

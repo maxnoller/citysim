@@ -349,8 +349,7 @@ pub fn road_network(world: &World, s: Service, segment: crate::SegmentId) -> Opt
 }
 
 /// What gives off smoke: each placed building with `Spec::pollution`, where it stands and how much at its output
-/// now (0..`pollution`). Hook for the land-value and pollution fields (#43, #44): they are not on `main` yet, so
-/// nothing reads this; a pollution field adds these as sources.
+/// now (0..`pollution`). The fields (`fields::sources`) count each one the same way as they sweep the buildings.
 pub fn emitters(world: &World) -> Vec<([f32; 2], f32)> {
     world
         .buildings

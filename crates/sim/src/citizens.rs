@@ -263,7 +263,8 @@ pub enum HouseholdRole {
 
 /// Happiness and what it is made of, each `0.0..=1.0` (1 = content).
 /// `total` is the weighted mean (`balance::HAPPINESS_WEIGHTS`, in the field
-/// order below). Updated once a day.
+/// order below) of all but surroundings and health, which only take off
+/// (`recompute_total`). Updated once a day.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Happiness {
     pub total: f32,
@@ -283,6 +284,14 @@ pub struct Happiness {
     /// A home of one's own (grown-up children who cannot move out are not
     /// happy).
     pub housing: f32,
+    /// Air and noise at home (`land::surroundings`; saved in extension
+    /// block 15).
+    #[serde(skip)]
+    pub surroundings: f32,
+    /// Health: the air, ground and noise at home, care within reach
+    /// (`land::health`; saved in extension block 15).
+    #[serde(skip)]
+    pub health: f32,
 }
 
 impl Default for Happiness {
@@ -296,6 +305,8 @@ impl Default for Happiness {
             taxes: balance::HAPPINESS_START,
             finances: balance::HAPPINESS_START,
             housing: balance::HAPPINESS_START,
+            surroundings: balance::HAPPINESS_START,
+            health: balance::HAPPINESS_START,
         }
     }
 }
@@ -310,10 +321,18 @@ pub enum HappinessPart {
     Taxes,
     Finances,
     Housing,
+    Surroundings,
+    Health,
 }
 
 impl HappinessPart {
-    pub const ALL: [HappinessPart; 7] = [
+    /// Only lowers happiness (surroundings, health): full marks add nothing.
+    pub fn penalty_only(self) -> bool {
+        matches!(self, HappinessPart::Surroundings | HappinessPart::Health)
+    }
+
+    pub const COUNT: usize = 9;
+    pub const ALL: [HappinessPart; Self::COUNT] = [
         HappinessPart::Employment,
         HappinessPart::Commute,
         HappinessPart::Affordability,
@@ -321,6 +340,8 @@ impl HappinessPart {
         HappinessPart::Taxes,
         HappinessPart::Finances,
         HappinessPart::Housing,
+        HappinessPart::Surroundings,
+        HappinessPart::Health,
     ];
 
     pub fn index(self) -> usize {
@@ -337,6 +358,8 @@ impl HappinessPart {
             HappinessPart::Taxes => "Taxes too high",
             HappinessPart::Finances => "City services cut",
             HappinessPart::Housing => "No home of their own",
+            HappinessPart::Surroundings => "Noise or bad air at home",
+            HappinessPart::Health => "Poor health",
         }
     }
 }
@@ -352,6 +375,8 @@ impl Happiness {
             HappinessPart::Taxes => self.taxes,
             HappinessPart::Finances => self.finances,
             HappinessPart::Housing => self.housing,
+            HappinessPart::Surroundings => self.surroundings,
+            HappinessPart::Health => self.health,
         }
     }
 
@@ -369,12 +394,25 @@ impl Happiness {
         best.map(|b| b.1)
     }
 
-    /// Recompute `total` from the components.
+    /// Recompute `total` from the components: the weighted mean of the first
+    /// seven, less what bad surroundings and poor health take off (their
+    /// weight times how far each falls short: clean air and quiet leave
+    /// happiness as it was, dirt and noise lower it).
     pub fn recompute_total(&mut self) {
         let w = balance::HAPPINESS_WEIGHTS;
-        let sum: f32 = w.iter().sum();
-        let t: f32 = HappinessPart::ALL.iter().map(|&p| self.part(p) * w[p.index()]).sum();
-        self.total = (t / sum).clamp(0.0, 1.0);
+        let (mean, minus) = HappinessPart::ALL.iter().fold((0.0, 0.0), |(m, l), &p| {
+            if p.penalty_only() {
+                (m, l + (1.0 - self.part(p)) * w[p.index()])
+            } else {
+                (m + self.part(p) * w[p.index()], l)
+            }
+        });
+        let sum: f32 = HappinessPart::ALL
+            .iter()
+            .filter(|p| !p.penalty_only())
+            .map(|p| w[p.index()])
+            .sum();
+        self.total = (mean / sum - minus).clamp(0.0, 1.0);
     }
 }
 

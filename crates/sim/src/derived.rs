@@ -50,6 +50,9 @@ impl RoadChange {
     }
 }
 
+/// Points of green or public land for the fields (`fields::sources`).
+pub(crate) type Statics = std::sync::Arc<Vec<crate::fields::Static>>;
+
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
     roads_key: Option<RoadsKey>,
@@ -107,6 +110,10 @@ pub(crate) struct Derived {
     pub(crate) ring_changes: Vec<(NodeId, Box2)>,
     /// What changed where, for renderers (`changes`).
     pub(crate) changes: crate::changes::ChangeLog,
+    /// The fields' squares (for `zoning.zones_version`) and and
+    /// pedestrian streets (for the roads and blocks): `fields::sources`.
+    pub(crate) land_squares: Option<(u64, Statics)>,
+    pub(crate) land_streets: Option<((u64, u64), Statics)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

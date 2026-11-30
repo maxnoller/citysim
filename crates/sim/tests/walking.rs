@@ -328,7 +328,9 @@ fn turning_cars_wait_for_people_inside_the_junction_not_at_the_line() {
     let r = run_traced(&bench, 7, 60, 300, &mut |w, _, _| h = walk::debug_holds(w));
     eprintln!("holds {h:?}, {:.1} cars a minute", r.per_minute);
     // [signals own, elsewhere own, in a box, mid-block, mid-block full,
-    //  signals turn-onto, elsewhere turn-onto]
+    //  signals turn-onto, elsewhere turn-onto, right turn turn-onto]
+    // (Turning right, the tight corner, a car waits at its line for the
+    // zebra it turns onto: its body would sweep over its end.)
     assert_eq!(h[5] + h[6], 0, "held at the line for the zebra it turns onto: {h:?}");
     assert!(h[2] > 0, "turners wait in the box: {h:?}");
     assert!(h[1] > 0, "cars wait at the line for their own arm's zebra: {h:?}");
@@ -378,19 +380,32 @@ fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
     // out at 07:00 moves with every rule of the town's day.)
     let mut w = organic_at(4, 2, 12);
     let mut crowded = 0;
+    // Where each walker stands and for how many ticks it has stood there
+    // (places are worked out every few ticks).
+    let mut still: std::collections::BTreeMap<CitizenId, ([f32; 2], u32)> = Default::default();
     for _ in 0..3_000 {
         w.step();
-        let waiting: Vec<([f32; 2], Option<walk::CrossingKey>, u32)> = w
+        still = w
             .walking
             .walkers
-            .values()
-            .filter(|x| x.state == WalkState::Waiting)
-            .map(|x| (x.pos, x.crossing(), x.kerb_ticks))
+            .iter()
+            .map(|(&id, x)| {
+                let n = still.get(&id).filter(|s| s.0 == x.pos).map_or(0, |s| s.1 + 1);
+                (id, (x.pos, n))
+            })
+            .collect();
+        // Standing at their places: waited a while and not moving (people
+        // shuffle up one place when someone ahead steps off).
+        let waiting: Vec<([f32; 2], Option<walk::CrossingKey>, bool)> = w
+            .walking
+            .walkers
+            .iter()
+            .filter(|(_, x)| x.state == WalkState::Waiting)
+            .map(|(id, x)| (x.pos, x.crossing(), x.kerb_ticks >= 40 && still[id].1 >= 8))
             .collect();
         for (i, a) in waiting.iter().enumerate() {
             for b in &waiting[i + 1..] {
-                // Both settled into their places (they walk there).
-                if a.1 != b.1 || a.2 < 40 || b.2 < 40 {
+                if a.1 != b.1 || !a.2 || !b.2 {
                     continue;
                 }
                 let d = (a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]);

@@ -40,4 +40,47 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-const PINNED_CHECKSUM: u64 = 0xbc584be2b70e2eac;
+const PINNED_CHECKSUM: u64 = 0x8ff320c0936a13ca;
+
+/// A world and its own reload step alike (the power and water networks, the
+/// land fields and everything else): growing towns are saved, loaded and
+/// stepped beside the original, compared every few ticks. (A building that
+/// widened kept the road connection of its old drive point in the running
+/// world's power network, while its reload found the new one: the two
+/// summed their demand in different orders and drifted apart.)
+#[test]
+fn a_world_and_its_reload_step_alike() {
+    use citysim_sim::services::{self, Service};
+    let towns = common::par_map([(8u64, 13u64), (5, 7)], |(seed, hour)| {
+        let mut w = World::new(seed);
+        citysim_sim::scenarios::prebuilt(&mut w, |w| {
+            let _ = citysim_sim::scenarios::organic(w);
+        });
+        let until = 3 * DAY + hour * common::HOUR - citysim_sim::balance::START_TICK_OF_DAY as u64;
+        while w.time.tick < until {
+            w.step();
+        }
+        let mut b = World::load(&w.save()).expect("its own save loads");
+        assert!(w == b, "{}", common::diff(&w, &b));
+        for t in 0..common::HOUR {
+            w.step();
+            b.step();
+            if t % 20 == 0 || t + 1 == common::HOUR {
+                assert!(
+                    w.save() == b.save(),
+                    "seed {seed}, tick {t} after the reload: {}",
+                    common::diff(&w, &b)
+                );
+            }
+        }
+        (w, b)
+    });
+    for (w, b) in towns {
+        assert_eq!(w.save(), b.save());
+        // What it covers: networks with providers, the fields made.
+        for s in [Service::Power, Service::Water] {
+            assert!(services::totals(&w, s).supply > 0.0, "{s:?} supplied");
+        }
+        assert!(w.stats.population > 2_000);
+    }
+}

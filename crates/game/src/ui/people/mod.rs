@@ -101,6 +101,8 @@ pub enum FoldKey {
     Residents,
     Workers,
     Aboard,
+    /// A building's land: its value and what raises and lowers it.
+    Land,
 }
 
 impl FoldKey {
@@ -108,7 +110,7 @@ impl FoldKey {
     pub fn open_by_default(self) -> bool {
         matches!(
             self,
-            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard
+            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard | FoldKey::Land
         )
     }
 }

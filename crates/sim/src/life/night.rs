@@ -137,7 +137,9 @@ pub(crate) fn age_household(world: &mut World, hid: HouseholdId) {
                 balance::DEATH_RATE_AT_START
                     * libm::powf(balance::DEATH_RATE_GROWTH, (years - balance::DEATH_FROM_YEARS) as f32)
             };
-            let p_day = (p_year / balance::DAYS_PER_YEAR as f32).min(1.0);
+            // Poor health (the air at home) shortens old age.
+            let frail = 1.0 + balance::DEATH_HEALTH_FACTOR * (1.0 - world.citizens[m].happiness.health).clamp(0.0, 1.0);
+            let p_day = (p_year * frail / balance::DAYS_PER_YEAR as f32).min(1.0);
             let home = world.households[hid].home;
             if world.citizens[m].location == Location::In(home) && world.rng.next_f32() < p_day {
                 died.push(m);

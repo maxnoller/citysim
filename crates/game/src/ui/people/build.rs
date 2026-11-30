@@ -697,6 +697,9 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         }
     }
     s.sections.push(sec);
+    if let Some(sec) = land_section(world, id) {
+        s.sections.push(sec);
+    }
     if b.has_homes() {
         // One foldable list: each household's name line, then its people.
         let mut sec = Section::folding(
@@ -775,6 +778,63 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         s.sections.push(sec);
     }
     Some(s)
+}
+
+/// What a building's land is worth and why (`inspect::land`).
+fn land_section(world: &World, id: BuildingId) -> Option<Section> {
+    let l = inspect::land(world, id)?;
+    let b = world.buildings.get(id)?;
+    let mut sec = Section::folding(format!("Land · {}", l.band.to_lowercase()), FoldKey::Land);
+    let tone = match l.band {
+        "High" | "Good" => Tone::Good,
+        "Low" => Tone::Warn,
+        "Poor" => Tone::Bad,
+        _ => Tone::Normal,
+    };
+    sec.line(
+        "Land value",
+        format!(
+            "{}/m\u{b2} · {}",
+            format::money(l.price_m2 as i64),
+            l.band.to_lowercase()
+        ),
+        tone,
+    );
+    if let Some(d) = &l.declining {
+        sec.line("", d.clone(), Tone::Bad);
+    }
+    for r in l.reasons.iter().take(6) {
+        sec.line(
+            r.text.clone(),
+            if r.good { "raises it" } else { "lowers it" },
+            if r.good { Tone::Good } else { Tone::Bad },
+        );
+    }
+    sec.line(
+        "Noise · air",
+        format!("{:.0} dB · {}", l.noise_db, air_word(l.air)),
+        Tone::Muted,
+    );
+    let max = citysim_sim::balance::MAX_LEVEL[match b.zone {
+        citysim_sim::Zone::Residential => 0,
+        citysim_sim::Zone::Commercial => 1,
+        citysim_sim::Zone::Industrial => 2,
+        citysim_sim::Zone::Mixed => 3,
+        _ => 4,
+    }];
+    if l.level_cap < max && b.level >= l.level_cap {
+        sec.line("", format!("Its land keeps it at level {}", l.level_cap), Tone::Warn);
+    }
+    Some(sec)
+}
+
+/// Air in a word (as the air map's legend says it).
+fn air_word(air: f32) -> String {
+    let scale = crate::shared::field_scale(crate::shared::OverlayMode::Air);
+    let name = scale
+        .and_then(|s| s.stops.iter().rev().find(|st| air >= st.0).or(s.stops.first()))
+        .map_or("clean", |st| st.2);
+    format!("{} air", name.to_lowercase())
 }
 
 /// A car or truck.

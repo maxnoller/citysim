@@ -662,6 +662,21 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Kerbs and car parks coloured by how full they are: green has room, red is full.",
                 ),
                 (
+                    OverlayMode::Air,
+                    "Air",
+                    "Smoke from the works and exhaust from traffic, carried by the wind.",
+                ),
+                (
+                    OverlayMode::Noise,
+                    "Noise",
+                    "Traffic, works and late bars; rows of buildings keep it out of courtyards.",
+                ),
+                (
+                    OverlayMode::LandValue,
+                    "Land value",
+                    "What land is worth: parks, shops and quiet raise it, noise and smoke lower it.",
+                ),
+                (
                     OverlayMode::Service(citysim_sim::Service::Power),
                     "Power",
                     "Which buildings have power and which go without, and where the power stations are.",
@@ -685,6 +700,9 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     Tooltip::new(name, desc).key(match mode {
                         OverlayMode::Traffic => "T",
                         OverlayMode::Parking => "K",
+                        OverlayMode::Air => "H",
+                        OverlayMode::Noise => "N",
+                        OverlayMode::LandValue => "L",
                         _ => "O",
                     }),
                     None,
@@ -762,6 +780,49 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     ));
                     r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
                 });
+            }
+            for (mode, title) in [
+                (OverlayMode::Air, "Air at street level, the day's"),
+                (OverlayMode::Noise, "Noise, the day's"),
+                (OverlayMode::LandValue, "Land value"),
+            ] {
+                let Some(scale) = crate::shared::field_scale(mode) else { continue };
+                l.spawn((caps(fonts, title, t::FONT_CAP, t::TEXT_MUTED), ShowWhen::FieldMap(mode)));
+                for &(_, rgb, name, what) in scale.stops {
+                    l.spawn((
+                        layout(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: px(9),
+                            ..default()
+                        }),
+                        ShowWhen::FieldMap(mode),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((
+                            layout(Node {
+                                width: px(26),
+                                height: px(7),
+                                ..default()
+                            }),
+                            BackgroundColor(Color::srgb(rgb[0], rgb[1], rgb[2])),
+                        ));
+                        r.spawn((
+                            label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                            Node {
+                                width: px(70),
+                                ..default()
+                            },
+                        ));
+                        r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+                    });
+                }
+                if mode == OverlayMode::Air {
+                    l.spawn((
+                        label(fonts, "", t::FONT_SMALL, t::W_SEMIBOLD, t::TEXT_MUTED),
+                        TrayLabel::Wind,
+                        ShowWhen::FieldMap(mode),
+                    ));
+                }
             }
             l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
             for (c, name, what) in [
@@ -850,7 +911,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             l.spawn((
                 paragraph(
                     fonts,
-                    "Pick a map to see traffic or zoning over the city. O cycles them, T toggles traffic.",
+                    "Pick a map to see traffic, zoning, air, noise or land value over the city. O cycles them; T, K, H, N and L show one.",
                     t::FONT_BODY,
                     t::W_MEDIUM,
                     t::TEXT_MUTED,
