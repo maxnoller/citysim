@@ -135,8 +135,17 @@ The other derived state follows lazily, keyed on the version counters:
 | zone blocks (`zoning.roads_version`) | `versions.roads` | `blocks::sync` (after every command, and at the start of a step) |
 | road index, cell sets, places, access fields (`world.cache`) | versions and lengths | `Derived::ensure_*` at use |
 | junction states (`traffic.junction_states`), per-node inputs (`cache.junction_inputs`) | `versions.roads`, per node | `traffic::sync_junctions`: only nodes whose inputs changed, every ring |
-| driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables` |
-| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: a full rebuild, then the walkers near what changed (`Walking::redo`) re-routed |
+| driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables`: the slots of roads and junctions the edits touched |
+| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: the parts of the roads and junctions the edits touched (the rest keep their slots), then the walkers near what changed (`Walking::redo`) re-routed |
+| kerb spaces, lot spaces, occupancy (`world.parking`) | roads and buildings versions | `parking::ensure`: the streets and junctions touched, the lots near them, the cars on spaces that went |
+| service networks (`services.net`) | roads and buildings versions | `services::network::ensure` (at each sharing-out): links near changed roads and buildings, distances, the consumers whose key moved |
+
+What an edit touched is said twice, both kept in `world.cache` and never saved: the change log
+(`World::changes_since`, boxes by kind, for renderers and the service networks; a note joins a recent one of its kind
+when both fit in 128 m) and the touch log (`changes::touched_since`, the segments and nodes of each road edit,
+filled when `traffic::sync_network` takes the edit's `RoadChange`). A reader that cannot be told (a load, a scratch
+copy for commands, a reader too far behind) makes its structure afresh. `World::check_derived` (tests) compares
+every structure kept this way with one made afresh.
 
 #### Saves
 
@@ -453,8 +462,8 @@ Behaviour did not change. After every stage these were compared with recordings 
      `docs/simulation.md`.
 
 Still as described in section 2, for later rounds (`drive::step` has since been split into phases):
-- Every road edit rebuilds the walking network (only the cars and walkers near the edit find their way again since
-  the scale work; see `docs/performance.md`).
+- (Since done: road edits redo the walking network, parking, driving tables, zoning indices and service networks
+  only where they touched, #94; see `docs/performance.md`.)
 - Previews scan only what is near (spatial indices since the scale work).
 - (Since done: one destination sampler, one mode choice and one off-map arrival rule in `day/choose.rs`, #75.)
 - gfx's per-module caches have no single dependency graph.

@@ -87,6 +87,8 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
   ring road with a street through it, curved cul-de-sacs, a five-arm junction, a street leaving the avenue at 30°
   and a T on the outside of a bend. The `CITYSIM_GFX_TOOLDEMO` samples are placed on it.
 - `CITYSIM_DEMO_HOUR=h`: the fast-forward stops at this hour (default 8, the morning rush).
+- `CITYSIM_DEMO_SAVE=file`: that save is loaded instead of the town being built (a city grown elsewhere, such as the
+  scale yardstick's `city-76272.citysave`); the demo's kind still places the camera and the benchmark's sites.
 - `CITYSIM_DEMO_AVENUES=1` (`town`, `city`, `hierarchy`): the main road (`y = 128`) is upgraded to an avenue.
 - Fast-forwarding stops after 70 in-game days if the target is never reached.
 - `CITYSIM_SEED=n` (default 1) sets the world seed. `hierarchy` reaches 10,000 fastest with seed 3.
@@ -442,11 +444,12 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
   a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
   hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
-  the highway first as land runs short, grown with demand held high and growth at four times its pace) and writes
+  the highway first as land runs short, grown with demand held high and growth at four times its pace, power, water
+  and sewage kept as the scripted players keep them, `scenarios::keep_services`) and writes
   snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, ... (`city-<k>.citysave` at
   06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
-  holds about 183,000 residents this way since the European building forms (22,400 buildings, 2,281 road pieces;
-  356,000 before them); growing it takes ≈12 min on 8 cores,
+  holds about 77,000 residents this way at today's densities (22,500 buildings, 2,281 road pieces; 356,000 before the
+  European building forms); growing it takes ≈8 min on 8 cores,
   so `CITYSIM_SCALE_SECONDS=s` stops at the first midnight after `s` seconds with a checkpoint the next `grow`
   carries on from (deterministic: the snapshots are the same). `measure` loads each snapshot (best of 3, by phase),
   previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
@@ -459,7 +462,10 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `drive.fronts`, `drive.signals`, `drive.entry`, `drive.boxes`, `drive.motion`, `drive.waits`; a parent includes
   its children). Chart:
   `plot_scale.py out.png "title" DIR_OR_CSV [BEFORE]` (`uv run --with matplotlib --with numpy`). For a profiler:
-  `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`.
+  `scale steps SAVE` (the next step on 20 clones), `scale edits SAVE`, `scale previews SAVE`. `scale commands SAVE...`
+  times the commands of #127 on each save: a load, one street built and bulldozed, a 10 x 10 grid of streets beside
+  the town (when there is free land), a district bulldozed and its undo, each on a clone, by phase
+  (`commands.csv` beside the snapshots).
 - `land dump SCENARIO DAYS DIR [SEED]` (`hierarchy`, `streets`, `european`, `organic`, `short`, `upwind`,
   `downwind`): grows the town and writes its fields (`SCENARIO_cells.csv`, every layer of every cell), its buildings
   with their land (`SCENARIO_buildings.csv`) and the wind, and prints the layers over homes, shops and works;

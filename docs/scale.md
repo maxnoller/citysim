@@ -110,9 +110,13 @@ drawing and the save:
   load, and re-samples only changed road pieces.
 - `World::changes_since` says what each change touched; `gfx/follow.rs` turns it into dirty chunks per cache and one
   shared, ordered rebuild budget (`follow::REBUILD_MS`).
-- Still whole-network on every road edit (measured, each 0.3-2 ms at 356,000 on 2 km): the walking network's rebuild,
-  `Derived::ensure_zoning`, `blocks::resolve`'s context, the greens' face walk, the road layout and its chunk hashes,
-  junction furniture, `zoning::LandShapes::new`. On a 36 times larger map each grows with it unless made per piece.
+- Since stage 1 (#94, #127) a road edit redoes only what it touched: the walking network by road and junction part,
+  kerb and lot spaces, driving tables, zoning's connected land and the road index, `blocks::resolve`'s context
+  through the spatial indices, the service networks, and in graphics the road layout, chunk hashes, junction
+  furniture, land fits and the greens' faces (`docs/performance.md`). On the yardstick's largest city (77,000
+  residents since the European forms) one edit went from 37 ms to 4-5 ms of simulation time (apply plus the next
+  step's extra), a load from 3.9 s to 0.66 s. What still visits everything per edit is a light pass per node, car
+  and walker (well under 1 ms each).
 
 - The fields (air, noise, ground pollution, land value: `crates/sim/src/fields`) already live in the 512 m pieces of
   2.2: 32 x 32 cells of 16 m each, made only round what is built, a fixed slice of each piece's cells a tick. On a
