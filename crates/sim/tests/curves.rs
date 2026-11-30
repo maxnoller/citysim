@@ -184,7 +184,7 @@ fn where_rows_of_two_roads_meet_the_cell_nearer_its_road_keeps_the_land() {
 }
 
 #[test]
-fn a_rotated_grid_of_whole_cell_blocks_is_one_lattice() {
+fn a_rotated_grid_of_whole_cell_blocks_is_a_grid_a_block() {
     let mut w = world();
     let th = 13f32.to_radians();
     let (u, v) = ([th.cos(), th.sin()], [-th.sin(), th.cos()]);

@@ -172,7 +172,9 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
   `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `road-upgrade-homes`,
   `road-upgrade-homes-done` (the straight street with the most homes an avenue would take down, being upgraded: the
-  marked homes; then the avenue built), `zone-fill-new-world`
+  marked homes; then the avenue built), `zone-grid-avenues`, `zone-grid-streets` (a 3 x 3 grid built on open land
+  and the zone tool over it; `CITYSIM_SHOT_GRID=spacing,degrees`, 100 and 45; `CITYSIM_SHOT_ZONE_FIRST=1` builds the
+  first road and zones beside it before the rest), `zone-fill-new-world`
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.

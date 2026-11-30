@@ -218,6 +218,13 @@ impl FacePlans {
                 return true;
             }
         }
+        // A face an older build kept on its roads' own lattices (#136).
+        if faces::kept_by_old_rule(roads, &face, depth) && face.iter().all(|&h| ok(h.0, faces::side_of(h), None)) {
+            if let Some(e) = self.plans.get_mut(&k) {
+                e.1 = None;
+            }
+            return true;
+        }
         false
     }
 }

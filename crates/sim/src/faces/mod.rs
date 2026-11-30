@@ -17,8 +17,9 @@
 //! lattices; which lattices are block grids, in extension block 18. A
 //! face's grid is a pure function of its roads, read from the face's key.
 //!
-//! Faces already on whole cells and right angles (the grid town) keep the
-//! shared straight lattices of `blocks`; so do faces with curved sides, and
+//! Faces on the cell lattice (the grid town: corners on cell centres, sides
+//! along the map's axes) keep the shared straight lattices of `blocks`; so
+//! do faces with curved sides, and
 //! faces whose sides do not fall into two directions (a triangle).
 
 use crate::curve::{line_meet, right_of, unit};
@@ -235,7 +236,7 @@ fn from_key(face: &[Half]) -> Vec<Half> {
 pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Plan> {
     let face = from_key(face);
     let mut shared = false;
-    if let Some(p) = grid(roads, &face, depth, &mut shared) {
+    if let Some(p) = grid(roads, &face, depth, &mut shared, false) {
         return Some(p);
     }
     if shared
@@ -248,6 +249,15 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
     perimeter::plan(roads, &face, depth)
 }
 
+/// Did an older build keep this face on per-road lattices that [`plan`]
+/// now grids? Older builds kept every face on whole cells at right angles
+/// on its roads' own straight lattices, which line up only on the cell
+/// lattice itself (#136): a town laid out so keeps such a face as laid.
+pub(crate) fn kept_by_old_rule(roads: &RoadNetwork, face: &[Half], depth: i32) -> bool {
+    let face = from_key(face);
+    grid(roads, &face, depth, &mut false, true).is_none() && grid(roads, &face, depth, &mut false, false).is_some()
+}
+
 /// The grids a face gets when its walk is read from each of its pieces
 /// (each different one once, the plan from its key first): an older
 /// build planned a face from wherever its walk began, so a saved town's
@@ -257,7 +267,7 @@ pub(crate) fn plans_from_any_start(roads: &RoadNetwork, face: &[Half], depth: i3
     let mut out: Vec<Plan> = Vec::new();
     for k in 0..face.len() {
         let walked: Vec<Half> = face[k..].iter().chain(&face[..k]).copied().collect();
-        if let Some(p) = grid(roads, &walked, depth, &mut false)
+        if let Some(p) = grid(roads, &walked, depth, &mut false, false)
             && !out.contains(&p)
         {
             out.push(p);
@@ -267,9 +277,10 @@ pub(crate) fn plans_from_any_start(roads: &RoadNetwork, face: &[Half], depth: i3
 }
 
 /// The grid of a face of straight sides in two directions, as walked from
-/// its first piece (see [`plan`]); `shared` is set when the face is on
-/// whole cells at right angles and keeps the shared straight lattices.
-fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool) -> Option<Plan> {
+/// its first piece (see [`plan`]); `shared` is set when the face keeps the
+/// shared straight lattices (`old`: as older builds decided it, see
+/// [`kept_by_old_rule`]).
+fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool, old: bool) -> Option<Plan> {
     if face.len() < 4 {
         return None;
     }
@@ -400,16 +411,21 @@ fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool) -> Op
     }
     let ys: Vec<Line> = kerbs[0].iter().map(|k| k.1).collect();
     let xs: Vec<Line> = kerbs[1].iter().map(|k| k.1).collect();
-    // On whole cells at right angles already: the shared lattices do it.
+    // On the cell lattice already (every corner on a cell centre, the
+    // sides along the map's axes, so whole cells apart): the cell lattice
+    // the roads share does it. Elsewhere each road's own straight lattice
+    // starts from its own nodes, and a block on whole cells drawn by hand
+    // or turned would get two or three lattices on top of each other
+    // (#136): it gets its grid.
     let whole = |list: &[(f32, Line)]| {
         list.windows(2).all(|w| {
             let g = (w[1].0 - w[0].0) / CELL_SIZE;
             (g - libm::roundf(g)).abs() <= balance::LATTICE_OFFSET_TOL
         })
     };
-    // (Only where every kerb is half a cell from its centre line, as on the
-    // cell lattice, do the straight lattices' rows and columns meet the
-    // kerbs of the streets across them.)
+    // (And only where every kerb is half a cell from its centre line, as on
+    // the cell lattice: the straight lattices' rows and columns then meet
+    // the kerbs of the streets across them.)
     let half_cell = sides.iter().all(|s| {
         s.halves.iter().all(|h| {
             roads
@@ -418,7 +434,13 @@ fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool) -> Op
                 .is_some_and(|x| (x.reserve().side(h.1) - CELL_SIZE * 0.5).abs() < 1e-3)
         })
     });
-    if square && half_cell && whole(&kerbs[0]) && whole(&kerbs[1]) {
+    let on_cells = (u[0].abs() > 1.0 - 1e-4 || u[1].abs() > 1.0 - 1e-4)
+        && pts.iter().all(|p| {
+            p.iter().all(|&x| {
+                (x / CELL_SIZE - 0.5 - libm::roundf(x / CELL_SIZE - 0.5)).abs() <= balance::LATTICE_OFFSET_TOL
+            })
+        });
+    if square && half_cell && whole(&kerbs[0]) && whole(&kerbs[1]) && (old || on_cells) {
         *shared = true;
         return None;
     }

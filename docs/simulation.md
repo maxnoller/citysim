@@ -881,8 +881,11 @@ for what going without does.
   trapezoid, a block a few degrees off true, an L) gets one grid fitted between its kerbs: columns run kerb to kerb,
   each stretch between two kerbs of one direction divided into whole cells (stretched or squeezed by under half a
   cell, cells 4-13 m a side), rows likewise; facing and meeting streets share rows, corner cells front both roads.
-  Faces already on whole cells at right angles whose kerbs are half a cell from their centre lines (roads of the old
-  reserve) keep the shared straight lattices; faces wider than 720 m keep per-road lattices. The grids' strips travel
+  Faces on the cell lattice (every corner on a cell centre, sides along the map's axes, kerbs half a cell from their
+  centre lines: roads of the old reserve) keep the shared straight lattices; a block on whole cells anywhere else gets
+  its grid too (each road's own straight lattice starts from its own nodes, and a hand-drawn or turned block would get
+  two or three lattices on top of each other, #136; a face an older build kept so is kept as laid,
+  `faces::kept_by_old_rule`); faces wider than 720 m keep per-road lattices. The grids' strips travel
   in extension block 4 with the other lattices, which lattices are face grids and how their bands join in block 18
   (older saves find them from the blocks, `blocks::derive_faces`). A face's plan is a pure function of the face: it is
   read from the face's key (its smallest half-edge), wherever the walk round it began (`faces::plan`); a face none of
@@ -899,6 +902,9 @@ for what going without does.
   mitre. Loops with no corner (a small ring) and faces with a dead end into them keep per-road strips. These strips
   are block grids too (`is_block_grid`), without band links. A face with a road of the old reserve on it is laid out
   as older builds laid it out (a grid or per-road lattices).
+- A block's rows never reach across another road (#136): a cell whose way straight to its own road crosses another
+  road's centre line is that road's land (`Blocked::Contested`), so the rows of a road beside a block stop at the
+  block's road and never lie on top of the block's own grid (`blocks::across_a_road`).
 - The grid is stored as strips, one per band of rows between two kerbs along the face's first direction (one band for
   four sides, two for an L): `Zoning::is_block_grid(lattice)`, `Zoning::cell_across(cell, facing)` (the neighbour,
   across two bands the next band's cell; `BandLink { prev, next, rows }`), `Strip::spanning`. A road edit that
