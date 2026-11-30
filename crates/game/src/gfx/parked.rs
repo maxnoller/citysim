@@ -45,9 +45,7 @@ struct Parked {
 /// A car model with its lights dark (parked), in the given level of detail.
 fn parked_mesh(model: VModel, lod: Lod, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
     let mut m = model.builder(lod);
-    for uv in &mut m.uv {
-        *uv = [0.0, 0.0];
-    }
+    m.uv.fill([0.0, 0.0]);
     add_gpu(meshes, m.build_gpu())
 }
 

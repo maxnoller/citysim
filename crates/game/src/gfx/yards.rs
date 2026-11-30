@@ -254,10 +254,10 @@ fn rebuild_yards(
         .mark(&changes, &[Kind::Buildings, Kind::Grid, Kind::Roads], CHUNK_M, REACH_M);
     state.roads.mark(&changes, &[Kind::Roads], CHUNK_M, REACH_M);
     // A chunk changed again while it was being drawn: start it again.
-    if changes.new_world || state.dirty.all || state.job.as_ref().is_some_and(|j| state.dirty.contains(j.c)) {
-        if let Some(j) = state.job.take() {
-            state.dirty.insert(j.c);
-        }
+    if (changes.new_world || state.dirty.all || state.job.as_ref().is_some_and(|j| state.dirty.contains(j.c)))
+        && let Some(j) = state.job.take()
+    {
+        state.dirty.insert(j.c);
     }
     // Yards fit round the drawn roads: wait until their edges follow.
     if (state.dirty.is_empty() && state.job.is_none()) || edges.key != Some(sim.key(world.versions.roads)) {

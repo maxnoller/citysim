@@ -481,14 +481,6 @@ impl DrivewayMouths {
             }
         }
     }
-
-    /// Every mouth (tests), sorted.
-    #[cfg(test)]
-    pub fn points(&self) -> Vec<Vec2> {
-        let mut v: Vec<Vec2> = self.buckets.values().flatten().copied().collect();
-        v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-        v
-    }
 }
 
 /// Where each finished building's front doors are (sim metres, on the

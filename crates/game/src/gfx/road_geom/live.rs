@@ -209,6 +209,7 @@ fn lay_out_node(world: &World, nid: NodeId, sig: NodeSig) -> NodeEntry {
 
 impl LiveLayout {
     /// Bring the layout up to date with `world` and say what changed.
+    #[allow(clippy::needless_range_loop)]
     pub fn update(&mut self, world: &World) -> LayoutChange {
         let roads = &world.roads;
         let mut ch = LayoutChange {

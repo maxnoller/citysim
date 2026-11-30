@@ -413,11 +413,14 @@ fn views_by_chunk(
                 let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
                 let mid = (a + b) * 0.5;
                 let beyond = mid + (mid - ctr).normalize_or_zero() * 0.6;
+                // (Where drawn cells overlap, the lowest: the same whatever
+                // order the chunks were made in.)
                 let hit = index.get(&bucket(beyond)).and_then(|c| {
                     c.iter()
                         .map(|&(k2, n2)| &out[&k2][n2])
-                        .find(|o| o.cell != cell && in_poly(&o.poly, beyond))
+                        .filter(|o| o.cell != cell && in_poly(&o.poly, beyond))
                         .map(|o| o.cell)
+                        .min_by_key(|c| (c.lattice, c.i, c.j))
                 });
                 found.push(Some(hit));
             }

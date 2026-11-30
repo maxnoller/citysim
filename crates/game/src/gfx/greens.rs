@@ -77,16 +77,16 @@ impl<V> Default for FaceBook<V> {
     }
 }
 
+/// What [`FaceBook::refresh`] gives: the new faces with their segments, and
+/// the values of the faces gone.
+type Refreshed<V> = (Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>, Vec<(FaceKey, V)>);
+
 impl<V> FaceBook<V> {
     /// Walk again the faces round `segs` (every face: `None`). A face found
     /// as it was keeps its value; the faces found that are new are returned
     /// with their segments (the caller makes their values and
     /// [`FaceBook::insert`]s them), with the values of the faces gone.
-    fn refresh(
-        &mut self,
-        world: &citysim_sim::World,
-        segs: Option<Vec<citysim_sim::SegmentId>>,
-    ) -> (Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>, Vec<(FaceKey, V)>) {
+    fn refresh(&mut self, world: &citysim_sim::World, segs: Option<Vec<citysim_sim::SegmentId>>) -> Refreshed<V> {
         let (faces_now, mut old) = match segs {
             Some(segs) => {
                 // The faces round those segments go (kept aside: one found

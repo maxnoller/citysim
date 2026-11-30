@@ -81,7 +81,9 @@ mod tests {
 
     /// Every line, in the order a fresh index lists them, and the bucket
     /// hashes.
-    fn snapshot(e: &RoadEdges) -> (Vec<(edges::LineKey, Vec<Vec2>, u32)>, Vec<(IVec2, u64)>) {
+    type Snapshot = (Vec<(edges::LineKey, Vec<Vec2>, u32)>, Vec<(IVec2, u64)>);
+
+    fn snapshot(e: &RoadEdges) -> Snapshot {
         let mut lines: Vec<(edges::LineKey, Vec<Vec2>, u32)> = e
             .lines
             .iter()

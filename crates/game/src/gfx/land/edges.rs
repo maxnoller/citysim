@@ -23,12 +23,15 @@ pub(super) enum LineKey {
 /// a junction's pavement outline). After a road edit only the lines of the
 /// segments and nodes the road layout redid are made again
 /// (`roads::SharedLayout`), with the hashes of the buckets they touch.
+/// One stored line: its points, width, piece and hash.
+pub(super) type EdgeLine = (Vec<Vec2>, f32, LineKey, u64);
+
 #[derive(Resource, Default)]
 pub struct RoadEdges {
     /// Roads key it was built for.
     pub key: Option<(u64, u64)>,
     /// Lines by storage slot (`None`: free), with their piece and hash.
-    pub(super) lines: Vec<Option<(Vec<Vec2>, f32, LineKey, u64)>>,
+    pub(super) lines: Vec<Option<EdgeLine>>,
     free: Vec<u32>,
     /// Storage slots of each piece's lines.
     of: HashMap<LineKey, Vec<u32>>,
