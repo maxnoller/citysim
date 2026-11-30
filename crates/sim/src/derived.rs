@@ -114,6 +114,9 @@ pub(crate) struct Derived {
     /// pedestrian streets (for the roads and blocks): `fields::sources`.
     pub(crate) land_squares: Option<(u64, Statics)>,
     pub(crate) land_streets: Option<((u64, u64), Statics)>,
+    /// The cells of squares for the walking network (`walk::squares_now`),
+    /// for `(zoning.zones_version, zoning.roads_version)`.
+    pub(crate) walk_squares: Option<((u64, u64), std::sync::Arc<Vec<crate::zoning::CellRef>>)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.

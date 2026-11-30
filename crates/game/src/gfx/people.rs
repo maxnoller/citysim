@@ -28,7 +28,7 @@ use super::road_geom::{ROAD_Y, WALK_Y};
 use super::scene::WorldMaterials;
 use super::vehicles::{DrawClock, DrawnSet, sample_vehicles};
 use crate::shared::{
-    CameraFollow, DrawnPoses, FollowOn, RouteView, SimStep, SimWorld, WorldCamera, WorldHighlight, WorldTarget,
+    CameraFollow, DrawnPoses, FollowOn, GameSet, RouteView, SimStep, SimWorld, WorldCamera, WorldHighlight, WorldTarget,
 };
 
 /// Camera distance beyond which people use the simple model, and beyond
@@ -359,6 +359,130 @@ fn publish_walkers(
     }
 }
 
+/// The people out on squares (`walk::people_on_squares`): one entity each,
+/// seated on the benches and café chairs the square is furnished with
+/// (`squares::seats`) or standing about on its cells.
+#[derive(Resource, Default)]
+struct SquarePeople {
+    entities: HashMap<CitizenId, Entity>,
+    /// The sim tick and world generation they were placed for.
+    at: Option<(u64, u64)>,
+}
+
+/// Their places are looked at again every this many ticks (they stay put
+/// while out).
+const SQUARE_EVERY_TICKS: u64 = 10;
+
+fn square_people(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    models: Res<PeopleModels>,
+    mats: Res<WorldMaterials>,
+    mut state: ResMut<SquarePeople>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
+) {
+    let world = &sim.world;
+    let key = (world.time.tick / SQUARE_EVERY_TICKS, sim.generation);
+    if state.at == Some(key) {
+        return;
+    }
+    state.at = Some(key);
+    let cam = cams.single().map_or(Vec3::ZERO, |c| c.translation());
+    let out = citysim_sim::walk::people_on_squares(world);
+    // Seats by cell, taken in turn (by the people's own numbers).
+    let mut by_cell: HashMap<citysim_sim::CellRef, Vec<&citysim_sim::walk::OnSquare>> = HashMap::new();
+    // (Cells in order, so who sits where does not follow the map's order.)
+    for o in &out {
+        by_cell.entry(o.cell).or_default().push(o);
+    }
+    let mut keep: HashMap<CitizenId, Entity> = HashMap::with_capacity(out.len());
+    // Seats by cell (worked out once an update), and how many are taken.
+    let mut seats: HashMap<citysim_sim::CellRef, (Vec<(Vec2, Vec2)>, usize)> = HashMap::new();
+    let mut squares: HashMap<citysim_sim::CellRef, std::rc::Rc<Vec<citysim_sim::CellRef>>> = HashMap::new();
+    let mut cells: Vec<_> = by_cell.into_iter().collect();
+    cells.sort_by_key(|(c, _)| *c);
+    for (cell, mut people) in cells {
+        people.sort_by_key(|o| (o.seed, o.citizen));
+        let Some(centre) = world.zoning.cell_center(cell) else {
+            continue;
+        };
+        let centre = Vec2::from(centre);
+        for (k, o) in people.iter().enumerate() {
+            // Seated: on this cell's bench or café chairs, else the nearest
+            // free seat on the same square.
+            let seat = o.sitting.then(|| {
+                let square = squares
+                    .entry(cell)
+                    .or_insert_with(|| std::rc::Rc::new(super::squares::square_of(world, cell)))
+                    .clone();
+                for &c in square.iter() {
+                    squares.entry(c).or_insert_with(|| square.clone());
+                }
+                let mut near: Vec<(f32, citysim_sim::CellRef)> = square
+                    .iter()
+                    .filter_map(|&c| Some((Vec2::from(world.zoning.cell_center(c)?).distance(centre), c)))
+                    .filter(|x| x.0 < 30.0)
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                near.into_iter().find_map(|(_, c)| {
+                    let e = seats.entry(c).or_insert_with(|| (super::squares::seats(world, c), 0));
+                    (e.1 < e.0.len()).then(|| {
+                        let s = e.0[(e.1 * 5 + o.seed as usize) % e.0.len()];
+                        e.1 += 1;
+                        s
+                    })
+                })
+            });
+            let (at, face, pose) = match seat.flatten() {
+                Some(s) => (s.0, s.1, person_gen::SIT),
+                None => {
+                    // Standing about in twos and threes round the cell.
+                    let a = (o.seed % 628) as f32 / 100.0 + k as f32 * 2.1;
+                    let r = 1.2 + (o.seed / 628 % 100) as f32 / 100.0 * 1.6;
+                    let p = centre + Vec2::from_angle(a) * r;
+                    (
+                        p,
+                        (centre - p).normalize_or(Vec2::X).rotate(Vec2::from_angle(0.5)),
+                        STAND,
+                    )
+                }
+            };
+            let pos = Vec3::new(at.x, 0.04, at.y);
+            let d = cam.distance(pos);
+            let (build, scale, tag) = looks(seed_of(world, o.citizen, o.seed), stage_of(world, o.citizen));
+            let t = Transform::from_translation(pos)
+                .with_rotation(Quat::from_rotation_y(-face.y.atan2(face.x)))
+                .with_scale(Vec3::splat(scale));
+            let mesh = models.mesh(build, pose, d > LOD_FAR);
+            let vis = if d < CUT_OFF_M {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            let e = match state.entities.remove(&o.citizen) {
+                Some(e) => {
+                    commands.entity(e).insert((t, Mesh3d(mesh), vis));
+                    e
+                }
+                None => commands
+                    .spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mats.lit.clone()),
+                        MeshTag::new(tag),
+                        t,
+                        vis,
+                    ))
+                    .id(),
+            };
+            keep.insert(o.citizen, e);
+        }
+    }
+    for (_, e) in state.entities.drain() {
+        commands.entity(e).despawn();
+    }
+    state.entities = keep;
+}
+
 pub struct PeoplePlugin;
 
 impl Plugin for PeoplePlugin {
@@ -366,7 +490,9 @@ impl Plugin for PeoplePlugin {
         app.init_resource::<PeopleEntities>()
             .add_systems(Startup, setup)
             .add_systems(FixedUpdate, sample_people.after(SimStep).after(sample_vehicles))
-            .add_systems(Update, (sync_people, publish_walkers).chain().in_set(DrawnSet::People));
+            .init_resource::<SquarePeople>()
+            .add_systems(Update, (sync_people, publish_walkers).chain().in_set(DrawnSet::People))
+            .add_systems(Update, square_people.in_set(GameSet::Render));
         if let Some(at) = std::env::var("CITYSIM_GFX_PEOPLE_SHOWCASE").ok().and_then(|s| {
             let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (v.len() >= 2).then(|| Vec2::new(v[0], v[1]))

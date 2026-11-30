@@ -19,12 +19,16 @@ use bevy::prelude::*;
 use super::mesh_util::{Glow, MeshBuilder};
 use super::palette;
 
-/// Walk-cycle poses (evenly spaced phases); pose `WALK_POSES` stands.
+/// Walk-cycle poses (evenly spaced phases); pose `WALK_POSES` stands,
+/// `WALK_POSES + 1` sits.
 pub const WALK_POSES: usize = 8;
-/// Poses per body type: the walk cycle, then standing.
-pub const POSES: usize = WALK_POSES + 1;
+/// Poses per body type: the walk cycle, then standing, then sitting.
+pub const POSES: usize = WALK_POSES + 2;
 /// Index of the standing pose.
 pub const STAND: usize = WALK_POSES;
+/// Index of the sitting pose (thighs level, shins down, hands in the lap:
+/// on a bench or a café chair about 0.45 m high).
+pub const SIT: usize = WALK_POSES + 1;
 
 /// Body types (mesh variants).
 pub const BUILDS: usize = 8;
@@ -171,6 +175,15 @@ struct Pose {
 }
 
 fn pose_of(index: usize) -> Pose {
+    if index == SIT {
+        return Pose {
+            hip: [1.45, 1.4],
+            knee: [1.4, 1.35],
+            shoulder: [0.3, 0.25],
+            elbow: [1.0, 0.95],
+            lift: 0.0,
+        };
+    }
     if index >= WALK_POSES {
         return Pose {
             hip: [0.02, -0.02],

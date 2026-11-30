@@ -577,6 +577,14 @@ half): always re-check ids held across frames.
   arm where it fits, and mid-block zebras. `WalkNet { points, edges, crossings }`, `crossing(key)`, `on_segment(s)`,
   `at_arm(node, arm)`, `route(from, to, limit) -> Route { pts, marks, len }` (A*, each crossing costs
   `WALK_CROSSING_COST_M` 8 m extra; ends snap to the nearest pavement within 45 m).
+- Squares (`walk::squares`): the cells of squares (zoned `Square`, covered, not under a road) within 30 m of each
+  other are one square. From the pavement in front of each of its front-row cells (one entry every cell, at most 40) a
+  step leads just inside it, and between every two entries on different stretches of pavement a straight path where
+  it stays on the square or on open land beside it (no road, no building, no other zone); from the far pavement of a
+  pedestrian street in front, a path straight across onto it (no kerb). Pavement edges are split where the paths join
+  them (`EdgeKind::Square`, no crossing cost). The network is made again when the cells of squares change
+  (`WalkNet::squares`, compared once `zoning.zones_version` or the blocks change); walkers under way keep their ways,
+  walks set out from then on use the new paths.
 - Junction zebras: only on arms whose stop line stands at least `ZEBRA_WIDTH_M + 1` (2.75 m) from the node, not across
   the highway, not overlapping another arm's; centre line at `walk::zebra_line(setback)` = setback −
   `ZEBRA_INSET_M` (0.4) − half of `ZEBRA_WIDTH_M` (1.75). Mid-block zebras on stretches of at least `MIDBLOCK_MIN_M`
@@ -951,8 +959,12 @@ for what going without does.
   and benches. A building facing a square or standing on a pedestrian street (`inspect::faces_a_plaza`, `day::on_a_plaza`:
   square land across the road in front or beside the lot, or a pedestrian street as its access) counts as
   `PLAZA_SHOP_M` (120 m) nearer when a shop is chosen and restores `PLAZA_VENUE_FACTOR` (1.5) times as well when a
-  venue is chosen. People reach squares along the pavements round them (no paths across them in the walking network
-  yet).
+  venue is chosen. People walk across squares (`walk::squares`, below); `walk::people_on_squares(world) ->
+  Vec<OnSquare { citizen, building, cell, sitting, seed }>` is who is out on one now (a view: between 10:30 and 16:30
+  the visitors of buildings whose front is within 40 m of a square, 70 % of them in the middle of the day, half that at
+  either end; their staff at lunch 11:45-13:45, 40 %; residents at home a little under a third as often as visitors;
+  the same people for the whole visit; two in three seated; on the 20 cells nearest the building). The rules count
+  them inside the building; the interface seats them on the square's benches and café chairs.
 - Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
   semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
   district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`

@@ -39,11 +39,13 @@ mod crossings;
 mod doors;
 mod net;
 mod poly;
+mod squares;
 mod walkers;
 pub use crossings::*;
 pub use doors::*;
 pub use net::*;
 pub use poly::*;
+pub use squares::*;
 pub use walkers::*;
 
 const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
@@ -114,9 +116,15 @@ impl WalkStats {
     }
 }
 
-/// The walking network, rebuilt if the roads changed.
+/// The walking network, rebuilt if the roads or the squares changed. (When
+/// only the squares did, the walkers under way keep their ways; walks set
+/// out from now on cross the squares as they are.)
 pub(crate) fn ensure_net(world: &mut World) {
-    if world.walking.net.roads_version == world.versions.roads && !world.walking.net.points.is_empty() {
+    let squares = squares::squares_now(world);
+    if world.walking.net.roads_version == world.versions.roads
+        && !world.walking.net.points.is_empty()
+        && *world.walking.net.squares == *squares
+    {
         if world.walking.routes_for != world.versions.roads {
             world.walking.routes_for = world.versions.roads;
             let _p = crate::prof::span("roads.walk_reroute");
@@ -128,7 +136,8 @@ pub(crate) fn ensure_net(world: &mut World) {
     let _p = crate::prof::span("roads.walk_net");
     let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
     let old_timers = std::mem::take(&mut world.walking.timers);
-    let net = build(world);
+    let mut net = build(world, &squares);
+    net.squares = squares;
     let mut timers = vec![CrossTimers::default(); net.crossings.len()];
     for (k, t) in old_keys.iter().zip(old_timers) {
         if let Some((i, _)) = net.crossing(*k) {

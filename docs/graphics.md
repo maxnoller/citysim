@@ -193,8 +193,8 @@ z-fight. Tests live in files of their own:
   middle and distant meshes of a body and paint (`VModel::shared`). `vehicle_gen::tests::triangle_budgets` prints the
   triangles per type and level and keeps the middle and distant models within 10 % of the old ones. Local frame:
   along `+x`, centred, wheels on `y = 0`.
-- **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 9 poses (8 walk phases, `WALK_POSES`, then
-  standing). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
+- **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 10 poses (8 walk phases, `WALK_POSES`, then
+  standing, `STAND`, and sitting, `SIT`). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
   Colours are per person through `MeshTag` (below). Children and the old are the same models, scaled and slowed.
   Local frame: facing `+x`, feet on `y = 0`, about 1.75 m tall.
 - Small things: `props` (trees, bushes, crates); `lot_props` (driveways with a parked car, sheds, patios, washing
@@ -450,7 +450,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand where the sim
   puts them (in rows behind it, so they step off from there without a hop); a figure turns at most
   `TURN_PER_SAMPLE` (0.4 rad) a tick, so round a corner's short legs it swings rather than snaps; children walk
-  beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
+  beside the adult. People out on a square (`walk::people_on_squares`, looked at every 10 ticks, `people::square_people`)
+  sit on the bench seats and café chairs the square is drawn with (`squares::seats`: their own cell's, else the
+  nearest free one within 30 m) or stand in twos and threes on their cell. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
 - **Order in `GameSet::Render`.** `vehicles::DrawnSet::{Vehicles, People, Traveller}` run chained: cars placed and
   `DrawnPoses::vehicles` published, then people and `DrawnPoses::walkers`, then the route's off-map traveller
   (`DrawnPoses::traveller`). What needs this frame's drawn poses runs after `DrawnSet::Traveller`: the selection
