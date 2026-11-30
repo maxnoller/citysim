@@ -113,7 +113,7 @@ fn buses_run_and_people_ride() {
     assert!(back == w, "the world after a reload");
 }
 
-/// An older build's save (block 17) of a city with lines loads as a city without them: riders on their way arrive
+/// An older build's save (block 18) of a city with lines loads as a city without them: riders on their way arrive
 /// off the map, the buses are vans finishing their trip, nothing is broken.
 #[test]
 fn a_save_without_the_transit_block_is_a_city_without_lines() {
@@ -123,7 +123,7 @@ fn a_save_without_the_transit_block_is_a_city_without_lines() {
         w.step();
     }
     assert!(w.transit.riders.values().next().is_some(), "people riding");
-    let old = World::load(&save::save_with_extension(&w, 7, 17)).unwrap();
+    let old = World::load(&save::save_with_extension(&w, 7, 18)).unwrap();
     assert!(old.transit.lines.is_empty() && old.transit.stops.is_empty());
     old.check_sim_invariants().unwrap();
     let mut old = old;

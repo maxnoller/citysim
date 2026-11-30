@@ -196,7 +196,7 @@ pub enum TravelMode {
     /// By public transport (`crate::transit`): to the stop on foot, a wait,
     /// a ride (a change at most), on foot to the door. The save's body writes
     /// it as a trip without a car arriving when due (an older build reads
-    /// it so); extension block 18 says what it is.
+    /// it so); extension block 19 says what it is.
     Transit,
 }
 

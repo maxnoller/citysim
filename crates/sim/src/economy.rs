@@ -43,7 +43,7 @@ pub struct Budget {
     pub services_income: i64,
     /// Public transport: the fares taken (income) and what running the lines
     /// cost (vehicles in service, depots: `TransitLines`). (Saved in
-    /// extension block 18.)
+    /// extension block 19.)
     #[serde(skip)]
     pub transit_fares: i64,
     #[serde(skip)]
@@ -119,7 +119,7 @@ pub struct DaySummary {
     /// for days booked before it).
     #[serde(skip)]
     pub lines: ServiceLines,
-    /// Public transport's lines of the day (saved in extension block 18).
+    /// Public transport's lines of the day (saved in extension block 19).
     #[serde(skip)]
     pub transit: TransitLines,
 }
@@ -494,7 +494,7 @@ pub struct RunningCosts {
     /// block 16).
     #[serde(skip)]
     pub lines: ServiceLines,
-    /// Public transport (saved in extension block 18).
+    /// Public transport (saved in extension block 19).
     #[serde(skip)]
     pub transit: TransitLines,
 }

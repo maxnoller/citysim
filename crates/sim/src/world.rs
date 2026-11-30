@@ -83,7 +83,7 @@ pub struct World {
     #[serde(skip)]
     pub services: crate::services::Services,
     /// Public transport: stops, lines, their vehicles and riders (see
-    /// [`crate::transit`]; travels in save extension block 18).
+    /// [`crate::transit`]; travels in save extension block 19).
     #[serde(skip)]
     pub transit: crate::transit::Transit,
     /// Lazily rebuilt indices derived from the state above. Not saved,
@@ -366,8 +366,17 @@ impl World {
         save::save(self)
     }
 
+    /// The world a save holds. A save of this build loads as the world
+    /// that was saved (`load(save(w)) == w`); an older one is fitted to
+    /// today's rules ([`World::load_with_report`] says how).
     pub fn load(bytes: &[u8]) -> Result<World, save::LoadError> {
         save::load(bytes)
+    }
+
+    /// [`World::load`], and what the load did to fit an older save to
+    /// today's rules.
+    pub fn load_with_report(bytes: &[u8]) -> Result<(World, save::LoadReport), save::LoadError> {
+        save::load_reporting(bytes)
     }
 
     /// Check the simulation's own invariants (cheap enough for big worlds):

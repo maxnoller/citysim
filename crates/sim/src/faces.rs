@@ -13,8 +13,9 @@
 //! The grid is stored as strips ([`Strip`]): one per band of rows between
 //! two kerbs that run along the face's first direction (one for a
 //! four-sided block, two for an L), each column boundary a straight line
-//! across the band. Strips travel in the save file already, so nothing new
-//! is stored: a face's grid is a pure function of its roads.
+//! across the band. Strips travel in the save file with the other
+//! lattices; which lattices are block grids, in extension block 18. A
+//! face's grid is a pure function of its roads, read from the face's key.
 //!
 //! Faces already on whole cells and right angles (the grid town) keep the
 //! shared straight lattices of `blocks`; so do faces with curved sides, and
@@ -209,10 +210,43 @@ fn lines_between(kerbs: &[Line], rail0: Line, rail1: Line) -> Option<(Vec<Line>,
     Some((lines, index))
 }
 
+/// The face's half-edges in walking order from its key: the same list
+/// wherever its walk began.
+fn from_key(face: &[Half]) -> Vec<Half> {
+    let k = face.iter().enumerate().min_by_key(|(_, h)| **h).map_or(0, |(k, _)| k);
+    face[k..].iter().chain(&face[..k]).copied().collect()
+}
+
 /// The grid of a face and its roads' blocks, or `None` when the face keeps
 /// per-road lattices (see the module docs). `depth`: rows a block may
-/// reach from its road.
+/// reach from its road. A pure function of the face: its walk is read
+/// from the face's key, wherever it began (a square block's four equal
+/// sides would otherwise give it a grid that depends on which road was
+/// walked first: a running town and its reload would differ, #118).
 pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Plan> {
+    plan_as_walked(roads, &from_key(face), depth)
+}
+
+/// The plans a face gets when its walk is read from each of its pieces
+/// (each different one once, the plan from its key first): an older
+/// build planned a face from wherever its walk began, so a saved town's
+/// face may be on any of them.
+pub(crate) fn plans_from_any_start(roads: &RoadNetwork, face: &[Half], depth: i32) -> Vec<Plan> {
+    let face = from_key(face);
+    let mut out: Vec<Plan> = Vec::new();
+    for k in 0..face.len() {
+        let walked: Vec<Half> = face[k..].iter().chain(&face[..k]).copied().collect();
+        if let Some(p) = plan_as_walked(roads, &walked, depth)
+            && !out.contains(&p)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// [`plan`] of the face as walked from its first piece.
+fn plan_as_walked(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Plan> {
     if face.len() < 4 {
         return None;
     }
