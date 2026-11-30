@@ -163,7 +163,7 @@ pub(super) fn call_signals(
                 .min(u16::MAX as usize) as u16
         })
         .collect();
-    // A vehicle with its lights on in a front's lane, within twice the
+    // A vehicle with its lights on in a front's lane, within the
     // detection range: its arm gets the green (`junction::tick_signal`).
     let any_siren = vehicles.values().any(|v| v.siren);
     let sirens: Vec<bool> = fronts
@@ -176,7 +176,7 @@ pub(super) fn call_signals(
             let stop = p + f.d_line;
             cars[f.idx..]
                 .iter()
-                .take_while(|c| c.0 == k && stop - c.1 <= 2.0 * balance::SIGNAL_DETECT_M)
+                .take_while(|c| c.0 == k && stop - c.1 <= balance::SIGNAL_DETECT_M)
                 .any(|c| vehicles.get(c.2).is_some_and(|v| v.siren))
         })
         .collect();
