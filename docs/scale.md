@@ -16,10 +16,18 @@ where it matters). The tools:
 ## 1. Where it stands
 
 The scale yardstick grows one city over the whole of today's 2 km map (the hierarchy layout's blocks, every piece of
-land zoned) and measures it at 20,000 to 356,000 residents. Today's map holds about 356,000 residents that way
-(22,424 buildings, 2,281 road pieces): the map is the limit, not the simulation. (Since the European building forms
-the same land holds about 183,000 residents; the figures below are from before them. At 183,000, 06:00, a step was
-15.2 M instructions before the driving rework of #109, 18.0 M after it and 14.8 M after the work on #112.)
+land zoned) and measures it as it grows. Before the European building forms the map held about 356,000 residents
+that way (22,424 buildings, 2,281 road pieces): the map was the limit, not the simulation; the table below is from
+then. With the European forms the same land held about 183,000 (at 183,000, 06:00, a step was 15.2 M instructions
+before the driving rework of #109, 18.0 M after it and 14.8 M after the work on #112), and with land value deciding
+how far a building levels up, 131,000 where works stood among the homes.
+
+Under today's rules (`GridPlayer::dense_map`: industry zoned apart in the four columns furthest from the highway,
+downwind; town housing with a row of shops in eight; power, water and sewers kept as the scripted player keeps them;
+a house to each household) the map has places for about **124,000 residents** (14,162 rows and 2,891 corners of
+perimeter blocks at level 3, 23,455 buildings) and the yardstick grows to about **100,700** before it stops (less
+than 1 % in three days: the last free places are ones and twos in flats, and a household moves only into a home
+with room for all of it). There, 06:00-08:00, a step is 10.3 M instructions, 1.1-1.2 ms on the development machine.
 
 | at 356,000 residents | `main` before the scale work | after `scale-1-sim` |
 |---|---|---|

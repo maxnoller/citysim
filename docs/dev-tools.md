@@ -78,7 +78,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market and the west and east gates (street view: down the pedestrian street to the square) | 10,000 |
+| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market, the west and east gates and the foot of the road in (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |

@@ -681,7 +681,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   customers).
 - **Garages** (#107): spaces out of sight that come with a building, `parking::garage_spaces(b)`
   (`GARAGE_PER_CELL` per built cell by level, less the spaces the building's model draws): rows and corners of a perimeter block [0, 0, 1.5] (underground), the
-  town centre [0, 0.5, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
+  town centre [0.5, 1, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
   garage or carport beside the house); terraces none (their cars stand at the kerb). They are lot spaces after those one can
   see (`SpotKey::Lot { building, k }`, `k` from `lot_spots(..).len()`; `parking::in_garage(world, space)`), stand at
   the building's door (a car there is reached at once) and are not drawn (`parking::parked` leaves them out).

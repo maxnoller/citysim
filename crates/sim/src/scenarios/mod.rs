@@ -420,20 +420,26 @@ impl GridPlayer {
     /// rows of 10 x 5 cells on each side of the trunk (1,104 blocks, every
     /// cell of land zoned, all housing town housing, avenues every third
     /// row), handed out nearest the highway first so the city grows outwards
-    /// as a compact half-disc. Rows repeat a mixed pattern (housing next to
-    /// jobs). The scale benchmark's city (`examples/scale.rs`): as dense as
-    /// the map holds.
+    /// as a compact half-disc. Industry is zoned apart, in the four columns
+    /// furthest from the highway (downwind, east): works next to homes keep
+    /// their land too poor for the top level (`land::level_allowed`), the
+    /// lesson the player learns. The other columns are housing with a row of
+    /// shops in eight. The scale benchmark's city (`examples/scale.rs`): as
+    /// dense as the map holds.
     pub fn dense_map() -> GridPlayer {
         use Zone::{Commercial as C, Industrial as I, Residential as R};
-        const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
-        const SOUTH: [Zone; 8] = [R, C, R, I, I, R, I, C];
+        const NORTH: [Zone; 8] = [R, R, C, R, R, R, R, R];
+        const SOUTH: [Zone; 8] = [R, R, R, R, R, C, R, R];
+        const WORKS_FROM_COLUMN: i32 = 19;
         let mut lists: [Vec<(i64, Block)>; 6] = Default::default();
         for j in 0..23 {
             for row in 0..24 {
                 for north in [true, false] {
                     let x0 = 20 + 10 * j;
                     let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
-                    let z = if north {
+                    let z = if j >= WORKS_FROM_COLUMN {
+                        I
+                    } else if north {
                         NORTH[row as usize % 8]
                     } else {
                         SOUTH[row as usize % 8]
@@ -735,7 +741,8 @@ fn zone_where(w: &mut World, at: &impl Fn([f32; 2]) -> [f32; 2], z: Zone, keep: 
 /// east; shops and offices outside the west gate. At European densities it
 /// is laid out `EUROPEAN_SCALE` times the size it is drawn at, all of the
 /// belt between the ring and the outer avenue town housing (houses in the
-/// loops beyond), roundabouts at the market and at the west and east gates:
+/// loops beyond), roundabouts at the market, the west and east gates and the
+/// foot of the road in:
 /// a town of about 10,000 in eight days. The demo
 /// `CITYSIM_DEMO=european` and the headless scenario `european`. Returns
 /// the road commands that were refused, with why (empty when the layout
