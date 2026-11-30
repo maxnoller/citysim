@@ -129,6 +129,31 @@ impl Mask {
         self.on[y * TILES + x]
     }
 
+    /// The tiles within `d` tiles of a marked one, as boxes a hair inside
+    /// each tile.
+    pub(super) fn grown(&self, d: i64) -> Vec<([f32; 2], [f32; 2])> {
+        let n = TILES as i64;
+        let mut on = vec![false; TILES * TILES];
+        for k in (0..TILES * TILES).filter(|&k| self.on[k]) {
+            let (x, y) = ((k % TILES) as i64, (k / TILES) as i64);
+            for ty in (y - d).max(0)..=(y + d).min(n - 1) {
+                for tx in (x - d).max(0)..=(x + d).min(n - 1) {
+                    on[(ty * n + tx) as usize] = true;
+                }
+            }
+        }
+        (0..TILES * TILES)
+            .filter(|&k| on[k])
+            .map(|k| {
+                let (x, y) = ((k % TILES) as f32 - BORDER as f32, (k / TILES) as f32 - BORDER as f32);
+                (
+                    [x * TILE + 0.01, y * TILE + 0.01],
+                    [(x + 1.0) * TILE - 0.01, (y + 1.0) * TILE - 0.01],
+                )
+            })
+            .collect()
+    }
+
     /// Marked tiles as boxes.
     pub(super) fn tiles(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
         (0..TILES * TILES).filter(|&k| self.on[k]).map(|k| {
@@ -143,6 +168,7 @@ impl Ctx {
     pub(super) fn new(world: &World, mask: &Mask) -> Ctx {
         let z = &world.zoning;
         let m = 3.0 * CELL_SIZE;
+        let _p = crate::prof::span("ctx.blocks");
         let mut blocks = Tiles::new();
         let mut bbounds = Vec::with_capacity(z.blocks.len());
         for (k, b) in z.blocks.iter().enumerate() {
@@ -152,9 +178,35 @@ impl Ctx {
             }
             bbounds.push((lo, hi));
         }
+        drop(_p);
+        let _p = crate::prof::span("ctx.roads");
         let mut roads = Tiles::new();
         let mut polys = Vec::new();
-        for seg in world.roads.segments.values() {
+        // Roads near: from the cell index of the roads (every 2 m of each
+        // road listed in the cell it falls in), over the marked tiles grown by
+        // more than the margin and a reserve; those that pass the test a scan
+        // of every road makes, in slot order.
+        let mut near: Vec<u32> = Vec::new();
+        for (lo, hi) in mask.grown(((m + 2.0 * CELL_SIZE + 4.0) / TILE).ceil() as i64) {
+            let (c0, c1) = (crate::Cell::from_pos(lo), crate::Cell::from_pos(hi));
+            for y in c0.y..=c1.y {
+                for x in c0.x..=c1.x {
+                    near.extend(
+                        world
+                            .cache
+                            .segments_in(crate::Cell::new(x, y))
+                            .iter()
+                            .map(|&s| crate::idmap::key_index(s) as u32),
+                    );
+                }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        for seg in near.into_iter().filter_map(|k| {
+            let id = world.roads.segments.key_at(k as usize)?;
+            world.roads.segments.get(id)
+        }) {
             let (lo, hi) = seg.curve.bounds();
             if !mask.touches(lo, hi, m) {
                 continue;
@@ -175,9 +227,19 @@ impl Ctx {
             roads.add(polys.len() as u32, lo, hi);
             polys.push((pts, half, lo, hi));
         }
+        drop(_p);
+        let _p = crate::prof::span("ctx.buildings");
         let mut buildings = Tiles::new();
         let mut bpolys = Vec::new();
-        for (id, b) in world.buildings.iter() {
+        // Buildings near: from the buildings' index, over the marked tiles
+        // grown by the margin and as far as a lot's circle reaches beyond its
+        // corners; those that pass the tests a scan of every building makes,
+        // in slot order.
+        let reach = m + crate::spatial::largest_lot(world) as f32 * CELL_SIZE * 0.25 + 1.0;
+        let mut near: Vec<u32> = Vec::new();
+        crate::spatial::buildings_in(world, &mask.grown((reach / TILE).ceil() as i64), &mut near);
+        for id in near.into_iter().filter_map(|k| world.buildings.key_at(k as usize)) {
+            let b = &world.buildings[id];
             // Cheap test first: a circle round the lot.
             let r = (b.footprint.size[0].max(b.footprint.size[1]) as f32) * CELL_SIZE * 0.75;
             let p = b.footprint.center;

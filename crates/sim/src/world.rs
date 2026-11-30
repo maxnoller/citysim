@@ -202,6 +202,7 @@ impl World {
         w.versions.buildings += 1;
         // (The zoning it was given is not the one its indices followed.)
         w.cache.forget_zoning();
+        w.cache.buildings_ix.clear();
         w
     }
 
@@ -509,6 +510,7 @@ impl World {
         crate::parking::check_index(self)?;
         self.cache.check_zoning(&self.zoning)?;
         crate::drive::check_tables(self)?;
+        crate::spatial::check_buildings(self)?;
         let net = &self.walking.net;
         if net.is_built() && net.roads_version == self.versions.roads {
             net.same_as(&crate::walk::build(self))?;

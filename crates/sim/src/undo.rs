@@ -486,7 +486,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             .get(*id)
             .is_some_and(|x| x.placed == b.placed && x.footprint == b.footprint)
         {
-            world.cache.buildings_ix.clear();
+            world.cache.buildings_ix.touch(crate::idmap::key_index(*id));
             let gone = world.buildings.take_back(*id).or_else(|| world.buildings.remove(*id));
             world.growth.meta.remove(*id);
             world.services.forget(*id);
@@ -504,7 +504,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         if let Some(b) = world.buildings.get_mut(id) {
             b.footprint = before;
             world.versions.buildings += 1;
-            world.cache.buildings_ix.clear();
+            world.cache.buildings_ix.touch(crate::idmap::key_index(id));
         }
     }
     // Buildings and their people.

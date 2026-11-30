@@ -316,7 +316,7 @@ pub(crate) fn widen(world: &mut World, id: BuildingId) -> Option<Footprint> {
     cells.extend(add.iter().copied());
     let nf = footprint_of(world, &cells, f);
     claim(world, add.into_iter(), Some(id));
-    world.cache.buildings_ix.clear();
+    world.cache.buildings_ix.touch(crate::idmap::key_index(id));
     world.buildings[id].footprint = nf;
     refresh_around(world, &[nf]);
     Some(nf)
@@ -412,8 +412,8 @@ pub(crate) fn reseat(world: &mut World) -> u32 {
         }
         let nf = footprint_of(world, &cells, f);
         claim(world, cells.into_iter(), Some(id));
+        world.cache.buildings_ix.touch(crate::idmap::key_index(id));
         let b = &mut world.buildings[id];
-        world.cache.buildings_ix.clear();
         b.footprint = nf;
         b.facing = f;
         refresh_around(world, &[fp, nf]);
@@ -464,14 +464,14 @@ pub(crate) fn convert_legacy_lots(world: &mut World) -> u32 {
             }
         }
         let Some(fid) = front else { continue };
-        world.cache.buildings_ix.clear();
+        world.cache.buildings_ix.touch(crate::idmap::key_index(back_id));
         let back = world.buildings.remove(back_id).expect("exists");
         world.growth.meta.remove(back_id);
         let fcell = world.buildings[fid].footprint.cells().next().expect("one cell");
         let facing = world.buildings[fid].facing;
         let nf = footprint_of(world, &[fcell, c], facing);
+        world.cache.buildings_ix.touch(crate::idmap::key_index(fid));
         let fb = &mut world.buildings[fid];
-        world.cache.buildings_ix.clear();
         fb.footprint = nf;
         // Same zone: the same uses, added together.
         for u in back.uses.iter() {

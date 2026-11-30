@@ -1158,6 +1158,8 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
             j.restore_caches();
         }
         crate::drive::ensure_tables(&mut world);
+        // (The buildings' index: edits keep it from here.)
+        crate::spatial::largest_lot(&world);
     }
     {
         let _p = crate::prof::span("load.check_settled");

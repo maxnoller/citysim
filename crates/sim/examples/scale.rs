@@ -94,7 +94,8 @@ fn main() {
                 println!("{t:.0} us");
             }
         }
-        _ => eprintln!("usage: scale grow [max_pop] | scale measure [SAVE...]"),
+        Some("commands") => commands(&args[1..]),
+        _ => eprintln!("usage: scale grow [max_pop] | scale measure [SAVE...] | scale commands SAVE..."),
     }
 }
 
@@ -568,6 +569,256 @@ fn measure(args: &[String]) {
     }
     std::fs::create_dir_all(&out).expect("output dir");
     let path = format!("{out}/measure.csv");
+    std::fs::write(&path, csv).expect("write csv");
+    println!("\nwrote {path}");
+}
+
+// ------------------------------------------------------------ commands ----
+
+/// A 160 m street out of the city from one of its outermost dead ends (or
+/// nodes), as the game's benchmark builds one.
+fn out_street(w: &World, centre: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    let mut nodes: Vec<(f32, [f32; 2], usize)> = w
+        .roads
+        .nodes
+        .iter()
+        .filter(|(id, _)| Some(*id) != w.roads.entry)
+        .map(|(_, n)| (geom::dist(n.pos, centre), n.pos, n.segments.len()))
+        .collect();
+    nodes.sort_by(|a, b| (a.2 != 1).cmp(&(b.2 != 1)).then(b.0.total_cmp(&a.0)));
+    for (_, p, _) in nodes.iter().take(400) {
+        let d = geom::sub(*p, centre);
+        let l = geom::dist(d, [0.0, 0.0]).max(1e-3);
+        let out = [d[0] / l, d[1] / l];
+        for turn in [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57] {
+            let (s, c) = (turn.sin(), turn.cos());
+            let dir = [out[0] * c - out[1] * s, out[0] * s + out[1] * c];
+            let b = [p[0] + dir[0] * 160.0, p[1] + dir[1] * 160.0];
+            let cmd = Command::BuildCurve {
+                curve: Curve::straight(*p, b),
+                kind: RoadKind::Street,
+            };
+            if w.preview(&cmd).is_ok() {
+                return Some((*p, b));
+            }
+        }
+    }
+    None
+}
+
+/// The streets of a grid of `n` x `n` blocks of 40 m in free land beside
+/// the city (east, north, south, west, a few cells further out each time),
+/// every one of which can be built one after another.
+fn grid_beside(w: &World, centre: [f32; 2], n: u32) -> Option<Vec<Command>> {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for x in w.roads.nodes.values() {
+        lo = [lo[0].min(x.pos[0]), lo[1].min(x.pos[1])];
+        hi = [hi[0].max(x.pos[0]), hi[1].max(x.pos[1])];
+    }
+    let wd = n as f32 * 40.0;
+    let sides: [([f32; 2], [f32; 2], [f32; 2]); 4] = [
+        ([hi[0], centre[1] - wd * 0.5], [0.0, 1.0], [1.0, 0.0]),
+        ([centre[0] - wd * 0.5, lo[1]], [1.0, 0.0], [0.0, -1.0]),
+        ([centre[0] - wd * 0.5, hi[1]], [1.0, 0.0], [0.0, 1.0]),
+        ([lo[0], centre[1] - wd * 0.5], [0.0, 1.0], [-1.0, 0.0]),
+    ];
+    let snap = |v: f32| (v / CELL_SIZE).round() * CELL_SIZE;
+    for (a, u, v) in sides {
+        for step in [1.0f32, 2.0, 4.0, 8.0] {
+            let a = [
+                snap(a[0] + v[0] * step * CELL_SIZE),
+                snap(a[1] + v[1] * step * CELL_SIZE),
+            ];
+            let at = |i: f32, j: f32| [a[0] + (u[0] * i + v[0] * j) * 40.0, a[1] + (u[1] * i + v[1] * j) * 40.0];
+            let mut cmds = Vec::new();
+            for j in 0..=n {
+                cmds.push(Command::BuildCurve {
+                    curve: Curve::straight(at(0.0, j as f32), at(n as f32, j as f32)),
+                    kind: RoadKind::Street,
+                });
+            }
+            for i in 0..=n {
+                cmds.push(Command::BuildCurve {
+                    curve: Curve::straight(at(i as f32, 0.0), at(i as f32, n as f32)),
+                    kind: RoadKind::Street,
+                });
+            }
+            let mut s = w.command_scratch();
+            s.economy.money = s.economy.money.max(100_000_000);
+            if cmds.iter().all(|c| s.apply(c.clone()).is_ok()) {
+                return Some(cmds);
+            }
+        }
+    }
+    None
+}
+
+/// Apply `cmd` with the profiler on: (ok, phases, us).
+fn timed_apply(w: &mut World, cmd: Command) -> (bool, Phases, f64) {
+    profiled(|| w.apply(cmd).is_ok())
+}
+
+/// What the commands of issue #127 cost on each save: a load, one street
+/// built and bulldozed, a 10 x 10 grid of streets committed at once (each
+/// command), a district bulldozed (220 x 160 m round the city's middle)
+/// and its undo; each on a fresh clone, with the next step's extra.
+/// Prints phases; writes `commands.csv` beside the snapshots.
+fn commands(files: &[String]) {
+    let mut csv = String::from("city,population,command,phase,us\n");
+    for f in files {
+        let name = std::path::Path::new(f)
+            .file_stem()
+            .map_or(f.clone(), |s| s.to_string_lossy().into_owned());
+        let bytes = std::fs::read(f).expect("read save");
+        let (w, load_phases, load_us) = best_of(3, || World::load(&bytes).expect("save loads"));
+        let mut w = w;
+        w.economy.money = w.economy.money.max(100_000_000);
+        // (The first edit after a load fills what the load leaves empty.)
+        w.step();
+        let pop = w.stats.population;
+        println!(
+            "\n{name}: pop {pop}, {} buildings, {} segments",
+            w.buildings.len(),
+            w.roads.segments.len()
+        );
+        let mut rows: Vec<(String, Phases, f64)> = vec![("load".into(), load_phases, load_us)];
+        let n = w.buildings.len().max(1) as f32;
+        let centre = w
+            .buildings
+            .values()
+            .fold([0.0f32; 2], |a, b| [a[0] + b.center()[0] / n, a[1] + b.center()[1] / n]);
+        // One street, built then bulldozed.
+        if let Some((a, b)) = out_street(&w, centre) {
+            let build = Command::BuildCurve {
+                curve: Curve::straight(a, b),
+                kind: RoadKind::Street,
+            };
+            let mut runs = Vec::new();
+            for _ in 0..3 {
+                let mut c = w.clone();
+                let (ok, ph, us) = timed_apply(&mut c, build.clone());
+                if ok {
+                    runs.push((ph, us));
+                }
+            }
+            if !runs.is_empty() {
+                let (ph, us) = median_phases(&runs);
+                rows.push(("street_build".into(), ph, us));
+            }
+            let mut built = w.clone();
+            if built.apply(build).is_ok() {
+                built.step();
+                let d = geom::sub(b, a);
+                let l = geom::dist(d, [0.0, 0.0]);
+                let (dx, dy) = (d[0] / l, d[1] / l);
+                let (nx, ny) = (-dy * 2.5, dx * 2.5);
+                let (p, q) = ([a[0] + dx * 6.0, a[1] + dy * 6.0], [b[0] + dx * 2.0, b[1] + dy * 2.0]);
+                let quad = [
+                    [p[0] - nx, p[1] - ny],
+                    [q[0] - nx, q[1] - ny],
+                    [q[0] + nx, q[1] + ny],
+                    [p[0] + nx, p[1] + ny],
+                ];
+                let mut runs = Vec::new();
+                for _ in 0..3 {
+                    let mut c = built.clone();
+                    let (ok, ph, us) = timed_apply(&mut c, Command::BulldozeArea { quad });
+                    if ok {
+                        runs.push((ph, us));
+                    }
+                }
+                if !runs.is_empty() {
+                    let (ph, us) = median_phases(&runs);
+                    rows.push(("street_bulldoze".into(), ph, us));
+                }
+            }
+        } else {
+            eprintln!("  no street out of the city");
+        }
+        // The grid, committed at once.
+        if let Some(cmds) = grid_beside(&w, centre, 10) {
+            let mut c = w.clone();
+            let mut sum = Phases::new();
+            let mut total = 0.0;
+            let mut worst: f64 = 0.0;
+            for cmd in cmds.iter() {
+                let (ok, ph, us) = timed_apply(&mut c, cmd.clone());
+                if !ok {
+                    eprintln!("  grid command refused");
+                }
+                for (k, v) in ph {
+                    *sum.entry(k).or_default() += v;
+                }
+                total += us;
+                worst = worst.max(us);
+            }
+            println!("  grid: {} commands, {total:.0} us, worst {worst:.0} us", cmds.len());
+            rows.push(("grid_100".into(), sum, total));
+            rows.push(("grid_worst".into(), Phases::new(), worst));
+            let t = Instant::now();
+            c.step();
+            rows.push((
+                "grid_next_step".into(),
+                Phases::new(),
+                t.elapsed().as_nanos() as f64 / 1e3,
+            ));
+        } else {
+            eprintln!("  no site for the grid");
+        }
+        // A district bulldozed, and its undo (the record as the interface
+        // takes it, from copies before and after).
+        let (lo, hi) = (
+            [centre[0] - 110.0, centre[1] - 80.0],
+            [centre[0] + 110.0, centre[1] + 80.0],
+        );
+        let quad = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        let cmd = Command::BulldozeArea { quad };
+        let mut runs = Vec::new();
+        let mut undo_runs = Vec::new();
+        for _ in 0..3 {
+            let before = w.command_scratch();
+            let mut after = before.clone();
+            if after.apply(cmd.clone()).is_err() {
+                break;
+            }
+            let mut c = w.clone();
+            let rec = EditRecord::new(&before, &after, &c);
+            let (ok, ph, us) = timed_apply(&mut c, cmd.clone());
+            if !ok {
+                break;
+            }
+            runs.push((ph, us));
+            let (ok, ph, us) = timed_apply(&mut c, Command::Undo(Box::new(rec)));
+            if ok {
+                undo_runs.push((ph, us));
+            } else {
+                eprintln!("  undo refused");
+            }
+        }
+        if !runs.is_empty() {
+            let (ph, us) = median_phases(&runs);
+            rows.push(("district".into(), ph, us));
+        }
+        if !undo_runs.is_empty() {
+            let (ph, us) = median_phases(&undo_runs);
+            rows.push(("district_undo".into(), ph, us));
+        }
+        for (what, ph, us) in &rows {
+            println!("  {what:<16} {us:>10.1} us");
+            let mut v: Vec<_> = ph.iter().collect();
+            v.sort_by(|a, b| b.1.total_cmp(a.1));
+            for (k, x) in v.iter().take(10) {
+                println!("      {k:<26} {x:>10.1}");
+            }
+            csv.push_str(&format!("{name},{pop},{what},total,{us:.2}\n"));
+            for (k, x) in ph {
+                csv.push_str(&format!("{name},{pop},{what},{k},{x:.2}\n"));
+            }
+        }
+    }
+    let out = dir();
+    std::fs::create_dir_all(&out).expect("output dir");
+    let path = format!("{out}/commands.csv");
     std::fs::write(&path, csv).expect("write csv");
     println!("\nwrote {path}");
 }

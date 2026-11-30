@@ -95,7 +95,7 @@ pub(crate) struct Derived {
     pub path: PathScratch,
     /// Buildings by tile (`spatial::buildings`; cleared wherever a building
     /// is added, removed or changes its footprint).
-    pub(crate) buildings_ix: crate::spatial::LazyIndex,
+    pub(crate) buildings_ix: crate::spatial::BuildingIndex,
     /// Segments with cars on them at the last `update_loads` (each once), and
     /// the road version it ran on; junctions with queues then, and their
     /// version; how many segments were jammed.

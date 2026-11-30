@@ -300,12 +300,12 @@ fn connected(world: &World, fp: &Footprint) -> bool {
 
 /// Put the building back on `fp` (from [`plan`]). Returns its new id.
 pub(crate) fn execute(world: &mut World, rec: &BuildingRecord, fp: Footprint) -> BuildingId {
-    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(Building {
         footprint: fp,
         uses: empty_uses(&rec.building),
         ..rec.building.clone()
     });
+    world.cache.buildings_ix.touch(crate::idmap::key_index(id));
     world.growth.meta.insert(id, Default::default());
     world.versions.buildings += 1;
     crate::lots::place_cells(world, id);
@@ -336,7 +336,6 @@ pub(crate) fn put_back(world: &mut World, back: &crate::undo::BuildingBack) -> B
         uses: empty_uses(&rec.building),
         ..rec.building.clone()
     };
-    world.cache.buildings_ix.clear();
     let id = if world.buildings.insert_at(back.id, || b.clone()) {
         back.id
     } else {
@@ -348,6 +347,7 @@ pub(crate) fn put_back(world: &mut World, back: &crate::undo::BuildingBack) -> B
         }
         id
     };
+    world.cache.buildings_ix.touch(crate::idmap::key_index(id));
     world.growth.meta.insert(id, back.meta.unwrap_or_default());
     world.versions.buildings += 1;
     match &rec.place {

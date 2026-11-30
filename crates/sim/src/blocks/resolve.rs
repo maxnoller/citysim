@@ -58,6 +58,8 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
 /// Recompute the cells with centres in the boxes.
 pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<BuildingId> {
     let mask = Mask::new(boxes);
+    // (The roads near are found through the road index.)
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
     let ctx = {
         let _p = crate::prof::span("resolve.ctx");
         Ctx::new(world, &mask)

@@ -345,8 +345,8 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     );
     let mut b = b;
     b.uses = uses_for_form(z, form, 1, footprint.built_area(), b.seed);
-    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
+    world.cache.buildings_ix.touch(crate::idmap::key_index(id));
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
     crate::changes::note(
@@ -485,7 +485,7 @@ pub(crate) fn remove_buildings(world: &mut World, ids: &[BuildingId]) {
     }
     let mut held = Vec::new();
     for &id in ids {
-        world.cache.buildings_ix.clear();
+        world.cache.buildings_ix.touch(crate::idmap::key_index(id));
         if let Some(b) = world.buildings.remove(id) {
             held.push((id, b.footprint));
         }
