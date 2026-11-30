@@ -64,7 +64,7 @@ impl World {
     /// way), in id order. Which of them give way:
     /// `Building::gives_way_to_roads`.
     pub fn buildings_in_reserve(&self, curve: &Curve, kind: RoadKind) -> Vec<BuildingId> {
-        let r = kind.reserve();
+        let r = self.roads.new_reserve(kind);
         buildings_near(self, &r.band(curve), reserve_reach(r))
             .into_iter()
             .map(|x| x.0)
@@ -224,7 +224,7 @@ pub(crate) fn shortened(world: &World, id: BuildingId, curves: &[Curve], kind: R
     let b = world.buildings.get(id)?;
     let fp = b.footprint;
     let l = world.zoning.lattice(fp.lattice)?;
-    let r = kind.reserve();
+    let r = world.roads.new_reserve(kind);
     let reach = reserve_reach(r);
     let curves: Vec<Curve> = curves.iter().map(|c| r.band(c)).collect();
     let built = balance::BUILT_DEPTH as i32;

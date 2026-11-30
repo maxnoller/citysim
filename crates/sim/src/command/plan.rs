@@ -464,8 +464,9 @@ pub(super) fn plan_kind(
     }
     let curve = seg.curve.sub(p.lo, p.hi);
     let mut clears = Vec::new();
-    if kind.reserve().wider_than(seg.reserve()) {
-        build::clear_way(world, &curve, kind.reserve(), clear, &mut clears)?;
+    let wanted = world.roads.new_reserve(kind);
+    if wanted.wider_than(seg.reserve()) {
+        build::clear_way(world, &curve, wanted, clear, &mut clears)?;
     }
     let clear_cost = build::demolition_cost(world, &clears);
     let l = p.hi - p.lo;
@@ -555,7 +556,10 @@ pub(super) fn plan_area(world: &World, quad: &[[f32; 2]; 4], rect: Option<CellRe
     crate::spatial::buildings(world).query(lo, hi, &mut slots);
     for id in slots.into_iter().filter_map(|k| world.buildings.key_at(k as usize)) {
         let b = &world.buildings[id];
-        if quads_overlap(&b.corners(), quad) {
+        // Its lot as drawn (on a strip, the lot's own quadrilateral: a
+        // squeezed grid's lots are narrower than whole cells).
+        let lot = world.zoning.lot_quad(&b.footprint).unwrap_or_else(|| b.corners());
+        if quads_overlap(&lot, quad) {
             buildings.push(id);
             building_cells += b.footprint.area();
             if b.footprint.lattice == crate::zoning::LatticeId::WORLD {

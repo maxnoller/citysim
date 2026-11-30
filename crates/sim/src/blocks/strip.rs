@@ -146,7 +146,7 @@ pub(super) fn find_strip(z: &Zoning, curve: &Curve, side: Side, kerb: f32) -> Op
         let mut out = 0.0;
         for &(p, n) in &samples {
             let Some(loc) = st.local(p) else { continue 'lattices };
-            if loc[1].abs() > 0.03 || loc[0] < st.i0 as f32 - 0.5 || loc[0] > (st.i0 + st.columns()) as f32 + 0.5 {
+            if loc[1].abs() > 0.03 || loc[0] < st.i0 as f32 - 0.75 || loc[0] > (st.i0 + st.columns()) as f32 + 0.75 {
                 continue 'lattices;
             }
             let (_, v) = st.axes(loc[0]);

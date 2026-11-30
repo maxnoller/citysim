@@ -50,6 +50,12 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
             z.band_links.remove(&LatticeId(k as u16));
         }
     }
+    // A block grid no block is on any more (its cells kept their zones) is
+    // a plain lattice, as a load finds it.
+    z.face_lattices
+        .retain(|id| used.get(id.0 as usize).copied().unwrap_or(false));
+    z.band_links
+        .retain(|id, _| used.get(id.0 as usize).copied().unwrap_or(false));
     while z.lattices.len() > 1 && z.lattices.last().is_some_and(|l| l.is_none()) {
         z.lattices.pop();
     }
@@ -184,16 +190,26 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                             continue;
                         }
                         let bl = z.lattice(b.lattice).expect("lattice");
-                        let loc: Vec<[f32; 2]> = sq.iter().map(|&p| bl.local(p)).collect();
-                        let (llo, lhi) = bounds_of(&loc);
-                        let (i0, i1) = (
-                            (libm::floorf(llo[0]) as i32).max(b.min[0]),
-                            (libm::floorf(lhi[0]) as i32).min(b.max[0]),
-                        );
-                        let (j0, j1) = (
-                            (libm::floorf(llo[1]) as i32).max(b.min[1]),
-                            (libm::floorf(lhi[1]) as i32).min(b.max[1]),
-                        );
+                        // The block's cells that can overlap: on a straight
+                        // lattice by its coordinates; on a strip (whose
+                        // inverse is not trusted far from its kerb or where
+                        // its columns lean) every cell, by its bounds.
+                        let ((i0, i1), (j0, j1)) = if bl.is_strip() {
+                            ((b.min[0], b.max[0]), (b.min[1], b.max[1]))
+                        } else {
+                            let loc: Vec<[f32; 2]> = sq.iter().map(|&p| bl.local(p)).collect();
+                            let (llo, lhi) = bounds_of(&loc);
+                            (
+                                (
+                                    (libm::floorf(llo[0]) as i32).max(b.min[0]),
+                                    (libm::floorf(lhi[0]) as i32).min(b.max[0]),
+                                ),
+                                (
+                                    (libm::floorf(llo[1]) as i32).max(b.min[1]),
+                                    (libm::floorf(lhi[1]) as i32).min(b.max[1]),
+                                ),
+                            )
+                        };
                         for j in j0..=j1 {
                             for i in i0..=i1 {
                                 let oc = CellRef::new(b.lattice, i, j);
@@ -201,6 +217,10 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                                     continue;
                                 }
                                 let other = square(bl, i, j, SHRINK);
+                                let (olo, ohi) = bounds_of(&other);
+                                if olo[0] > hi[0] || ohi[0] < lo[0] || olo[1] > hi[1] || ohi[1] < lo[1] {
+                                    continue;
+                                }
                                 if quads_overlap(&sq, &other) && !road_at(oc, &mut s2) {
                                     blocked = Some(Blocked::Contested);
                                     break 'outer;

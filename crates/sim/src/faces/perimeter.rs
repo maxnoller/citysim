@@ -34,9 +34,9 @@ const MAX_W: f32 = 13.0;
 /// square to the mitre of a right angle, no further at a sharper corner
 /// (its tip is left to the mitre's cut).
 const MAX_LEAN: f32 = 1.0;
-/// Over how many metres of kerb the columns turn from a corner's mitre to
-/// square.
-const FAN_M: f32 = 2.0 * CELL_SIZE;
+/// Where the columns fan out to a corner's mitre, the inner edge of the rows
+/// is at least this share of the kerb's length.
+const FAN_SLOPE: f32 = 0.4;
 
 /// One side of the face: consecutive pieces joined without a corner.
 struct FaceSide {
@@ -306,20 +306,45 @@ pub(super) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
             continue;
         }
         let (l0, l1) = (lean[i].0, -lean[(i + 1) % m].1);
-        let nr = depth;
+        // As deep as the columns can fan out to the corners' mitres without
+        // crossing (the inner edge keeps a quarter of the kerb, at least a
+        // cell).
+        let reach = (depth as f32 * CELL_SIZE).min(if l0 + l1 > 0.0 {
+            (len - (len * 0.25).max(CELL_SIZE)) / (l0 + l1)
+        } else {
+            f32::INFINITY
+        });
+        let nr = ((reach / CELL_SIZE + 0.25) as i32).min(depth);
+        if nr < 1 {
+            continue;
+        }
+        let dm = nr as f32 * CELL_SIZE;
         let ncol = ((len / CELL_SIZE).round() as i32).max(1);
-        // Each column's lean along the kerb per metre of depth: the
-        // corner's mitre at the corner (no more than square to it), none
-        // `FAN_M` in; rows past where the columns would cross belong to the
-        // side beyond the mitre and are not kept.
-        let fan = FAN_M.min(len * 0.5);
-        let lean_at = |x: f32| -> f32 { l0 * (1.0 - x / fan).max(0.0) - l1 * (1.0 - (len - x) / fan).max(0.0) };
+        // Where each column's line meets the inner edge (`dm` in), along the
+        // kerb: on itself away from the corners, fanned out to the mitres
+        // near them. Kerb and inner edge both in order, so columns never
+        // cross.
+        let (s0, s1) = (l0 * dm, l1 * dm);
+        let (a, b) = (s0 / (1.0 - FAN_SLOPE), s1 / (1.0 - FAN_SLOPE));
+        let inner = |x: f32| -> f32 {
+            if a + b <= len {
+                if x < a {
+                    s0 + x * (a - s0) / a
+                } else if x > len - b {
+                    (len - s1) - (len - x) * (b - s1) / b
+                } else {
+                    x
+                }
+            } else {
+                s0 + x * (len - s0 - s1) / len
+            }
+        };
         let frames: Vec<([f32; 2], [f32; 2])> = (0..=ncol)
             .map(|c| {
                 let x = len * c as f32 / ncol as f32;
                 let (p, t) = s.at(s.t0 + x);
                 let nrm = right_of(t);
-                let k = lean_at(x);
+                let k = (inner(x) - x) / dm;
                 (p, [nrm[0] + t[0] * k, nrm[1] + t[1] * k])
             })
             .collect();

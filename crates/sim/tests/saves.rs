@@ -10,6 +10,8 @@ use common::*;
 fn version_3_saves_load_and_second_row_buildings_are_merged() {
     // A format-3 town with a building in the second row behind a house.
     let mut w = World::new(6);
+    // (A world laid out as format-3 towns were: one row per road.)
+    w.use_old_reserves();
     build(&mut w, (11, 128), (30, 128), RoadKind::Street).unwrap();
     scenarios::zone(&mut w, (12, 126), (29, 127), Zone::Residential);
     for _ in 0..DAY / 2 {

@@ -190,31 +190,38 @@ fn a_rotated_grid_of_whole_cell_blocks_is_one_lattice() {
     let (u, v) = ([th.cos(), th.sin()], [-th.sin(), th.cos()]);
     let o = [700.0, 900.0];
     let g = |i: f32, j: f32| [o[0] + (u[0] * i + v[0] * j) * 8.0, o[1] + (u[1] * i + v[1] * j) * 8.0];
-    for j in [0.0, 9.0, 18.0] {
-        build(&mut w, Curve::straight(g(0.0, j), g(27.0, j)));
+    // Centre lines 9.5 cells apart: 8 whole cells between 6 m reserves.
+    for j in [0.0, 9.5, 19.0] {
+        build(&mut w, Curve::straight(g(0.0, j), g(28.5, j)));
     }
-    for i in [0.0, 9.0, 18.0, 27.0] {
-        build(&mut w, Curve::straight(g(i, 0.0), g(i, 18.0)));
+    for i in [0.0, 9.5, 19.0, 28.5] {
+        build(&mut w, Curve::straight(g(i, 0.0), g(i, 19.0)));
     }
-    let stub = w.roads.nodes[w.roads.entry.unwrap()].segments[0];
-    let lattices: Vec<LatticeId> = w
-        .zoning
-        .blocks
-        .iter()
-        .filter(|b| b.segment != stub)
-        .map(|b| b.lattice)
-        .collect();
-    assert!(lattices.iter().all(|l| *l == lattices[0]), "{lattices:?}");
-    // The 8 cells between two streets are all zoneable (six-row blocks
-    // from both sides meet), nothing contested.
+    // The 8 cells between two streets are one grid the four streets round
+    // them share (a street 12 m wide puts its two sides a cell and a half
+    // apart, so each block has its own), all zoneable (six-row blocks from
+    // both sides meet), nothing contested.
+    for (bi, bj) in [(4.75, 4.75), (14.25, 4.75), (4.75, 14.25)] {
+        let p = g(bi, bj);
+        let mut lats: Vec<LatticeId> = w
+            .zoning
+            .blocks
+            .iter()
+            .filter(|b| w.zoning.block_corners(b).is_some_and(|q| zoning::in_quad(&q, p)))
+            .map(|b| b.lattice)
+            .collect();
+        lats.dedup();
+        assert_eq!(lats.len(), 1, "{lats:?}");
+        assert!(w.zoning.is_block_grid(lats[0]));
+    }
     let all = usable(&w);
     assert!(
         w.zoning
             .cells()
             .all(|(_, x)| x.blocked != Some(zoning::Blocked::Contested))
     );
-    let block = zoning::fill_area(&w, g(4.5, 4.5), 6000);
-    assert_eq!(block.len(), 64, "a 9x9 block holds 8x8 cells");
+    let block = zoning::fill_area(&w, g(4.75, 4.75), 6000);
+    assert_eq!(block.len(), 64, "the block holds 8x8 cells");
     assert!(all.len() >= 64 * 6);
 }
 

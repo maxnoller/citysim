@@ -376,7 +376,18 @@ fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool) -> Op
             (g - libm::roundf(g)).abs() <= balance::LATTICE_OFFSET_TOL
         })
     };
-    if square && whole(&kerbs[0]) && whole(&kerbs[1]) {
+    // (Only where every kerb is half a cell from its centre line, as on the
+    // cell lattice, do the straight lattices' rows and columns meet the
+    // kerbs of the streets across them.)
+    let half_cell = sides.iter().all(|s| {
+        s.halves.iter().all(|h| {
+            roads
+                .segments
+                .get(h.0)
+                .is_some_and(|x| (x.reserve().side(h.1) - CELL_SIZE * 0.5).abs() < 1e-3)
+        })
+    });
+    if square && half_cell && whole(&kerbs[0]) && whole(&kerbs[1]) {
         *shared = true;
         return None;
     }
@@ -829,12 +840,23 @@ mod tests {
     #[test]
     fn a_grid_block_on_whole_cells_keeps_the_shared_lattice() {
         let mut w = World::new(1);
-        // Kerbs 12 m apart less than the centre lines: 84 m apart, 72 m of land.
+        // Roads a row of cells wide (the reserve of older towns).
+        w.use_old_reserves();
         loop_of(
             &mut w,
-            &[[404.0, 404.0], [488.0, 404.0], [488.0, 488.0], [404.0, 488.0]],
+            &[[404.0, 404.0], [484.0, 404.0], [484.0, 484.0], [404.0, 484.0]],
         );
         assert!(face_plans(&w).is_empty());
+        // Streets of their real width: 12 m wide, so the kerbs are not on
+        // the cell lattice and the block gets its grid (8 whole cells).
+        let mut w = World::new(1);
+        loop_of(
+            &mut w,
+            &[[404.0, 404.0], [480.0, 404.0], [480.0, 480.0], [404.0, 480.0]],
+        );
+        let plans = face_plans(&w);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].rows, vec![8]);
     }
 
     #[test]

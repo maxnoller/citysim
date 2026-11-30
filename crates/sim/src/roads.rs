@@ -444,6 +444,13 @@ impl RoadSegment {
         self.capacity = capacity_for(kind, self.length);
     }
 
+    /// [`Self::set_kind`] in a network laying roads out with the old reserve
+    /// (`World::use_old_reserves`).
+    pub(crate) fn set_kind_in(&mut self, kind: RoadKind, old_reserves: bool) {
+        self.set_kind(kind);
+        self.legacy_reserve = old_reserves;
+    }
+
     /// Replace the centre line (length, speed limit and capacity follow).
     pub(crate) fn set_curve(&mut self, curve: Curve) {
         self.curve = curve;
@@ -538,7 +545,7 @@ fn capacity_for(kind: RoadKind, length: f32) -> [f32; 2] {
     [c, c]
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RoadNetwork {
     pub nodes: IdMap<NodeId, RoadNode>,
     pub segments: IdMap<SegmentId, RoadSegment>,
@@ -546,11 +553,34 @@ pub struct RoadNetwork {
     pub entry: Option<NodeId>,
     /// Serial the next new segment gets.
     pub next_serial: u64,
+    /// New roads keep the reserve of older saves (`World::use_old_reserves`;
+    /// tests only, not saved, ignored by `==`).
+    #[serde(skip)]
+    pub(crate) old_reserves: bool,
+}
+
+impl PartialEq for RoadNetwork {
+    fn eq(&self, o: &Self) -> bool {
+        self.nodes == o.nodes
+            && self.segments == o.segments
+            && self.entry == o.entry
+            && self.next_serial == o.next_serial
+    }
 }
 
 impl RoadNetwork {
     pub fn new() -> RoadNetwork {
         RoadNetwork::default()
+    }
+
+    /// The reserve a road of `kind` built now keeps (`RoadKind::reserve`;
+    /// the old one in a world laid out as older saves were).
+    pub fn new_reserve(&self, kind: RoadKind) -> Reserve {
+        if self.old_reserves {
+            Reserve::LEGACY
+        } else {
+            kind.reserve()
+        }
     }
 
     pub fn node_pos(&self, n: NodeId) -> [f32; 2] {
@@ -650,9 +680,9 @@ impl RoadNetwork {
     fn add_curve_serial(&mut self, a: NodeId, b: NodeId, kind: RoadKind, curve: Curve, serial: u64) -> SegmentId {
         assert_ne!(a, b, "zero-length segment");
         let curve = curve.with_ends(self.nodes[a].pos, self.nodes[b].pos);
-        let s = self
-            .segments
-            .insert(RoadSegment::with_curve(a, b, kind, curve, serial, [0.0; 2]));
+        let mut seg = RoadSegment::with_curve(a, b, kind, curve, serial, [0.0; 2]);
+        seg.legacy_reserve = self.old_reserves;
+        let s = self.segments.insert(seg);
         self.nodes[a].segments.push(s);
         self.nodes[b].segments.push(s);
         s
