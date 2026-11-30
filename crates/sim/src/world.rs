@@ -511,6 +511,7 @@ impl World {
         self.cache.check_zoning(&self.zoning)?;
         crate::drive::check_tables(self)?;
         crate::spatial::check_buildings(self)?;
+        crate::services::check_networks(self)?;
         let net = &self.walking.net;
         if net.is_built() && net.roads_version == self.versions.roads {
             net.same_as(&crate::walk::build(self))?;
