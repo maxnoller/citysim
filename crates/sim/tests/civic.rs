@@ -85,7 +85,7 @@ fn a_fire_station_answers_a_fire_and_its_engine_drives_there_and_back() {
     assert!(log.calls >= 1, "{}", log.calls);
     assert!(log.mean_response_s().unwrap() > 5.0);
     assert!(w.services.civic.today.calls[0] >= 1);
-    assert!(w.services.civic.damaged.get(&home).is_none(), "in time: no damage");
+    assert!(!w.services.civic.damaged.contains_key(&home), "in time: no damage");
     w.check_sim_invariants().unwrap();
 }
 

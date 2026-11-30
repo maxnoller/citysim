@@ -731,9 +731,10 @@ fn a_followed_cars_turns_at_12x_glide() {
     // The body's step on screen is set by how fast the fastest followed car
     // goes at 12x (the view only smooths round it: 42.9 px before the way's
     // mean came in, 42.8 after), so it moves with the towns, not the camera:
-    // 45.7 px once the town fabric's models moved the doors.
+    // 45.7 px once the town fabric's models moved the doors; 52.2 px once fire
+    // engines and ambulances drive a fifth over the limit with their lights on.
     assert!(
-        t.screen_move_px <= 50.0,
+        t.screen_move_px <= 56.0,
         "the body moved {} px in a frame",
         t.screen_move_px
     );
