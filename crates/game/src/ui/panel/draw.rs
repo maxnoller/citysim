@@ -181,7 +181,7 @@ pub(super) fn kind_icon(k: SheetKind) -> char {
         SheetKind::Vehicle => icon::CAR,
         SheetKind::Road => icon::ROAD,
         SheetKind::Junction => icon::WAYPOINTS,
-        SheetKind::Line => icon::BUS,
+        SheetKind::Line | SheetKind::Bus => icon::BUS,
         SheetKind::Stop => icon::SIGNPOST,
     }
 }

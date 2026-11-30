@@ -197,7 +197,7 @@ pub fn stop_sheet(world: &World, id: StopId) -> Option<Sheet> {
 pub fn bus_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
     let b = transit::bus_view(world, id)?;
     let mut s = Sheet {
-        kind: SheetKind::Vehicle,
+        kind: SheetKind::Bus,
         title: format!("Line {} · {}", b.number, b.fleet.name()),
         headline: match b.state {
             BusState::ToLine => "Out of the depot to its first stop".into(),

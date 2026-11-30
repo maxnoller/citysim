@@ -193,6 +193,7 @@ pub enum SheetKind {
     City,
     Line,
     Stop,
+    Bus,
 }
 
 /// A trip in progress: what, how long to go, how far along, from and to.

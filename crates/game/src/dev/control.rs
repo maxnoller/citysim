@@ -619,6 +619,43 @@ fn run(
             let c = Cell::from_pos(best);
             ctl.reply(seq, true, &format!("ok {} {}", c.x, c.y));
         }
+        "find-bus" => {
+            // A line's bus at a stop: `bay` in a bay, `lane` stopped in its lane on a one-lane street, `riders` with
+            // a rider aboard who changes (two rides), else any: its sim position and heading, and a rider aboard.
+            let kind = args.first().copied().unwrap_or("any");
+            let w = &cx.sim.world;
+            let hit = w.transit.buses.iter().find_map(|(v, b)| {
+                let veh = w.vehicles.get(v)?;
+                let one_lane = veh.segment.and_then(|s| w.roads.segments.get(s)).is_some_and(|s| s.lane_count() == 1);
+                let ok = match kind {
+                    "bay" => b.state == citysim_sim::transit::BusState::AtStop && b.in_bay,
+                    "lane" => {
+                        b.state == citysim_sim::transit::BusState::AtStop
+                            && !b.in_bay
+                            && (one_lane || veh.lane == 0)
+                            && w.vehicles.values().any(|o| {
+                                o.segment == veh.segment
+                                    && o.forward == veh.forward
+                                    && o.lane == 0
+                                    && o.speed < 0.5
+                                    && o.progress < veh.progress
+                                    && veh.progress - o.progress < 22.0
+                            })
+                    }
+                    "riders" => b.aboard.iter().any(|a| w.transit.riders.get(a.who).is_some_and(|r| r.legs.len() > 1)),
+                    _ => b.state == citysim_sim::transit::BusState::AtStop,
+                };
+                let rider = b
+                    .aboard
+                    .iter()
+                    .find(|a| w.transit.riders.get(a.who).is_some_and(|r| r.legs.len() > 1))
+                    .or(b.aboard.first())
+                    .map(|a| a.who);
+                ok.then(|| (veh.pos, veh.heading, rider))
+            });
+            let (p, h, r) = hit.ok_or_else(|| "no such bus".to_string())?;
+            ctl.reply(seq, true, &format!("{:.1} {:.1} {:.3} {:?}", p[0], p[1], h, r));
+        }
         "find-car" => {
             // A car on screen (clear of the bar and the side panel) with at
             // least MIN metres still to drive: its window position.

@@ -341,6 +341,7 @@ numbers, frames the camera, fast-forwards, finds things and takes screenshots; a
 | `find-home` | cell of a home whose first resident leaves for work within 1.5 h |
 | `find-car [MIN]` | window px of a slow car near the middle with MIN m (300) to go |
 | `find-ring-car X Y` | window px of a car heading through the junction at cell X Y |
+| `find-bus [bay|lane|riders]` | sim position, heading and a rider aboard of a line's bus at a stop (in a bay, in its lane on a street, carrying someone who changes) |
 | `find-walker [S]` | a home whose first resident is off the map with S real seconds (10) to go |
 | `find-building` | window px and residents of the fullest home on screen |
 | `node PREFIX` | window px of the first visible UI node whose `Name` starts with PREFIX |

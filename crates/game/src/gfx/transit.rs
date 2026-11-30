@@ -152,7 +152,13 @@ fn build_stops(world: &World) -> MeshBuilder {
             if kind != Some(RoadKind::Narrow) {
                 shelter(&mut m, k.back, k.dir, -k.out);
             }
-            if k.bay && st.bay {
+            let used = world.transit.lines.values().any(|l| {
+                l.plan
+                    .calls
+                    .iter()
+                    .any(|c| c.stop == s && c.forward == (i == 1) && citysim_sim::transit::bay_room(world, s, c.forward, l.fleet))
+            });
+            if k.bay && st.bay && used {
                 zigzag(&mut m, &k, long * 0.5 + 2.0);
             }
         }
@@ -336,20 +342,20 @@ fn disc(m: &mut MeshBuilder, p: Vec2, r: f32, y: f32, col: [f32; 4], ring: [f32;
     m.fan_up(lift(p, y + 0.01), &pts(r, y + 0.01), col);
 }
 
-fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolView, map: bool) -> MeshBuilder {
+fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolView, map: bool, k: f32) -> MeshBuilder {
     let mut m = MeshBuilder::new();
     let y = ROAD_Y + 0.25;
     let white = lin(Color::WHITE);
     if map || only.is_some() {
-        for (k, (id, l)) in world.transit.lines.iter().enumerate() {
+        for (i, (id, l)) in world.transit.lines.iter().enumerate() {
             if only.is_some_and(|o| o != id) && !map {
                 continue;
             }
             let picked = only == Some(id);
             let col = lin(line_colour(l.colour));
             // Lines side by side where they share a road (by their order), on the side they run.
-            let off = 2.0 + (k % 3) as f32 * 0.9;
-            let w = if picked { 1.6 } else { 0.9 };
+            let off = (2.0 + (i % 3) as f32 * 0.9) * k.sqrt();
+            let w = if picked { 1.6 } else { 0.9 } * k;
             for leg in citysim_sim::transit::line_path(world, id, off, 4.0) {
                 ribbon(&mut m, &leg, w, y + if picked { 0.02 } else { 0.0 }, col);
             }
@@ -363,7 +369,7 @@ fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolV
                 .map(|(_, l)| l.colour)
                 .next();
             let Some(c) = served else { continue };
-            let r = 2.2 + (st.queue.len().min(80) as f32).sqrt() * 0.8;
+            let r = (2.2 + (st.queue.len().min(80) as f32).sqrt() * 0.8) * k.sqrt();
             disc(&mut m, Vec2::from(st.pos), r, y + 0.04, lin(line_colour(c)), white);
         }
     }
@@ -374,12 +380,12 @@ fn lines_mesh(world: &World, only: Option<citysim_sim::LineId>, tool: &LineToolV
             lin(Color::srgb(0.9, 0.25, 0.2))
         };
         for leg in &tool.legs {
-            ribbon(&mut m, leg, 1.4, y + 0.05, col);
+            ribbon(&mut m, leg, 1.4 * k, y + 0.05, col);
         }
         if tool.legs.is_empty() {
             // Not checked yet (or refused): the points joined straight.
             let pts: Vec<[f32; 2]> = tool.points.iter().map(|p| p.0).collect();
-            ribbon(&mut m, &pts, 0.5, y + 0.05, col);
+            ribbon(&mut m, &pts, 0.5 * k, y + 0.05, col);
         }
         for &(p, new) in &tool.stops {
             disc(
@@ -418,9 +424,10 @@ fn draw_ribbons(
     hl: Res<WorldHighlight>,
     tool: Res<LineToolView>,
     time: Res<Time<Real>>,
-    mut last: Local<Option<(f32, u64, u64, u64)>>,
+    mut last: Local<Option<(f32, u64, u64, u64, u32)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Visibility), With<Ribbons>>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
 ) {
     let Ok((e, mut vis)) = q.single_mut() else { return };
     let map = *mode == OverlayMode::Transit;
@@ -435,13 +442,17 @@ fn draw_ribbons(
     }
     let now = time.elapsed_secs();
     let w = &sim.world;
+    // Wider from higher up, so the lines read at any height (in steps, so the mesh is not made every frame).
+    let height = cams.single().map_or(100.0, |c| c.translation().y);
+    let step = (height / 60.0).max(1.0).log2().round() as u32;
+    let k = (1u32 << step.min(4)) as f32;
     let key = (w.transit.version, w.versions.roads, sim.generation);
-    let fresh = last.is_some_and(|(t, v, r, g)| (v, r, g) == key && now - t < 1.0);
+    let fresh = last.is_some_and(|(t, v, r, g, s)| (v, r, g, s) == (key.0, key.1, key.2, step) && now - t < 1.0);
     if fresh && !tool.is_changed() && !mode.is_changed() && !hl.is_changed() {
         return;
     }
-    *last = Some((now, key.0, key.1, key.2));
-    let m = lines_mesh(w, only, &tool, map);
+    *last = Some((now, key.0, key.1, key.2, step));
+    let m = lines_mesh(w, only, &tool, map, k);
     if m.is_empty() {
         vis.set_if_neq(Visibility::Hidden);
     } else {

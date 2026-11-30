@@ -13,6 +13,11 @@ fn main() {
             .collect();
         println!("line {} {:?}: {}", l.number, id, pts.join(" "));
     }
+    if let Ok(out) = std::env::var("AS_BLOCK18") {
+        // The same world as a build before public transport writes it (for comparing builds).
+        std::fs::write(out, save::save_with_extension(&w, 7, 18)).expect("write");
+        return;
+    }
     if std::env::var("OFFERS").is_ok() {
         let mut w = w.clone();
         w.economy.money = 1_000_000;
