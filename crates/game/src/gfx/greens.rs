@@ -47,17 +47,28 @@ pub struct GreensUpdate;
 /// A face of the road graph and its signature (see `faces::leftover_faces`).
 type FaceKey = ((citysim_sim::SegmentId, bool), u64);
 
+/// A face's leftover land and its green's entity (once made).
+type Green = (Option<Leftover>, Option<Entity>);
+
 #[derive(Default)]
 struct GreenState {
     key: Option<(u64, u64)>,
     /// The road layout update the faces follow.
     serial: Option<u64>,
     /// Each face's leftover and green.
-    book: FaceBook<(Option<Leftover>, Option<Entity>)>,
+    book: FaceBook<Green>,
     /// Faces found that are still to be made (their leftover and green), a
     /// few a frame within the shared rebuild budget, in order.
     pending: std::collections::BTreeSet<FaceKey>,
+    /// Segments whose faces are still to be walked again (`WALK_MS` a
+    /// frame: a grid laid through a district touches hundreds).
+    walk_queue: std::collections::BTreeSet<citysim_sim::SegmentId>,
 }
+
+/// Milliseconds a frame may walk queued faces (at least one batch).
+const WALK_MS: f64 = 1.5;
+/// Segments walked again at a time.
+const WALK_BATCH: usize = 16;
 
 /// The faces of the road graph a renderer keeps, each with a value, and the
 /// faces round each segment: after an edit only the faces round the
@@ -190,12 +201,13 @@ fn update_greens(
     let _t = crate::gfx::dev::systimes::time("greens::update_greens");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
-    if state.key == Some(key) && state.pending.is_empty() {
+    if state.key == Some(key) && state.pending.is_empty() && state.walk_queue.is_empty() {
         return;
     }
     let share = rebuild.as_deref().map(|r| r.share());
     let mut changed = false;
     if state.key != Some(key) {
+        let _w = crate::gfx::dev::systimes::time("greens::walk");
         changed |= follow_roads(
             &mut state,
             &sim,
@@ -205,7 +217,12 @@ fn update_greens(
             &mut commands,
         );
     }
+    if !state.walk_queue.is_empty() {
+        let _w = crate::gfx::dev::systimes::time("greens::walk");
+        changed |= walk_queued(&mut state, world, &mut commands);
+    }
     // The parks of new faces, as many as the budget allows (at least one).
+    let _p = crate::gfx::dev::systimes::time("greens::parks");
     let mut n = 0;
     while let Some(&k) = state.pending.first() {
         if share.as_ref().is_some_and(|s| !s.may_start(n)) {
@@ -268,15 +285,54 @@ fn follow_roads(
         _ => None,
     };
     state.serial = layout.as_ref().map(|l| l.serial);
-    let (new, gone) = state.book.refresh(world, local);
     if !same_world {
         state.pending.clear();
     }
+    match local {
+        // Everything at once (a new world: behind the loading card).
+        None => {
+            state.walk_queue.clear();
+            let (new, gone) = state.book.refresh(world, None);
+            take_refresh(state, new, gone, commands)
+        }
+        // A few a frame (`walk_queued`).
+        Some(segs) => {
+            state.walk_queue.extend(segs);
+            false
+        }
+    }
+}
+
+/// Walk the faces round queued segments again, a batch at a time for up to
+/// `WALK_MS`.
+fn walk_queued(state: &mut GreenState, world: &citysim_sim::World, commands: &mut Commands) -> bool {
+    let t0 = std::time::Instant::now();
+    let mut changed = false;
+    while !state.walk_queue.is_empty() {
+        let batch: Vec<citysim_sim::SegmentId> = state.walk_queue.iter().take(WALK_BATCH).copied().collect();
+        for s in &batch {
+            state.walk_queue.remove(s);
+        }
+        let (new, gone) = state.book.refresh(world, Some(batch));
+        changed |= take_refresh(state, new, gone, commands);
+        if t0.elapsed().as_secs_f64() * 1000.0 > WALK_MS {
+            break;
+        }
+    }
+    changed
+}
+
+/// New faces wait for their parks; faces gone lose theirs.
+fn take_refresh(
+    state: &mut GreenState,
+    new: Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>,
+    gone: Vec<(FaceKey, Green)>,
+    commands: &mut Commands,
+) -> bool {
     for (k, segs) in new {
         state.book.insert(k, (None, None), segs);
         state.pending.insert(k);
     }
-    // Faces that are gone.
     let mut changed = false;
     for (k, (left, e)) in gone {
         state.pending.remove(&k);
@@ -601,9 +657,16 @@ mod tests {
             let dirty = w.changes_since(&mut self.cursor);
             let local = touched_segments(&self.layout, self.serial, &dirty[Kind::Grid as usize]);
             self.serial = Some(self.layout.serial);
-            let (new, _) = self.book.refresh(w, local);
-            for (k, segs) in new {
-                self.book.insert(k, (), segs);
+            // In the batches `walk_queued` walks them in.
+            let batches: Vec<Option<Vec<citysim_sim::SegmentId>>> = match local {
+                None => vec![None],
+                Some(segs) => segs.chunks(WALK_BATCH).map(|c| Some(c.to_vec())).collect(),
+            };
+            for b in batches {
+                let (new, _) = self.book.refresh(w, b);
+                for (k, segs) in new {
+                    self.book.insert(k, (), segs);
+                }
             }
             let mut have: Vec<FaceKey> = self.book.by_face.keys().copied().collect();
             let mut want = faces::leftover_faces(w);

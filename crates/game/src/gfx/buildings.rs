@@ -106,6 +106,11 @@ impl BuildingModels {
 
     /// Generate the middle and distant models of `keys` not yet cached,
     /// side by side (a loaded city needs hundreds at once).
+    /// Is `key`'s model made?
+    pub fn has(&self, key: ModelKey) -> bool {
+        self.meshes.contains_key(&key)
+    }
+
     pub fn prepare(&mut self, keys: impl IntoIterator<Item = ModelKey>, meshes: &mut Assets<Mesh>) {
         let mut todo: Vec<ModelKey> = keys.into_iter().filter(|k| !self.meshes.contains_key(k)).collect();
         todo.sort_by_key(|k| (k.kind as u8, k.form as u8, k.cells, k.level, k.variant));
@@ -583,6 +588,9 @@ struct Spawned {
 const BCHUNK_M: f32 = 64.0;
 /// Chunks of buildings redone in one frame after an edit, at most.
 const MAX_CHUNKS_PER_FRAME: usize = 12;
+/// Models not yet made that one frame makes after an edit, at most (a
+/// street through a dense district changes hundreds of lots at once).
+const NEW_MODELS_PER_FRAME: usize = 16;
 const BREACH_M: f32 = 48.0;
 
 /// Buildings spawned per frame while a loaded world fills in (spawning all
@@ -850,9 +858,33 @@ fn sync_buildings(
     // Only buildings in chunks a change reached are looked at again (all
     // of them for a new world or a change the log could not place).
     let full = reloaded || fresh || sp.dirty.all;
+    let chunk = |b: &Building| chunk_of(lot_of(b).c, BCHUNK_M);
+    // Each building's fit changes only with the roads or its own lot: the
+    // fits near roads that changed are dropped (those of the chunks the
+    // changes reached; every one for a new world).
+    if sp.edges_key != edges.key {
+        sp.edges_key = edges.key;
+        let stale = |b: &Building| {
+            let lot = lot_of(b);
+            let r = Vec2::splat(lot.half.length() + FIT_REACH_M);
+            !edges.unchanged_in(lot.c - r, lot.c + r)
+        };
+        if full {
+            sp.insets.retain(|id, _| buildings.get(*id).is_some_and(|b| !stale(b)));
+        } else {
+            for c in sp.dirty.chunks() {
+                for id in sp.in_chunk.get(&c).into_iter().flatten() {
+                    if buildings.get(*id).is_none_or(stale) {
+                        sp.insets.remove(id);
+                    }
+                }
+            }
+        }
+    }
     // This frame's chunks: as many as the rebuild budget's share allows
-    // (by the time a chunk took so far), nearest the camera first; the rest
-    // wait for the next frames.
+    // (by the time a chunk took so far, and by the time their buildings'
+    // fits take now, worked out chunk by chunk), nearest the camera first;
+    // the rest wait for the next frames.
     let mut dirty = DirtyChunks::default();
     let mut done_chunks = 0usize;
     if full {
@@ -870,38 +902,46 @@ fn sync_buildings(
         // (A first estimate errs on the slow side; a frame takes at most a
         // few chunks whatever the estimate says.)
         let per = if sp.ms_per_chunk > 0.0 { sp.ms_per_chunk } else { 1.0 };
-        let n = if rebuild.unlimited() {
+        let unlimited = rebuild.unlimited();
+        let n = if unlimited {
             usize::MAX
         } else {
             ((room / per.max(0.05)) as usize)
                 .min(MAX_CHUNKS_PER_FRAME)
                 .max(usize::from(share.may_start(0)))
         };
+        let t0 = std::time::Instant::now();
         for c in order.into_iter().take(n) {
+            if done_chunks > 0 && !unlimited && t0.elapsed().as_secs_f64() * 1000.0 > room {
+                break;
+            }
             sp.dirty.clear(c);
             dirty.insert(c);
             done_chunks += 1;
+            // The fits of the chunk's buildings, now (the costly part after
+            // a road edit through a dense district).
+            let lo = c.as_vec2() * BCHUNK_M;
+            let mut ids: Vec<BuildingId> = sp.in_chunk.get(&c).into_iter().flatten().copied().collect();
+            ids.extend(citysim_sim::zoning::buildings_in_box(
+                world,
+                lo.into(),
+                (lo + BCHUNK_M).into(),
+            ));
+            for id in ids {
+                let Some(b) = buildings.get(id) else { continue };
+                if chunk(b) != c {
+                    continue;
+                }
+                let pose = pose_key(b);
+                if sp.insets.get(&id).is_some_and(|(k, _)| *k == pose) {
+                    continue;
+                }
+                let i = fit_building(world, b, &edges);
+                sp.insets.insert(id, (pose, i));
+            }
         }
     }
-    let chunk = |b: &Building| chunk_of(lot_of(b).c, BCHUNK_M);
     let near = |b: &Building| full || dirty.contains(chunk(b));
-    // Each building's fit changes only with the roads or its own lot.
-    if sp.edges_key != edges.key {
-        sp.edges_key = edges.key;
-        // Refit only the buildings near roads that changed.
-        // (This frame's chunks and those still waiting.)
-        let pending = &sp.dirty;
-        sp.insets.retain(|id, _| {
-            buildings.get(*id).is_some_and(|b| {
-                if !near(b) && !pending.contains(chunk(b)) {
-                    return true;
-                }
-                let lot = lot_of(b);
-                let r = Vec2::splat(lot.half.length() + FIT_REACH_M);
-                edges.unchanged_in(lot.c - r, lot.c + r)
-            })
-        });
-    }
     let mut insets = std::mem::take(&mut sp.insets);
     if full {
         insets.retain(|id, _| buildings.contains_key(*id));
@@ -1023,6 +1063,32 @@ fn sync_buildings(
             sp.filling = false;
         }
         missing.truncate(FILL_PER_FRAME);
+    }
+    if !fresh && !full {
+        // New models are the costly part: at most `NEW_MODELS_PER_FRAME` not
+        // made yet a frame, nearest the camera first; the buildings needing
+        // more wait in their chunks for the next frames.
+        missing.sort_by(|a, b| {
+            let d = |b: &Building| Vec2::from(b.center()).distance_squared(eye);
+            d(a.1).total_cmp(&d(b.1)).then(a.0.cmp(&b.0))
+        });
+        let mut new_keys: Vec<ModelKey> = Vec::new();
+        let mut later: Vec<IVec2> = Vec::new();
+        missing.retain(|(_, b)| {
+            let mk = model_key(world, b);
+            if models.has(mk) || new_keys.contains(&mk) {
+                return true;
+            }
+            if new_keys.len() < NEW_MODELS_PER_FRAME {
+                new_keys.push(mk);
+                return true;
+            }
+            later.push(chunk(b));
+            false
+        });
+        for c in later {
+            sp.dirty.insert(c);
+        }
     }
     touched.extend(missing.iter().map(|(id, _)| *id));
     for (id, b) in &missing {
