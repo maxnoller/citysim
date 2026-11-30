@@ -34,14 +34,17 @@ pub struct LandParts {
     pub centre: f32,
     pub works: f32,
     pub water: f32,
+    /// How fouled the river is here (0 clean .. 1: untreated sewage let
+    /// in upstream, [`foul_at`]): its bank smells instead of pleasing.
+    pub foul: f32,
     pub hooks: Hooks,
 }
 
-/// What will raise land value once it exists: city services, schools and
-/// public transport within reach (0..1 each). **The hook**: the services
-/// chain's coverage, schools and stops fill these in [`Hooks::at`]; the
-/// value formula already weighs them (`balance::VALUE_SERVICES`,
-/// `VALUE_SCHOOLS`, `VALUE_TRANSIT`).
+/// What raises land value from services within reach (0..1 each). `services`
+/// is the power and water coverage (buildings near served with both, the
+/// fields' `Served` layer); schools and public transport will fill theirs
+/// in [`Hooks::at`]. The value formula weighs them
+/// (`balance::VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Hooks {
     pub services: f32,
@@ -50,7 +53,9 @@ pub struct Hooks {
 }
 
 impl Hooks {
-    /// Coverage at a position (nothing provides any yet).
+    /// Coverage at a position by what is not built yet (schools, public
+    /// transport: nothing provides any; the utilities' coverage is the
+    /// fields' `Served` layer).
     pub fn at(_pos: [f32; 2]) -> Hooks {
         Hooks::default()
     }
@@ -75,9 +80,8 @@ impl LandParts {
     /// What is near, as value (before pollution).
     fn amenity(&self) -> f32 {
         let h = &self.hooks;
-        balance::VALUE_BASE
-            + balance::VALUE_GREEN * self.green
-            + balance::VALUE_WATER * self.water
+        balance::VALUE_BASE + balance::VALUE_GREEN * self.green + balance::VALUE_WATER * self.water * (1.0 - self.foul)
+            - balance::VALUE_FOUL * self.water * self.foul
             + balance::VALUE_SHOPS * self.shops
             + balance::VALUE_WORK * self.work
             + balance::VALUE_CENTRE * self.centre
@@ -106,6 +110,14 @@ pub fn water_at(pos: [f32; 2]) -> f32 {
     (1.0 - (pos[0] - RIVER_X_M) / balance::REACH_WATER_M).clamp(0.0, 1.0)
 }
 
+/// How fouled the river is at the latitude of `pos` (0..1): the untreated
+/// sewage let in upstream (`services::Services::river`, outfalls with what
+/// they let out; the river flows towards +y), against what fouls it fully.
+pub fn foul_at(river: &[([f32; 2], f32)], pos: [f32; 2]) -> f32 {
+    let m: f32 = river.iter().filter(|&&(p, _)| p[1] < pos[1]).map(|&(_, m)| m).sum();
+    (m / balance::RIVER_FOUL_M3H).clamp(0.0, 1.0)
+}
+
 /// The parts at a position, as the fields hold them now.
 pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
     let f = &world.fields;
@@ -119,7 +131,11 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
         centre: f.at(Layer::Centre, pos),
         works: f.at(Layer::Works, pos),
         water: water_at(pos),
-        hooks: Hooks::at(pos),
+        foul: foul_at(&world.services.river, pos),
+        hooks: Hooks {
+            services: f.at(Layer::Served, pos),
+            ..Hooks::at(pos)
+        },
     }
 }
 

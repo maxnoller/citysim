@@ -110,6 +110,14 @@ pub const REACH_SHOPS_M: f32 = 450.0;
 pub const REACH_WORK_M: f32 = 700.0;
 pub const REACH_CENTRE_M: f32 = 550.0;
 pub const REACH_WORKS_M: f32 = 110.0;
+/// ... buildings served with power and water (the utilities' coverage: a
+/// street with its supply counts; a district without it does not).
+pub const REACH_SERVED_M: f32 = 64.0;
+/// A fouled river: untreated sewage let into it upstream (m³ an hour) that
+/// fouls it fully, and what a fouled bank takes off land value instead of
+/// what a clean one adds.
+pub const RIVER_FOUL_M3H: f32 = 300.0;
+pub const VALUE_FOUL: f32 = 0.10;
 /// The river beyond the west edge of the map: a riverside counts fully,
 /// nothing this far in.
 pub const REACH_WATER_M: f32 = 320.0;
@@ -120,8 +128,8 @@ pub const VALUE_WATER: f32 = 0.07;
 pub const VALUE_SHOPS: f32 = 0.18;
 pub const VALUE_WORK: f32 = 0.14;
 pub const VALUE_CENTRE: f32 = 0.16;
-/// What city services, schools and public transport within reach will add
-/// (`land::Hooks`; nothing provides them yet).
+/// What city services (power and water within reach), schools and public
+/// transport add (`land::Hooks`; schools and transit not built yet).
 pub const VALUE_SERVICES: f32 = 0.10;
 pub const VALUE_SCHOOLS: f32 = 0.06;
 pub const VALUE_TRANSIT: f32 = 0.08;

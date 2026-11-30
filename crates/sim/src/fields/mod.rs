@@ -75,16 +75,18 @@ pub enum Layer {
     ValueSlow,
     /// How near (1 here, 0 out of reach) parks and squares; shops,
     /// cafés and bars; workplaces; the town centre and pedestrian streets;
-    /// a works.
+    /// a works (a placed plant, treatment works or outfall too); buildings
+    /// served with power and water (`land::Hooks::services`).
     Green,
     Shops,
     Work,
     Centre,
     Works,
+    Served,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 12] = [
+    pub const ALL: [Layer; 13] = [
         Layer::Air,
         Layer::Noise,
         Layer::AirDay,
@@ -97,8 +99,9 @@ impl Layer {
         Layer::Work,
         Layer::Centre,
         Layer::Works,
+        Layer::Served,
     ];
-    const COUNT: usize = 12;
+    const COUNT: usize = 13;
 
     fn index(self) -> usize {
         self as usize
@@ -115,7 +118,7 @@ impl Layer {
 }
 
 /// Number of amenity layers (`Green` .. `Works`) and the first of them.
-const AMENITIES: usize = 5;
+const AMENITIES: usize = 6;
 const FIRST_AMENITY: usize = Layer::Green as usize;
 
 /// What feeds one cycle of a piece's cells (see the module docs).
@@ -128,8 +131,8 @@ pub(crate) struct Sources {
     /// Ground pollution put down this cycle (points).
     pub(crate) ground: Vec<f32>,
     /// Share of the cell built on, and the amenities found in it (0..255):
-    /// `[built, green, shops, work, centre, works]`.
-    pub(crate) marks: Vec<[u8; 6]>,
+    /// `[built, green, shops, work, centre, works, served]`.
+    pub(crate) marks: Vec<[u8; 7]>,
 }
 
 impl Sources {
@@ -138,7 +141,7 @@ impl Sources {
             air: vec![0.0; PIECE_CELLS],
             noise: vec![0.0; PIECE_CELLS],
             ground: vec![0.0; PIECE_CELLS],
-            marks: vec![[0; 6]; PIECE_CELLS],
+            marks: vec![[0; 7]; PIECE_CELLS],
         }
     }
 
@@ -146,7 +149,7 @@ impl Sources {
         self.air.iter_mut().for_each(|v| *v = 0.0);
         self.noise.iter_mut().for_each(|v| *v = 0.0);
         self.ground.iter_mut().for_each(|v| *v = 0.0);
-        self.marks.iter_mut().for_each(|v| *v = [0; 6]);
+        self.marks.iter_mut().for_each(|v| *v = [0; 7]);
     }
 
     fn any(&self) -> bool {
@@ -467,7 +470,7 @@ struct CellOut {
     piece: usize,
     i: usize,
     air_next: u16,
-    layers: [(usize, u16); 11],
+    layers: [(usize, u16); 12],
 }
 
 /// The cells whose turn it is at tick `t` of the cycle.
@@ -511,6 +514,8 @@ struct Ctx {
     /// Cycles since the clock started (what is near and land value are
     /// worked out every other cycle, alternate cells in turn).
     cycle: u64,
+    /// Untreated sewage let into the river: where, how much.
+    river: Vec<([f32; 2], f32)>,
 }
 
 impl Ctx {
@@ -519,6 +524,7 @@ impl Ctx {
         Ctx {
             shift: [v[0] * CYCLE_S / FIELD_M, v[1] * CYCLE_S / FIELD_M],
             cycle: world.time.tick / balance::FIELD_CYCLE_TICKS,
+            river: world.services.river.clone(),
         }
     }
 }
@@ -638,6 +644,7 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         balance::REACH_WORK_M,
         balance::REACH_CENTRE_M,
         balance::REACH_WORKS_M,
+        balance::REACH_SERVED_M,
     ];
     // (Every other cycle, alternate cells: they change slowly.)
     let slow_turn = (ctx.cycle + x as u64 + y as u64).is_multiple_of(2);
@@ -667,7 +674,11 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         centre: near[3],
         works: near[4],
         water: crate::land::water_at(pos),
-        hooks: crate::land::Hooks::at(pos),
+        foul: crate::land::foul_at(&ctx.river, pos),
+        hooks: crate::land::Hooks {
+            services: near[5],
+            ..crate::land::Hooks::at(pos)
+        },
     };
     let was = one(Layer::Value);
     let slow0 = one(Layer::ValueSlow);
@@ -695,6 +706,7 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
             q(Layer::Work, near[2]),
             q(Layer::Centre, near[3]),
             q(Layer::Works, near[4]),
+            q(Layer::Served, near[5]),
         ],
     }
 }

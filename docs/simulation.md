@@ -983,10 +983,13 @@ for what going without does.
   wandering by up to `WIND_SWING_RAD` over days (periods `WIND_PERIODS_DAYS`), `WIND_SPEED_MPS`; a function of the
   clock and the seed, nothing saved.
 - **Land value** (`land::value`, 0..1): `VALUE_BASE` plus parks and squares, the river (`water_at`: beyond the west
-  edge), shops, work and the town centre within reach, plus the hooks (`land::Hooks::at`: city services, schools,
-  public transport, weighted `VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`; nothing provides them yet: **the
-  hook** for coverage), less noise (`NOISE_QUIET_DB` .. `NOISE_LOUD_DB`), air (`AIR_CLEAN` .. `AIR_BAD`), ground
-  (`GROUND_OK` .. `GROUND_BAD`) and a works next door.
+  edge; fouled by untreated sewage let in upstream, `land::foul_at` over `services::Services::river` against
+  `RIVER_FOUL_M3H`, its bank loses `VALUE_FOUL` instead), shops, work and the town centre within reach, plus the hooks
+  (`land::Hooks`: power and water coverage, the fields' `Served` layer: buildings served with both within
+  `REACH_SERVED_M`, half with one; schools and public transport in `Hooks::at`, nothing provides them yet; weighted
+  `VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`), less noise (`NOISE_QUIET_DB` .. `NOISE_LOUD_DB`), air
+  (`AIR_CLEAN` .. `AIR_BAD`), ground (`GROUND_OK` .. `GROUND_BAD`) and a works next door (industry, and placed plants,
+  treatment works, outfalls and pumps, running or not).
 - **What it does**, all through `land`: growth's preference (`land::desirability(zone, parts, value)`, **the one
   place**: homes take the value itself, shops and offices the centre, shops and work near with pollution counting a
   third (`ENV_WEIGHT_BUSINESS`), the town centre both, industry cheap land away from the centre and pollution not at

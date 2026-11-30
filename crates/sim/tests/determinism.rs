@@ -40,7 +40,7 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-const PINNED_CHECKSUM: u64 = 0x8ff320c0936a13ca;
+const PINNED_CHECKSUM: u64 = 0xf16dadf9f8336e22;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and

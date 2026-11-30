@@ -145,3 +145,56 @@ fn pieces_are_made_only_round_what_is_there() {
     assert!(n <= 9, "{n} pieces");
     assert!(w.fields.has(40, 40) && !w.fields.has(120, 120));
 }
+
+/// Power and water raise the value of the land round the buildings they
+/// serve (`land::Hooks::services`); a works or a placed plant next door
+/// lowers it.
+#[test]
+fn power_and_water_raise_land_value_and_works_lower_it() {
+    let mut w = world();
+    run(&mut w, 120, |f| {
+        for x in 40..44 {
+            let (s, i) = next(f, x, 62);
+            s.marks[i][6] = 255;
+            let (s, i) = next(f, x, 90);
+            s.marks[i][5] = 255;
+        }
+    });
+    let f = &w.fields;
+    let served = f.get(Layer::Value, 42, 63);
+    let bare = f.get(Layer::Value, 100, 63);
+    let beside_works = f.get(Layer::Value, 42, 91);
+    assert!(served > bare + 0.05, "served {served}, without {bare}");
+    assert!(
+        beside_works < bare - 0.05,
+        "beside a works {beside_works}, elsewhere {bare}"
+    );
+}
+
+/// Untreated sewage let into the river fouls it downstream (the river flows
+/// towards +y): the bank there loses the value a clean river gives it.
+#[test]
+fn a_fouled_river_lowers_the_value_of_its_bank_downstream() {
+    let bank = |y: f32, foul: f32| {
+        crate::land::value(&crate::land::LandParts {
+            noise_db: balance::NOISE_FLOOR_DB,
+            water: crate::land::water_at([10.0, y]),
+            foul,
+            ..Default::default()
+        })
+    };
+    let river = [([0.0, 1000.0], balance::RIVER_FOUL_M3H)];
+    let up = crate::land::foul_at(&river, [10.0, 900.0]);
+    let down = crate::land::foul_at(&river, [10.0, 1100.0]);
+    assert_eq!(up, 0.0);
+    assert_eq!(down, 1.0);
+    assert!(bank(900.0, up) > bank(1100.0, down) + 0.1);
+    // Clean, it still raises the value over land far from it.
+    assert!(
+        bank(900.0, 0.0)
+            > crate::land::value(&crate::land::LandParts {
+                noise_db: balance::NOISE_FLOOR_DB,
+                ..Default::default()
+            })
+    );
+}

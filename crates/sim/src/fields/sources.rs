@@ -163,6 +163,24 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
         if mixed {
             m[4] = 255;
         }
+        // Power and water: a building served with both counts fully, with
+        // one of them half (`land::Hooks::services`).
+        if let Some(sup) = world.services.supply.get(id) {
+            use crate::services::Service;
+            let n = [Service::Power, Service::Water]
+                .into_iter()
+                .filter(|&sv| !sup.lack.has(sv))
+                .count();
+            m[6] = m[6].max([0, 128, 255][n]);
+        }
+        // Plants, treatment works, outfalls and pumps are bad neighbours,
+        // running or not (parking, towers and wells are not).
+        if let Some(pl) = b.placed {
+            use crate::services::Facility as F;
+            if !matches!(pl.facility, F::CarPark | F::Garage | F::WaterTower | F::Well) {
+                m[5] = 255;
+            }
+        }
     }
 }
 
