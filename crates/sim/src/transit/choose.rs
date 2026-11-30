@@ -94,10 +94,66 @@ pub fn offer(world: &World, from: [f32; 2], to: [f32; 2], pace: f32) -> Option<O
     })
 }
 
+/// How a ride weighs against the other way for one trip (`takes`; read by the `transit_share` example).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RideChoice {
+    /// Longer door to door than `RIDE_MAX_S`: not taken whatever else.
+    pub over_cap: bool,
+    /// The ride as it feels with its fare, seconds.
+    pub ride_s: f32,
+    /// The other way as it feels: the car with parking and its cost, or (without one) the way they go otherwise
+    /// times `CARLESS_RIDE_FACTOR`.
+    pub other_s: f32,
+    /// With a car: the share of such people who ride (the draw is against it); without: 1 or 0.
+    pub share: f32,
+}
+
+/// The parts of [`takes`] for a trip (see there).
+pub fn ride_choice(
+    world: &World,
+    purpose: crate::TripPurpose,
+    may_drive: bool,
+    o: &Offer,
+    from: [f32; 2],
+    to: [f32; 2],
+    dest: BuildingId,
+) -> RideChoice {
+    let over_cap = o.time_s > balance::RIDE_MAX_S;
+    let delay = crate::traffic::delay_factor(world);
+    let est = crate::day::estimate_s(from, to);
+    let ride = o.felt_s + o.fare * balance::SECONDS_PER_DOLLAR;
+    if !may_drive {
+        let without = est * balance::CARLESS_TIME_FACTOR * delay * balance::CARLESS_RIDE_FACTOR;
+        return RideChoice {
+            over_cap,
+            ride_s: ride,
+            other_s: without,
+            share: if ride <= without { 1.0 } else { 0.0 },
+        };
+    }
+    let km = geom::dist(from, to) * balance::OFFSCREEN_ROUTE_FACTOR / 1000.0;
+    // Parking is paid where it is scarce (not at home).
+    let fee = world
+        .buildings
+        .get(dest)
+        .filter(|_| !matches!(purpose, crate::TripPurpose::ToHome))
+        .map_or(0.0, |b| balance::PARK_FEE[crate::derived::zone_index(b.zone).min(5)]);
+    let car = est * delay + balance::CAR_PARK_S + (km * balance::CAR_COST_PER_KM + fee) * balance::SECONDS_PER_DOLLAR;
+    let scale = balance::CHOICE_SPREAD_S / (2.0 * libm::logf(3.0));
+    RideChoice {
+        over_cap,
+        ride_s: ride,
+        other_s: car,
+        share: balance::TRANSIT_SHARE_MAX / (1.0 + libm::expf(((ride - car) / scale).clamp(-30.0, 30.0))),
+    }
+}
+
 /// Does citizen `id` take the ride `o` for a trip of `purpose` between `from` and `to`? With a car to hand
 /// (`may_drive`) by a draw against the share that would, from how much better or worse it feels than driving
 /// (time in today's traffic, finding a space, the car's running cost against the fare); without, when it feels
-/// no worse than `CARLESS_RIDE_FACTOR` times the way they would go otherwise.
+/// no worse than `CARLESS_RIDE_FACTOR` times the way they would go otherwise. Nobody rides further than a commute
+/// worth having (`RIDE_MAX_S`: the walks to and from the stops are in real time on a compressed day: a ride that
+/// takes longer eats the day).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn takes(
     world: &World,
@@ -109,36 +165,21 @@ pub(crate) fn takes(
     to: [f32; 2],
     dest: BuildingId,
 ) -> bool {
-    // Nobody rides further than a commute worth having (the walks to and from the stops are in real time on a
-    // compressed day: a ride that takes longer eats the day).
-    if o.time_s > balance::RIDE_MAX_S {
+    let c = ride_choice(world, purpose, may_drive, o, from, to, dest);
+    if c.over_cap {
         return false;
     }
-    let delay = crate::traffic::delay_factor(world);
-    let est = crate::day::estimate_s(from, to);
-    let ride = o.felt_s + o.fare * balance::SECONDS_PER_DOLLAR;
     if !may_drive {
-        let without = est * balance::CARLESS_TIME_FACTOR * delay;
-        return ride <= without * balance::CARLESS_RIDE_FACTOR;
+        return c.share >= 1.0;
     }
-    let km = geom::dist(from, to) * balance::OFFSCREEN_ROUTE_FACTOR / 1000.0;
-    // Parking is paid where it is scarce (not at home).
-    let fee = world
-        .buildings
-        .get(dest)
-        .filter(|_| !matches!(purpose, crate::TripPurpose::ToHome))
-        .map_or(0.0, |b| balance::PARK_FEE[crate::derived::zone_index(b.zone).min(5)]);
-    let car = est * delay + balance::CAR_PARK_S + (km * balance::CAR_COST_PER_KM + fee) * balance::SECONDS_PER_DOLLAR;
-    let scale = balance::CHOICE_SPREAD_S / (2.0 * libm::logf(3.0));
-    let share = balance::TRANSIT_SHARE_MAX / (1.0 + libm::expf(((ride - car) / scale).clamp(-30.0, 30.0)));
-    let Some(c) = world.citizens.get(id) else {
+    let Some(cz) = world.citizens.get(id) else {
         return false;
     };
     let commute = matches!(purpose, crate::TripPurpose::ToWork | crate::TripPurpose::ToHome);
     let draw = if commute {
-        crate::people::habit(c.seed, 0x7A15)
+        crate::people::habit(cz.seed, 0x7A15)
     } else {
-        crate::people::daily(c.seed, world.time.day, 0x7A16 + purpose.index() as u64)
+        crate::people::daily(cz.seed, world.time.day, 0x7A16 + purpose.index() as u64)
     };
-    draw < share
+    draw < c.share
 }
