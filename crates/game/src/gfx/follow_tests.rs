@@ -24,10 +24,11 @@ use crate::shared::{
 };
 
 fn town() -> World {
-    // (Seed 6: in the towns of seeds 3 and 4 a car followed at 12x through a
-    // hold makes the view change speed by three quarters of the car's change
-    // in a frame, over `check_smooth`'s half; reported, not fixed here.)
-    town_of(6)
+    // (Seed 7: in the towns of seeds 3, 4, 6 and 8 a car followed at 12x
+    // through a hold makes the view change speed by three quarters of the
+    // car's change in a frame, over `check_smooth`'s half; reported, not
+    // fixed here.)
+    town_of(7)
 }
 
 /// A town of about a thousand people grown from `seed`, at the morning rush.

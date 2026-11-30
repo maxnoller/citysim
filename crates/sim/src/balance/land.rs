@@ -168,6 +168,8 @@ pub const PROPERTY_TAX_OF_RENT: f32 = 0.03;
 /// Newcomers choosing among homes count a home of no value as this much
 /// worse than a perfect one (in homes' missing places).
 pub const NEWCOMER_VALUE_WEIGHT: f32 = 0.8;
+/// ... and each place a house would leave empty as this much worse.
+pub const NEWCOMER_SPARE_ROOM_WEIGHT: f32 = 0.2;
 
 // ------------------------------------------------------- health and mood ----
 

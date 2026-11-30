@@ -69,7 +69,7 @@ fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
         } else {
             GridPlayer::new(&Zone::APART)
         };
-        grow(p, 5, 6_000, 12)
+        grow(p, 5, 9_000, 16)
     });
     let (ave, st) = (&towns[0], &towns[1]);
     let (a, s) = (traffic::delay_factor(ave), traffic::delay_factor(st));
@@ -77,7 +77,10 @@ fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
         "at {} and {} residents: trip time over free flow {a:.2} with avenues, {s:.2} on streets only",
         ave.stats.population, st.stats.population
     );
-    assert!(ave.stats.population >= 6_000 && st.stats.population >= 6_000);
+    // (At 9,000: with a household to each house fewer residents work and
+    // drive, and at 6,000 the streets-only town is slower, about 1.8, but
+    // not yet overloaded.)
+    assert!(ave.stats.population >= 9_000 && st.stats.population >= 9_000);
     // What the player sees: the trip delay of the streets-only town well over
     // the 2.5 where newcomers start to stay away, the avenue city's well
     // under 2.

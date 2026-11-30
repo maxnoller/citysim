@@ -102,6 +102,16 @@ pub(crate) struct Derived {
     pub(crate) queued: Vec<NodeId>,
     pub(crate) queued_for: Option<u64>,
     pub(crate) jammed: Option<(u64, u32)>,
+    /// The buildings' counts and capacities (`stats::update`), and the
+    /// buildings version they were counted at.
+    pub(crate) building_sums: Option<(u64, crate::stats::BuildingSums)>,
+    /// Cells let go by buildings so far (`lots::claim`; counted here, not
+    /// saved: only compared with itself).
+    pub(crate) cells_freed: u64,
+    /// Per zone: `cells_freed` when growth last went through the whole
+    /// candidate list and found no free cell (forgotten with the list and
+    /// on every edit).
+    pub(crate) none_free: [Option<u64>; 6],
     /// What the last road edit changed (`blocks::sync`), for the cars to
     /// re-plan and the walkers to find their way again only near it.
     pub(crate) road_change: Option<RoadChange>,
@@ -390,6 +400,7 @@ impl Derived {
     pub(crate) fn forget_zoning(&mut self) {
         self.zoning_key = None;
         self.cand_key = None;
+        self.none_free = [None; 6];
     }
 
     pub fn ensure_zoning(&mut self, zoning: &Zoning) {
@@ -476,6 +487,7 @@ impl Derived {
         let key = (zoning.zones_version, self.zoning_key.unwrap_or_default());
         if self.cand_key != Some(key) {
             self.cand_key = Some(key);
+            self.none_free = [None; 6];
             for v in &mut self.candidates {
                 v.clear();
             }

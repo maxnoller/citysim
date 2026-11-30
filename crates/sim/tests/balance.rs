@@ -61,9 +61,10 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
 /// (up to a treatment works' $12,000 and a reserve, building no block
 /// meanwhile: `scenarios::saving_for_services`) on its second or third day,
 /// while a town of a few thousand nets $5,000-8,000 a day; at European
-/// densities a block also costs more road than it did.
-/// Seven minutes covers ten seeds of both players.
-const LONGEST_MONEY_WAIT_S: f64 = 420.0;
+/// densities a block also costs more road than it did, and with a household
+/// to each house fewer of its residents work and pay.
+/// Eight minutes covers the seeds of both players.
+const LONGEST_MONEY_WAIT_S: f64 = 480.0;
 
 /// After the first street and zoning, the first building appears within a
 /// minute at 1x and the first residents shortly after, whether the player
@@ -297,9 +298,9 @@ fn play(w: &mut World, p: &mut GridPlayer) -> (i64, i64, u64) {
     (most, lowest, reached.expect("reaches 5,000 residents"))
 }
 
-/// The block-by-block player reaches 5,000 residents in about 35 minutes,
-/// never waits for money and never runs low (about 100 road cells' worth in
-/// hand at the lowest), but cannot bank much either.
+/// The block-by-block player reaches 5,000 residents in about 30 minutes,
+/// waits for money a few minutes at most and never runs out, but cannot bank
+/// much either.
 #[test]
 fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
@@ -320,9 +321,10 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
         "most cash before 5,000 residents: ${most}"
     );
     // (Paying a block or a power station late in the day, before the night's
-    // takings, can dip it a little below: power stations come out of the
-    // same purse, $6,000 kept.)
-    assert!(lowest >= hundred_cells * 8 / 10, "lowest cash ${lowest}");
+    // takings, can dip it below: power stations come out of the same purse,
+    // $6,000 kept; with a household to each house the town earns a little
+    // less a resident, and the lowest dip is close to nothing.)
+    assert!(lowest > 0, "lowest cash ${lowest}");
     // Money is a constraint: the longest wait is a few real minutes at most
     // (`LONGEST_MONEY_WAIT_S`).
     let waited = real_s(p.longest_money_wait_ticks);

@@ -77,7 +77,8 @@ fn driver_at_home_where(w: &mut World, walks: bool) -> (CitizenId, BuildingId, B
             let d = h.citizens.iter().copied().find(|&c| {
                 w.citizens[c].drives()
                     && if walks {
-                        walk_draw(w, c) < 0.5
+                        // (Not a senior: they walk less far.)
+                        walk_draw(w, c) < 0.5 && w.citizens[c].stage == crate::citizens::LifeStage::Adult
                     } else {
                         // Someone whose car trips are drawn on the road.
                         walk_draw(w, c) >= balance::WALK_SHARE_NEAR && traffic::drawn_driver(w, c)
@@ -359,7 +360,8 @@ fn services_cost_more_per_resident_in_a_bigger_denser_city() {
     let large = economy::running_costs(&big);
     // (The services the player runs are their own lines.)
     let per = |c: &economy::RunningCosts, n: u32| c.services_per_resident() as f64 / n as f64;
-    assert!(per(&large, pop * 15) > per(&small, pop) * 1.1, "{small:?} {large:?}");
+    // (By 8 % in this town, whose houses hold one household each.)
+    assert!(per(&large, pop * 15) > per(&small, pop) * 1.05, "{small:?} {large:?}");
     assert!(large.services_city_size > small.services_city_size * 15);
     assert!(large.services_density > small.services_density);
     // The base cost per resident is the same.
@@ -549,7 +551,11 @@ fn every_destination_search_keeps_to_one_rule() {
     // A search compares acceptable places: one free home among full ones is
     // found most of the time (draws over full homes do not use up the
     // search, as they did for every search but the newcomers').
-    let free = homes[2];
+    // (Not a house: a house with a household in it is nobody else's.)
+    let free = *homes
+        .iter()
+        .find(|&&h| !w.buildings[h].one_household())
+        .expect("a home not a house");
     for &h in &homes {
         let s = w.buildings[h].slot_mut(crate::Use::Homes).unwrap();
         s.capacity = s.occupied + u32::from(h == free);

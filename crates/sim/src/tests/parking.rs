@@ -59,7 +59,9 @@ fn every_car_stands_in_one_place_and_never_on_another() {
 
 #[test]
 fn drivers_walk_to_their_car_and_from_it_to_the_door() {
-    let mut w = grid_town(22, 2 * DAY + 7 * HOUR);
+    // (A town where some park out of sight of the door: with a house to each
+    // household most park at their own.)
+    let mut w = grid_town(28, 2 * DAY + 7 * HOUR);
     let mut seen = [false; 4];
     for _ in 0..2 * HOUR {
         w.step();
@@ -337,7 +339,7 @@ fn an_old_save_gets_its_cars_parked_near_home() {
 
 #[test]
 fn car_trips_under_way_survive_save_and_load_in_lockstep() {
-    let mut w = grid_town(28, 2 * DAY + 8 * HOUR);
+    let mut w = grid_town(28, 2 * DAY + 7 * HOUR);
     let legs = |w: &World| {
         let mut l = [0; 4];
         for t in w.parking.trips.values() {
@@ -408,7 +410,7 @@ fn a_household_moving_in_brings_its_car_and_parks_it() {
 /// (they walk there instead), unless walking is not for them today.
 #[test]
 fn nobody_walks_to_their_car_to_drive_round_the_corner() {
-    let mut w = grid_town(30, 2 * DAY + 7 * HOUR);
+    let mut w = grid_town(28, 2 * DAY + 7 * HOUR);
     let (mut trips, mut near) = (0, 0);
     let mut seen: std::collections::BTreeSet<CitizenId> = Default::default();
     for _ in 0..8 * HOUR {
@@ -432,8 +434,8 @@ fn nobody_walks_to_their_car_to_drive_round_the_corner() {
         }
     }
     eprintln!("{near} of {trips}");
-    // (Most cars stand in a garage or on the lot at the door: fewer walks
-    // to a car than there were.)
+    // (Most cars stand in a garage or on the lot at the door, and a house's
+    // at its own: fewer walks to a car than there were.)
     assert!(trips > 5, "{trips} walks to a car");
     assert!(
         (near as f32) < 0.15 * trips as f32,

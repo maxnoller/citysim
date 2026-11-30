@@ -205,7 +205,8 @@ pub(crate) fn pick_supplier(world: &mut World, to: [f32; 2]) -> Option<BuildingI
 }
 
 /// A home with room for `n` more, by `cost` (lower is better; `None`
-/// refuses it), excluding `exclude`.
+/// refuses it), excluding `exclude`. A house (`Building::one_household`)
+/// is free only when nobody lives in it.
 pub(crate) fn pick_home(
     world: &mut World,
     n: u32,
@@ -220,7 +221,8 @@ pub(crate) fn pick_home(
         exclude,
         enough,
         |w, b, bb| {
-            if !bb.room_for(n) {
+            // A house is one household's: only an empty one is free.
+            if !bb.room_for(n) || (bb.one_household() && bb.residents() > 0) {
                 return None;
             }
             cost(w, b, bb)

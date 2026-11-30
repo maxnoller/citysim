@@ -178,7 +178,11 @@ fn a_young_adult_moves_out_only_when_a_home_is_free() {
     assert_eq!(w.citizens[child].role, KID);
     // Free one place elsewhere.
     let home = w.households[hid].home;
-    let other = homes(&w).into_iter().find(|&b| b != home).expect("another home");
+    // (Not a house: a house with a household in it is nobody else's.)
+    let other = homes(&w)
+        .into_iter()
+        .find(|&b| b != home && !w.buildings[b].one_household())
+        .expect("another home");
     w.buildings[other].slot_mut(Use::Homes).unwrap().capacity += 1;
     for _ in 0..300 {
         all_at_home(&mut w, hid);

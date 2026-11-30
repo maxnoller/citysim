@@ -184,8 +184,9 @@ pub struct Parking {
     /// Which car stands on (or is coming to) each space (derived from the cars and trips).
     pub occ: BTreeMap<SpotKey, CarKey>,
     pub index: KerbIndex,
-    /// Lot spaces by building, with what they were worked out from (derived).
-    lots: BTreeMap<BuildingId, LotEntry>,
+    /// Lot spaces by building, with what they were worked out from (derived;
+    /// by slot: checked for every building whenever one changes).
+    lots: crate::side::SideTable<BuildingId, LotEntry>,
     /// Bumped whenever a car parks or leaves (renderers).
     pub version: u64,
     /// `occ` matches the cars (false after a load).
@@ -362,7 +363,7 @@ pub(crate) fn ensure(world: &mut World) {
         let rebuilt = world.parking.index.built;
         world.parking.index = build_index(world);
         // Lot spaces follow the kerb bays in front of them.
-        world.parking.lots.clear();
+        world.parking.lots = Default::default();
         world.parking.buildings_checked = 0;
         if rebuilt {
             world.parking.occ_ok = false;
@@ -378,7 +379,7 @@ pub(crate) fn ensure(world: &mut World) {
         // Lots whose building changed or went: cars on them park again.
         let mut changed: Vec<BuildingId> = Vec::new();
         let mut lots = std::mem::take(&mut world.parking.lots);
-        lots.retain(|&b, _| {
+        lots.retain_keys(|b| {
             let keep = world.buildings.contains_key(b);
             if !keep {
                 changed.push(b);
@@ -387,19 +388,20 @@ pub(crate) fn ensure(world: &mut World) {
         });
         for (id, b) in world.buildings.iter() {
             let sig = lot_sig(b);
-            if lots.get(&id).is_some_and(|e| e.sig == sig) {
+            let old = lots.get(id);
+            if old.is_some_and(|e| e.sig == sig) {
                 continue;
             }
-            let old = lots.insert(
+            if old.is_some() {
+                changed.push(id);
+            }
+            lots.insert(
                 id,
                 LotEntry {
                     sig,
                     spots: compute_lot_spots(world, id),
                 },
             );
-            if old.is_some() {
-                changed.push(id);
-            }
         }
         world.parking.lots = lots;
         if !changed.is_empty() && world.parking.occ_ok {
@@ -539,7 +541,7 @@ fn last_pos(world: &World, s: SpotKey) -> Option<[f32; 2]> {
 /// The spaces on building `b`'s lot: those its model draws (a driveway, marked bays), then a car park in the yard of
 /// a shop (up to `WORK_YARD_ROWS` rows) or a works (its first row). Car centre and heading.
 pub fn lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
-    match world.parking.lots.get(&b) {
+    match world.parking.lots.get(b) {
         Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.clone(),
         _ => compute_lot_spots(world, b),
     }
@@ -579,7 +581,7 @@ pub fn garage_spaces(b: &crate::Building) -> usize {
 fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
     let n = visible_len(world, b);
     if k < n {
-        return match world.parking.lots.get(&b) {
+        return match world.parking.lots.get(b) {
             Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.get(k).copied(),
             _ => compute_lot_spots(world, b).get(k).copied(),
         };
@@ -595,7 +597,7 @@ fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
 
 /// Spaces on building `b`'s lot one can see (drawn by its model or in its yard).
 fn visible_len(world: &World, b: BuildingId) -> usize {
-    match world.parking.lots.get(&b) {
+    match world.parking.lots.get(b) {
         Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.len(),
         _ => compute_lot_spots(world, b).len(),
     }

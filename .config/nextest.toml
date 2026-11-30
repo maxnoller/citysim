@@ -22,6 +22,7 @@ not (
     test(=a_jammed_town_is_unhappy_about_its_commutes_and_says_so)
   | test(=a_large_zoned_block_fills_with_lots_that_all_front_a_road)
   | test(=a_sensible_layout_built_all_at_once_stays_solvent)
+  | test(=a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not)
   | test(=a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned)
   | test(=a_town_with_enough_work_has_no_jobless_problem)
   | test(=an_avenue_carries_more_than_twice_a_street_through_a_junction)
