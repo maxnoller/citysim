@@ -254,6 +254,9 @@ struct DayExtra {
     transit: citysim_sim::transit::TransitDay,
     lines: u32,
     buses: u32,
+    /// Trams out, and riders today on tram lines.
+    trams: u32,
+    tram_riders: u32,
 }
 
 /// Residents from which the transit player opens lines, and what it keeps back.
@@ -422,7 +425,12 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let mut parked_before = [0u32; 4];
     let mut unseen_acc = (0.0f32, 0u32, 0.0f32);
     let mut worst_short = 0u32;
-    let mut transit = matches!(sc.name, "hierarchy" | "european").then(scenarios::transit::TransitPlayer::default);
+    // (With trams: the first line across the centre becomes a tram line once there is money for it.)
+    let mut transit = matches!(sc.name, "hierarchy" | "european").then(|| {
+        let mut t = scenarios::transit::TransitPlayer::default();
+        t.trams = true;
+        t
+    });
     while w.time.tick < total {
         if let Some(t) = transit.as_mut()
             && w.time.tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR / 4)
@@ -516,6 +524,19 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
                 transit: w.transit.today,
                 lines: w.transit.lines.len() as u32,
                 buses: w.transit.buses.values().count() as u32,
+                trams: w
+                    .transit
+                    .buses
+                    .iter()
+                    .filter(|(v, _)| w.vehicles.get(*v).is_some_and(|x| x.class.is_tram()))
+                    .count() as u32,
+                tram_riders: w
+                    .transit
+                    .lines
+                    .values()
+                    .filter(|l| l.fleet.is_tram())
+                    .map(|l| l.today.riders)
+                    .sum(),
                 modes: w.people.modes_today,
                 other: w.walking.stats.other_today,
             });
@@ -539,7 +560,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
          journeys,journey_mean_h,journey_over3h,journey_over4h,journey_over8h,journey_max_h,journey_max_purpose,journey_max_offscreen,commute_over4h,\
          unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells,by_car,as_passenger,no_car,on_foot,\
          parked_lot,parked_kerb,parked_far,parked_gave_up,cars,unseen_mean,unseen_peak,housing_ha,lots_ha,\
-         transit_offered,by_transit,boardings,fares,transit_running,transit_gave_up,lines,buses\n",
+         transit_offered,by_transit,boardings,fares,transit_running,transit_gave_up,lines,buses,trams,tram_riders\n",
     );
     for (i, h) in w.economy.history.iter().enumerate() {
         let b = h.budget;
@@ -626,8 +647,8 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         let t = e.transit;
         let _ = writeln!(
             daily,
-            ",{},{},{},{:.0},{:.0},{},{},{}",
-            t.offered, t.trips, t.boardings, t.fares, t.running, t.gave_up, e.lines, e.buses
+            ",{},{},{},{:.0},{:.0},{},{},{},{},{}",
+            t.offered, t.trips, t.boardings, t.fares, t.running, t.gave_up, e.lines, e.buses, e.trams, e.tram_riders
         );
     }
     std::fs::write(format!("{out_dir}/{}_seed{seed}_days.csv", sc.name), daily).expect("write csv");

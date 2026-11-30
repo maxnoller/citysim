@@ -251,6 +251,8 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
             "tramsignal" => (22.0, 46.0, 0.55),
             // At a stop: from higher up, the platform and the people on it.
             "tram" => (0.0, 30.0, 0.8),
+            // In a street between buildings: from above, so the roofs stay out of the way.
+            "tramstreet" => (0.0, 34.0, 0.95),
             _ => (4.0, 38.0, 0.45),
         };
         return Some(CameraPose {

@@ -622,7 +622,8 @@ fn run(
         }
         "find-bus" => {
             // A line's bus at a stop: `bay` in a bay, `lane` stopped in its lane on a one-lane street, `riders` with
-            // a rider aboard who changes (two rides), else any: its sim position and heading, and a rider aboard.
+            // a rider aboard who changes (two rides), `tram` a tram running on a reserved strip, `out` a bus just out
+            // of its depot, else any: its sim position and heading, and a rider aboard.
             let kind = args.first().copied().unwrap_or("any");
             let w = &cx.sim.world;
             let hit = w.transit.buses.iter().find_map(|(v, b)| {
@@ -646,6 +647,14 @@ fn run(
                                     && veh.progress - o.progress < 22.0
                             })
                     }
+                    "tram" => {
+                        veh.class.is_tram()
+                            && veh.speed > 2.0
+                            && veh.segment.is_some_and(|s| {
+                                citysim_sim::transit::track_on(w, s) == Some(citysim_sim::transit::TrackKind::Reserved)
+                            })
+                    }
+                    "out" => b.state == citysim_sim::transit::BusState::ToLine && !veh.class.is_tram(),
                     "riders" => b
                         .aboard
                         .iter()
@@ -750,6 +759,34 @@ fn run(
                 .ok_or("nobody under way off the map")?;
             let c = Cell::from_pos(best.2);
             ctl.reply(seq, true, &format!("ok {} {} {} {:.0}", c.x, c.y, best.0, best.1));
+        }
+        "line-stops" => {
+            // Line `number`'s stops in order (`x y;x y;...`, sim metres) and its fleet.
+            let n: u16 = args.first().and_then(|a| a.parse().ok()).ok_or("line-stops NUMBER")?;
+            let w = &cx.sim.world;
+            let line = w.transit.lines.values().find(|l| l.number == n).ok_or("no such line")?;
+            let pts: Vec<String> = line
+                .stops()
+                .filter_map(|s| w.transit.stops.get(s))
+                .map(|s| format!("{:.1} {:.1}", s.pos[0], s.pos[1]))
+                .collect();
+            ctl.reply(seq, true, &format!("{:?};{}", line.fleet, pts.join(";")));
+        }
+        "find-depot" => {
+            // The bus depot (or `tram`: the tram depot): its gate's sim position.
+            let fleet = if args.first() == Some(&"tram") {
+                citysim_sim::transit::Fleet::Tram
+            } else {
+                citysim_sim::transit::Fleet::Bus
+            };
+            let w = &cx.sim.world;
+            let d = citysim_sim::transit::depots(w, fleet)
+                .into_iter()
+                .next()
+                .and_then(|d| w.buildings.get(d))
+                .ok_or("no depot")?;
+            let p = citysim_sim::services::drive_point(d);
+            ctl.reply(seq, true, &format!("{:.1} {:.1}", p[0], p[1]));
         }
         "find-building" => {
             // The fullest residential building on screen (clear of the bar
