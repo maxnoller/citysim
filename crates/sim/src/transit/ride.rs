@@ -496,7 +496,12 @@ pub(crate) fn remap(world: &mut World, line: LineId, map: &[Option<u16>]) {
                     l.board = b;
                     l.alight = a;
                 }
-                (_, Some(a)) if boarded => l.alight = a,
+                // Aboard, the call they got on at gone from the plan: the leg goes on from where they will get
+                // off (its old index may be past the new plan's end).
+                (_, Some(a)) if boarded => {
+                    l.board = a;
+                    l.alight = a;
+                }
                 _ => ok = false,
             }
         }

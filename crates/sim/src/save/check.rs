@@ -853,8 +853,9 @@ pub(crate) fn transit(
         }
     }
     for (c, r) in t.riders.iter() {
-        if !w.citizens.contains_key(c) || !w.buildings.contains_key(r.to) {
-            return bad(format!("rider {c:?}: no such citizen or destination"));
+        // (The destination may be gone, demolished under way: on arrival they go home, as from any journey.)
+        if !w.citizens.contains_key(c) {
+            return bad(format!("rider {c:?}: no such citizen"));
         }
         if r.legs.is_empty() || r.legs.len() > 2 || r.leg as usize >= r.legs.len() {
             return bad(format!("rider {c:?}: legs"));

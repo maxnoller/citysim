@@ -500,6 +500,12 @@ pub fn check(world: &World) -> Result<(), String> {
         if !ok {
             return Err(format!("rider {c:?} is not on a ride"));
         }
+        for l in &r.legs {
+            let calls = t.lines.get(l.line).map_or(0, |x| x.plan.calls.len());
+            if l.board as usize >= calls || l.alight as usize >= calls {
+                return Err(format!("rider {c:?}: a leg's call is not in its line's plan"));
+            }
+        }
         match r.stage {
             RideStage::Waiting => {
                 let at = r.at.and_then(|s| t.stops.get(s));

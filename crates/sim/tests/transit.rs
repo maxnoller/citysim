@@ -178,3 +178,53 @@ fn a_road_edit_reroutes_or_cuts_a_line_and_undo_gives_it_back() {
     assert!(w.transit.stops == before.transit.stops || w.transit.stops.len() == before.transit.stops.len());
     w.check_sim_invariants().unwrap();
 }
+
+/// A line drawn anew without the stop a rider got on at (they are aboard): the rider's leg goes on from where they
+/// get off, and the city saves and loads (the leg kept the old call's index, past the shorter plan's end: the save
+/// check refused the town's own save).
+#[test]
+fn a_rider_aboard_keeps_a_valid_leg_when_their_stop_leaves_the_line() {
+    let mut w = grown(3, 3_000);
+    with_lines(&mut w);
+    let mut found = None;
+    // (Got on at one of the round's last calls: its index is past the end of a plan two calls shorter.)
+    for _ in 0..(30 * HOUR) {
+        w.step();
+        found =
+            w.transit.riders.iter().find_map(|(c, r)| {
+                let leg = r.legs.get(r.leg as usize)?;
+                let line = w.transit.lines.get(leg.line)?;
+                (matches!(r.stage, RideStage::Riding(_)) && leg.board as usize + 2 >= line.plan.calls.len())
+                    .then_some((c, leg.line, line.plan.calls[leg.board as usize].stop))
+            });
+        if found.is_some() {
+            break;
+        }
+    }
+    let (c, line, stop) = found.expect("someone riding");
+    let points: Vec<transit::PointRef> = w.transit.lines[line]
+        .points
+        .iter()
+        .filter(|p| **p != transit::LinePoint::Stop(stop))
+        .map(|p| match *p {
+            transit::LinePoint::Stop(s) => transit::PointRef::Stop(transit::StopRef::At(s)),
+            transit::LinePoint::Via(v) => transit::PointRef::Via(v),
+        })
+        .collect();
+    let r = w.apply(Command::Transit(transit::TransitCommand::SetLine {
+        line: Some(line),
+        points,
+        looped: w.transit.lines[line].looped,
+    }));
+    eprintln!(
+        "rider {c:?} on line {line:?}, the stop it got on at taken out: {:?}",
+        r.map(|p| p.cost)
+    );
+    w.check_sim_invariants().unwrap();
+    for _ in 0..HOUR {
+        w.step();
+    }
+    w.check_sim_invariants().unwrap();
+    let back = World::load(&w.save()).expect("its own save loads");
+    assert!(back.transit == w.transit);
+}
