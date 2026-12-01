@@ -81,6 +81,9 @@ pub fn check_consistency(w: &World, after_step: bool) {
     if let Err(e) = w.check_sim_invariants() {
         panic!("sim invariants at tick {}: {e}", w.time.tick);
     }
+    if after_step && let Err(e) = w.check_derived() {
+        panic!("derived state at tick {}: {e}", w.time.tick);
+    }
     let tick = w.time.tick;
     // Every vehicle has a trip, its pose matches its segment and progress.
     for (vid, v) in w.vehicles.iter() {
@@ -392,7 +395,7 @@ pub fn pieces(w: &World) -> BTreeSet<(Cell, Cell, bool)> {
 /// rectangle and the buildings overlapping it, reported exactly the cells it
 /// cleared, and left grid road cells matching the remaining pieces.
 pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Cell]) {
-    let Some(rect) = rect.clamp_to_map() else { return };
+    let Some(rect) = rect.clamp_to(before.map) else { return };
     let old = pieces(before);
     let want: BTreeSet<_> = old
         .iter()

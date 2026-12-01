@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::zoning::Zone;
 use crate::zoning::{CellRef, LatticeId};
-use crate::{BuildingId, Cell, MAP_CELLS, SegmentId, World};
+use crate::{BuildingId, Cell, SegmentId, World};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Occupant {
@@ -31,39 +31,41 @@ pub struct GridView<'a> {
     world: &'a World,
     /// Segments by tile of `TILE` cells (bounds plus one cell of margin).
     buckets: Vec<Vec<SegmentId>>,
+    /// Tiles per side.
+    tiles: i32,
 }
 
 const TILE: i32 = 8;
-const TILES: i32 = MAP_CELLS / TILE;
 
 impl<'a> GridView<'a> {
     pub(crate) fn new(world: &'a World) -> GridView<'a> {
-        let n = TILES as usize;
+        let tiles = world.map.cells() / TILE;
+        let n = tiles as usize;
         let mut buckets: Vec<Vec<SegmentId>> = vec![Vec::new(); n * n];
         for (s, seg) in world.roads.segments.iter() {
             let (lo, hi) = seg.curve.bounds();
             let (a, b) = (Cell::from_pos(lo), Cell::from_pos(hi));
-            let t = |v: i32| (v / TILE).clamp(0, TILES - 1);
+            let t = |v: i32| (v / TILE).clamp(0, tiles - 1);
             for y in t(a.y - 1)..=t(b.y + 1) {
                 for x in t(a.x - 1)..=t(b.x + 1) {
                     buckets[y as usize * n + x as usize].push(s);
                 }
             }
         }
-        GridView { world, buckets }
+        GridView { world, buckets, tiles }
     }
 
     /// Does a road's reserve cover the centre of `c`?
     pub fn is_road(&self, c: Cell) -> bool {
-        if !c.in_bounds() {
+        if !c.in_map(self.world.map) {
             return false;
         }
-        let k = (c.y / TILE) as usize * TILES as usize + (c.x / TILE) as usize;
+        let k = (c.y / TILE) as usize * self.tiles as usize + (c.x / TILE) as usize;
         crate::command::road_over(&self.world.roads, &self.buckets[k], c)
     }
 
     pub fn get(&self, c: Cell) -> Option<CellData> {
-        if !c.in_bounds() {
+        if !c.in_map(self.world.map) {
             return None;
         }
         let z = &self.world.zoning;

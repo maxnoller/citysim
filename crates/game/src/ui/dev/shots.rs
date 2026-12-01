@@ -191,6 +191,8 @@ fn reset(world: &mut World) {
     ui.menu_open = false;
     ui.settings_open = false;
     ui.keys_open = false;
+    ui.new_game_open = false;
+    ui.new_map = 0;
     ui.following = false;
     ui.perf = PerfDetail::Off;
     let quality = *world.resource::<crate::shared::GraphicsQuality>();
@@ -236,7 +238,7 @@ fn open_land(w: &World, half: f32) -> Option<[f32; 2]> {
         for a in 0..24 {
             let d = rotate([r, 0.0], a as f32 * 15.0);
             let p = [f[0] + d[0], f[1] + d[1]];
-            let edge = citysim_sim::MAP_SIZE_M - half - 20.0;
+            let edge = s.map.size_m() - half - 20.0;
             if p[0] < half + 20.0 || p[1] < half + 20.0 || p[0] > edge || p[1] > edge {
                 continue;
             }
@@ -396,7 +398,8 @@ fn gateway_ring(w: &mut World, built: bool) {
     reset(w);
     stash_world(w);
     let mut fresh = citysim_sim::World::new(1);
-    let end = citysim_sim::World::highway_entry_cell()
+    let end = fresh
+        .highway_entry_cell()
         .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     let _ = fresh.apply(Command::BuildCurve {
@@ -435,7 +438,8 @@ fn ramp_town(w: &mut World, grown: bool) {
     stash_world(w);
     let mut fresh = citysim_sim::World::new(4);
     fresh.economy.money = 2_000_000;
-    let end = citysim_sim::World::highway_entry_cell()
+    let end = fresh
+        .highway_entry_cell()
         .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     let at = |dx: f32, dy: f32| [end[0] + dx, end[1] + dy];
@@ -2078,6 +2082,18 @@ fn steps() -> Vec<Step> {
                 w.write_message(UiAction::OpenMenu);
                 w.write_message(UiAction::OpenSettings);
                 w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::UiScale(1));
+            },
+        },
+        Step {
+            name: "new-game",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                w.write_message(UiAction::OpenMenu);
+                w.write_message(UiAction::NewGame);
+                // The 8 km map chosen, the pointer on it.
+                w.write_message(UiAction::MapSize(3));
+                w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::MapSize(3));
             },
         },
         Step {

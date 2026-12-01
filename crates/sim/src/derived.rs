@@ -7,6 +7,7 @@
 //! Note: code that mutates `world.roads` directly (instead of through
 //! `World::apply`) must call `World::roads_edited` afterwards.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::geom::Cell;
@@ -14,7 +15,7 @@ use crate::idmap::key_index;
 use crate::path::PathScratch;
 use crate::roads::{NodeId, RoadNetwork, SegmentId};
 use crate::zoning::{CellRef, Zone, Zoning};
-use crate::{CELL_SIZE, MAP_CELLS, balance};
+use crate::{CELL_SIZE, MapSize, balance};
 
 /// A point on the road network: `from_a` metres along `segment` from its
 /// `a` node.
@@ -61,21 +62,26 @@ pub(crate) struct Derived {
     /// `(zoning.roads_version, roads key)` the connected-cell sets were
     /// built for.
     zoning_key: Option<(u64, RoadsKey)>,
-    /// Cells of blocks whose road is connected to the entry: world-lattice
-    /// cells in a dense map, the others in a sorted list.
-    conn_world: Vec<bool>,
-    conn_cells: Vec<CellRef>,
-    /// Front-row cells of such blocks with the side the road is on, and
-    /// the zones the roads there let grow (bits by `zone_index`).
-    conn_fronts: Vec<(CellRef, u8)>,
-    front_zones: Vec<u8>,
-    /// Cell -> segments passing through it (CSR layout over all map cells).
-    cell_start: Vec<u32>,
-    cell_segs: Vec<SegmentId>,
+    /// Cells of blocks whose road is connected to the entry, and their
+    /// front rows (kept segment by segment: `connected`).
+    conn: crate::connected::ConnectedLand,
+    /// What changed the zone blocks since: `(zoning.roads_version before,
+    /// after, segments whose blocks were made again)` (`blocks::sync`, undo).
+    /// The connected land follows it where it chains on from
+    /// `zoning_key`; otherwise it is counted again in full.
+    pub(crate) block_log: Vec<(u64, u64, Vec<SegmentId>)>,
+    /// Segments whose `a` node, kind or connection to the entry changed
+    /// since the connected land last looked (`ensure_roads`).
+    roads_dirty: Vec<SegmentId>,
+    /// The map these indices are made for (the world's size).
+    pub(crate) map: MapSize,
+    /// Cell -> segments passing through it, in slot order: only cells with
+    /// a road have a list (a road edit moves only the changed segments).
+    cell_segs: std::collections::HashMap<u32, Vec<SegmentId>>,
     /// The cells each segment slot's 2 m samples fall in (sorted, without
-    /// repeats), for the curve they were taken from: a road edit samples
-    /// only the segments it changed.
-    seg_cells: Vec<Option<(crate::Curve, Vec<u32>)>>,
+    /// repeats), for the segment and curve they were taken from: a road
+    /// edit samples only the segments it changed.
+    seg_cells: Vec<Option<(SegmentId, crate::Curve, Vec<u32>)>>,
     /// By node slot: in the same connected piece of road as the entry.
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
@@ -93,7 +99,7 @@ pub(crate) struct Derived {
     pub path: PathScratch,
     /// Buildings by tile (`spatial::buildings`; cleared wherever a building
     /// is added, removed or changes its footprint).
-    pub(crate) buildings_ix: crate::spatial::LazyIndex,
+    pub(crate) buildings_ix: crate::spatial::BuildingIndex,
     /// Segments with cars on them at the last `update_loads` (each once), and
     /// the road version it ran on; junctions with queues then, and their
     /// version; how many segments were jammed.
@@ -124,6 +130,9 @@ pub(crate) struct Derived {
     pub(crate) ring_changes: Vec<(NodeId, Box2)>,
     /// What changed where, for renderers (`changes`).
     pub(crate) changes: crate::changes::ChangeLog,
+    /// What road edits touched, for state kept up to date where they did
+    /// (`changes::touched_since`).
+    pub(crate) touched: crate::changes::TouchLog,
     /// The fields' squares (for `zoning.zones_version`) and and
     /// pedestrian streets (for the roads and blocks): `fields::sources`.
     pub(crate) land_squares: Option<(u64, Statics)>,
@@ -156,6 +165,10 @@ pub(crate) struct Derived {
     /// The routing heuristic's bound for the roads, built with
     /// `route_delay`.
     pub(crate) route_bound: crate::path::Bound,
+    /// What the route bound is made of (`path::Speeds`).
+    pub(crate) route_speeds: crate::path::Speeds,
+    /// Where the driving tables are in what road edits touched.
+    pub(crate) tables_touch: crate::changes::TouchCursor,
     places_key: Option<(u64, usize)>,
     /// Buildings with homes, with a shop floor and that make goods, in slot
     /// order (the pools destinations are drawn from), for
@@ -237,8 +250,8 @@ impl fmt::Debug for Derived {
     }
 }
 
-fn cell_index(c: Cell) -> Option<usize> {
-    c.in_bounds().then(|| (c.y * MAP_CELLS + c.x) as usize)
+fn cell_index(map: MapSize, c: Cell) -> Option<usize> {
+    c.in_map(map).then(|| (c.y * map.cells() + c.x) as usize)
 }
 
 pub(crate) fn zone_index(z: Zone) -> usize {
@@ -270,9 +283,10 @@ impl Derived {
             return;
         }
         self.roads_key = Some(key);
-        let ncells = (MAP_CELLS * MAP_CELLS) as usize;
+        let map = self.map;
 
         // Connectivity from the entry (BFS over nodes).
+        let was_connected = std::mem::take(&mut self.node_connected);
         self.node_connected.clear();
         self.node_connected.resize(roads.nodes.slot_count(), false);
         if let Some(e) = roads.entry.filter(|&e| roads.nodes.contains_key(e)) {
@@ -290,70 +304,79 @@ impl Derived {
         }
 
         // Cell index: sample each segment every 2 m (again only where its
-        // curve changed), then list each cell's segments in slot order.
+        // curve changed); a changed segment leaves its old cells' lists and
+        // joins its new ones at its slot's place.
         self.seg_cells.resize(roads.segments.slot_count(), None);
         for (k, cached) in self.seg_cells.iter_mut().enumerate() {
-            let live = roads.segments.key_at(k).and_then(|s| roads.segments.get(s));
-            match (live, &*cached) {
-                (Some(seg), Some((curve, _))) if *curve == seg.curve => {}
-                (Some(seg), _) => {
-                    let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
-                    let mut cells: Vec<u32> = (0..=steps)
-                        .filter_map(|k| {
-                            let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
-                            cell_index(Cell::from_pos(p)).map(|i| i as u32)
-                        })
-                        .collect();
-                    cells.sort_unstable();
-                    cells.dedup();
-                    *cached = Some((seg.curve, cells));
-                }
-                (None, _) => *cached = None,
+            let live = roads.segments.key_at(k).and_then(|s| Some((s, roads.segments.get(s)?)));
+            if let (Some((id, seg)), Some((was, curve, _))) = (live, &*cached)
+                && *was == id
+                && *curve == seg.curve
+            {
+                continue;
             }
-        }
-        self.cell_start.clear();
-        self.cell_start.resize(ncells + 2, 0);
-        for (_, cells) in self.seg_cells.iter().flatten() {
-            for &i in cells {
-                self.cell_start[i as usize + 2] += 1;
-            }
-        }
-        for i in 0..ncells {
-            self.cell_start[i + 2] += self.cell_start[i + 1];
-        }
-        // Filled in slot order, so each cell's list is ascending as a
-        // sorted list of (cell, segment) pairs would be.
-        self.cell_segs.clear();
-        self.cell_segs
-            .resize(self.cell_start[ncells + 1] as usize, SegmentId::default());
-        for (s, _) in roads.segments.iter() {
-            if let Some((_, cells)) = &self.seg_cells[key_index(s)] {
-                for &i in cells {
-                    let at = &mut self.cell_start[i as usize + 1];
-                    self.cell_segs[*at as usize] = s;
-                    *at += 1;
+            if let Some((was, _, cells)) = cached.take() {
+                for i in cells {
+                    if let Some(v) = self.cell_segs.get_mut(&i) {
+                        v.retain(|&x| x != was);
+                        if v.is_empty() {
+                            self.cell_segs.remove(&i);
+                        }
+                    }
                 }
             }
+            if let Some((id, seg)) = live {
+                let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
+                let mut cells: Vec<u32> = (0..=steps)
+                    .filter_map(|k| {
+                        let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
+                        cell_index(map, Cell::from_pos(p)).map(|i| i as u32)
+                    })
+                    .collect();
+                cells.sort_unstable();
+                cells.dedup();
+                for &i in &cells {
+                    let v = self.cell_segs.entry(i).or_default();
+                    let at = v.partition_point(|&x| key_index(x) < k);
+                    v.insert(at, id);
+                }
+                *cached = Some((id, seg.curve, cells));
+            }
         }
-        self.cell_start.truncate(ncells + 1);
 
-        self.seg_a.clear();
-        self.seg_a.resize(roads.segments.slot_count(), None);
-        self.seg_kind.clear();
-        self.seg_kind.resize(roads.segments.slot_count(), None);
+        // What each segment slot's connected land depends on: noted where it
+        // changed (`ensure_zoning` looks at those segments again).
+        let was = |a: Option<NodeId>| a.is_some_and(|n| was_connected.get(key_index(n)).copied().unwrap_or(false));
+        let n = roads.segments.slot_count();
+        let old_a = std::mem::take(&mut self.seg_a);
+        let old_kind = std::mem::take(&mut self.seg_kind);
+        self.seg_a.resize(n, None);
+        self.seg_kind.resize(n, None);
         for (s, seg) in roads.segments.iter() {
             self.seg_a[key_index(s)] = Some(seg.a);
             self.seg_kind[key_index(s)] = Some(seg.kind);
+        }
+        for k in 0..n.max(old_a.len()) {
+            let (a0, a1) = (old_a.get(k).copied().flatten(), self.seg_a.get(k).copied().flatten());
+            let (k0, k1) = (
+                old_kind.get(k).copied().flatten(),
+                self.seg_kind.get(k).copied().flatten(),
+            );
+            if a0 != a1 || k0 != k1 || was(a0) != a1.is_some_and(|x| self.node_connected(x)) {
+                // (A segment gone: its blocks went too, which the block log
+                // says.)
+                if let Some(s) = roads.segments.key_at(k) {
+                    self.roads_dirty.push(s);
+                }
+            }
         }
     }
 
     /// Segments passing through cell `c`. Requires `ensure_roads`.
     pub fn segments_in(&self, c: Cell) -> &[SegmentId] {
-        match cell_index(c) {
-            Some(i) if i + 1 < self.cell_start.len() => {
-                &self.cell_segs[self.cell_start[i] as usize..self.cell_start[i + 1] as usize]
-            }
-            _ => &[],
+        match cell_index(self.map, c) {
+            Some(i) => self.cell_segs.get(&(i as u32)).map_or(&[], Vec::as_slice),
+            None => &[],
         }
     }
 
@@ -366,7 +389,7 @@ impl Derived {
     /// entry. Requires `ensure_roads`.
     pub fn access_near(&self, roads: &RoadNetwork, pos: [f32; 2]) -> Option<Access> {
         // Nothing to find far off the map (a damaged save's positions).
-        let m = crate::MAP_SIZE_M * 2.0;
+        let m = self.map.size_m() * 2.0;
         if !pos.iter().all(|v| v.is_finite() && (-m..=m).contains(v)) {
             return None;
         }
@@ -434,45 +457,81 @@ impl Derived {
         if self.zoning_key == Some(key) {
             return;
         }
+        // The block changes since, if they chain on from what is counted.
+        let mut dirty: Option<Vec<SegmentId>> = None;
+        if let Some((mut v, _)) = self.zoning_key {
+            let mut segs = std::mem::take(&mut self.roads_dirty);
+            let mut ok = true;
+            for (from, to, s) in &self.block_log {
+                if *from != v {
+                    ok = false;
+                    break;
+                }
+                segs.extend(s.iter().copied());
+                v = *to;
+            }
+            if ok && v == zoning.roads_version {
+                segs.sort_unstable();
+                segs.dedup();
+                dirty = Some(segs);
+            }
+        }
+        self.block_log.clear();
+        self.roads_dirty.clear();
         self.zoning_key = Some(key);
-        self.conn_cells.clear();
-        self.conn_world.clear();
-        self.conn_world.resize((MAP_CELLS * MAP_CELLS) as usize, false);
-        let mut fronts: Vec<(CellRef, u8, u8)> = Vec::new();
-        for b in &zoning.blocks {
-            let connected = self.node_connected_seg(b.segment);
-            if !connected {
-                continue;
-            }
-            for c in b.cells() {
-                match cell_index(Cell::new(c.i, c.j)).filter(|_| c.lattice == crate::LatticeId::WORLD) {
-                    Some(k) => self.conn_world[k] = true,
-                    None => self.conn_cells.push(c),
+        // (Counted for another map: everything again.)
+        let dirty = dirty.filter(|_| self.conn.map() == self.map);
+        match dirty {
+            Some(segs) => {
+                for s in segs {
+                    let now = self.contribution(zoning, s);
+                    self.conn.set(s, now);
                 }
-                if b.in_front_row(c) {
-                    let kind = self.seg_kind.get(key_index(b.segment)).copied().flatten();
-                    let zones = Zone::ALL
-                        .into_iter()
-                        .filter(|&z| kind.is_none_or(|k| k.grows(z)))
-                        .fold(0u8, |m, z| m | 1 << zone_index(z));
-                    fronts.push((c, b.front as u8, zones));
+            }
+            None => {
+                self.conn.clear(self.map);
+                let mut by_seg: BTreeMap<SegmentId, Vec<crate::zoning::Block>> = BTreeMap::new();
+                for b in &zoning.blocks {
+                    by_seg.entry(b.segment).or_default().push(b.clone());
+                }
+                for (s, blocks) in by_seg {
+                    let now = self.node_connected_seg(s).then(|| crate::connected::Contribution {
+                        kind: self.seg_kind.get(key_index(s)).copied().flatten(),
+                        blocks,
+                    });
+                    self.conn.set(s, now);
                 }
             }
         }
-        // Sorted and without repeats, as sets (searched by halves).
-        self.conn_cells.sort_unstable();
-        self.conn_cells.dedup();
-        fronts.sort_unstable();
-        // One entry per cell and side: the zones of any of its roads.
-        let mut merged: Vec<(CellRef, u8, u8)> = Vec::with_capacity(fronts.len());
-        for f in fronts {
-            match merged.last_mut() {
-                Some(m) if (m.0, m.1) == (f.0, f.1) => m.2 |= f.2,
-                _ => merged.push(f),
-            }
+    }
+
+    /// What segment `s` counts in now: its blocks (the zoning keeps them in
+    /// segment order), if it is connected.
+    fn contribution(&self, zoning: &Zoning, s: SegmentId) -> Option<crate::connected::Contribution> {
+        if !self.node_connected_seg(s) {
+            return None;
         }
-        self.conn_fronts = merged.iter().map(|m| (m.0, m.1)).collect();
-        self.front_zones = merged.iter().map(|m| m.2).collect();
+        let lo = zoning.blocks.partition_point(|b| b.segment < s);
+        let hi = lo + zoning.blocks[lo..].iter().take_while(|b| b.segment == s).count();
+        Some(crate::connected::Contribution {
+            kind: self.seg_kind.get(key_index(s)).copied().flatten(),
+            blocks: zoning.blocks[lo..hi].to_vec(),
+        })
+    }
+
+    /// The connected land counted again from nothing, against what is kept
+    /// (tests: `World::check_derived`).
+    pub(crate) fn check_zoning(&self, zoning: &Zoning) -> Result<(), String> {
+        if self.zoning_key.is_none_or(|k| k.0 != zoning.roads_version) {
+            return Ok(());
+        }
+        if !zoning.blocks.is_sorted_by_key(|b| b.segment) {
+            return Err("zone blocks are not in segment order".into());
+        }
+        let mut fresh = self.clone();
+        fresh.zoning_key = None;
+        fresh.ensure_zoning(zoning);
+        self.conn.same_as(&fresh.conn)
     }
 
     fn node_connected_seg(&self, s: SegmentId) -> bool {
@@ -486,23 +545,18 @@ impl Derived {
     /// Is cell `c` in a block whose road is connected to the entry?
     /// Requires `ensure_zoning`.
     pub fn cell_connected(&self, c: CellRef) -> bool {
-        match cell_index(Cell::new(c.i, c.j)).filter(|_| c.lattice == crate::LatticeId::WORLD) {
-            Some(k) => self.conn_world.get(k).copied().unwrap_or(false),
-            None => self.conn_cells.binary_search(&c).is_ok(),
-        }
+        self.conn.cell(c)
     }
 
     /// Is `c` in the front row of such a block on side `f`?
     pub fn front_connected(&self, c: CellRef, f: crate::Facing) -> bool {
-        self.conn_fronts.binary_search(&(c, f as u8)).is_ok()
+        self.conn.front(c, f as u8).is_some()
     }
 
     /// Does the connected road in front of `c` on side `f` let zone `z`
     /// grow (`RoadKind::grows`)?
     pub fn front_grows(&self, c: CellRef, f: crate::Facing, z: Zone) -> bool {
-        self.conn_fronts
-            .binary_search(&(c, f as u8))
-            .is_ok_and(|i| self.front_zones[i] & 1 << zone_index(z) != 0)
+        self.conn.front(c, f as u8).is_some_and(|m| m & 1 << zone_index(z) != 0)
     }
 
     /// Growth candidates for zone `z`: usable front cells of zone `z` of
@@ -517,24 +571,23 @@ impl Derived {
             for v in &mut self.candidates {
                 v.clear();
             }
-            let mut last: Option<CellRef> = None;
-            for (k, &(c, _)) in self.conn_fronts.iter().enumerate() {
+            // A cell fronting several roads counts once, if any of them lets
+            // its zone grow.
+            let mut fronts = self.conn.fronts().peekable();
+            while let Some((c, _, mut zones)) = fronts.next() {
+                while let Some(&(d, _, m)) = fronts.peek() {
+                    if d != c {
+                        break;
+                    }
+                    zones |= m;
+                    fronts.next();
+                }
                 if let Some(x) = zoning.cell(c)
                     && x.usable()
                     && let Some(zone) = x.zone
-                    && last != Some(c)
+                    && zones & 1 << zone_index(zone) != 0
                 {
-                    // A cell fronting several roads counts once, if any of
-                    // them lets its zone grow.
-                    let grows = self.conn_fronts[k..]
-                        .iter()
-                        .zip(&self.front_zones[k..])
-                        .take_while(|(f, _)| f.0 == c)
-                        .any(|(_, z)| z & 1 << zone_index(zone) != 0);
-                    if grows {
-                        last = Some(c);
-                        self.candidates[zone_index(zone)].push(c);
-                    }
+                    self.candidates[zone_index(zone)].push(c);
                 }
             }
         }
@@ -595,7 +648,8 @@ impl Derived {
             return;
         }
         self.access_key = Some(key);
-        let n = ACCESS_TILES * ACCESS_TILES;
+        let tiles = access_tiles(self.map);
+        let n = tiles * tiles;
         let tile_m = (ACCESS_TILE as f32) * CELL_SIZE;
         const FAR: f32 = 1.0e7;
         self.access_shop.clear();
@@ -608,10 +662,10 @@ impl Derived {
             }
             let c = Cell::from_pos(rect_center(b.footprint));
             let (tx, ty) = (c.x / ACCESS_TILE, c.y / ACCESS_TILE);
-            if !(0..ACCESS_TILES as i32).contains(&tx) || !(0..ACCESS_TILES as i32).contains(&ty) {
+            if !(0..tiles as i32).contains(&tx) || !(0..tiles as i32).contains(&ty) {
                 continue;
             }
-            let i = ty as usize * ACCESS_TILES + tx as usize;
+            let i = ty as usize * tiles + tx as usize;
             self.access_shop[i] = 0.0;
             let venue = if b.level >= 2 {
                 0.0
@@ -621,7 +675,7 @@ impl Derived {
             self.access_venue[i] = self.access_venue[i].min(venue);
         }
         for f in [&mut self.access_shop, &mut self.access_venue] {
-            chamfer(f, ACCESS_TILES, tile_m);
+            chamfer(f, tiles, tile_m);
         }
     }
 
@@ -631,10 +685,11 @@ impl Derived {
         let Some(r) = r else { return (1.0e7, 1.0e7) };
         let c = Cell::from_pos(r.center);
         let (tx, ty) = (c.x / ACCESS_TILE, c.y / ACCESS_TILE);
-        if !(0..ACCESS_TILES as i32).contains(&tx) || !(0..ACCESS_TILES as i32).contains(&ty) {
+        let tiles = access_tiles(self.map);
+        if !(0..tiles as i32).contains(&tx) || !(0..tiles as i32).contains(&ty) {
             return (1.0e7, 1.0e7);
         }
-        let i = ty as usize * ACCESS_TILES + tx as usize;
+        let i = ty as usize * tiles + tx as usize;
         (
             self.access_shop.get(i).copied().unwrap_or(1.0e7),
             self.access_venue.get(i).copied().unwrap_or(1.0e7),
@@ -656,7 +711,10 @@ impl Derived {
 
 /// Cells per side of an access tile.
 const ACCESS_TILE: i32 = 4;
-const ACCESS_TILES: usize = (MAP_CELLS / ACCESS_TILE) as usize;
+/// Access tiles per side of a map.
+fn access_tiles(map: MapSize) -> usize {
+    (map.cells() / ACCESS_TILE) as usize
+}
 
 /// Two-pass chamfer distance transform (3-4 weights scaled to metres) over
 /// a square grid of `n` tiles of `tile_m` metres, in place.

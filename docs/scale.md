@@ -85,14 +85,17 @@ decision (`europe-*` stages), the map size follows them.
 
 ### Terrain, cells, coordinates
 
-- **Cells**: 2.36 million world cells. Whole-map arrays exist today (`Derived::conn_world`, the road cell index's CSR
-  table over `MAP_CELLS²`, `grid::TILES`, `blocks::Mask`, `walk` buckets); at 1,536² they cost 2-10 MB each and,
-  where an edit rebuilds them (the road index's counting sort, `ensure_zoning`), 2-5 ms. They become per-piece (2.2).
+- **Cells**: 2.36 million world cells. Since stage 2 (#95) the map's size is the world's (`World::map`, saved in block
+  20); the road cell index and the block and spatial tiles keep only what holds something, the other whole-map arrays
+  are sized by the world's map and none is made again whole on an edit (`docs/architecture.md`, "The map's size").
 - **Coordinates**: sim metres in `f32`. The spacing of `f32` is 0.24 mm at 2 km, 0.49 mm at 6 km and 0.98 mm at 12 km,
-  while `geom::POS_EPS`, the tolerance of "same position" and "on a segment", is 1 mm. At 12 km two positions one step
-  apart are as far apart as the tolerance: node matching and splitting would fail at the far side of the map. Either
-  positions become piece-local (`i16` piece and `f32` within its 512 m: 0.03 mm spacing) or the tolerance grows to
-  5 mm with the map. The determinism rules are unaffected either way (`libm`, fixed order). The renderer works in
+  while `geom::POS_EPS`, the tolerance of "same position" and "on a segment", is 1 mm. Measured (`examples/precision`:
+  a street grid, curves crossing streets and each other, a T onto a curve's middle, part of a curve removed, a short
+  street split twice and 300 random curved streets, laid at 0.06, 1, 2, 4, 6, 8.3, 10.5 and 11.3 km on the largest
+  map): the same graph at every site with the 1 mm tolerance, so nothing failed. Built: positions stay `f32` with a
+  tolerance that scales (`geom::pos_eps`, three units in the last place, never below 1 mm: unchanged up to 2.8 km,
+  4.4 mm at 12.3 km) as a margin for what the measurement did not try; piece-local positions are not needed for
+  these maps. The determinism rules are unaffected (`libm`, fixed order). The renderer works in
   `f32` too (Bevy's `Transform`); at 12.5 km that is 1 mm, enough for drawing (jitter starts at tens of km).
 - **Terrain**: flat today, one river (`gfx/water.rs`). A larger map is the place for a heightfield per piece; it is
   not needed for the scale itself and is left out of the stages.
@@ -118,9 +121,13 @@ drawing and the save:
   load, and re-samples only changed road pieces.
 - `World::changes_since` says what each change touched; `gfx/follow.rs` turns it into dirty chunks per cache and one
   shared, ordered rebuild budget (`follow::REBUILD_MS`).
-- Still whole-network on every road edit (measured, each 0.3-2 ms at 356,000 on 2 km): the walking network's rebuild,
-  `Derived::ensure_zoning`, `blocks::resolve`'s context, the greens' face walk, the road layout and its chunk hashes,
-  junction furniture, `zoning::LandShapes::new`. On a 36 times larger map each grows with it unless made per piece.
+- Since stage 1 (#94, #127) a road edit redoes only what it touched: the walking network by road and junction part,
+  kerb and lot spaces, driving tables, zoning's connected land and the road index, `blocks::resolve`'s context
+  through the spatial indices, the service networks, and in graphics the road layout, chunk hashes, junction
+  furniture, land fits and the greens' faces (`docs/performance.md`). On the yardstick's largest city (77,000
+  residents since the European forms) one edit went from 37 ms to 4-5 ms of simulation time (apply plus the next
+  step's extra), a load from 3.9 s to 0.66 s. What still visits everything per edit is a light pass per node, car
+  and walker (well under 1 ms each).
 
 - The fields (air, noise, ground pollution, land value: `crates/sim/src/fields`) already live in the 512 m pieces of
   2.2: 32 x 32 cells of 16 m each, made only round what is built, a fixed slice of each piece's cells a tick. On a
@@ -237,6 +244,14 @@ first two can start now and in parallel; the rest follow in order.
    tolerances scale with the map (section 2). Goal: an 8 km map (1,024 cells) that loads, grows a yardstick city of
    1 million at today's densities and steps with per-tick costs per resident no higher than at 356,000; all saves of
    today load unchanged.
+   *Built (#95):* the map is `World::map` (block 23), positions keep `f32` with `geom::pos_eps`, a new game offers 2 to
+   12 km. Measured on the 8 km map (`CITYSIM_SCALE_MAP=1024`, release, 8-core sandbox): the yardstick grew to 306,000
+   residents, not a million (about 30,000 a game day and a game day of 8-9 minutes of computing at that size: the
+   million would have taken some ten hours more); a tick costs 32.9 ns per resident at 104,000 (a city still laying
+   out land), 23.8 ns at 204,000 and 24.4 ns at 306,000, against 23.7 ns at the standard map's largest city (77,000);
+   memory 2.2 KB per resident (659 MB at 306,000, about 230 MB of it junction tables worked out at load); one road
+   edit there costs 0.2-1.4 s, because an edit redoes every road of a grid of lots and the yardstick's grids reach
+   hundreds of blocks (`docs/performance.md`).
 3. **The level-of-detail seam for citizens.** A level per household (all at level 0), the focus as state
    (`SetFocus`), level 1 (records without trips on the street). Goal: the pinned checksum does not move with every
    household at level 0; with a focus of 3 x 3 km on the 1-million yardstick city, a tick under 3 ms on average and the

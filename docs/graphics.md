@@ -91,7 +91,17 @@ z-fight. Tests live in files of their own:
   cross-section, kerb bays, turn pockets, zebras, dropped kerbs and driveways; each node's arms with their kinds),
   squares (128 m), the refuse bins (128 m; they re-mesh in a sweep of their own, `refuse`), and the land fits
   (`FitCache` drops only the cells of
-  the road-edge buckets that changed).
+  the road-edge buckets that changed). The road layout itself is kept piece by piece (`road_geom::LiveLayout`: each
+  segment and node laid out again only when its own inputs changed, `SharedLayout::change_since` tells readers
+  which); road edges, junction furniture, quays and driveway mouths follow it. Zones and lot markers redo the chunks
+  the zoning and road changes reached (`cells_by_chunk_in`, through `zoning::cells_in_box`). Greens keep their faces
+  by segment (`FaceBook`) and walk again the faces round the roads a frame touched, 16 roads at a time for at most
+  `greens::WALK_MS` (1.5 ms) a frame; the roads a frame's zoning changes reach are found in one query over all its
+  boxes (`LiveLayout::segs_in_any`). Buildings take the frame's chunks nearest the camera first, working out each
+  chunk's fits as they go and stopping when the frame's share is spent (at most 12 chunks and 16 models not made yet a
+  frame).
+- The change log merges a note into one of the last few of its kind when both fit in 128 m, so an edit that clears a
+  district (hundreds of lots) stays a few dozen boxes and readers do not fall more than the log's length behind.
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
   caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
   ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
@@ -103,8 +113,9 @@ z-fight. Tests live in files of their own:
   a square laid out, a pedestrian street and a street made narrow.
   `a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays` makes a street narrow whose cuts the avenues
   at its ends hold in place (#108: its chunk kept a street's drawing and bays until something else redrew it).
-- The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
-  version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
+- The other caches (signals, the overlays, water, the road tool, the route, highlights) are still keyed on
+  `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation, version)`; each is cheap after an
+  edit (under 3 ms at 77,000 residents). `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
   start over.
 - Roads are drawn from `world.roads` (the graph) only, never from the grid.
@@ -666,7 +677,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 
 An orbit round a focus on the ground. WASD / arrows pan (faster zoomed out), Q / E rotate, the wheel zooms towards
 the point under the cursor, middle drag rotates and tilts. Input moves a target pose; the shown pose eases towards it.
-The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map. With
+The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map, and the farthest zoom
+grows with the map's size (`camera::max_distance`); a world of another size (a new game, a load) moves the camera to
+its highway. With
 `DisplaySettings::edge_scroll` the view pans while the cursor rests at a window edge. All input is ignored while
 `CameraInputBlocked`; `CameraOverride` shows an exact pose and beats following.
 
@@ -711,6 +724,11 @@ gfx only draws what ui publishes.
   ui republishes.
 
 ## Scene, quality and loading
+
+- The map's size is the world's (`World::map`): `scene::map_m` is the edge being drawn, set by
+  `scene::follow_map_size` when a world of another size arrives (the ground, its boundary and the river are made
+  again); the field maps' textures and quads (`fields::follow_map`), the countryside trees (keyed on the map) and the
+  overlays follow it.
 
 - `daynight` moves the sun (warm at dawn and dusk), lights the night with a cool moon, drives sky, fog, ambient and
   stars, and feeds the night inputs (lamps, headlights, share of lit windows).

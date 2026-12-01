@@ -24,6 +24,16 @@ pub struct Strip {
 pub(crate) const STRIP_REACH: f32 = (crate::balance::MAX_BLOCK_DEPTH as f32 + 1.5) * CELL_SIZE;
 
 impl Strip {
+    /// `self == o`, the cheap differences looked at first (finding a strip
+    /// among many).
+    pub(crate) fn same_as(&self, o: &Strip) -> bool {
+        self.i0 == o.i0
+            && self.frames.len() == o.frames.len()
+            && self.frames.first() == o.frames.first()
+            && self.frames.last() == o.frames.last()
+            && self == o
+    }
+
     pub fn new(i0: i32, frames: Vec<([f32; 2], [f32; 2])>) -> Strip {
         let mut lo = [f32::INFINITY; 2];
         let mut hi = [f32::NEG_INFINITY; 2];

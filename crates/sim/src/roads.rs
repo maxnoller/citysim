@@ -581,6 +581,9 @@ pub struct RoadNetwork {
     /// tests only, not saved, ignored by `==`).
     #[serde(skip)]
     pub(crate) old_reserves: bool,
+    /// The map's size (`World::map`; not saved here, ignored by `==`).
+    #[serde(skip)]
+    pub(crate) map: crate::MapSize,
 }
 
 impl PartialEq for RoadNetwork {

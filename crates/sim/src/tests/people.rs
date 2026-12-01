@@ -199,6 +199,33 @@ fn a_young_adult_moves_out_only_when_a_home_is_free() {
     w.check_sim_invariants().unwrap();
 }
 
+/// A grown-up child left alone at home (their parent died) stays: moving
+/// out would leave a household of nobody behind, which no save loads
+/// (found in the European town without health care, whose untreated
+/// patients die younger).
+#[test]
+fn a_grown_child_left_alone_at_home_does_not_move_out() {
+    let mut w = town(3, 1);
+    let hid = household(&mut w, &[(47, HEAD), (24, KID)], 0);
+    let (parent, child) = (w.households[hid].citizens[0], w.households[hid].citizens[1]);
+    crate::households::remove_member(&mut w, parent);
+    w.check_sim_invariants().unwrap();
+    // A free home elsewhere.
+    let home = w.households[hid].home;
+    let other = homes(&w)
+        .into_iter()
+        .find(|&b| b != home && !w.buildings[b].one_household())
+        .expect("another home");
+    w.buildings[other].slot_mut(Use::Homes).unwrap().capacity += 1;
+    for _ in 0..300 {
+        all_at_home(&mut w, hid);
+        life::events(&mut w, hid);
+        w.check_sim_invariants().unwrap();
+    }
+    assert_eq!(w.citizens[child].household, hid, "alone at home: stays");
+    assert!(World::load(&w.save()).is_ok());
+}
+
 #[test]
 fn a_grown_child_who_cannot_move_out_is_unhappy_about_housing() {
     let mut w = town(4, 1);

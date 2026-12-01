@@ -24,7 +24,28 @@ pub fn in_quad(q: &[[f32; 2]; 4], p: [f32; 2]) -> bool {
 /// [`Zoning::cells`] order.
 pub fn cells_in_quad(world: &World, quad: &[[f32; 2]; 4]) -> Vec<CellRef> {
     let mut out = Vec::new();
-    for (id, l) in world.zoning.lattices() {
+    // Only the lattices that may have a cell in the quad's box (through the
+    // lattices' index), in id order as `Zoning::lattices` gives them.
+    let blo = quad
+        .iter()
+        .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+    let bhi = quad
+        .iter()
+        .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+    let mut ids = Vec::new();
+    if blo.iter().chain(&bhi).all(|v| v.is_finite()) {
+        crate::spatial::lattices(&world.zoning).query(blo, bhi, &mut ids);
+    } else {
+        ids.extend(world.zoning.lattices().map(|(id, _)| id.0 as u32));
+    }
+    ids.push(crate::LatticeId::WORLD.0 as u32);
+    ids.sort_unstable();
+    ids.dedup();
+    let near = ids.into_iter().filter_map(|k| {
+        let id = crate::LatticeId(k as u16);
+        world.zoning.lattice(id).map(|l| (id, l))
+    });
+    for (id, l) in near {
         // Bounds of the quad in lattice coordinates.
         let loc: Vec<[f32; 2]> = quad.iter().map(|&p| l.local(p)).collect();
         let lo = loc

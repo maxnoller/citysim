@@ -47,11 +47,125 @@ pub struct GreensUpdate;
 /// A face of the road graph and its signature (see `faces::leftover_faces`).
 type FaceKey = ((citysim_sim::SegmentId, bool), u64);
 
+/// A face's leftover land and its green's entity (once made).
+type Green = (Option<Leftover>, Option<Entity>);
+
 #[derive(Default)]
 struct GreenState {
     key: Option<(u64, u64)>,
-    /// Face -> its leftover and the green's entity.
-    by_face: HashMap<FaceKey, (Option<Leftover>, Option<Entity>)>,
+    /// The road layout update the faces follow.
+    serial: Option<u64>,
+    /// Each face's leftover and green.
+    book: FaceBook<Green>,
+    /// Faces found that are still to be made (their leftover and green), a
+    /// few a frame within the shared rebuild budget, in order.
+    pending: std::collections::BTreeSet<FaceKey>,
+    /// Segments whose faces are still to be walked again (`WALK_MS` a
+    /// frame: a grid laid through a district touches hundreds).
+    walk_queue: std::collections::BTreeSet<citysim_sim::SegmentId>,
+}
+
+/// Milliseconds a frame may walk queued faces (at least one batch).
+const WALK_MS: f64 = 1.5;
+/// Segments walked again at a time.
+const WALK_BATCH: usize = 16;
+
+/// The faces of the road graph a renderer keeps, each with a value, and the
+/// faces round each segment: after an edit only the faces round the
+/// segments it touched are walked again.
+struct FaceBook<V> {
+    /// Face -> its value and segments.
+    by_face: HashMap<FaceKey, (V, Vec<citysim_sim::SegmentId>)>,
+    by_seg: HashMap<citysim_sim::SegmentId, Vec<FaceKey>>,
+}
+
+impl<V> Default for FaceBook<V> {
+    fn default() -> Self {
+        FaceBook {
+            by_face: HashMap::new(),
+            by_seg: HashMap::new(),
+        }
+    }
+}
+
+/// What [`FaceBook::refresh`] gives: the new faces with their segments, and
+/// the values of the faces gone.
+type Refreshed<V> = (Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>, Vec<(FaceKey, V)>);
+
+impl<V> FaceBook<V> {
+    /// Walk again the faces round `segs` (every face: `None`). A face found
+    /// as it was keeps its value; the faces found that are new are returned
+    /// with their segments (the caller makes their values and
+    /// [`FaceBook::insert`]s them), with the values of the faces gone.
+    fn refresh(&mut self, world: &citysim_sim::World, segs: Option<Vec<citysim_sim::SegmentId>>) -> Refreshed<V> {
+        let (faces_now, mut old) = match segs {
+            Some(segs) => {
+                // The faces round those segments go (kept aside: one found
+                // again as it was is kept).
+                let mut old = HashMap::new();
+                for s in &segs {
+                    for k in self.by_seg.get(s).cloned().unwrap_or_default() {
+                        if let Some(v) = self.by_face.remove(&k) {
+                            for x in &v.1 {
+                                if let Some(f) = self.by_seg.get_mut(x) {
+                                    f.retain(|f| *f != k);
+                                }
+                            }
+                            old.insert(k, v);
+                        }
+                    }
+                }
+                (faces::leftover_faces_of(world, segs), old)
+            }
+            None => {
+                self.by_seg.clear();
+                let old = std::mem::take(&mut self.by_face);
+                (faces::leftover_faces_of(world, world.roads.segments.keys()), old)
+            }
+        };
+        let mut new = Vec::new();
+        for (face, sig, segs) in faces_now {
+            let k = (face, sig);
+            match old.remove(&k) {
+                Some((v, _)) => self.insert(k, v, segs),
+                None => new.push((k, segs)),
+            }
+        }
+        self.by_seg.retain(|_, f| !f.is_empty());
+        (new, old.into_iter().map(|(k, (v, _))| (k, v)).collect())
+    }
+
+    fn insert(&mut self, k: FaceKey, v: V, segs: Vec<citysim_sim::SegmentId>) {
+        for &x in &segs {
+            self.by_seg.entry(x).or_default().push(k);
+        }
+        self.by_face.insert(k, (v, segs));
+    }
+}
+
+/// The segments whose faces a frame must walk again: those the road layout
+/// redid and those whose blocks the frame's zoning changes reach; `None`
+/// when everything must be walked (a new world, a missed layout update, a
+/// zoning change the log cannot place).
+fn touched_segments(
+    layout: &super::roads::SharedLayout,
+    seen: Option<u64>,
+    grid: &citysim_sim::changes::Dirty,
+) -> Option<Vec<citysim_sim::SegmentId>> {
+    use citysim_sim::changes::Dirty;
+    let ch = layout.change_since(seen)?;
+    let mut segs = ch.segs.clone();
+    match grid {
+        Dirty::All => return None,
+        Dirty::Clean => {}
+        Dirty::Areas(areas) => {
+            let boxes: Vec<(Vec2, Vec2)> = areas.iter().map(|&(lo, hi)| (Vec2::from(lo), Vec2::from(hi))).collect();
+            segs.extend(layout.live.segs_in_any(&boxes));
+        }
+    }
+    segs.sort();
+    segs.dedup();
+    Some(segs)
 }
 
 pub struct GreensPlugin;
@@ -59,11 +173,19 @@ pub struct GreensPlugin;
 impl Plugin for GreensPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Greens>()
-            .configure_sets(Update, GreensUpdate.in_set(GameSet::Render))
+            // (Its parks share the rebuild budget; the trees read them.)
+            .configure_sets(
+                Update,
+                GreensUpdate
+                    .in_set(GameSet::Render)
+                    .after(super::follow::Rebuild::Yards)
+                    .before(super::follow::Rebuild::Trees),
+            )
             .add_systems(Update, update_greens.in_set(GreensUpdate));
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_greens(
     mut commands: Commands,
     sim: Res<SimWorld>,
@@ -71,25 +193,44 @@ fn update_greens(
     mut state: Local<GreenState>,
     mut greens: ResMut<Greens>,
     mut meshes: ResMut<Assets<Mesh>>,
+    layout: Option<Res<super::roads::SharedLayout>>,
+    changes: Option<Res<super::follow::WorldChanges>>,
+    rebuild: Option<Res<super::follow::RebuildBudget>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("greens::update_greens");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
-    if state.key == Some(key) {
+    if state.key == Some(key) && state.pending.is_empty() && state.walk_queue.is_empty() {
         return;
     }
-    state.key = Some(key);
-    let faces_now = faces::leftover_faces(world);
-    let mut keep: HashMap<_, _> = HashMap::new();
+    let share = rebuild.as_deref().map(|r| r.share());
     let mut changed = false;
-    for (face, sig) in faces_now {
-        let k = (face, sig);
-        if let Some(v) = state.by_face.remove(&k) {
-            keep.insert(k, v);
-            continue;
+    if state.key != Some(key) {
+        let _w = crate::gfx::dev::systimes::time("greens::walk");
+        changed |= follow_roads(
+            &mut state,
+            &sim,
+            key,
+            layout.as_deref(),
+            changes.as_deref(),
+            &mut commands,
+        );
+    }
+    if !state.walk_queue.is_empty() {
+        let _w = crate::gfx::dev::systimes::time("greens::walk");
+        changed |= walk_queued(&mut state, world, &mut commands);
+    }
+    // The parks of new faces, as many as the budget allows (at least one).
+    let _p = crate::gfx::dev::systimes::time("greens::parks");
+    let mut n = 0;
+    while let Some(&k) = state.pending.first() {
+        if share.as_ref().is_some_and(|s| !s.may_start(n)) {
+            break;
         }
-        changed = true;
-        let left = faces::leftover(world, face, sig);
+        n += 1;
+        state.pending.remove(&k);
+        let left = faces::leftover(world, k.0, k.1);
+        changed |= left.is_some();
         let entity = left.as_ref().and_then(|l| {
             let (mesh, centre) = park_mesh(l)?;
             Some(
@@ -104,22 +245,102 @@ fn update_greens(
                     .id(),
             )
         });
-        keep.insert(k, (left, entity));
+        if let Some(v) = state.book.by_face.get_mut(&k) {
+            v.0 = (left, entity);
+        }
     }
-    // Faces that are gone.
-    for (_, (left, e)) in state.by_face.drain() {
+    if changed {
+        let mut areas: Vec<Leftover> = state
+            .book
+            .by_face
+            .values()
+            .filter_map(|((l, _), _)| l.clone())
+            .collect();
+        areas.sort_by_key(|l| l.face);
+        greens.areas = areas;
+        greens.version += 1;
+    }
+}
+
+/// The book follows a road edit: the faces round what it touched walked
+/// again, new ones queued, gone ones taken down. Whether a green went.
+fn follow_roads(
+    state: &mut GreenState,
+    sim: &SimWorld,
+    key: (u64, u64),
+    layout: Option<&super::roads::SharedLayout>,
+    changes: Option<&super::follow::WorldChanges>,
+    commands: &mut Commands,
+) -> bool {
+    let world = &sim.world;
+    let same_world = state.key.is_some_and(|k| k.0 == key.0);
+    state.key = Some(key);
+    // The faces to look at again (see `touched_segments`).
+    let layout = layout.filter(|l| l.key == Some(key));
+    let local = match (&layout, &changes) {
+        (Some(l), Some(c)) if same_world && !c.new_world => {
+            touched_segments(l, state.serial, &c.dirty[citysim_sim::changes::Kind::Grid as usize])
+        }
+        _ => None,
+    };
+    state.serial = layout.as_ref().map(|l| l.serial);
+    if !same_world {
+        state.pending.clear();
+    }
+    match local {
+        // Everything at once (a new world: behind the loading card).
+        None => {
+            state.walk_queue.clear();
+            let (new, gone) = state.book.refresh(world, None);
+            take_refresh(state, new, gone, commands)
+        }
+        // A few a frame (`walk_queued`).
+        Some(segs) => {
+            state.walk_queue.extend(segs);
+            false
+        }
+    }
+}
+
+/// Walk the faces round queued segments again, a batch at a time for up to
+/// `WALK_MS`.
+fn walk_queued(state: &mut GreenState, world: &citysim_sim::World, commands: &mut Commands) -> bool {
+    let t0 = std::time::Instant::now();
+    let mut changed = false;
+    while !state.walk_queue.is_empty() {
+        let batch: Vec<citysim_sim::SegmentId> = state.walk_queue.iter().take(WALK_BATCH).copied().collect();
+        for s in &batch {
+            state.walk_queue.remove(s);
+        }
+        let (new, gone) = state.book.refresh(world, Some(batch));
+        changed |= take_refresh(state, new, gone, commands);
+        if t0.elapsed().as_secs_f64() * 1000.0 > WALK_MS {
+            break;
+        }
+    }
+    changed
+}
+
+/// New faces wait for their parks; faces gone lose theirs.
+fn take_refresh(
+    state: &mut GreenState,
+    new: Vec<(FaceKey, Vec<citysim_sim::SegmentId>)>,
+    gone: Vec<(FaceKey, Green)>,
+    commands: &mut Commands,
+) -> bool {
+    for (k, segs) in new {
+        state.book.insert(k, (None, None), segs);
+        state.pending.insert(k);
+    }
+    let mut changed = false;
+    for (k, (left, e)) in gone {
+        state.pending.remove(&k);
         changed |= left.is_some();
         if let Some(e) = e {
             commands.entity(e).despawn();
         }
     }
-    state.by_face = keep;
-    if changed {
-        let mut areas: Vec<Leftover> = state.by_face.values().filter_map(|(l, _)| l.clone()).collect();
-        areas.sort_by_key(|l| l.face);
-        greens.areas = areas;
-        greens.version += 1;
-    }
+    changed
 }
 
 /// Distance (metres) of every inside sample to the nearest outside one
@@ -399,4 +620,139 @@ fn park_mesh(l: &Leftover) -> Option<(Mesh, Vec3)> {
     );
     m.translate(-centre);
     Some((m.build(), centre))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citysim_sim::changes::{ChangeCursor, Kind};
+    use citysim_sim::{Command, Curve, RoadKind, World};
+
+    /// Follow the world as `update_greens` does: the faces the book keeps
+    /// after each step are those a full walk finds.
+    struct Follower {
+        layout: super::super::roads::SharedLayout,
+        cursor: ChangeCursor,
+        serial: Option<u64>,
+        book: FaceBook<()>,
+    }
+
+    impl Follower {
+        fn new(w: &World) -> Follower {
+            let mut f = Follower {
+                layout: Default::default(),
+                cursor: ChangeCursor::default(),
+                serial: None,
+                book: FaceBook::default(),
+            };
+            f.step(w, "start");
+            f
+        }
+
+        fn step(&mut self, w: &World, what: &str) {
+            let ch = self.layout.live.update(w);
+            self.layout.change = ch;
+            self.layout.serial += 1;
+            let dirty = w.changes_since(&mut self.cursor);
+            let local = touched_segments(&self.layout, self.serial, &dirty[Kind::Grid as usize]);
+            self.serial = Some(self.layout.serial);
+            // In the batches `walk_queued` walks them in.
+            let batches: Vec<Option<Vec<citysim_sim::SegmentId>>> = match local {
+                None => vec![None],
+                Some(segs) => segs.chunks(WALK_BATCH).map(|c| Some(c.to_vec())).collect(),
+            };
+            for b in batches {
+                let (new, _) = self.book.refresh(w, b);
+                for (k, segs) in new {
+                    self.book.insert(k, (), segs);
+                }
+            }
+            let mut have: Vec<FaceKey> = self.book.by_face.keys().copied().collect();
+            let mut want = faces::leftover_faces(w);
+            have.sort();
+            want.sort();
+            assert_eq!(have, want, "{what}: faces");
+            for (k, (_, segs)) in &self.book.by_face {
+                for s in segs {
+                    assert!(self.book.by_seg[s].contains(k), "{what}: {k:?} filed under {s:?}");
+                }
+            }
+        }
+    }
+
+    /// Towns built, given rings, bulldozed by district and cut by a grid,
+    /// each step followed locally and checked against a full walk.
+    #[test]
+    fn greens_follow_edits_face_by_face_as_a_full_walk_finds_them() {
+        for build in [
+            citysim_sim::scenarios::european as fn(&mut World) -> _,
+            citysim_sim::scenarios::organic,
+        ] {
+            let mut w = World::new(5);
+            w.economy.money = i64::MAX / 4;
+            let mut f = Follower::new(&w);
+            build(&mut w);
+            f.step(&w, "built");
+            citysim_sim::scenarios::add_roundabouts(&mut w, false, 0);
+            f.step(&w, "rings");
+            let (lo, hi) = w
+                .roads
+                .nodes
+                .values()
+                .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), n| {
+                    (
+                        [lo[0].min(n.pos[0]), lo[1].min(n.pos[1])],
+                        [hi[0].max(n.pos[0]), hi[1].max(n.pos[1])],
+                    )
+                });
+            let c = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+            for (k, d) in [[0.0f32, 0.0], [120.0, 60.0], [-150.0, -90.0]].into_iter().enumerate() {
+                let (x, y) = (c[0] + d[0], c[1] + d[1]);
+                let quad = [
+                    [x - 70.0, y - 50.0],
+                    [x + 70.0, y - 50.0],
+                    [x + 70.0, y + 50.0],
+                    [x - 70.0, y + 50.0],
+                ];
+                if w.apply(Command::BulldozeArea { quad }).is_ok() {
+                    f.step(&w, &format!("bulldozed {k}"));
+                }
+            }
+            for i in 0..6 {
+                let x = c[0] - 100.0 + i as f32 * 40.0;
+                let _ = w.apply(Command::Clearing(Box::new(Command::BuildCurve {
+                    curve: Curve::straight([x, c[1] - 120.0], [x, c[1] + 120.0]),
+                    kind: RoadKind::Street,
+                })));
+                f.step(&w, &format!("grid {i}"));
+                // Two edits between two looks.
+                let _ = w.apply(Command::Clearing(Box::new(Command::BuildCurve {
+                    curve: Curve::straight(
+                        [c[0] - 120.0, c[1] - 100.0 + i as f32 * 40.0],
+                        [c[0] + 120.0, c[1] - 100.0 + i as f32 * 40.0],
+                    ),
+                    kind: RoadKind::Narrow,
+                })));
+                let _ = w.apply(Command::Clearing(Box::new(Command::BuildCurve {
+                    curve: Curve::straight([x + 20.0, c[1] - 60.0], [x + 20.0, c[1] + 60.0]),
+                    kind: RoadKind::Street,
+                })));
+                f.step(&w, &format!("grid {i} across"));
+            }
+            // Streets taken out one by one.
+            let ids: Vec<_> = w.roads.segments.keys().step_by(7).take(12).collect();
+            for (k, s) in ids.into_iter().enumerate() {
+                if let Some(len) = w.roads.segments.get(s).map(|x| x.length)
+                    && w.apply(Command::RemoveRoad {
+                        segment: s,
+                        from_m: 0.0,
+                        to_m: len,
+                    })
+                    .is_ok()
+                {
+                    f.step(&w, &format!("removed {k}"));
+                }
+            }
+        }
+    }
 }

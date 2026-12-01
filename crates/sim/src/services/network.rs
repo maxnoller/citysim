@@ -54,6 +54,30 @@ pub(crate) struct Net {
     pub(crate) order: [Vec<(u32, f32, BuildingId)>; 3],
     /// Per networked service: placed providers and their network.
     pub(crate) providers: [Vec<(BuildingId, u32)>; 3],
+    /// Where the networks are in the change log (an edit redoes the links,
+    /// distances and consumers near what it changed).
+    cursor: crate::changes::ChangeCursor,
+    /// Each node's connection to the entry (`Derived::node_connected`) the
+    /// links were found with, by slot.
+    conn: Vec<bool>,
+    /// The links by bucket of their drive point, and by segment.
+    link_at: BTreeMap<(i32, i32), Vec<BuildingId>>,
+    seg_links: BTreeMap<SegmentId, Vec<BuildingId>>,
+}
+
+/// Side of the buckets of [`Net::link_at`], metres.
+const LINK_BUCKET_M: f32 = 32.0;
+
+fn link_bucket(p: [f32; 2]) -> (i32, i32) {
+    (
+        libm::floorf(p[0] / LINK_BUCKET_M) as i32,
+        libm::floorf(p[1] / LINK_BUCKET_M) as i32,
+    )
+}
+
+/// Order of consumers: by network, then road distance, then id.
+fn order_cmp(a: &(u32, f32, BuildingId), b: &(u32, f32, BuildingId)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))
 }
 
 impl Net {
@@ -199,7 +223,10 @@ pub(crate) fn road_distance(world: &World, from: &[(SegmentId, f32)], to: (Segme
     best.is_finite().then_some(best)
 }
 
-/// Networks, road connections, distances and consumers up to date.
+/// Networks, road connections, distances and consumers up to date: made
+/// afresh the first time (a new or loaded world, or when the change log
+/// cannot say what changed), after that redone only near what changed
+/// (`local`), with the same result ([`check`] compares).
 pub(crate) fn ensure(world: &mut World) {
     let rv = world.versions.roads;
     let bv = world.versions.buildings;
@@ -210,54 +237,101 @@ pub(crate) fn ensure(world: &mut World) {
     let _p = crate::prof::span("services.net");
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     let mut net = std::mem::take(&mut world.services.net);
-    let roads_changed = !net.built || net.roads_version != rv;
-    if roads_changed {
-        net.node_comp = components(world);
-        net.entry_comp = world
-            .roads
-            .entry
-            .and_then(|e| net.node_comp.get(key_index(e)).copied())
-            .unwrap_or(NONE);
-        net.links = Default::default();
+    let dirty = world.changes_since(&mut net.cursor);
+    let done = net.built && local(world, &mut net, &dirty);
+    if !done {
+        let cursor = net.cursor;
+        net = full(world);
+        net.cursor = cursor;
     }
-    // Road connections of new buildings; gone ones dropped. (Those it
-    // touches take their place in the consumer order again below.)
-    let mut touched: Vec<BuildingId> = Vec::new();
-    net.links.retain_keys(|b| world.buildings.contains_key(b));
-    for (id, b) in world.buildings.iter() {
-        let p = super::drive_point(b);
-        if net.links.get(id).is_some_and(|l| l.at == p) {
-            continue;
+    net.built = true;
+    net.roads_version = rv;
+    net.buildings_version = bv;
+    world.services.net = net;
+}
+
+/// Is `p` in any of `areas` grown by `m`?
+fn in_areas(areas: &[crate::changes::Area], p: [f32; 2], m: f32) -> bool {
+    areas
+        .iter()
+        .any(|(lo, hi)| p[0] >= lo[0] - m && p[0] <= hi[0] + m && p[1] >= lo[1] - m && p[1] <= hi[1] + m)
+}
+
+/// The road connection of building `id` as found afresh.
+fn find_link(world: &World, comp: &[u32], id: BuildingId) -> Option<Link> {
+    let b = world.buildings.get(id)?;
+    let p = super::drive_point(b);
+    let a = world.cache.access_near(&world.roads, p)?;
+    let seg = world.roads.segments.get(a.segment)?;
+    Some(Link {
+        segment: a.segment,
+        from_a: a.from_a,
+        comp: comp.get(key_index(seg.a)).copied().unwrap_or(NONE),
+        at: p,
+    })
+}
+
+impl Net {
+    fn add_link(&mut self, id: BuildingId, l: Link) {
+        let v = self.link_at.entry(link_bucket(l.at)).or_default();
+        if let Err(i) = v.binary_search(&id) {
+            v.insert(i, id);
         }
-        touched.push(id);
-        net.links.remove(id);
-        if let Some(a) = world.cache.access_near(&world.roads, p)
-            && let Some(seg) = world.roads.segments.get(a.segment)
-        {
-            let comp = net.node_comp.get(key_index(seg.a)).copied().unwrap_or(NONE);
-            net.links.insert(
-                id,
-                Link {
-                    segment: a.segment,
-                    from_a: a.from_a,
-                    comp,
-                    at: p,
-                },
-            );
+        let v = self.seg_links.entry(l.segment).or_default();
+        if let Err(i) = v.binary_search(&id) {
+            v.insert(i, id);
+        }
+        self.links.insert(id, l);
+    }
+
+    fn drop_link(&mut self, id: BuildingId) {
+        let Some(l) = self.links.remove(id) else { return };
+        let k = link_bucket(l.at);
+        if let Some(v) = self.link_at.get_mut(&k) {
+            v.retain(|&x| x != id);
+            if v.is_empty() {
+                self.link_at.remove(&k);
+            }
+        }
+        if let Some(v) = self.seg_links.get_mut(&l.segment) {
+            v.retain(|&x| x != id);
+            if v.is_empty() {
+                self.seg_links.remove(&l.segment);
+            }
         }
     }
-    let placed = placed_list(world);
-    let distances_changed = roads_changed || placed != net.placed;
-    if distances_changed {
+
+    /// Consumer `id`'s place in the order of service `k`, as found afresh
+    /// (`None`: it does not consume it).
+    fn key_of(&self, world: &World, k: usize, id: BuildingId) -> Option<(u32, f32, BuildingId)> {
+        let b = world.buildings.get(id)?;
+        if !effects::consumes(b, Service::NETWORKED[k]) {
+            return None;
+        }
+        Some(match self.links.get(id) {
+            Some(l) => {
+                let d = ends(world, l.segment, l.from_a)
+                    .into_iter()
+                    .flatten()
+                    .map(|(n, m)| self.dist[k].get(key_index(n)).copied().unwrap_or(f32::INFINITY) + m)
+                    .fold(f32::INFINITY, f32::min);
+                (l.comp, d, id)
+            }
+            None => (NONE, f32::INFINITY, id),
+        })
+    }
+
+    /// The providers and distances of every networked service.
+    fn providers_and_distances(&mut self, world: &World) {
         for s in Service::NETWORKED {
             let k = s.index();
             let mut sources: Vec<(NodeId, f32)> = Vec::new();
-            net.providers[k].clear();
-            for &(id, f) in &placed {
+            self.providers[k].clear();
+            for &(id, f) in &self.placed {
                 if f.spec().provides.is_some_and(|p| p.0 == s)
-                    && let Some(l) = net.links.get(id)
+                    && let Some(l) = self.links.get(id)
                 {
-                    net.providers[k].push((id, l.comp));
+                    self.providers[k].push((id, l.comp));
                     sources.extend(ends(world, l.segment, l.from_a).into_iter().flatten());
                 }
             }
@@ -266,55 +340,301 @@ pub(crate) fn ensure(world: &mut World) {
             {
                 sources.push((e, 0.0));
             }
-            net.dist[k] = distances(world, &sources);
+            self.dist[k] = distances(world, &sources);
         }
-        net.placed = placed;
     }
-    // Consumers, nearest first on each network: sorted afresh when the
-    // distances changed, else the gone and the touched taken out and the
-    // touched put back in their places (the same order either way).
-    let whole = distances_changed || net.order.iter().all(Vec::is_empty) || touched.len() * 8 > world.buildings.len();
-    touched.sort();
+}
+
+/// Everything made afresh.
+fn full(world: &World) -> Net {
+    let mut net = Net {
+        node_comp: components(world),
+        conn: (0..world.roads.nodes.slot_count())
+            .map(|i| {
+                world
+                    .roads
+                    .nodes
+                    .key_at(i)
+                    .is_some_and(|n| world.cache.node_connected(n))
+            })
+            .collect(),
+        ..Default::default()
+    };
+    net.entry_comp = world
+        .roads
+        .entry
+        .and_then(|e| net.node_comp.get(key_index(e)).copied())
+        .unwrap_or(NONE);
+    for id in world.buildings.keys() {
+        if let Some(l) = find_link(world, &net.node_comp, id) {
+            net.add_link(id, l);
+        }
+    }
+    net.placed = placed_list(world);
+    net.providers_and_distances(world);
     for s in Service::NETWORKED {
         let k = s.index();
-        let entry = |id: BuildingId| -> Option<(u32, f32, BuildingId)> {
-            let b = world.buildings.get(id)?;
-            if !effects::consumes(b, s) {
-                return None;
+        let mut order: Vec<(u32, f32, BuildingId)> = world
+            .buildings
+            .keys()
+            .filter_map(|id| net.key_of(world, k, id))
+            .collect();
+        order.sort_by(order_cmp);
+        net.order[k] = order;
+    }
+    net
+}
+
+/// Bring `net` up to date where the roads and buildings changed (`dirty`,
+/// from the change log). `false` when it cannot (the log cannot say, the
+/// road graph's networks were split or joined): then it is made afresh.
+fn local(world: &World, net: &mut Net, dirty: &[crate::changes::Dirty; 3]) -> bool {
+    use crate::changes::{Dirty, Kind};
+    let none: Vec<crate::changes::Area> = Vec::new();
+    let areas_of = |k: Kind| match &dirty[k as usize] {
+        Dirty::Clean => Some(&none),
+        Dirty::Areas(a) => Some(a),
+        Dirty::All => None,
+    };
+    let (Some(road_areas), Some(building_areas)) = (areas_of(Kind::Roads), areas_of(Kind::Buildings)) else {
+        return false;
+    };
+    let roads_changed = net.roads_version != world.versions.roads;
+    let reach = (balance::ACCESS_SEARCH_CELLS as f32 + 1.5) * crate::CELL_SIZE;
+    // Boxes where links may differ: near changed roads (their old and new
+    // centre lines), near roads whose connection to the entry flipped, and
+    // where buildings changed.
+    let mut boxes: Vec<crate::changes::Area> = Vec::new();
+    let mut flipped = 0usize;
+    if roads_changed {
+        let comp = components(world);
+        // Networks split or joined (existing nodes change network): the
+        // consumers' order changes far from the edit; made afresh.
+        for (i, &c) in comp.iter().enumerate() {
+            if c != NONE && net.node_comp.get(i).is_some_and(|&o| o != NONE && o != c) {
+                return false;
             }
-            Some(match net.links.get(id) {
-                Some(l) => {
-                    let d = ends(world, l.segment, l.from_a)
-                        .into_iter()
-                        .flatten()
-                        .map(|(n, m)| net.dist[k].get(key_index(n)).copied().unwrap_or(f32::INFINITY) + m)
-                        .fold(f32::INFINITY, f32::min);
-                    (l.comp, d, id)
-                }
-                None => (NONE, f32::INFINITY, id),
+        }
+        net.node_comp = comp;
+        net.entry_comp = world
+            .roads
+            .entry
+            .and_then(|e| net.node_comp.get(key_index(e)).copied())
+            .unwrap_or(NONE);
+        let conn: Vec<bool> = (0..world.roads.nodes.slot_count())
+            .map(|i| {
+                world
+                    .roads
+                    .nodes
+                    .key_at(i)
+                    .is_some_and(|n| world.cache.node_connected(n))
             })
+            .collect();
+        for (i, &c) in conn.iter().enumerate() {
+            if net.conn.get(i).copied().unwrap_or(false) != c
+                && let Some(n) = world.roads.nodes.key_at(i)
+            {
+                flipped += 1;
+                for &s in &world.roads.nodes[n].segments {
+                    if let Some(seg) = world.roads.segments.get(s) {
+                        boxes.push(seg.curve.bounds());
+                    }
+                }
+            }
+        }
+        net.conn = conn;
+        boxes.extend(road_areas.iter().copied());
+    }
+    if flipped > 64 {
+        return false;
+    }
+    let road_boxes = boxes.len();
+    boxes.extend(building_areas.iter().copied());
+    // The buildings to look at again: those in the boxes (grown by the
+    // search's reach where roads changed), and those whose link is there.
+    let mut look: Vec<BuildingId> = Vec::new();
+    let mut slots = Vec::new();
+    for (i, &(lo, hi)) in boxes.iter().enumerate() {
+        let m = if i < road_boxes { reach } else { 1.0 };
+        let (lo, hi) = ([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]);
+        crate::spatial::buildings_near(world, lo, hi, &mut slots);
+        look.extend(slots.iter().filter_map(|&k| world.buildings.key_at(k as usize)));
+        let (blo, bhi) = (link_bucket(lo), link_bucket(hi));
+        for (&(_, y), v) in net.link_at.range((blo.0, i32::MIN)..=(bhi.0, i32::MAX)) {
+            if y >= blo.1 && y <= bhi.1 {
+                look.extend(v.iter().copied());
+            }
+        }
+    }
+    look.retain(|&id| {
+        let p = world.buildings.get(id).map(super::drive_point);
+        let at = net.links.get(id).map(|l| l.at);
+        let near = |p: [f32; 2]| {
+            boxes
+                .iter()
+                .enumerate()
+                .any(|(i, a)| in_areas(std::slice::from_ref(a), p, if i < road_boxes { reach } else { 1.0 }))
         };
-        let cmp = |a: &(u32, f32, BuildingId), b: &(u32, f32, BuildingId)| {
-            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))
-        };
-        if whole {
-            let mut order: Vec<_> = world.buildings.keys().filter_map(entry).collect();
-            order.sort_by(cmp);
+        p.is_none_or(near) || at.is_some_and(near) || (p.is_none() && at.is_some())
+    });
+    look.sort();
+    look.dedup();
+    if look.len() > world.buildings.len() / 4 + 64 {
+        return false;
+    }
+    // Links again.
+    let mut keyed: Vec<BuildingId> = look.clone();
+    for &id in &look {
+        net.drop_link(id);
+        if let Some(l) = find_link(world, &net.node_comp, id) {
+            net.add_link(id, l);
+        }
+    }
+    // Providers and distances, when the roads or the placed buildings
+    // changed; the consumers on roads whose ends' distance changed are
+    // keyed again.
+    let placed = placed_list(world);
+    let mut rekey_all = false;
+    if roads_changed || placed != net.placed {
+        net.placed = placed;
+        let old = std::mem::take(&mut net.dist);
+        net.providers_and_distances(world);
+        for k in 0..3 {
+            let mut moved = 0usize;
+            for (i, &d) in net.dist[k].iter().enumerate() {
+                let o = old[k].get(i).copied().unwrap_or(f32::INFINITY);
+                if o.to_bits() == d.to_bits() {
+                    continue;
+                }
+                moved += 1;
+                if moved > world.roads.nodes.len() / 4 + 64 {
+                    // (Distances moved over much of the map: every consumer
+                    // keyed again, the links kept.)
+                    rekey_all = true;
+                    break;
+                }
+                if let Some(n) = world.roads.nodes.key_at(i) {
+                    for s in &world.roads.nodes[n].segments {
+                        if let Some(v) = net.seg_links.get(s) {
+                            keyed.extend(v.iter().copied());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    keyed.sort();
+    keyed.dedup();
+    // The consumers' order: each looked-at consumer out, then in at its new
+    // place.
+    for k in 0..3 {
+        if rekey_all {
+            let mut order: Vec<(u32, f32, BuildingId)> = world
+                .buildings
+                .keys()
+                .filter_map(|id| net.key_of(world, k, id))
+                .collect();
+            order.sort_by(order_cmp);
             net.order[k] = order;
             continue;
         }
         let mut order = std::mem::take(&mut net.order[k]);
-        order.retain(|o| world.buildings.contains_key(o.2) && touched.binary_search(&o.2).is_err());
-        for e in touched.iter().filter_map(|&id| entry(id)) {
-            let at = order.partition_point(|o| cmp(o, &e) == std::cmp::Ordering::Less);
-            order.insert(at, e);
+        let mut ins: Vec<(u32, f32, BuildingId)> = Vec::new();
+        for &id in &keyed {
+            ins.extend(net.key_of(world, k, id));
+        }
+        // Out: the looked-at consumers (their old key is not kept) and
+        // those whose building went.
+        let ids: std::collections::BTreeSet<BuildingId> = keyed.iter().copied().collect();
+        let mut marked = vec![false; world.buildings.slot_count()];
+        for id in &ids {
+            if let Some(m) = marked.get_mut(key_index(*id)) {
+                *m = true;
+            }
+        }
+        order.retain(|o| {
+            world.buildings.contains_key(o.2)
+                && !(marked.get(key_index(o.2)).copied().unwrap_or(false) && ids.contains(&o.2))
+        });
+        ins.sort_by(order_cmp);
+        if !ins.is_empty() {
+            let mut merged = Vec::with_capacity(order.len() + ins.len());
+            let mut ins = ins.into_iter().peekable();
+            for o in order {
+                while let Some(e) = ins.next_if(|e| order_cmp(e, &o) == std::cmp::Ordering::Less) {
+                    merged.push(e);
+                }
+                merged.push(o);
+            }
+            merged.extend(ins);
+            order = merged;
         }
         net.order[k] = order;
     }
-    net.built = true;
-    net.roads_version = rv;
-    net.buildings_version = bv;
-    world.services.net = net;
+    true
+}
+
+/// The networks as kept against the networks made afresh (tests).
+/// Networks not up to date are brought up to date on a copy, by the local
+/// update when it can (the road index must be up to date: after a step).
+pub(crate) fn check(world: &World) -> Result<(), String> {
+    let mut kept = world.services.net.clone();
+    if !kept.built {
+        return Ok(());
+    }
+    if kept.roads_version != world.versions.roads || kept.buildings_version != world.versions.buildings {
+        let dirty = world.changes_since(&mut kept.cursor);
+        if !local(world, &mut kept, &dirty) {
+            return Ok(());
+        }
+    }
+    let net = &kept;
+    let f = full(world);
+    let n = world.roads.nodes.slot_count();
+    for i in 0..n {
+        if world.roads.nodes.key_at(i).is_none() {
+            continue;
+        }
+        let (a, b) = (net.node_comp.get(i).copied(), f.node_comp.get(i).copied());
+        if a != b {
+            return Err(format!("services: node slot {i} network {a:?} kept, {b:?} afresh"));
+        }
+        for k in 0..3 {
+            let (a, b) = (net.dist[k].get(i).copied(), f.dist[k].get(i).copied());
+            if a.map(f32::to_bits) != b.map(f32::to_bits) {
+                return Err(format!("services: node slot {i} distance {a:?} kept, {b:?} afresh"));
+            }
+        }
+    }
+    if net.entry_comp != f.entry_comp || net.placed != f.placed || net.providers != f.providers {
+        return Err("services: entry network, placed buildings or providers differ".into());
+    }
+    if net.links != f.links {
+        let diff = f
+            .links
+            .iter()
+            .find(|&(k, v)| net.links.get(k) != Some(v))
+            .map(|(k, v)| format!("{k:?}: kept {:?}, afresh {v:?}", net.links.get(k)))
+            .or_else(|| {
+                net.links
+                    .iter()
+                    .map(|(k, _)| k)
+                    .find(|&k| f.links.get(k).is_none())
+                    .map(|k| format!("{k:?} kept, none afresh"))
+            });
+        return Err(format!("services: links differ ({})", diff.unwrap_or_default()));
+    }
+    for k in 0..3 {
+        let same = net.order[k].len() == f.order[k].len()
+            && net.order[k]
+                .iter()
+                .zip(&f.order[k])
+                .all(|(a, b)| a.0 == b.0 && a.1.to_bits() == b.1.to_bits() && a.2 == b.2);
+        if !same {
+            return Err(format!("services: the consumers' order of service {k} differs"));
+        }
+    }
+    Ok(())
 }
 
 /// One provider's share of a network's supply.

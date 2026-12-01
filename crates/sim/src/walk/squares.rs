@@ -221,13 +221,13 @@ pub(super) fn square_walks(world: &World, net: &mut WalkNet, cells: &[CellRef]) 
         let mut across_k = entries.len();
         for (k, e) in entries.iter().enumerate() {
             let p = ids[k];
-            let q = net.add_point(e.inner);
-            net.add_edge(p, q, EdgeKind::Square, vec![net.points[p as usize], e.inner]);
+            let q = net.square_point(e.inner);
+            net.square_edge(p, q, EdgeKind::Square, vec![net.points[p as usize], e.inner]);
             if e.across.is_some() {
                 let r = ids[across_k];
                 across_k += 1;
                 if r != p {
-                    net.add_edge(
+                    net.square_edge(
                         r,
                         q,
                         EdgeKind::Square,
@@ -254,7 +254,7 @@ pub(super) fn square_walks(world: &World, net: &mut WalkNet, cells: &[CellRef]) 
                     on_square([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])
                 });
                 if inside {
-                    net.add_edge(inner_ids[a], inner_ids[b], EdgeKind::Square, vec![p, q]);
+                    net.square_edge(inner_ids[a], inner_ids[b], EdgeKind::Square, vec![p, q]);
                 }
             }
         }
@@ -301,7 +301,7 @@ fn split_edges(net: &mut WalkNet, at: &[(u32, f32)]) -> Vec<u32> {
                 match cuts.last() {
                     Some(&(last, id)) if d - last < 0.3 => id,
                     _ => {
-                        let id = net.add_point(poly_at(&edge.pts, d));
+                        let id = net.square_point(poly_at(&edge.pts, d));
                         cuts.push((d, id));
                         id
                     }
@@ -320,18 +320,9 @@ fn split_edges(net: &mut WalkNet, at: &[(u32, f32)]) -> Vec<u32> {
             pts[0] = net.points[p0 as usize];
             *pts.last_mut().expect("two points") = net.points[p1 as usize];
             if w == 0 {
-                let len = poly_len(&pts);
-                let mut bb = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-                for q in &pts {
-                    bb = [bb[0].min(q[0]), bb[1].min(q[1]), bb[2].max(q[0]), bb[3].max(q[1])];
-                }
-                net.bounds[e as usize] = bb;
-                let ed = &mut net.edges[e as usize];
-                ed.b = p1;
-                ed.len = len;
-                ed.pts = pts;
+                net.shorten_edge(e, p1, pts);
             } else {
-                net.add_edge(p0, p1, edge.kind, pts);
+                net.square_edge(p0, p1, edge.kind, pts);
             }
         }
     }

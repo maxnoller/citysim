@@ -89,8 +89,10 @@ pub fn sample_city() -> Vec<Command> {
     ]
 }
 
-/// Reproducible camera presets per scenario.
-pub fn view_pose(view: ShotView, demo: Option<DemoKind>) -> CameraPose {
+/// Reproducible camera presets per scenario; `offset`: cells the town lies
+/// further south on its map than on the standard map
+/// (`scenarios::layout_offset`: a demo on a larger map, `CITYSIM_DEMO_MAP`).
+pub fn view_pose(view: ShotView, demo: Option<DemoKind>, offset: i32) -> CameraPose {
     // (focus cell, wide distance, street-level focus cell)
     let (focus, wide, street) = match demo {
         Some(kind) => {
@@ -99,6 +101,7 @@ pub fn view_pose(view: ShotView, demo: Option<DemoKind>) -> CameraPose {
         }
         _ => (Cell::new(40, 137), 470.0, Cell::new(30, 128)),
     };
+    let (focus, street) = (focus.offset(0, offset), street.offset(0, offset));
     match view {
         ShotView::Wide => CameraPose {
             focus: cell_center(focus, 0.0),
@@ -132,6 +135,7 @@ fn run_autoshot(
     mut out: MessageWriter<SimCommand>,
     mut exit: MessageWriter<AppExit>,
     ready: Res<SceneReady>,
+    sim: Res<crate::shared::SimWorld>,
 ) {
     let first = state.frames == 0;
     state.frames += 1;
@@ -144,7 +148,11 @@ fn run_autoshot(
             out.write(SimCommand(cmd));
         }
     }
-    camera.0 = Some(view_pose(state.shot.view, state.demo));
+    camera.0 = Some(view_pose(
+        state.shot.view,
+        state.demo,
+        citysim_sim::scenarios::layout_offset(&sim.world),
+    ));
     overlay.set_if_neq(state.shot.overlay);
     // Ignore wherever the real mouse is, for reproducible shots.
     if let Ok(mut w) = window.single_mut() {

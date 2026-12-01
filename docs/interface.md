@@ -389,9 +389,12 @@ What the tools do:
     colour.
     `words.rs` the words; `tag.rs` places it.
   - It never overlaps the city window or a drawer: it flips to the other side of the cursor, else hides.
-- `menu.rs`: the pause menu (resume, save, load, settings, keys, quit; `MenuFocus`, arrows and Enter) and the
-  first-run plate at the left edge that ticks off the first three steps. `settings.rs`: the settings and key
-  reference plates.
+- `menu.rs`: the pause menu (resume, save, load, new game, settings, keys, quit; `MenuFocus`, arrows and Enter) and
+  the first-run plate at the left edge that ticks off the first three steps. `settings.rs`: the settings and key
+  reference plates, and the new-game card: the map's size (2, 4, 6, 8 or 12 km a side, `MapSize::CHOICES`; the
+  standard 2 km first and chosen by default; `UiState::new_map`), a line saying what the choice is, "Start the new
+  city" (`UiAction::StartNewGame`: `save_load` replaces the world with `World::new_on(seed + 1, map)`, paused, as at
+  the start) and back. Larger maps are offered as they are: a city of hundreds of thousands runs slowly for now.
 - `loading.rs`: a card over the first seconds until `SceneReady`, then a fade.
 - `perf/`, the performance panel (F3: off, small, full):
   - `measure.rs` times frames, the game update and sim steps, and samples the process with `sysinfo` on a worker

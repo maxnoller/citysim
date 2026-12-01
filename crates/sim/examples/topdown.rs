@@ -2853,7 +2853,7 @@ fn square_walk(out: &str, args: &[String]) {
     let mut map = Canvas::new(wpx, hpx - 64, GRASS);
     draw_world_opts(&mut map, &w, &view, true, false);
     if let Some(net) = walk::network(&w) {
-        for e in &net.edges {
+        for e in net.edges() {
             let col = match e.kind {
                 walk::EdgeKind::Square => [245, 205, 60],
                 walk::EdgeKind::Crossing(_) => [235, 235, 235],

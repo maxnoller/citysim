@@ -67,10 +67,12 @@ struct SignalHead {
 #[derive(Default)]
 struct Junctions {
     roads_key: Option<(u64, u64)>,
-    layout: HashMap<NodeId, NodeLayout>,
+    /// The layout update and the sim's control version the furniture was
+    /// last checked against.
+    serial: Option<u64>,
+    control: Option<(u64, u64)>,
     /// Node -> (content hash, furniture entity, head entities).
     spawned: HashMap<NodeId, (u64, Entity, Vec<Entity>)>,
-    since_aspects: f32,
 }
 
 pub struct SignalsPlugin;
@@ -377,33 +379,51 @@ fn sync_junctions(
     mut meshes: ResMut<Assets<Mesh>>,
     mats: Res<WorldMaterials>,
     assets: Res<SignalAssets>,
-    time: Res<Time<Real>>,
     shared: Res<super::roads::SharedLayout>,
 ) {
     let _t = crate::gfx::dev::systimes::time("signals::sync_junctions");
     let world = &sim.world;
     let key = sim.key(world.versions.roads);
-    let roads_changed = state.roads_key != Some(key);
-    // Control can change without a road edit (player override, the
-    // sim's daily auto choice): check a few times a second.
-    state.since_aspects += time.delta_secs();
-    if !roads_changed && state.since_aspects < 0.25 {
+    // Control changes without a road edit (player override, the sim's
+    // daily auto choice) move the sim's control version.
+    let control = (sim.generation, world.traffic.control_version);
+    if (state.roads_key == Some(key) && state.control == Some(control)) || shared.key != Some(key) {
         return;
     }
-    state.since_aspects = 0.0;
     let state = &mut *state;
-    if roads_changed {
-        state.roads_key = Some(key);
-        let layout = super::roads::layout_of(&shared, &sim);
-        state.layout = layout.nodes.into_iter().map(|n| (n.id, n)).collect();
-    }
-    let mut seen: Vec<NodeId> = Vec::new();
-    for n in junction::junction_nodes(world) {
-        let Some(j) = junction::junction(world, n) else {
+    // Which junctions to look at: those the road edit laid out again; every
+    // one for a new world, a missed update or a change of control.
+    let nodes: Vec<NodeId> = match shared.change_since(state.serial) {
+        Some(ch) if state.control == Some(control) => ch.nodes.clone(),
+        _ => {
+            let mut v: Vec<NodeId> = junction::junction_nodes(world).collect();
+            v.extend(state.spawned.keys().copied());
+            v.sort();
+            v.dedup();
+            v
+        }
+    };
+    state.roads_key = Some(key);
+    state.serial = Some(shared.serial);
+    state.control = Some(control);
+    for n in nodes {
+        let spawned = &mut state.spawned;
+        let wanted = world
+            .roads
+            .nodes
+            .get(n)
+            .is_some_and(|x| x.segments.len() >= 3)
+            .then(|| junction::junction(world, n).zip(shared.live.node(n)))
+            .flatten();
+        let Some((j, node)) = wanted else {
+            if let Some((_, e, heads)) = spawned.remove(&n) {
+                commands.entity(e).despawn();
+                for h in heads {
+                    commands.entity(h).despawn();
+                }
+            }
             continue;
         };
-        let Some(node) = state.layout.get(&n) else { continue };
-        let spawned = &mut state.spawned;
         let major: HashMap<SegmentId, bool> = j.arms.iter().map(|a| (a.segment, a.major)).collect();
         let mut h = DefaultHasher::new();
         (j.control == JunctionControl::Signal).hash(&mut h);
@@ -415,7 +435,6 @@ fn sync_junctions(
             a.kind.hash(&mut h);
         }
         let hash = h.finish();
-        seen.push(n);
         if spawned.get(&n).is_some_and(|(old, _, _)| *old == hash) {
             continue;
         }
@@ -454,15 +473,6 @@ fn sync_junctions(
             })
             .collect();
         spawned.insert(n, (hash, e, heads));
-    }
-    let gone: Vec<NodeId> = state.spawned.keys().filter(|n| !seen.contains(n)).copied().collect();
-    for n in gone {
-        if let Some((_, e, heads)) = state.spawned.remove(&n) {
-            commands.entity(e).despawn();
-            for h in heads {
-                commands.entity(h).despawn();
-            }
-        }
     }
 }
 

@@ -128,6 +128,74 @@ impl Bound {
     }
 }
 
+/// What the route bound is made of, kept as segments change: how many
+/// roads that are not highways have each speed limit, and the highways.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Speeds {
+    /// By segment slot: (highway, speed limit, length) when it was counted.
+    by_slot: Vec<Option<(bool, f32, f32)>>,
+    /// Speed limit bits (positive, so ordered as the speeds) -> roads that
+    /// are not highways.
+    city: std::collections::BTreeMap<u32, u32>,
+    highways: std::collections::BTreeSet<crate::roads::SegmentId>,
+}
+
+impl Speeds {
+    pub(crate) fn of(roads: &RoadNetwork) -> Speeds {
+        let mut s = Speeds::default();
+        s.update(roads, roads.segments.keys());
+        s
+    }
+
+    /// Count these segments as they are now.
+    pub(crate) fn update(&mut self, roads: &RoadNetwork, segs: impl IntoIterator<Item = crate::roads::SegmentId>) {
+        for id in segs {
+            let k = crate::idmap::key_index(id);
+            if self.by_slot.len() <= k {
+                self.by_slot.resize(k + 1, None);
+            }
+            if let Some((hw, v, _)) = self.by_slot[k].take() {
+                if hw {
+                    self.highways.retain(|&h| crate::idmap::key_index(h) != k);
+                } else if let Some(c) = self.city.get_mut(&v.to_bits()) {
+                    *c -= 1;
+                    if *c == 0 {
+                        self.city.remove(&v.to_bits());
+                    }
+                }
+            }
+            if let Some(seg) = roads.segments.get(id) {
+                let hw = seg.kind == crate::RoadKind::Highway;
+                self.by_slot[k] = Some((hw, seg.speed_limit, seg.length));
+                if hw {
+                    self.highways.insert(id);
+                } else {
+                    *self.city.entry(seg.speed_limit.to_bits()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    /// [`Bound::of`] these roads (the same arithmetic in the same order).
+    pub(crate) fn bound(&self, roads: &RoadNetwork) -> Bound {
+        let city = self.city.keys().map(|&b| f32::from_bits(b)).fold(0.0f32, f32::max);
+        if city <= 0.0 {
+            return Bound::SAFE;
+        }
+        let slack: f32 = self
+            .highways
+            .iter()
+            .filter_map(|&h| roads.segments.get(h))
+            .filter(|s| s.speed_limit > city)
+            .map(|s| s.length * (1.0 / city - 1.0 / s.speed_limit))
+            .sum();
+        Bound {
+            speed: city.max(balance::STREET_SPEED_LIMIT),
+            slack,
+        }
+    }
+}
+
 impl PathScratch {
     fn prepare(&mut self, n: usize) {
         if self.g.len() < n {

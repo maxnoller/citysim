@@ -323,18 +323,18 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             })
         }
         Command::BulldozeArea { quad } => {
-            on_map(quad)?;
+            on_map(world, quad)?;
             plan_area(world, quad, None)
         }
         &Command::Bulldoze { min, max } => {
             let rect = CellRect::from_corners(min, max)
-                .clamp_to_map()
+                .clamp_to(world.map)
                 .ok_or(CommandError::OutOfBounds)?;
             plan_area(world, &quad_of_rect(rect), Some(rect))
         }
         &Command::SetZone { min, max, zone } => {
             let rect = CellRect::from_corners(min, max)
-                .clamp_to_map()
+                .clamp_to(world.map)
                 .ok_or(CommandError::OutOfBounds)?;
             Ok(zone_list(
                 world,
@@ -343,7 +343,7 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             ))
         }
         Command::ZoneArea { quad, zone } => {
-            on_map(quad)?;
+            on_map(world, quad)?;
             Ok(zone_list(world, crate::zoning::cells_in_quad(world, quad), *zone))
         }
         Command::ZoneCells { cells, zone } => Ok(zone_list(world, cells.clone(), *zone)),
@@ -355,7 +355,7 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
             }
         }
         &Command::SetJunctionControl { cell, control } => {
-            if !cell.in_bounds() {
+            if !cell.in_map(world.map) {
                 return Err(CommandError::OutOfBounds);
             }
             let node = crate::junction::junction_at(world, cell).ok_or(CommandError::NotAJunction(cell))?;
@@ -419,8 +419,8 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
 
 /// An area a tool drew: finite, and no further off the map than a map's
 /// width (refused with `OffMap` at the first point that is not).
-pub(super) fn on_map(quad: &[[f32; 2]; 4]) -> Result<(), CommandError> {
-    let m = crate::MAP_SIZE_M;
+pub(super) fn on_map(world: &World, quad: &[[f32; 2]; 4]) -> Result<(), CommandError> {
+    let m = world.map.size_m();
     let ok = |x: f32| x.is_finite() && (-m..=2.0 * m).contains(&x);
     match quad.iter().find(|p| !ok(p[0]) || !ok(p[1])) {
         Some(p) => Err(CommandError::OffMap {
@@ -447,7 +447,7 @@ pub(super) fn plan_curve(world: &World, curve: Curve, kind: RoadKind, clear: boo
                 p[0][1] + (p[1][1] - p[0][1]) * k as f32 / n as f32,
             ];
             let c = Cell::from_pos(q);
-            if c.in_bounds() && cells.last() != Some(&c) && !cells.contains(&c) {
+            if c.in_map(world.map) && cells.last() != Some(&c) && !cells.contains(&c) {
                 cells.push(c);
             }
         }
@@ -508,7 +508,7 @@ pub(super) fn plan_cell_road(
     if !RoadKind::BUILDABLE.contains(&kind) {
         return Err(CommandError::InvalidRoadKind(kind));
     }
-    if !from.in_bounds() || !to.in_bounds() {
+    if !from.in_map(world.map) || !to.in_map(world.map) {
         return Err(CommandError::OutOfBounds);
     }
     if from == to {
@@ -564,7 +564,7 @@ pub(super) fn plan_area(world: &World, quad: &[[f32; 2]; 4], rect: Option<CellRe
     let mut building_cells = 0u32;
     // Buildings whose corners' box touches the quad's, in id order.
     let mut slots = Vec::new();
-    crate::spatial::buildings(world).query(lo, hi, &mut slots);
+    crate::spatial::buildings_near(world, lo, hi, &mut slots);
     for id in slots.into_iter().filter_map(|k| world.buildings.key_at(k as usize)) {
         let b = &world.buildings[id];
         // Its lot as drawn (on a strip, the lot's own quadrilateral: a

@@ -20,7 +20,8 @@ fn build(w: &mut World, a: [f32; 2], b: [f32; 2], kind: RoadKind) {
 fn interchange() -> (World, [f32; 2], [f32; 2], SegmentId) {
     let mut w = World::new(9);
     w.economy.money = 10_000_000;
-    let end = World::highway_entry_cell()
+    let end = w
+        .highway_entry_cell()
         .offset(balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     let at = |dx: f32, dy: f32| [end[0] + dx, end[1] + dy];

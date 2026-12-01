@@ -672,10 +672,72 @@ impl Leftover {
 /// `(key, signature)`. The signature changes with the face's roads, their
 /// blocks and lattices.
 pub fn leftover_faces(world: &crate::World) -> Vec<((SegmentId, bool), u64)> {
-    use std::hash::{Hash, Hasher};
     let roads = &world.roads;
     let mut seen: std::collections::BTreeSet<Half> = std::collections::BTreeSet::new();
     let mut out = Vec::new();
+    for (s, _) in roads.segments.iter() {
+        for h in [(s, true), (s, false)] {
+            if let Some((k, sig, _)) = face_at(world, h, &mut seen) {
+                out.push((k, sig));
+            }
+        }
+    }
+    out
+}
+
+/// [`leftover_faces`] for the faces bounded by the sides of these
+/// segments only (each face once, in the order found), with the segments
+/// round each: what a renderer that keeps the faces of the whole network
+/// needs to look at again after the roads or blocks of those segments
+/// changed. Key and signature are those [`leftover_faces`] gives.
+pub fn leftover_faces_of(
+    world: &crate::World,
+    segments: impl IntoIterator<Item = SegmentId>,
+) -> Vec<((SegmentId, bool), u64, Vec<SegmentId>)> {
+    let mut seen: std::collections::BTreeSet<Half> = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for s in segments {
+        if !world.roads.segments.contains_key(s) {
+            continue;
+        }
+        for h in [(s, true), (s, false)] {
+            if let Some(f) = face_at(world, h, &mut seen) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// The face that side `h` bounds, unless a face of `seen` already holds it:
+/// its key, signature and segments, when it is a face [`leftover_faces`]
+/// lists (marks its sides seen either way).
+fn face_at(
+    world: &crate::World,
+    h: Half,
+    seen: &mut std::collections::BTreeSet<Half>,
+) -> Option<((SegmentId, bool), u64, Vec<SegmentId>)> {
+    use std::hash::{Hash, Hasher};
+    let roads = &world.roads;
+    if seen.contains(&h) {
+        return None;
+    }
+    let Some(mut face) = walk(roads, h) else {
+        seen.insert(h);
+        return None;
+    };
+    seen.extend(face.iter().copied());
+    // From its key round (the signature must not depend on which side the
+    // face was found from).
+    let k = key(&face);
+    if let Some(at) = face.iter().position(|&x| x == k) {
+        face.rotate_left(at);
+    }
+    let poly = face_polygon(roads, &face)?;
+    let area: f32 = poly_area(&poly);
+    if area <= 0.0 || area > MAX_LEFTOVER_FACE_M2 {
+        return None;
+    }
     // Blocks by segment (they are sorted by segment).
     let blocks = &world.zoning.blocks;
     let of = |s: SegmentId| {
@@ -683,48 +745,28 @@ pub fn leftover_faces(world: &crate::World) -> Vec<((SegmentId, bool), u64)> {
         let e = blocks.partition_point(|b| b.segment <= s);
         &blocks[a..e]
     };
-    for (s, _) in roads.segments.iter() {
-        for h in [(s, true), (s, false)] {
-            if seen.contains(&h) {
-                continue;
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    for &x in &face {
+        x.hash(&mut hs);
+        if let Some(seg) = roads.segments.get(x.0) {
+            seg.serial.hash(&mut hs);
+            for p in seg.curve.p {
+                p[0].to_bits().hash(&mut hs);
+                p[1].to_bits().hash(&mut hs);
             }
-            let Some(face) = walk(roads, h) else {
-                seen.insert(h);
-                continue;
-            };
-            seen.extend(face.iter().copied());
-            let Some(poly) = face_polygon(roads, &face) else {
-                continue;
-            };
-            let area: f32 = poly_area(&poly);
-            if area <= 0.0 || area > MAX_LEFTOVER_FACE_M2 {
-                continue;
+        }
+        for b in of(x.0).iter().filter(|b| b.side == side_of(x)) {
+            (b.lattice, b.min, b.max).hash(&mut hs);
+            if let Some(l) = world.zoning.lattice(b.lattice) {
+                l.origin[0].to_bits().hash(&mut hs);
+                l.origin[1].to_bits().hash(&mut hs);
+                l.u[0].to_bits().hash(&mut hs);
+                l.u[1].to_bits().hash(&mut hs);
+                l.strip.as_ref().map(|st| st.frames.len()).hash(&mut hs);
             }
-            let mut hs = std::collections::hash_map::DefaultHasher::new();
-            for &x in &face {
-                x.hash(&mut hs);
-                if let Some(seg) = roads.segments.get(x.0) {
-                    seg.serial.hash(&mut hs);
-                    for p in seg.curve.p {
-                        p[0].to_bits().hash(&mut hs);
-                        p[1].to_bits().hash(&mut hs);
-                    }
-                }
-                for b in of(x.0).iter().filter(|b| b.side == side_of(x)) {
-                    (b.lattice, b.min, b.max).hash(&mut hs);
-                    if let Some(l) = world.zoning.lattice(b.lattice) {
-                        l.origin[0].to_bits().hash(&mut hs);
-                        l.origin[1].to_bits().hash(&mut hs);
-                        l.u[0].to_bits().hash(&mut hs);
-                        l.u[1].to_bits().hash(&mut hs);
-                        l.strip.as_ref().map(|st| st.frames.len()).hash(&mut hs);
-                    }
-                }
-            }
-            out.push((key(&face), hs.finish()));
         }
     }
-    out
+    Some((key(&face), hs.finish(), face.iter().map(|x| x.0).collect()))
 }
 
 /// The centre line around a face, in order (curves flattened).

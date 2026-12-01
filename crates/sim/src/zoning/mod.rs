@@ -628,6 +628,15 @@ impl Zoning {
         self.blocks.iter().filter(move |b| b.segment == s)
     }
 
+    /// [`Zoning::blocks_of`] found by halving, for when the blocks are in
+    /// segment order (as they are between edits; not while `blocks::sync`
+    /// lays new ones).
+    pub(crate) fn blocks_of_sorted(&self, s: SegmentId) -> &[Block] {
+        let a = self.blocks.partition_point(|b| b.segment < s);
+        let e = a + self.blocks[a..].partition_point(|b| b.segment <= s);
+        &self.blocks[a..e]
+    }
+
     /// Outline of a block in world metres: along its `min[1]` edge from
     /// `min[0]` to `max[0] + 1`, then back along its far edge (4 corners on
     /// a straight lattice, every column boundary on a strip).
@@ -730,7 +739,7 @@ pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     }
     // Other lattices (diagonal roads) give way to the buildings.
     if world.zoning.lattices().nth(1).is_some() {
-        let doomed = crate::blocks::refresh_boxes(world, &[([0.0, 0.0], [crate::MAP_SIZE_M, crate::MAP_SIZE_M])]);
+        let doomed = crate::blocks::refresh_boxes(world, &[([0.0, 0.0], [world.map.size_m(), world.map.size_m()])]);
         if !doomed.is_empty() {
             crate::growth::remove_buildings(world, &doomed);
         }

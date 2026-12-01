@@ -14,8 +14,8 @@
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use citysim_sim::RoadKind;
 use citysim_sim::junction::{self, JunctionControl};
+use citysim_sim::{BuildingId, RoadKind};
 
 use super::buildings::{BuildingEntities, BuildingModels};
 use super::heights;
@@ -528,11 +528,31 @@ struct HighlightState {
         WorldHighlight,
         ActiveTool,
         ToolModes,
-        (u64, u64),
-        (u64, u64),
+        u64,
         Option<JunctionControl>,
+        Vec<Option<Entity>>,
     )>,
     copies: Vec<Entity>,
+    /// The box of what it drew (sim metres): a change of the world there
+    /// draws it again, changes elsewhere leave it.
+    area: Option<(Vec2, Vec2)>,
+}
+
+/// Does a frame's change of the world reach `area` (grown by a few metres)?
+fn changes_reach(changes: &super::follow::WorldChanges, area: Option<(Vec2, Vec2)>) -> bool {
+    use citysim_sim::changes::Dirty;
+    if changes.new_world {
+        return true;
+    }
+    let Some((lo, hi)) = area else { return false };
+    let m = 4.0;
+    changes.dirty.iter().any(|d| match d {
+        Dirty::Clean => false,
+        Dirty::All => true,
+        Dirty::Areas(a) => a
+            .iter()
+            .any(|(alo, ahi)| alo[0] <= hi.x + m && ahi[0] >= lo.x - m && alo[1] <= hi.y + m && ahi[1] >= lo.y - m),
+    })
 }
 
 /// Ground outline + glow copies for what the ui marks.
@@ -550,6 +570,7 @@ fn draw_highlight(
     mut ground: Query<(Entity, &mut Visibility), With<HighlightGround>>,
     mut state: Local<HighlightState>,
     tool_time: Option<Res<super::dev::bench::ToolDrawTime>>,
+    changes: Option<Res<super::follow::WorldChanges>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("guides::draw_highlight");
     let _timed = tool_time.as_deref().map(|t| t.time());
@@ -559,15 +580,24 @@ fn draw_highlight(
         Some(WorldTarget::Junction { node, .. }) => junction::junction_control(world, *node),
         _ => None,
     };
-    let key = (
-        hl.clone(),
-        *tool,
-        *modes,
-        sim.key(world.versions.buildings),
-        sim.key(world.versions.roads),
-        control,
-    );
-    if state.key.as_ref() == Some(&key) {
+    // The building entities the glow copies hang on (a building rebuilt has
+    // a new one, maybe a frame or two after its change).
+    let built = |id: &BuildingId| index.0.get(id).map(|e| e.0);
+    let mut parents: Vec<Option<Entity>> = Vec::new();
+    for t in [&hl.selected, &hl.hovered].into_iter().flatten() {
+        if let WorldTarget::Building(id) = t {
+            parents.push(built(id));
+        }
+    }
+    parents.extend(hl.doomed_buildings.iter().map(built));
+    // Without the change log (tests of a few systems): any change of the
+    // roads or buildings draws it again.
+    let versions = match changes {
+        Some(_) => sim.generation,
+        None => sim.generation ^ world.versions.buildings.rotate_left(20) ^ world.versions.roads.rotate_left(40),
+    };
+    let key = (hl.clone(), *tool, *modes, versions, control, parents);
+    if state.key.as_ref() == Some(&key) && !changes.as_deref().is_some_and(|c| changes_reach(c, state.area)) {
         return;
     }
     state.key = Some(key);
@@ -730,6 +760,10 @@ fn draw_highlight(
             state.copies.push(copy);
         }
     }
+    state.area = m.pos.iter().fold(None, |a: Option<(Vec2, Vec2)>, p| {
+        let q = Vec2::new(p[0], p[2]);
+        Some(a.map_or((q, q), |(lo, hi)| (lo.min(q), hi.max(q))))
+    });
     if m.is_empty() {
         vis.set_if_neq(Visibility::Hidden);
     } else {

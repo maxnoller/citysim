@@ -138,6 +138,10 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
     // Stops and lines on what changed follow first (their vehicles' trips
     // with them).
     crate::transit::roads_changed(world, change.as_ref());
+    // What the edit touched, for the state kept up to date where it did.
+    if let Some(ch) = &change {
+        crate::changes::record_touched(world, ch.segments.iter().copied());
+    }
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     // Cars of a changed box: put back on the lane they came from, or kept
     // in it just past the line.
@@ -405,6 +409,12 @@ pub(crate) fn sync_junctions(world: &mut World) {
             shrunk.push((node.pos, before.dims().reserve_r()));
         }
     }
+    // (Junctions whose node went: what follows the junctions forgets them.)
+    for (n, _) in states.iter() {
+        if !roads.nodes.contains_key(n) {
+            world.cache.touched.pending_nodes.push(n);
+        }
+    }
     states.retain_keys(|n| roads.nodes.contains_key(n));
     inputs.retain_keys(|n| roads.nodes.contains_key(n));
     let mut rebuilt = Vec::new();
@@ -420,11 +430,18 @@ pub(crate) fn sync_junctions(world: &mut World) {
             && !decided.iter().any(|d| d.0 == n)
             && inputs.get(n).is_some_and(|i| i.matches(roads, n))
         {
+            let control = j.control;
             junction::rebuild_unchanged(j);
+            if j.control != control {
+                // (Its control re-resolved: what follows the junctions
+                // looks at it again.)
+                world.cache.touched.pending_nodes.push(n);
+            }
             continue;
         }
         let old = states.remove(n);
         let fresh = junction::build_state(roads, states, n, old.as_ref());
+        world.cache.touched.pending_nodes.push(n);
         if old
             .as_ref()
             .is_none_or(|o| o.arms != fresh.arms || o.movements != fresh.movements)

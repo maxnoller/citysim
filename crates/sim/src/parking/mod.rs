@@ -24,7 +24,6 @@ use crate::{BuildingId, World, Zone, balance, geom};
 
 /// Spatial buckets of kerb spaces, metres.
 const BUCKET_M: f32 = 32.0;
-const BUCKETS: i32 = (crate::MAP_SIZE_M / BUCKET_M) as i32;
 
 /// A car: household and its number (`0..household.cars`).
 pub type CarKey = (HouseholdId, u8);
@@ -130,37 +129,187 @@ pub struct KerbSpot {
     pub walk: [f32; 2],
 }
 
-/// Kerb spaces of the current roads (derived, not saved).
+/// Kerb spaces of the current roads and the public car parks' spaces (derived, not saved). A space keeps its slot
+/// while it exists: a road edit redoes only the streets it touched (`changes::touched_since`), the rest stay as they
+/// are. Searches break ties by key, never by slot.
 #[derive(Debug, Clone, Default)]
 pub struct KerbIndex {
     pub roads_version: u64,
     built: bool,
-    pub spots: Vec<KerbSpot>,
+    /// Spaces by slot (`None`: free for the next).
+    slots: Vec<Option<KerbSpot>>,
+    free_slots: Vec<u32>,
     by_key: BTreeMap<SpotKey, u32>,
     grid: Vec<Vec<u32>>,
-    /// Spaces by segment slot: index range into `spots`.
-    by_seg: Vec<(u32, u32)>,
-    /// Taken (a car on it or on its way), by space index: `Parking::occ` for the kerb.
+    /// Kerb spaces by street, in key order.
+    by_seg: BTreeMap<SegmentId, Vec<u32>>,
+    /// Taken (a car on it or on its way), by slot: `Parking::occ` for these spaces.
     taken: Vec<bool>,
     /// Free spaces per bucket (searches skip full ones).
     free: Vec<u32>,
-    /// Bucket of each space.
+    /// Bucket of each slot.
     bucket_of: Vec<u32>,
-    /// Kerb spaces come first in `spots`; the spaces of public car parks after them.
+    /// Kerb spaces there are.
     pub kerb_count: usize,
-    /// The public car parks the index was made with.
+    /// Spaces of public car parks there are.
+    public_count: usize,
+    /// The public car parks the index was made with, and their spaces' slots.
     parks: Vec<(BuildingId, u32, u32)>,
-    /// Kerb spaces at a stop (`transit`): nobody parks there. For
-    /// `transit.version` `stops_for`.
+    /// Kerb spaces at a stop (`transit`), by slot: nobody parks there.
+    /// For `transit.version` `stops_for` (none again when the spaces
+    /// change).
     blocked: Vec<bool>,
     stops_for: Option<u64>,
+    park_slots: BTreeMap<BuildingId, Vec<u32>>,
+    /// Buckets a side of `grid` (`BUCKET_M`, the map's size).
+    buckets: i32,
+    /// Where it is in what road edits touched, and in the areas they changed.
+    touch: crate::changes::TouchCursor,
+    areas: crate::changes::ChangeCursor,
+}
+
+impl KerbIndex {
+    fn empty(world: &World) -> KerbIndex {
+        KerbIndex {
+            roads_version: world.versions.roads,
+            built: true,
+            buckets: buckets_of(world.map),
+            grid: vec![Vec::new(); (buckets_of(world.map) * buckets_of(world.map)) as usize],
+            free: vec![0; (buckets_of(world.map) * buckets_of(world.map)) as usize],
+            ..Default::default()
+        }
+    }
+
+    /// Every space: kerb spaces and those of public car parks, in key order.
+    pub fn spots(&self) -> impl Iterator<Item = &KerbSpot> + '_ {
+        self.by_key.values().filter_map(|&i| self.get(i))
+    }
+
+    fn get(&self, slot: u32) -> Option<&KerbSpot> {
+        self.slots.get(slot as usize).and_then(|s| s.as_ref())
+    }
+
+    fn add(&mut self, spot: KerbSpot) -> u32 {
+        let slot = match self.free_slots.pop() {
+            Some(i) => i,
+            None => {
+                self.slots.push(None);
+                self.taken.push(false);
+                self.bucket_of.push(0);
+                (self.slots.len() - 1) as u32
+            }
+        };
+        let (bx, by) = bucket(self.buckets, spot.pos);
+        let b = (by * self.buckets + bx) as u32;
+        self.grid[b as usize].push(slot);
+        self.free[b as usize] += 1;
+        self.bucket_of[slot as usize] = b;
+        self.taken[slot as usize] = false;
+        self.by_key.insert(spot.key, slot);
+        if matches!(spot.key, SpotKey::Kerb { .. }) {
+            self.kerb_count += 1;
+        } else {
+            self.public_count += 1;
+        }
+        self.slots[slot as usize] = Some(spot);
+        slot
+    }
+
+    fn remove(&mut self, slot: u32) {
+        let Some(spot) = self.slots.get_mut(slot as usize).and_then(|s| s.take()) else {
+            return;
+        };
+        let b = self.bucket_of[slot as usize] as usize;
+        if let Some(at) = self.grid[b].iter().position(|&x| x == slot) {
+            self.grid[b].swap_remove(at);
+        }
+        if !self.taken[slot as usize] {
+            self.free[b] -= 1;
+        }
+        self.taken[slot as usize] = false;
+        self.by_key.remove(&spot.key);
+        if matches!(spot.key, SpotKey::Kerb { .. }) {
+            self.kerb_count -= 1;
+        } else {
+            self.public_count -= 1;
+        }
+        self.free_slots.push(slot);
+    }
+
+    /// Put the spaces of one street or car park in place of `old` (slots): the same keys keep their slots (and
+    /// whether they are taken), moved where the new space is. The new slots, in `new`'s order.
+    fn replace(&mut self, old: Vec<u32>, new: Vec<KerbSpot>) -> Vec<u32> {
+        let mut by_key: BTreeMap<SpotKey, u32> = old
+            .into_iter()
+            .filter_map(|i| self.get(i).map(|s| (s.key, i)))
+            .collect();
+        let mut out = Vec::with_capacity(new.len());
+        for spot in new {
+            match by_key.remove(&spot.key) {
+                Some(i) => {
+                    let (bx, by) = bucket(self.buckets, spot.pos);
+                    let b = (by * self.buckets + bx) as u32;
+                    let was = self.bucket_of[i as usize];
+                    if b != was {
+                        if let Some(at) = self.grid[was as usize].iter().position(|&x| x == i) {
+                            self.grid[was as usize].swap_remove(at);
+                        }
+                        self.grid[b as usize].push(i);
+                        if !self.taken[i as usize] {
+                            self.free[was as usize] -= 1;
+                            self.free[b as usize] += 1;
+                        }
+                        self.bucket_of[i as usize] = b;
+                    }
+                    self.slots[i as usize] = Some(spot);
+                    out.push(i);
+                }
+                None => out.push(self.add(spot)),
+            }
+        }
+        for (_, i) in by_key {
+            self.remove(i);
+        }
+        out
+    }
 }
 
 /// A building's lot spaces and the building fields they follow.
 #[derive(Debug, Clone, Default)]
 struct LotEntry {
     sig: [u32; 7],
+    /// `lot_front` of the building it was worked out for.
+    front: [f32; 2],
     spots: Vec<([f32; 2], f32)>,
+}
+
+/// The point a lot's spaces look for their street from (the middle of its front edge).
+fn lot_front(b: &crate::Building) -> [f32; 2] {
+    let f = b.front_dir();
+    let (_, depth) = b.size();
+    let c = b.center();
+    [
+        c[0] + f[0] * depth as f32 * crate::CELL_SIZE * 0.5,
+        c[1] + f[1] * depth as f32 * crate::CELL_SIZE * 0.5,
+    ]
+}
+
+/// Bucket size of [`LotGrid`], metres.
+const LOT_GRID_M: f32 = 64.0;
+
+/// The buildings with lot spaces worked out, by the bucket of their lot's front (`lot_front`): a road edit finds
+/// those whose street may have changed.
+type LotGrid = BTreeMap<(i32, i32), std::collections::BTreeSet<BuildingId>>;
+
+fn lot_bucket(p: [f32; 2]) -> (i32, i32) {
+    let t = |v: f32| {
+        if v.is_finite() {
+            libm::floorf(v / LOT_GRID_M) as i32
+        } else {
+            i32::MIN
+        }
+    };
+    (t(p[0]), t(p[1]))
 }
 
 fn lot_sig(b: &crate::Building) -> [u32; 7] {
@@ -188,9 +337,10 @@ pub struct Parking {
     /// Which car stands on (or is coming to) each space (derived from the cars and trips).
     pub occ: BTreeMap<SpotKey, CarKey>,
     pub index: KerbIndex,
-    /// Lot spaces by building, with what they were worked out from (derived;
-    /// by slot: checked for every building whenever one changes).
+    /// Lot spaces by building, with what they were worked out from (derived), and the buildings by where their lot
+    /// looks for its street.
     lots: crate::side::SideTable<BuildingId, LotEntry>,
+    lot_grid: LotGrid,
     /// Bumped whenever a car parks or leaves (renderers).
     pub version: u64,
     /// `occ` matches the cars (false after a load).
@@ -257,88 +407,98 @@ pub fn bay_out(bays: &[(f32, f32)], d: f32) -> f32 {
     0.0
 }
 
-fn bucket(p: [f32; 2]) -> (i32, i32) {
+fn bucket(n: i32, p: [f32; 2]) -> (i32, i32) {
     (
-        ((p[0] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
-        ((p[1] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
+        ((p[0] / BUCKET_M) as i32).clamp(0, n - 1),
+        ((p[1] / BUCKET_M) as i32).clamp(0, n - 1),
     )
 }
 
-fn build_index(world: &World) -> KerbIndex {
-    let mut ix = KerbIndex {
-        roads_version: world.versions.roads,
-        built: true,
-        grid: vec![Vec::new(); (BUCKETS * BUCKETS) as usize],
-        by_seg: vec![(0, 0); world.roads.segments.slot_count()],
-        ..Default::default()
+/// Buckets a side of the kerb index on a map.
+fn buckets_of(map: crate::MapSize) -> i32 {
+    (map.size_m() / BUCKET_M) as i32
+}
+
+/// The kerb spaces of street `s` (none for another kind of road, or a road that is gone), in key order.
+fn street_spots(world: &World, s: SegmentId) -> Vec<KerbSpot> {
+    let mut out = Vec::new();
+    let Some(seg) = world.roads.segments.get(s) else {
+        return out;
     };
-    for (s, seg) in world.roads.segments.iter() {
-        let start = ix.spots.len() as u32;
-        let bays = kerb_bays(world, s);
-        let h = seg.kind.half_width_m();
-        let pave = crate::walk::pavement_m(seg.kind);
-        for (side, runs) in bays.iter().enumerate() {
-            let sign = if side == 1 { 1.0 } else { -1.0 };
-            let mut k = 0u16;
-            for &(a, b) in runs {
-                let usable = b - a - 2.0 * balance::KERB_RAMP_M;
-                let n = (usable / balance::KERB_SPOT_M).floor() as usize;
-                let pad = (usable - n as f32 * balance::KERB_SPOT_M) * 0.5 + balance::KERB_RAMP_M;
-                for i in 0..n {
-                    let d = a + pad + (i as f32 + 0.5) * balance::KERB_SPOT_M;
-                    let p = seg.pose(d, sign * (h + balance::KERB_BAY_W_M * 0.5));
-                    let w = seg.pose(d, sign * (h + balance::KERB_BAY_W_M + pave * 0.5));
-                    // Cars on the right of `a -> b` face `b`; on the left, `a`.
-                    let dir = if side == 1 { p.dir } else { [-p.dir[0], -p.dir[1]] };
-                    let key = SpotKey::Kerb {
-                        segment: s,
-                        side: side as u8,
-                        k,
-                    };
-                    k += 1;
-                    let i = ix.spots.len() as u32;
-                    ix.spots.push(KerbSpot {
-                        key,
-                        pos: p.pos,
-                        heading: libm::atan2f(dir[1], dir[0]),
-                        walk: w.pos,
-                    });
-                    ix.by_key.insert(key, i);
-                    let (bx, by) = bucket(p.pos);
-                    ix.grid[(by * BUCKETS + bx) as usize].push(i);
-                }
+    let bays = kerb_bays(world, s);
+    let h = seg.kind.half_width_m();
+    let pave = crate::walk::pavement_m(seg.kind);
+    for (side, runs) in bays.iter().enumerate() {
+        let sign = if side == 1 { 1.0 } else { -1.0 };
+        let mut k = 0u16;
+        for &(a, b) in runs {
+            let usable = b - a - 2.0 * balance::KERB_RAMP_M;
+            let n = (usable / balance::KERB_SPOT_M).floor() as usize;
+            let pad = (usable - n as f32 * balance::KERB_SPOT_M) * 0.5 + balance::KERB_RAMP_M;
+            for i in 0..n {
+                let d = a + pad + (i as f32 + 0.5) * balance::KERB_SPOT_M;
+                let p = seg.pose(d, sign * (h + balance::KERB_BAY_W_M * 0.5));
+                let w = seg.pose(d, sign * (h + balance::KERB_BAY_W_M + pave * 0.5));
+                // Cars on the right of `a -> b` face `b`; on the left, `a`.
+                let dir = if side == 1 { p.dir } else { [-p.dir[0], -p.dir[1]] };
+                let key = SpotKey::Kerb {
+                    segment: s,
+                    side: side as u8,
+                    k,
+                };
+                k += 1;
+                out.push(KerbSpot {
+                    key,
+                    pos: p.pos,
+                    heading: libm::atan2f(dir[1], dir[0]),
+                    walk: w.pos,
+                });
             }
         }
-        ix.by_seg[key_index(s)] = (start, ix.spots.len() as u32);
     }
-    // Car parks and garages the player placed: public spaces, found as the kerb's are; people walk from their door.
-    ix.kerb_count = ix.spots.len();
-    ix.parks = parks_sig(world);
-    for (b, door, spots) in public_parks(world) {
-        for (k, (pos, heading)) in spots.into_iter().enumerate() {
-            let key = SpotKey::Lot {
+    out
+}
+
+/// The spaces of the public car park `b` (none if it is not one), in key order; people walk from its door.
+fn park_spots(world: &World, b: BuildingId) -> Vec<KerbSpot> {
+    let Some(bb) = world
+        .buildings
+        .get(b)
+        .filter(|x| x.placed.is_some_and(|p| p.facility.is_parking()))
+    else {
+        return Vec::new();
+    };
+    let door = crate::services::door_point(bb);
+    compute_lot_spots(world, b)
+        .into_iter()
+        .enumerate()
+        .map(|(k, (pos, heading))| KerbSpot {
+            key: SpotKey::Lot {
                 building: b,
                 k: k as u16,
-            };
-            let i = ix.spots.len() as u32;
-            ix.spots.push(KerbSpot {
-                key,
-                pos,
-                heading,
-                walk: door,
-            });
-            ix.by_key.insert(key, i);
-            let (bx, by) = bucket(pos);
-            ix.grid[(by * BUCKETS + bx) as usize].push(i);
+            },
+            pos,
+            heading,
+            walk: door,
+        })
+        .collect()
+}
+
+/// The kerb spaces of every street and the public car parks' spaces (taken spaces are marked by the occupancy).
+fn build_index(world: &World) -> KerbIndex {
+    let mut ix = KerbIndex::empty(world);
+    for s in world.roads.segments.keys() {
+        let spots = street_spots(world, s);
+        if !spots.is_empty() {
+            let slots = ix.replace(Vec::new(), spots);
+            ix.by_seg.insert(s, slots);
         }
     }
-    ix.taken = vec![false; ix.spots.len()];
-    ix.free = ix.grid.iter().map(|b| b.len() as u32).collect();
-    ix.bucket_of = vec![0; ix.spots.len()];
-    for (b, list) in ix.grid.iter().enumerate() {
-        for &i in list {
-            ix.bucket_of[i as usize] = b as u32;
-        }
+    // Car parks and garages the player placed: public spaces, found as the kerb's are.
+    ix.parks = parks_sig(world);
+    for &(b, _, _) in &ix.parks.clone() {
+        let slots = ix.replace(Vec::new(), park_spots(world, b));
+        ix.park_slots.insert(b, slots);
     }
     ix
 }
@@ -359,107 +519,331 @@ fn mark(p: &mut Parking, s: SpotKey, taken: bool) {
     }
 }
 
+/// What a road edit made of the parking spaces near it (see [`ensure`]).
+struct Touched {
+    /// Streets whose kerb spaces were made again.
+    streets: std::collections::BTreeSet<SegmentId>,
+    /// Buildings whose lot spaces were worked out again, and car parks whose spaces were.
+    lots: std::collections::BTreeSet<BuildingId>,
+}
+
+/// How far from a lot's front (`lot_front`) a road edit can change the street its spaces look for
+/// (`Derived::access_near` searches `ACCESS_SEARCH_CELLS` cells round its cell), with room to spare.
+const LOT_REACH_M: f32 = (balance::ACCESS_SEARCH_CELLS as f32 + 2.0) * crate::CELL_SIZE * 1.5;
+
+/// The road edits since the index was made, where they happened: the streets they touched made again, the car
+/// parks' spaces made again, the lot spaces near them forgotten (worked out again below). `None`: the record cannot
+/// say (make everything again).
+fn update_local(world: &mut World) -> Option<Touched> {
+    let mut touch = world.parking.index.touch;
+    let mut areas = world.parking.index.areas;
+    let touched = crate::changes::touched_since(world, &mut touch);
+    let dirty = world.changes_since(&mut areas);
+    world.parking.index.touch = touch;
+    world.parking.index.areas = areas;
+    let (segs, nodes) = touched?;
+    let mut boxes: Vec<crate::changes::Area> = match &dirty[crate::changes::Kind::Roads as usize] {
+        crate::changes::Dirty::Clean => Vec::new(),
+        crate::changes::Dirty::Areas(a) => a.clone(),
+        crate::changes::Dirty::All => return None,
+    };
+    // Streets: those the edits made, changed or removed, and those of junctions built again (their stop lines and
+    // zebras may have moved).
+    let mut streets: std::collections::BTreeSet<SegmentId> = segs.into_iter().collect();
+    for n in nodes {
+        if let Some(node) = world.roads.nodes.get(n) {
+            boxes.push((node.pos, node.pos));
+            streets.extend(node.segments.iter().copied());
+        }
+    }
+    for &s in &streets {
+        if let Some(seg) = world.roads.segments.get(s) {
+            boxes.push(seg.curve.bounds());
+        }
+        let old = world.parking.index.by_seg.remove(&s).unwrap_or_default();
+        let new = street_spots(world, s);
+        let slots = world.parking.index.replace(old, new);
+        if !slots.is_empty() {
+            world.parking.index.by_seg.insert(s, slots);
+        }
+    }
+    // Car parks: their spaces made again (few; their lots follow the zoning).
+    let mut lots = std::collections::BTreeSet::new();
+    for (b, _, _) in world.parking.index.parks.clone() {
+        let old = world.parking.index.park_slots.remove(&b).unwrap_or_default();
+        let new = park_spots(world, b);
+        let same = old.len() == new.len()
+            && old
+                .iter()
+                .zip(&new)
+                .all(|(&i, n)| world.parking.index.get(i) == Some(n));
+        if !same {
+            lots.insert(b);
+        }
+        let slots = world.parking.index.replace(old, new);
+        world.parking.index.park_slots.insert(b, slots);
+    }
+    // Lots whose street may be another now, or whose street's bays changed: forgotten.
+    let p = &mut world.parking;
+    for (lo, hi) in boxes {
+        let (lo, hi) = (
+            [lo[0] - LOT_REACH_M, lo[1] - LOT_REACH_M],
+            [hi[0] + LOT_REACH_M, hi[1] + LOT_REACH_M],
+        );
+        let (b0, b1) = (lot_bucket(lo), lot_bucket(hi));
+        if b0.0 == i32::MIN || b1.0 == i32::MIN || b0.1 == i32::MIN || b1.1 == i32::MIN {
+            return None;
+        }
+        // (Far too large a box: the edit covers the map.)
+        if (b1.0 as i64 - b0.0 as i64 + 1) * (b1.1 as i64 - b0.1 as i64 + 1) > 1 << 16 {
+            return None;
+        }
+        for bx in b0.0..=b1.0 {
+            for (_, ids) in p.lot_grid.range((bx, b0.1)..=(bx, b1.1)) {
+                lots.extend(ids.iter().copied());
+            }
+        }
+    }
+    for &b in &lots {
+        forget_lot(p, b);
+    }
+    Some(Touched { streets, lots })
+}
+
+/// Forget the lot spaces worked out for building `b`.
+fn forget_lot(p: &mut Parking, b: BuildingId) {
+    if let Some(e) = p.lots.remove(b) {
+        let k = lot_bucket(e.front);
+        if let Some(ids) = p.lot_grid.get_mut(&k) {
+            ids.remove(&b);
+            if ids.is_empty() {
+                p.lot_grid.remove(&k);
+            }
+        }
+    }
+}
+
+/// Remember the lot spaces of building `b`.
+fn remember_lot(p: &mut Parking, b: BuildingId, e: LotEntry) -> Option<LotEntry> {
+    let old = p.lots.remove(b);
+    if let Some(o) = &old {
+        let k = lot_bucket(o.front);
+        if let Some(ids) = p.lot_grid.get_mut(&k) {
+            ids.remove(&b);
+            if ids.is_empty() {
+                p.lot_grid.remove(&k);
+            }
+        }
+    }
+    p.lot_grid.entry(lot_bucket(e.front)).or_default().insert(b);
+    p.lots.insert(b, e);
+    old
+}
+
 /// The kerb spaces of the current roads, the space occupancy, and lot spaces of changed buildings checked.
 pub(crate) fn ensure(world: &mut World) {
+    let mut local: Option<Touched> = None;
     if world.parking.index.roads_version != world.versions.roads || !world.parking.index.built {
         // (Bays follow the junctions' stop lines and zebras.)
         crate::traffic::sync_junctions(world);
         let rebuilt = world.parking.index.built;
-        world.parking.index = build_index(world);
-        // Lot spaces follow the kerb bays in front of them.
-        world.parking.lots = Default::default();
-        world.parking.buildings_checked = 0;
-        if rebuilt {
-            world.parking.occ_ok = false;
+        local = if rebuilt {
+            let _p = crate::prof::span("parking.local");
+            update_local(world)
+        } else {
+            None
+        };
+        if local.is_some() {
+            // (The kerb at stops is looked at again: its spaces moved.)
+            world.parking.index.stops_for = None;
         }
+        if local.is_none() {
+            // Everything again, and where the next edits are is followed from now.
+            let mut index = build_index(world);
+            let _ = crate::changes::touched_since(world, &mut index.touch);
+            let _ = world.changes_since(&mut index.areas);
+            world.parking.index = index;
+            // Lot spaces follow the kerb bays in front of them.
+            world.parking.lots = Default::default();
+            world.parking.lot_grid.clear();
+            world.parking.buildings_checked = 0;
+            if rebuilt {
+                world.parking.occ_ok = false;
+            }
+        }
+        world.parking.index.roads_version = world.versions.roads;
     }
-    if world.parking.buildings_checked != world.versions.buildings && parks_sig(world) != world.parking.index.parks {
+    let parks_changed = world.parking.buildings_checked != world.versions.buildings && {
+        let _p = crate::prof::span("parking.parks");
+        parks_sig(world) != world.parking.index.parks
+    };
+    if parks_changed {
         // A car park placed or taken down: its spaces join or leave the public ones.
-        world.parking.index = build_index(world);
+        let mut index = build_index(world);
+        index.touch = world.parking.index.touch;
+        index.areas = world.parking.index.areas;
+        world.parking.index = index;
         world.parking.occ_ok = false;
     }
-    if world.parking.buildings_checked != world.versions.buildings {
-        world.parking.buildings_checked = world.versions.buildings;
-        // Lots whose building changed or went: cars on them park again.
-        let mut changed: Vec<BuildingId> = Vec::new();
-        let mut lots = std::mem::take(&mut world.parking.lots);
-        lots.retain_keys(|b| {
-            let keep = world.buildings.contains_key(b);
-            if !keep {
-                changed.push(b);
-            }
-            keep
-        });
-        for (id, b) in world.buildings.iter() {
-            let sig = lot_sig(b);
-            let old = lots.get(id);
-            if old.is_some_and(|e| e.sig == sig) {
-                continue;
-            }
-            if old.is_some() {
-                changed.push(id);
-            }
-            lots.insert(
-                id,
-                LotEntry {
-                    sig,
-                    spots: compute_lot_spots(world, id),
-                },
-            );
-        }
-        world.parking.lots = lots;
-        if !changed.is_empty() && world.parking.occ_ok {
-            let moved: Vec<CarKey> = world
-                .parking
-                .cars
-                .iter()
-                .filter(
-                    |(_, c)| matches!(c.at, CarAt::Spot(SpotKey::Lot { building, .. }) if changed.contains(&building)),
-                )
-                .map(|(&k, _)| k)
-                .collect();
-            for k in moved {
-                let CarAt::Spot(s) = world.parking.cars[&k].at else {
-                    continue;
+    // Lots forgotten by a road edit: worked out again now (their cars are looked at below).
+    if let Some(t) = &local {
+        for &b in &t.lots {
+            if let Some(bb) = world.buildings.get(b) {
+                let e = LotEntry {
+                    sig: lot_sig(bb),
+                    front: lot_front(bb),
+                    spots: compute_lot_spots(world, b),
                 };
-                if spot_pose(world, s).is_none() {
-                    let p = last_pos(world, s);
-                    let at = p
-                        .and_then(|p| nearest_free_kerb(world, p, balance::PARK_WALK_MAX_M))
-                        .map_or(CarAt::Away, |(s, _)| CarAt::Spot(s));
-                    put(world, k, at);
-                }
-            }
-            // Spaces held for cars on their way that are gone: they look again.
-            let lost: Vec<(CitizenId, SpotKey, CarKey)> = world
-                .parking
-                .trips
-                .iter()
-                .filter_map(|(&c, t)| t.held().map(|s| (c, s, t.car)))
-                .filter(|&(_, s, _)| matches!(s, SpotKey::Lot { building, .. } if changed.contains(&building)))
-                .collect();
-            for (c, s, car) in lost {
-                if spot_pose(world, s).is_some() {
-                    continue;
-                }
-                release_hold(world, s, car);
-                if let Some(t) = world.parking.trips.get_mut(&c) {
-                    if t.leg == Leg::ToCar {
-                        t.then = Leg::Driving;
-                    } else {
-                        t.leg = Leg::Driving;
-                    }
-                }
+                remember_lot(&mut world.parking, b, e);
             }
         }
     }
+    let mut changed: Vec<BuildingId> = Vec::new();
+    if world.parking.buildings_checked != world.versions.buildings {
+        let _p = crate::prof::span("parking.lots");
+        world.parking.buildings_checked = world.versions.buildings;
+        // Lots whose building changed or went: cars on them park again.
+        let gone: Vec<BuildingId> = world
+            .parking
+            .lots
+            .iter()
+            .map(|(b, _)| b)
+            .filter(|&b| !world.buildings.contains_key(b))
+            .collect();
+        for &b in &gone {
+            forget_lot(&mut world.parking, b);
+        }
+        changed.extend(gone);
+        let ids: Vec<BuildingId> = world.buildings.keys().collect();
+        for id in ids {
+            let b = &world.buildings[id];
+            let sig = lot_sig(b);
+            if world.parking.lots.get(id).is_some_and(|e| e.sig == sig) {
+                continue;
+            }
+            let e = LotEntry {
+                sig,
+                front: lot_front(b),
+                spots: compute_lot_spots(world, id),
+            };
+            if remember_lot(&mut world.parking, id, e).is_some() {
+                changed.push(id);
+            }
+        }
+    }
+    let _p = crate::prof::span("parking.occ");
     if !world.parking.occ_ok {
         rebuild_occ(world);
+    } else if let Some(mut t) = local {
+        // A road edit's spaces and the changed lots together, car by car, as a rebuild of the occupancy would.
+        t.lots.extend(changed);
+        repair_occ(world, &t);
+    } else if !changed.is_empty() {
+        let moved: Vec<CarKey> = world
+            .parking
+            .cars
+            .iter()
+            .filter(|(_, c)| matches!(c.at, CarAt::Spot(SpotKey::Lot { building, .. }) if changed.contains(&building)))
+            .map(|(&k, _)| k)
+            .collect();
+        for k in moved {
+            let CarAt::Spot(s) = world.parking.cars[&k].at else {
+                continue;
+            };
+            if spot_pose(world, s).is_none() {
+                let p = last_pos(world, s);
+                let at = p
+                    .and_then(|p| nearest_free_kerb(world, p, balance::PARK_WALK_MAX_M))
+                    .map_or(CarAt::Away, |(s, _)| CarAt::Spot(s));
+                put(world, k, at);
+            }
+        }
+        // Spaces held for cars on their way that are gone: they look again.
+        let lost: Vec<(CitizenId, SpotKey, CarKey)> = world
+            .parking
+            .trips
+            .iter()
+            .filter_map(|(&c, t)| t.held().map(|s| (c, s, t.car)))
+            .filter(|&(_, s, _)| matches!(s, SpotKey::Lot { building, .. } if changed.contains(&building)))
+            .collect();
+        for (c, s, car) in lost {
+            if spot_pose(world, s).is_some() {
+                continue;
+            }
+            release_hold(world, s, car);
+            if let Some(t) = world.parking.trips.get_mut(&c) {
+                if t.leg == Leg::ToCar {
+                    t.then = Leg::Driving;
+                } else {
+                    t.leg = Leg::Driving;
+                }
+            }
+        }
     }
     // The kerb at stops (after the spaces and who stands where are known).
     if world.parking.index.stops_for != Some(world.transit.version) {
         block_stops(world);
     }
+}
+
+/// [`rebuild_occ`] for the spaces a road edit touched (`t`), the rest standing as they are: what a rebuild gives
+/// while the occupancy is kept (every other space keeps its car).
+fn repair_occ(world: &mut World, t: &Touched) {
+    // The spaces taken on the streets and lots made again that are gone (the occupancy lists every car standing on
+    // a space and every space held for one: `check_index`).
+    let mut lost: Vec<(SpotKey, CarKey)> = Vec::new();
+    let occ = &world.parking.occ;
+    for &segment in &t.streets {
+        let lo = SpotKey::Kerb { segment, side: 0, k: 0 };
+        let hi = SpotKey::Kerb {
+            segment,
+            side: u8::MAX,
+            k: u16::MAX,
+        };
+        lost.extend(occ.range(lo..=hi).map(|(&s, &k)| (s, k)));
+    }
+    for &building in &t.lots {
+        let lo = SpotKey::Lot { building, k: 0 };
+        let hi = SpotKey::Lot { building, k: u16::MAX };
+        lost.extend(occ.range(lo..=hi).map(|(&s, &k)| (s, k)));
+    }
+    lost.retain(|&(s, _)| spot_pose(world, s).is_none());
+    // Cars standing there park again (in car order); spaces held for cars on their way are let go and their drivers
+    // look again.
+    let mut homeless: Vec<(CarKey, Option<[f32; 2]>)> = Vec::new();
+    let mut held: Vec<(SpotKey, CarKey)> = Vec::new();
+    for &(s, k) in &lost {
+        world.parking.occ.remove(&s);
+        mark(&mut world.parking, s, false);
+        if world.parking.cars.get(&k).is_some_and(|c| c.at == CarAt::Spot(s)) {
+            homeless.push((k, last_pos(world, s)));
+        } else {
+            held.push((s, k));
+        }
+    }
+    homeless.sort_by_key(|h| h.0);
+    if !held.is_empty() {
+        for tr in world.parking.trips.values_mut() {
+            if tr.held().is_some_and(|s| held.contains(&(s, tr.car))) {
+                // Look again.
+                if tr.leg == Leg::ToCar {
+                    tr.then = Leg::Driving;
+                } else {
+                    tr.leg = Leg::Driving;
+                }
+            }
+        }
+    }
+    for (k, p) in homeless {
+        let at = match p {
+            Some(p) => {
+                nearest_free_kerb(world, p, balance::PARK_WALK_MAX_M).map_or(CarAt::Away, |(s, _)| CarAt::Spot(s))
+            }
+            None => CarAt::Away,
+        };
+        put(world, k, at);
+    }
+    world.parking.version += 1;
 }
 
 /// Every space taken in the occupancy (while it is kept up to date) is the
@@ -769,19 +1153,6 @@ pub fn spot_height(world: &World, s: SpotKey) -> f32 {
     (k as usize / per_deck) as f32 * DECK_M
 }
 
-/// A space: a car's centre and heading.
-type Space = ([f32; 2], f32);
-
-/// The public car parks and garages: id, the pavement point at their door, and their spaces.
-fn public_parks(world: &World) -> Vec<(BuildingId, [f32; 2], Vec<Space>)> {
-    world
-        .buildings
-        .iter()
-        .filter(|(_, b)| b.placed.is_some_and(|p| p.facility.is_parking()))
-        .map(|(id, b)| (id, crate::services::door_point(b), compute_lot_spots(world, id)))
-        .collect()
-}
-
 /// What the public car parks are (their spaces follow it).
 fn parks_sig(world: &World) -> Vec<(BuildingId, u32, u32)> {
     world
@@ -797,7 +1168,7 @@ pub fn spot_pose(world: &World, s: SpotKey) -> Option<([f32; 2], f32)> {
     match s {
         SpotKey::Kerb { .. } => {
             let i = *world.parking.index.by_key.get(&s)?;
-            let k = &world.parking.index.spots[i as usize];
+            let k = world.parking.index.get(i)?;
             Some((k.pos, k.heading))
         }
         SpotKey::Lot { building, k } => lot_spot(world, building, k as usize),
@@ -807,7 +1178,7 @@ pub fn spot_pose(world: &World, s: SpotKey) -> Option<([f32; 2], f32)> {
 /// The kerb space `s`, if it exists.
 pub fn kerb_spot(world: &World, s: SpotKey) -> Option<&KerbSpot> {
     let i = *world.parking.index.by_key.get(&s)?;
-    world.parking.index.spots.get(i as usize)
+    world.parking.index.get(i)
 }
 
 /// The nearest free kerb space within `r` metres of `p` (one across the street counts `PARK_ACROSS_M` further), and
@@ -817,9 +1188,10 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
     if ix.grid.is_empty() {
         return None;
     }
-    let (bx, by) = bucket(p);
+    let n = ix.buckets;
+    let (bx, by) = bucket(n, p);
     // Public car parks are worth a longer walk than a kerb space.
-    let public = if ix.spots.len() > ix.kerb_count {
+    let public = if ix.public_count > 0 {
         balance::PARK_PUBLIC_WALK_M.max(r)
     } else {
         r
@@ -831,18 +1203,18 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
         if best.is_some_and(|b| b.0 < ((ring - 1).max(0) as f32 * BUCKET_M - balance::PARK_ACROSS_M).max(0.0)) {
             break;
         }
-        for y in (by - ring).max(0)..=(by + ring).min(BUCKETS - 1) {
-            for x in (bx - ring).max(0)..=(bx + ring).min(BUCKETS - 1) {
+        for y in (by - ring).max(0)..=(by + ring).min(n - 1) {
+            for x in (bx - ring).max(0)..=(bx + ring).min(n - 1) {
                 if (x - bx).abs() != ring && (y - by).abs() != ring {
                     continue;
                 }
-                if ix.free[(y * BUCKETS + x) as usize] == 0 {
+                if ix.free[(y * n + x) as usize] == 0 {
                     continue;
                 }
-                for &i in &ix.grid[(y * BUCKETS + x) as usize] {
-                    let s = &ix.spots[i as usize];
+                for &i in &ix.grid[(y * n + x) as usize] {
+                    let Some(s) = ix.get(i) else { continue };
                     let d = geom::dist(p, s.pos);
-                    let kerb = (i as usize) < ix.kerb_count;
+                    let kerb = matches!(s.key, SpotKey::Kerb { .. });
                     if d > if kerb { r } else { public }
                         || ix.taken[i as usize]
                         || ix.blocked.get(i as usize).copied().unwrap_or(false)
@@ -869,7 +1241,7 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
 /// served on. Cars standing there park again nearby (or go out of sight).
 fn block_stops(world: &mut World) {
     let ix = &world.parking.index;
-    let mut blocked = vec![false; ix.spots.len()];
+    let mut blocked = vec![false; ix.slots.len()];
     for (sid, st) in world.transit.stops.iter() {
         let sides = crate::transit::stop_sides(world, sid);
         let long = world
@@ -880,11 +1252,11 @@ fn block_stops(world: &mut World) {
             .map(|l| l.fleet.class().dims()[0])
             .fold(0.0f32, f32::max);
         let reach = long * 0.5 + balance::STOP_KERB_CLEAR_M;
-        let Some(&(a, b)) = ix.by_seg.get(key_index(st.segment)) else {
+        let Some(list) = ix.by_seg.get(&st.segment) else {
             continue;
         };
-        for i in a..b {
-            let sp = &ix.spots[i as usize];
+        for &i in list {
+            let Some(sp) = ix.get(i) else { continue };
             let SpotKey::Kerb { side, .. } = sp.key else { continue };
             if !sides[usize::from(side == 1)] {
                 continue;
@@ -1305,9 +1677,11 @@ pub struct ParkingTotals {
 /// The city's parking totals: O(spaces + cars); for a panel, not every frame.
 pub fn totals(world: &World) -> ParkingTotals {
     let ix = &world.parking.index;
-    let kerb_taken = ix.taken[..ix.kerb_count.min(ix.taken.len())]
+    let kerb_taken = ix
+        .by_key
         .iter()
-        .filter(|&&t| t)
+        .filter(|(k, _)| matches!(k, SpotKey::Kerb { .. }))
+        .filter(|&(_, &i)| ix.taken[i as usize])
         .count() as u32;
     let lot_all: u32 = world.buildings.keys().map(|b| lot_len(world, b) as u32).sum();
     let lot_taken = world
@@ -1366,14 +1740,15 @@ pub fn taken(world: &World, s: SpotKey) -> bool {
 /// Kerb spaces of street `s`: (taken, all).
 pub fn segment_use(world: &World, s: SegmentId) -> (u32, u32) {
     let ix = &world.parking.index;
-    let Some(&(a, b)) = ix.by_seg.get(key_index(s)) else {
+    let Some(slots) = ix.by_seg.get(&s) else {
         return (0, 0);
     };
-    let used = ix.spots[a as usize..b as usize]
+    let used = slots
         .iter()
+        .filter_map(|&i| ix.get(i))
         .filter(|x| world.parking.occ.contains_key(&x.key))
         .count();
-    (used as u32, b - a)
+    (used as u32, slots.len() as u32)
 }
 
 /// Spaces on building `b`'s lot: (taken, all).
@@ -1477,4 +1852,104 @@ impl ParkingSave {
         world.parking.stats = self.stats;
         world.parking.occ_ok = false;
     }
+}
+
+/// The kerb index, the lot spaces and the occupancy, as kept up to date after edits, against the same made from
+/// nothing (for tests: `World::check_derived`). Only once `ensure` has run for these roads and buildings.
+pub(crate) fn check_index(world: &World) -> Result<(), String> {
+    let p = &world.parking;
+    if !p.index.built
+        || p.index.roads_version != world.versions.roads
+        || p.buildings_checked != world.versions.buildings
+    {
+        return Ok(());
+    }
+    let fresh = build_index(world);
+    let spots = |ix: &KerbIndex| -> BTreeMap<SpotKey, [u32; 5]> {
+        ix.spots()
+            .map(|s| {
+                (
+                    s.key,
+                    [
+                        s.pos[0].to_bits(),
+                        s.pos[1].to_bits(),
+                        s.heading.to_bits(),
+                        s.walk[0].to_bits(),
+                        s.walk[1].to_bits(),
+                    ],
+                )
+            })
+            .collect()
+    };
+    let (a, b) = (spots(&p.index), spots(&fresh));
+    if a != b {
+        let only_kept = a.keys().find(|k| !b.contains_key(k));
+        let only_fresh = b.keys().find(|k| !a.contains_key(k));
+        let moved = a.iter().find(|(k, v)| b.get(k).is_some_and(|w| w != *v)).map(|x| x.0);
+        return Err(format!(
+            "kerb spaces differ from a rebuild: {} kept, {} made; only kept {only_kept:?}, only made {only_fresh:?}, \
+             moved {moved:?}",
+            a.len(),
+            b.len()
+        ));
+    }
+    let segs = |ix: &KerbIndex| -> BTreeMap<SegmentId, Vec<SpotKey>> {
+        ix.by_seg
+            .iter()
+            .map(|(&s, v)| (s, v.iter().filter_map(|&i| ix.get(i).map(|x| x.key)).collect()))
+            .collect()
+    };
+    if segs(&p.index) != segs(&fresh) || p.index.parks != fresh.parks {
+        return Err("kerb spaces by street or the car parks differ from a rebuild".into());
+    }
+    if (p.index.kerb_count, p.index.public_count) != (fresh.kerb_count, fresh.public_count) {
+        return Err("kerb space counts differ from a rebuild".into());
+    }
+    let ix = &p.index;
+    let mut free = vec![0u32; ix.free.len()];
+    for (b, list) in ix.grid.iter().enumerate() {
+        for &i in list {
+            let Some(s) = ix.get(i) else {
+                return Err(format!("bucket {b} lists the empty slot {i}"));
+            };
+            let (bx, by) = bucket(ix.buckets, s.pos);
+            if (by * ix.buckets + bx) as usize != b || ix.bucket_of[i as usize] as usize != b {
+                return Err(format!("{:?} in the wrong bucket", s.key));
+            }
+            if !ix.taken[i as usize] {
+                free[b] += 1;
+            }
+            if p.occ_ok && ix.taken[i as usize] != p.occ.contains_key(&s.key) {
+                return Err(format!("{:?} taken {} in the index", s.key, ix.taken[i as usize]));
+            }
+        }
+    }
+    if free != ix.free {
+        return Err("free spaces per bucket miscounted".into());
+    }
+    if ix.grid.iter().map(|l| l.len()).sum::<usize>() != ix.by_key.len() {
+        return Err("spaces listed in buckets and by key differ".into());
+    }
+    for (b, e) in p.lots.iter() {
+        let Some(bb) = world.buildings.get(b) else {
+            return Err(format!("lot spaces kept for {b:?}, which is gone"));
+        };
+        if e.sig == lot_sig(bb) && e.spots != compute_lot_spots(world, b) {
+            return Err(format!("lot spaces of {b:?} differ from working them out again"));
+        }
+        if !p.lot_grid.get(&lot_bucket(e.front)).is_some_and(|ids| ids.contains(&b)) {
+            return Err(format!("lot of {b:?} not found by its front"));
+        }
+    }
+    if p.lot_grid.values().map(|ids| ids.len()).sum::<usize>() != p.lots.iter().count() {
+        return Err("lots by front and lot spaces differ".into());
+    }
+    if p.occ_ok {
+        let mut w = world.clone();
+        rebuild_occ(&mut w);
+        if w.parking.occ != p.occ || w.parking.cars != p.cars || w.parking.trips != p.trips {
+            return Err("the occupancy differs from a rebuild".into());
+        }
+    }
+    Ok(())
 }

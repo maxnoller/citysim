@@ -51,7 +51,6 @@ pub use walkers::*;
 const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
 /// Spatial buckets of pavement edges (door snapping), metres.
 const BUCKET_M: f32 = 32.0;
-const BUCKETS: i32 = (crate::MAP_SIZE_M / BUCKET_M) as i32;
 
 // ------------------------------------------------------------ walkers ----
 
@@ -116,13 +115,16 @@ impl WalkStats {
     }
 }
 
-/// The walking network, rebuilt if the roads or the squares changed. (When
-/// only the squares did, the walkers under way keep their ways; walks set
-/// out from now on cross the squares as they are.)
+/// The walking network for the current roads and squares: made again
+/// where road edits touched it (everything, when the record of what they
+/// touched cannot say, or when there are squares, before or now: their
+/// paths split pavements across many roads). (When only the squares
+/// changed, the walkers under way keep their ways; walks set out from now
+/// on cross the squares as they are.)
 pub(crate) fn ensure_net(world: &mut World) {
     let squares = squares::squares_now(world);
     if world.walking.net.roads_version == world.versions.roads
-        && !world.walking.net.points.is_empty()
+        && world.walking.net.is_built()
         && *world.walking.net.squares == *squares
     {
         if world.walking.routes_for != world.versions.roads {
@@ -134,19 +136,58 @@ pub(crate) fn ensure_net(world: &mut World) {
     }
     crate::traffic::sync_junctions(world);
     let _p = crate::prof::span("roads.walk_net");
-    let old_keys: Vec<CrossingKey> = world.walking.net.crossings.iter().map(|c| c.key).collect();
+    let mut cursor = world.walking.net.touch;
+    let touched = crate::changes::touched_since(world, &mut cursor);
     let old_timers = std::mem::take(&mut world.walking.timers);
-    let mut net = build(world, &squares);
-    net.squares = squares;
-    let mut timers = vec![CrossTimers::default(); net.crossings.len()];
-    for (k, t) in old_keys.iter().zip(old_timers) {
-        if let Some((i, _)) = net.crossing(*k) {
-            timers[i as usize] = t;
+    let local =
+        touched.filter(|_| world.walking.net.is_built() && world.walking.net.squares.is_empty() && squares.is_empty());
+    match local {
+        Some((segs, nodes)) => {
+            let mut net = std::mem::take(&mut world.walking.net);
+            let gone = net.update(world, &segs, &nodes);
+            net.touch = cursor;
+            // Timers stay with their crossings (by key), as a network made
+            // afresh would have them.
+            let mut timers = old_timers;
+            let mut kept: BTreeMap<CrossingKey, CrossTimers> = BTreeMap::new();
+            for (k, ci) in gone {
+                if let Some(t) = timers.get_mut(ci as usize) {
+                    kept.insert(k, std::mem::take(t));
+                }
+            }
+            timers.resize(net.crossing_slots(), CrossTimers::default());
+            for (k, t) in kept {
+                if let Some((i, _)) = net.crossing(k) {
+                    timers[i as usize] = t;
+                }
+            }
+            world.walking.net = net;
+            world.walking.timers = timers;
+        }
+        None => {
+            let old_keys: Vec<(CrossingKey, u32)> = world.walking.net.crossings().map(|(i, c)| (c.key, i)).collect();
+            let mut net = build(world, &squares);
+            net.touch = cursor;
+            let mut timers = vec![CrossTimers::default(); net.crossing_slots()];
+            for (k, i) in old_keys {
+                if let Some((j, _)) = net.crossing(k)
+                    && let Some(t) = old_timers.get(i as usize)
+                {
+                    timers[j as usize] = *t;
+                }
+            }
+            world.walking.net = net;
+            world.walking.timers = timers;
+            // A network made afresh numbers its crossings anew, also when
+            // only the squares changed (the roads' version the walkers
+            // keep their crossing by is the same): they look it up again.
+            for (_, w) in world.walking.walkers.iter_mut() {
+                w.ci = Default::default();
+            }
         }
     }
-    world.walking.net = net;
-    world.walking.timers = timers;
-    world.walking.now = vec![CrossNow::default(); world.walking.net.crossings.len()];
+    // (What people at the crossings do now is gathered again.)
+    world.walking.now = vec![CrossNow::default(); world.walking.net.crossing_slots()];
     world.walking.touched.clear();
     drop(_p);
     if world.walking.routes_for != world.versions.roads {
