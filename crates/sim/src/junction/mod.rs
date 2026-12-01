@@ -292,11 +292,15 @@ pub struct ClearTable {
     pub(crate) hold_at: Vec<f32>,
 }
 
-/// Work out every junction's tables now ([`Pairs::get`] of each), on as many
+/// Work out the tables of the junctions at `nodes` now ([`Pairs::get`] of each), on as many
 /// threads as the machine has (each table is a function of its junction's
 /// movements alone, so which thread works it out changes nothing).
-pub(crate) fn warm_tables(states: &crate::side::SideTable<NodeId, JunctionState>) {
-    let all: Vec<&JunctionState> = states.values().filter(|j| !j.clear_after.pairs.is_empty()).collect();
+pub(crate) fn warm_tables(states: &crate::side::SideTable<NodeId, JunctionState>, nodes: &[NodeId]) {
+    let all: Vec<&JunctionState> = nodes
+        .iter()
+        .filter_map(|&n| states.get(n))
+        .filter(|j| !j.clear_after.pairs.is_empty())
+        .collect();
     let warm = |js: &[&JunctionState]| {
         for j in js {
             for k in 0..9 {
@@ -341,6 +345,17 @@ impl Pairs {
 
     pub(crate) fn is_empty(&self) -> bool {
         !self.due
+    }
+
+    /// Forget the tables worked out (they are worked out again when asked
+    /// for: development tools measuring what they hold).
+    pub(crate) fn forget(&mut self) {
+        self.tables = Default::default();
+    }
+
+    /// How many of the nine tables are worked out.
+    pub(crate) fn made(&self) -> usize {
+        self.tables.iter().filter(|t| t.get().is_some()).count()
     }
 
     /// Table `k` (`tier of the first movement * 3 + the other's`) for

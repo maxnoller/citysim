@@ -100,6 +100,109 @@ impl World {
     /// Empty map with a short highway stub entering at the middle of the
     /// west edge (cells `(0, 128)..=(11, 128)`); its outer node is
     /// `roads.entry`.
+    /// Development tools (memory measurements): drop one part of the world,
+    /// by name ([`Self::PARTS`], in an order each can be dropped after those
+    /// before it), to see what it held under a counting allocator; the world
+    /// is not to be used after. False for an unknown name.
+    #[doc(hidden)]
+    pub fn drop_part(&mut self, name: &str) -> bool {
+        fn take<T: Default>(x: &mut T) {
+            drop(std::mem::take(x));
+        }
+        match name {
+            "junction tables (worked out)" => {
+                for j in self.traffic.junction_states.values_mut() {
+                    j.clear_after.pairs.forget();
+                }
+            }
+            "driving lane tables" => take(&mut self.cache.lane_tables),
+            "derived: connected land" => take(&mut self.cache.conn),
+            "derived: road cells" => {
+                take(&mut self.cache.cell_segs);
+                take(&mut self.cache.seg_cells);
+            }
+            "derived: blocks' index" => take(&mut self.cache.block_ix),
+            "derived: buildings' index" => take(&mut self.cache.buildings_ix),
+            "derived: access memo" => take(&mut self.cache.access_memo),
+            "derived: route tables" => {
+                take(&mut self.cache.route_turns);
+                take(&mut self.cache.route_bound);
+                take(&mut self.cache.route_speeds);
+                take(&mut self.cache.path);
+            }
+            "derived: junction inputs" => take(&mut self.cache.junction_inputs),
+            "derived: change logs" => {
+                take(&mut self.cache.changes);
+                take(&mut self.cache.touched);
+            }
+            "derived: the rest" => take(&mut self.cache),
+            "junctions" => take(&mut self.traffic.junction_states),
+            "traffic: trips and the rest" => take(&mut self.traffic),
+            "vehicles" => take(&mut self.vehicles),
+            "walking network" => take(&mut self.walking.net),
+            "walking: walkers and the rest" => take(&mut self.walking),
+            "parking" => take(&mut self.parking),
+            "citizens" => take(&mut self.citizens),
+            "households" => take(&mut self.households),
+            "people (statistics, records)" => take(&mut self.people),
+            "buildings" => take(&mut self.buildings),
+            "growth (building records)" => take(&mut self.growth),
+            "zoning: blocks" => take(&mut self.zoning.blocks),
+            "zoning: lattices and cells" => take(&mut self.zoning),
+            "roads" => take(&mut self.roads),
+            "fields" => take(&mut self.fields),
+            "services" => take(&mut self.services),
+            "transit" => take(&mut self.transit),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The parts [`Self::drop_part`] knows, in order.
+    #[doc(hidden)]
+    pub const PARTS: [&'static str; 28] = [
+        "junction tables (worked out)",
+        "driving lane tables",
+        "derived: connected land",
+        "derived: road cells",
+        "derived: blocks' index",
+        "derived: buildings' index",
+        "derived: access memo",
+        "derived: route tables",
+        "derived: junction inputs",
+        "derived: change logs",
+        "derived: the rest",
+        "junctions",
+        "traffic: trips and the rest",
+        "vehicles",
+        "walking network",
+        "walking: walkers and the rest",
+        "parking",
+        "citizens",
+        "households",
+        "people (statistics, records)",
+        "buildings",
+        "growth (building records)",
+        "zoning: blocks",
+        "zoning: lattices and cells",
+        "roads",
+        "fields",
+        "services",
+        "transit",
+    ];
+
+    /// Junction tables worked out, of those there can be (development
+    /// tools).
+    #[doc(hidden)]
+    pub fn junction_tables_made(&self) -> (usize, usize) {
+        let js = self
+            .traffic
+            .junction_states
+            .values()
+            .filter(|j| !j.clear_after.pairs.is_empty());
+        js.fold((0, 0), |(m, n), j| (m + j.clear_after.pairs.made(), n + 9))
+    }
+
     pub fn new(seed: u64) -> World {
         World::new_on(seed, MapSize::STANDARD)
     }

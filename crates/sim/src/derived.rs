@@ -79,7 +79,7 @@ pub(crate) struct Derived {
     zoning_key: Option<(u64, RoadsKey)>,
     /// Cells of blocks whose road is connected to the entry, and their
     /// front rows (kept segment by segment: `connected`).
-    conn: crate::connected::ConnectedLand,
+    pub(crate) conn: crate::connected::ConnectedLand,
     /// What changed the zone blocks since: `(zoning.roads_version before,
     /// after, segments whose blocks were made again)` (`blocks::sync`, undo).
     /// The connected land follows it where it chains on from
@@ -92,11 +92,11 @@ pub(crate) struct Derived {
     pub(crate) map: MapSize,
     /// Cell -> segments passing through it, in slot order: only cells with
     /// a road have a list (a road edit moves only the changed segments).
-    cell_segs: std::collections::HashMap<u32, Vec<SegmentId>>,
+    pub(crate) cell_segs: std::collections::HashMap<u32, Vec<SegmentId>>,
     /// The cells each segment slot's 2 m samples fall in (sorted, without
     /// repeats), for the segment and curve they were taken from: a road
     /// edit samples only the segments it changed.
-    seg_cells: Vec<Option<(SegmentId, crate::Curve, Vec<u32>)>>,
+    pub(crate) seg_cells: Vec<Option<(SegmentId, crate::Curve, Vec<u32>)>>,
     /// By node slot: in the same connected piece of road as the entry.
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
