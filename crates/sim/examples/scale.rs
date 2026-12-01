@@ -21,6 +21,11 @@
 //! into `target/scale` (`CITYSIM_SCALE_DIR`). It stops when every block is
 //! built and the population grew by less than 1 % in a day, at `max_pop`,
 //! or after 80 days, writing a last pair of snapshots.
+//! `CITYSIM_SCALE_MAP=cells` lays it out on a larger map (1,024 for 8 km:
+//! `GridPlayer::dense_map_on`, the same blocks over the whole map, the
+//! highway at the middle of its west edge; snapshots then go on past
+//! 500,000 to 750,000, 1,000,000 and 1,500,000, and it stops after 80 days
+//! a 256 cells of map side).
 //! `CITYSIM_SCALE_SECONDS=s` stops it at the first midnight after `s`
 //! seconds with a checkpoint (`grow.checkpoint`) the next `grow` carries on
 //! from (the run is deterministic: stopping changes nothing).
@@ -52,7 +57,19 @@ use std::time::Instant;
 use citysim_sim::scenarios::{self, GridPlayer};
 use citysim_sim::*;
 
-const THRESHOLDS: [u32; 8] = [20_000, 50_000, 100_000, 150_000, 200_000, 300_000, 400_000, 500_000];
+const THRESHOLDS: [u32; 11] = [
+    20_000, 50_000, 100_000, 150_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000, 1_500_000,
+];
+
+/// The map `grow` lays the city out on: `CITYSIM_SCALE_MAP=cells` (256,
+/// the standard map, by default; 1,024 for 8 km).
+fn map_size() -> MapSize {
+    std::env::var("CITYSIM_SCALE_MAP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .and_then(MapSize::new)
+        .unwrap_or(MapSize::STANDARD)
+}
 
 fn dir() -> String {
     std::env::var("CITYSIM_SCALE_DIR").unwrap_or_else(|_| "target/scale".into())
@@ -152,8 +169,9 @@ fn grow(max_pop: u32) {
                 (w, c.player, c.next, c.pending, c.night_saved, c.day_start_pop, c.done)
             }
             None => {
-                let mut w = World::new(7);
-                let mut p = GridPlayer::dense_map();
+                let map = map_size();
+                let mut w = World::new_on(7, map);
+                let mut p = GridPlayer::dense_map_on(map);
                 scenarios::prebuilt(&mut w, |w| {
                     p.build_ahead(w, [3, 3, 3]);
                 });
@@ -174,7 +192,10 @@ fn grow(max_pop: u32) {
         }
         if tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) && !hold {
             let free = free_cells(&w);
-            let want = free.map(|f| if f < 300 { 3 } else { 0 });
+            // (A map k times as wide is laid out k times as fast: the
+            // standard map's pace, 3 blocks while under 300 free cells.)
+            let k = (w.map.cells() / MapSize::STANDARD.cells()).max(1) as u32;
+            let want = free.map(|f| if f < 300 * k { 3 * k as usize } else { 0 });
             if want.iter().any(|&n| n > 0) {
                 w.economy.money = w.economy.money.max(10_000_000);
                 p.build_ahead(&mut w, want);
@@ -214,7 +235,9 @@ fn grow(max_pop: u32) {
             );
             let all_built = left.iter().all(|&n| n == 0);
             let stalled = all_built && (pop as f64) < day_start_pop as f64 * 1.01;
-            if !hold && (stalled || pop >= max_pop || w.time.day >= 80) {
+            // (80 days on the standard map, longer on a larger one.)
+            let days = 80 * (w.map.cells() / MapSize::STANDARD.cells()).max(1) as u32;
+            if !hold && (stalled || pop >= max_pop || w.time.day >= days) {
                 pending = Some(pop);
                 night_saved = false;
                 done = true;
