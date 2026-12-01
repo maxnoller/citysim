@@ -123,13 +123,23 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
     if let Some(ch) = &change {
         crate::changes::record_touched(world, ch.segments.iter().copied());
     }
+    // By segment slot: is the segment there changed, or at a changed node
+    // (what `concerns` asks of every piece of a route).
+    let hit: Option<Vec<bool>> = change.as_ref().map(|ch| {
+        let mut hit = vec![false; world.roads.segments.slot_count()];
+        for (s, seg) in world.roads.segments.iter() {
+            hit[crate::idmap::key_index(s)] =
+                ch.segments.contains(&s) || ch.nodes.contains(&seg.a) || ch.nodes.contains(&seg.b);
+        }
+        hit
+    });
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     // Cars of a changed box: put back on the lane they came from, or kept
     // in it just past the line.
     let mut unboxed: Vec<VehicleId> = Vec::new();
     for id in ids {
         if let Some(ch) = &change
-            && !concerns(world, id, ch)
+            && !concerns(world, id, ch, hit.as_deref().unwrap_or(&[]))
         {
             continue;
         }
@@ -261,7 +271,9 @@ fn make_room(world: &mut World, moved: &[VehicleId]) {
 /// routed over a changed piece, routed through a junction a changed road
 /// meets (a new road there may be quicker), or bound for a place whose
 /// nearest road may have changed?
-fn concerns(world: &World, id: VehicleId, ch: &crate::derived::RoadChange) -> bool {
+/// `hit`: by segment slot, is the segment there changed or at a changed
+/// node.
+fn concerns(world: &World, id: VehicleId, ch: &crate::derived::RoadChange, hit: &[bool]) -> bool {
     let v = &world.vehicles[id];
     let Some(s) = v.segment else { return true };
     if ch.segments.contains(&s) {
@@ -285,13 +297,11 @@ fn concerns(world: &World, id: VehicleId, ch: &crate::derived::RoadChange) -> bo
     if ahead.is_none_or(|n| ch.nodes.contains(&n)) {
         return true;
     }
+    // (A piece gone, or another in its slot: as changed.)
     for &r in &v.route {
-        if ch.segments.contains(&r) {
+        let k = crate::idmap::key_index(r);
+        if world.roads.segments.key_at(k) != Some(r) || hit.get(k).copied().unwrap_or(true) {
             return true;
-        }
-        match world.roads.segments.get(r) {
-            Some(seg) if !ch.nodes.contains(&seg.a) && !ch.nodes.contains(&seg.b) => {}
-            _ => return true,
         }
     }
     let Some(t) = world.traffic.trips.get(id) else {
