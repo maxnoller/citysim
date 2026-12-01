@@ -184,6 +184,12 @@ pub fn in_the_way(world: &World, facility: Facility, cell: CellRef, facing: Faci
     out
 }
 
+/// How far from the pointer the middle of a lot [`snap`] gives may lie.
+pub(crate) fn snap_reach(facility: Facility) -> f32 {
+    let [w, d] = facility.spec().size;
+    16.0 + 8.0 * w.max(d) as f32
+}
+
 /// Where the placing tool puts `facility` for the pointer at `pos`: the lot
 /// (front cell and facing) whose middle is nearest `pos` among the front
 /// rows of the roads within reach. `turn` picks another road side or corner
@@ -191,7 +197,7 @@ pub fn in_the_way(world: &World, facility: Facility, cell: CellRef, facing: Faci
 /// side within reach.
 pub fn snap(world: &World, facility: Facility, pos: [f32; 2], turn: u8) -> Option<(CellRef, Facing)> {
     let [w, d] = facility.spec().size;
-    let reach = 16.0 + 8.0 * w.max(d) as f32;
+    let reach = snap_reach(facility);
     let quad = [
         [pos[0] - reach, pos[1] - reach],
         [pos[0] + reach, pos[1] - reach],

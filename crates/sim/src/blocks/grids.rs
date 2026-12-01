@@ -3,39 +3,83 @@
 
 use super::*;
 
-/// The lattice of one band of a block's grid: the existing one with
-/// exactly this strip, else a new one.
-pub(super) fn face_lattice(z: &mut Zoning, st: &Strip) -> LatticeId {
-    if let Some(&id) = z.face_lattices.iter().find(|&&id| {
-        z.lattice(id)
-            .and_then(|l| l.strip.as_ref())
-            .is_some_and(|x| x.same_as(st))
-    }) {
-        return id;
-    }
-    let id = alloc(z, Lattice::bent(st.clone()));
-    z.face_lattices.insert(id);
-    id
-}
+/// The face grids by their strip's cheap key (`strip_key`), each list in
+/// ascending id: finding the lowest grid with a given strip without looking
+/// at every grid (made once per regeneration of blocks).
+#[derive(Clone, Default)]
+pub(super) struct GridIndex(
+    pub(super) BTreeMap<(i32, usize, [u32; 4]), Vec<LatticeId>>,
+    /// Each grid's key (to take it out again).
+    pub(super) BTreeMap<LatticeId, (i32, usize, [u32; 4])>,
+);
 
-/// Link the bands of a planned grid that exist (see `BandLink`).
-pub(super) fn link_bands(z: &mut Zoning, plan: &Plan) {
-    if !plan.linked {
-        return;
+impl GridIndex {
+    pub(super) fn new(z: &Zoning) -> GridIndex {
+        let mut ix = GridIndex::default();
+        for &id in &z.face_lattices {
+            if let Some(st) = z.lattice(id).and_then(|l| l.strip.as_ref()) {
+                ix.0.entry(strip_key(st)).or_default().push(id);
+                ix.1.insert(id, strip_key(st));
+            }
+        }
+        ix
     }
-    let ids: Option<Vec<LatticeId>> = plan
-        .bands
-        .iter()
-        .map(|st| {
-            z.face_lattices.iter().copied().find(|&id| {
+
+    /// A grid that is no face lattice any more (`gc_lattices`).
+    pub(super) fn remove(&mut self, id: LatticeId) {
+        let Some(k) = self.1.remove(&id) else { return };
+        if let Some(v) = self.0.get_mut(&k) {
+            v.retain(|&x| x != id);
+            if v.is_empty() {
+                self.0.remove(&k);
+            }
+        }
+    }
+
+    /// The lowest face grid with exactly this strip.
+    fn find(&self, z: &Zoning, st: &Strip) -> Option<LatticeId> {
+        self.0
+            .get(&strip_key(st))?
+            .iter()
+            .find(|&&id| {
                 z.lattice(id)
                     .and_then(|l| l.strip.as_ref())
                     .is_some_and(|x| x.same_as(st))
             })
-        })
-        .collect();
+            .copied()
+    }
+}
+
+/// The lattice of one band of a block's grid: the existing one with
+/// exactly this strip (the lowest such), else a new one.
+pub(super) fn face_lattice(z: &mut Zoning, ix: &mut GridIndex, st: &Strip) -> LatticeId {
+    if let Some(id) = ix.find(z, st) {
+        return id;
+    }
+    let id = alloc(z, Lattice::bent(st.clone()));
+    z.face_lattices.insert(id);
+    let v = ix.0.entry(strip_key(st)).or_default();
+    let at = v.partition_point(|&x| x < id);
+    v.insert(at, id);
+    ix.1.insert(id, strip_key(st));
+    id
+}
+
+/// Link the bands of a planned grid that exist (see `BandLink`).
+/// (`was`: each link's value before its first write here.)
+pub(super) fn link_bands(
+    z: &mut Zoning,
+    ix: &GridIndex,
+    plan: &Plan,
+    was: &mut BTreeMap<LatticeId, Option<crate::zoning::BandLink>>,
+) {
+    if !plan.linked {
+        return;
+    }
+    let ids: Option<Vec<LatticeId>> = plan.bands.iter().map(|st| ix.find(z, st)).collect();
     let Some(ids) = ids else { return };
     for (k, &id) in ids.iter().enumerate() {
+        was.entry(id).or_insert_with(|| z.band_links.get(&id).cloned());
         z.band_links.insert(
             id,
             crate::zoning::BandLink {
@@ -49,9 +93,11 @@ pub(super) fn link_bands(z: &mut Zoning, plan: &Plan) {
 
 /// The blocks of one side of a segment as they are: `(lattice, min, max,
 /// front)`, sorted.
+/// (Between edits only: the blocks are in segment order.)
 pub(super) fn side_blocks(z: &Zoning, s: SegmentId, side: Side) -> Vec<(LatticeId, [i32; 2], [i32; 2], u8)> {
     let mut v: Vec<_> = z
-        .blocks_of(s)
+        .blocks_of_sorted(s)
+        .iter()
         .filter(|b| b.side == side)
         .map(|b| (b.lattice, b.min, b.max, b.front as u8))
         .collect();
@@ -60,18 +106,7 @@ pub(super) fn side_blocks(z: &Zoning, s: SegmentId, side: Side) -> Vec<(LatticeI
 }
 
 /// Does one side of a segment lie on its face's grid as planned (or, with
-/// no plan, on no block grid at all)?
-pub(super) fn side_as_planned(z: &Zoning, s: SegmentId, side: Side, plan: Option<&Plan>) -> bool {
-    let have = side_blocks(z, s, side);
-    planned(z, have, s, side, plan, |band| {
-        z.face_lattices
-            .iter()
-            .find(|&&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(band))
-            .copied()
-    })
-}
-
-/// `side_as_planned` with the side's blocks given and the grid of a band
+/// no plan, on no block grid at all)? With the side's blocks given and the grid of a band
 /// found by `grid_of` (the lowest face lattice id with that strip).
 fn planned(
     z: &Zoning,
@@ -177,6 +212,7 @@ impl FacePlans {
         for &x in &face {
             self.face_of.insert(x, k);
         }
+        let _p = crate::prof::span("faces.plan");
         let plan = faces::plan(roads, &face, depth);
         self.plans.insert(k, (face, plan));
         Some(k)
@@ -237,9 +273,13 @@ impl FacePlans {
 pub(super) fn close_over_faces(
     z: &Zoning,
     roads: &RoadNetwork,
+    cache: &crate::derived::Derived,
     changed: &mut BTreeSet<SegmentId>,
     depth: i32,
 ) -> FacePlans {
+    // (The blocks' index is in step with `z`, the road cell index with
+    // `roads`.)
+    let bix = &cache.block_ix;
     let mut fp = FacePlans::default();
     let first: BTreeSet<SegmentId> = changed.clone();
     let mut todo: Vec<SegmentId> = changed.iter().copied().collect();
@@ -254,49 +294,32 @@ pub(super) fn close_over_faces(
         }
     }
     let mut around: Vec<SegmentId> = Vec::new();
-    if !ends.is_empty() {
-        for (_, n) in roads.nodes.iter() {
-            if ends.iter().any(|&p| geom::same_pos(p, n.pos)) {
-                around.extend(n.segments.iter().copied());
+    for &p in &ends {
+        // (Through the road cell index; a scan of every node off the map.)
+        match cache.nodes_at(roads, p) {
+            Some(ns) => {
+                for n in ns {
+                    around.extend(roads.nodes[n].segments.iter().copied());
+                }
+            }
+            None => {
+                for (_, n) in roads.nodes.iter() {
+                    if geom::same_pos(p, n.pos) {
+                        around.extend(n.segments.iter().copied());
+                    }
+                }
             }
         }
     }
     around.sort();
     around.dedup();
     let mut starts: Vec<Half> = around.iter().flat_map(|&s| [(s, true), (s, false)]).collect();
-    // The blocks of each grid, by index (made once, when a grid is met).
-    let mut of_grid: Option<std::collections::BTreeMap<LatticeId, Vec<usize>>> = None;
+    // (A side's grid found through the strips' index, as `side_as_planned`
+    // finds it.)
+    let ix = bix.grids().expect("the blocks' index is in step");
+    let as_planned =
+        |s: SegmentId, sd: Side, p: Option<&Plan>| planned(z, side_blocks(z, s, sd), s, sd, p, |band| ix.find(z, band));
     while let Some(s) = todo.pop() {
-        // Grids this segment's blocks are on now: all their roads redo.
-        let lats: BTreeSet<LatticeId> = z
-            .blocks_of_sorted(s)
-            .iter()
-            .filter(|b| z.face_lattices.contains(&b.lattice))
-            .map(|b| b.lattice)
-            .collect();
-        if !lats.is_empty() {
-            let of_grid = of_grid.get_or_insert_with(|| {
-                let mut m: std::collections::BTreeMap<LatticeId, Vec<usize>> = Default::default();
-                for (i, b) in z.blocks.iter().enumerate() {
-                    if z.face_lattices.contains(&b.lattice) {
-                        m.entry(b.lattice).or_default().push(i);
-                    }
-                }
-                m
-            });
-            // (In the blocks' order, as a scan of them all would meet them.)
-            let mut idx: Vec<usize> = lats
-                .iter()
-                .flat_map(|l| of_grid.get(l).into_iter().flatten().copied())
-                .collect();
-            idx.sort_unstable();
-            for i in idx {
-                let b = &z.blocks[i];
-                if changed.insert(b.segment) {
-                    todo.push(b.segment);
-                }
-            }
-        }
         if roads.segments.contains_key(s) {
             starts.extend([(s, true), (s, false)]);
         }
@@ -304,20 +327,49 @@ pub(super) fn close_over_faces(
             if fp.face_of.contains_key(&h) {
                 continue;
             }
-            let Some(k) = fp.visit(roads, h, depth) else { continue };
+            let Some(k) = fp.visit(roads, h, depth) else {
+                // (No face to plan, as `derive_faces` reads it: a side on a
+                // face's grid comes off it.)
+                if roads.segments.contains_key(h.0)
+                    && !changed.contains(&h.0)
+                    && !as_planned(h.0, faces::side_of(h), None)
+                {
+                    changed.insert(h.0);
+                    todo.push(h.0);
+                }
+                continue;
+            };
+            let untouched = fp.plans[&k].0.iter().all(|x| !changed.contains(&x.0));
             // A face none of whose roads changed keeps its blocks when
             // they are on a plan of it (see `FacePlans::as_laid`).
-            if fp.plans[&k].0.iter().all(|x| !changed.contains(&x.0))
-                && fp.as_laid(roads, k, depth, |s, sd, p| side_as_planned(z, s, sd, p))
-            {
+            if untouched && fp.as_laid(roads, k, depth, as_planned) {
                 continue;
             }
             let (face, plan) = &fp.plans[&k];
             for &x in face {
-                if !changed.contains(&x.0) && !side_as_planned(z, x.0, faces::side_of(x), plan.as_ref()) {
+                if !changed.contains(&x.0) && !as_planned(x.0, faces::side_of(x), plan.as_ref()) {
                     changed.insert(x.0);
                     todo.push(x.0);
                 }
+            }
+        }
+        // Grids this road leaves (it went, or its side's face plans it
+        // elsewhere now): all their roads redo, so a face that cannot be
+        // walked any more (no plan) is found through them.
+        let leaves =
+            |side: Side| !roads.segments.contains_key(s) || !as_planned(s, side, fp.plan_of(faces::half(s, side)));
+        let lats: BTreeSet<LatticeId> = z
+            .blocks_of_sorted(s)
+            .iter()
+            .filter(|b| z.face_lattices.contains(&b.lattice) && leaves(b.side))
+            .map(|b| b.lattice)
+            .collect();
+        let mut on: Vec<SegmentId> = lats.iter().flat_map(|&l| bix.segments_on(l)).collect();
+        on.sort_unstable();
+        on.dedup();
+        for t in on {
+            if changed.insert(t) {
+                todo.push(t);
             }
         }
     }
@@ -426,9 +478,10 @@ pub(crate) fn derive_faces(world: &mut World) -> Remade {
         }
     }
     world.zoning.band_links.clear();
+    let ix = GridIndex::new(&world.zoning);
     for (_, plan) in fp.plans.values() {
         if let Some(plan) = plan {
-            link_bands(&mut world.zoning, plan);
+            link_bands(&mut world.zoning, &ix, plan, &mut BTreeMap::new());
         }
     }
     if redo.is_empty() {

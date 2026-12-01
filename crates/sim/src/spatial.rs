@@ -24,9 +24,11 @@ const BORDER: i32 = 4;
 const TILES: i32 = (crate::MapSize::MAX_CELLS as f32 * crate::CELL_SIZE / TILE) as i32 + 2 * BORDER;
 
 /// Slots by tile (see the module docs).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct TileIndex {
     tiles: std::collections::HashMap<i32, Vec<u32>>,
+    /// Boxes added since it was made (`LazyIndex::extend`).
+    added: usize,
 }
 
 fn tile_of(v: f32) -> i32 {
@@ -51,7 +53,20 @@ impl TileIndex {
                 }
             }
         }
-        TileIndex { tiles }
+        TileIndex { tiles, added: 0 }
+    }
+
+    /// List `slot` over the box `lo..hi` too.
+    fn add(&mut self, slot: u32, lo: [f32; 2], hi: [f32; 2]) {
+        for ty in tile_of(lo[1])..=tile_of(hi[1]) {
+            for tx in tile_of(lo[0])..=tile_of(hi[0]) {
+                let v = self.tiles.entry(ty * TILES + tx).or_default();
+                if !v.contains(&slot) {
+                    v.push(slot);
+                }
+            }
+        }
+        self.added += 1;
     }
 
     /// Slots whose boxes may touch the box `lo..hi`, ascending, each once.
@@ -69,34 +84,104 @@ impl TileIndex {
     }
 }
 
+/// A box added for a slot: `(slot, lo, hi)`.
+type SlotBox = (u32, [f32; 2], [f32; 2]);
+
 /// What an index was built for: a version counter and the map's length and
 /// slot count.
 pub(crate) type IndexKey = (u64, usize, usize);
 
 /// A [`TileIndex`] built on first use for a key (see the module docs).
 #[derive(Default)]
-pub(crate) struct LazyIndex(Mutex<Option<(IndexKey, Arc<TileIndex>)>>);
+pub(crate) struct LazyIndex(
+    Mutex<Option<(IndexKey, Arc<TileIndex>)>>,
+    /// Boxes added beside the index held (`extend`).
+    Mutex<Vec<SlotBox>>,
+);
 
-impl LazyIndex {
-    /// The index for `key`, built by `make` if the one held is for another.
-    pub(crate) fn get(&self, key: IndexKey, make: impl FnOnce() -> TileIndex) -> Arc<TileIndex> {
-        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match &*held {
-            Some((k, ix)) if *k == key => ix.clone(),
-            _ => {
-                let ix = Arc::new(make());
-                *held = Some((key, ix.clone()));
-                ix
+/// Boxes added beside an index before they are folded into it.
+const MAX_EXTRA: usize = 256;
+
+/// An index and the boxes added beside it.
+pub(crate) struct Overlaid {
+    base: Arc<TileIndex>,
+    extra: Vec<SlotBox>,
+}
+
+impl Overlaid {
+    /// As [`TileIndex::query`].
+    pub(crate) fn query(&self, lo: [f32; 2], hi: [f32; 2], out: &mut Vec<u32>) {
+        self.base.query(lo, hi, out);
+        if self.extra.is_empty() {
+            return;
+        }
+        // (By tiles, as the index lists them.)
+        let t = |p: [f32; 2]| (tile_of(p[0]), tile_of(p[1]));
+        let ((x0, y0), (x1, y1)) = (t(lo), t(hi));
+        for &(slot, a, b) in &self.extra {
+            let ((ax, ay), (bx, by)) = (t(a), t(b));
+            if ax <= x1 && bx >= x0 && ay <= y1 && by >= y0 {
+                out.push(slot);
             }
         }
+        out.sort_unstable();
+        out.dedup();
     }
 }
 
 impl LazyIndex {
+    /// Add a box for `slot` to the index held for `key`, if one is (made
+    /// afresh on next use once many have been added).
+    pub(crate) fn extend(&self, key: IndexKey, slot: u32, lo: [f32; 2], hi: [f32; 2]) {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((k, ix)) = held.as_mut() else { return };
+        if *k != key {
+            return;
+        }
+        if ix.added >= MAX_ADDED {
+            *held = None;
+            return;
+        }
+        // (Into the index if nothing else holds it, else beside it until
+        // enough have gathered: a world's copy shares it.)
+        if let Some(ix) = Arc::get_mut(ix) {
+            ix.add(slot, lo, hi);
+            return;
+        }
+        let mut extra = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        extra.push((slot, lo, hi));
+        if extra.len() >= MAX_EXTRA {
+            let ix = Arc::make_mut(ix);
+            for (slot, lo, hi) in extra.drain(..) {
+                ix.add(slot, lo, hi);
+            }
+        }
+    }
+
+    /// [`Self::get`] with the boxes added beside the index.
+    pub(crate) fn get_with_extra(&self, key: IndexKey, make: impl FnOnce() -> TileIndex) -> Overlaid {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut extra = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        let base = match &*held {
+            Some((k, ix)) if *k == key => ix.clone(),
+            _ => {
+                let ix = Arc::new(make());
+                *held = Some((key, ix.clone()));
+                extra.clear();
+                ix
+            }
+        };
+        Overlaid {
+            base,
+            extra: extra.clone(),
+        }
+    }
+
     /// Forget the index (what it indexes changed in a way its key may not
     /// show, such as a footprint moved).
     pub(crate) fn clear(&self) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -307,52 +392,106 @@ impl std::fmt::Debug for Quiet {
 /// found in (a straight lattice: the corners of the rows and columns that
 /// hold cells; a strip: as far as `Strip::local` answers), so a lattice
 /// not listed for a point has no cell there. Slots are lattice ids.
-pub(crate) fn lattices(z: &crate::Zoning) -> Arc<TileIndex> {
-    z.index.0.get((z.lattices.len() as u64, 0, 0), || {
-        const MARGIN: f32 = 1.0;
-        TileIndex::new(
-            z.lattices()
-                .filter(|(id, _)| *id != crate::LatticeId::WORLD)
-                .filter_map(|(id, l)| {
-                    let (lo, hi) = if let Some(st) = &l.strip {
-                        let r = crate::zoning::STRIP_REACH;
-                        ([st.lo[0] - r, st.lo[1] - r], [st.hi[0] + r, st.hi[1] + r])
-                    } else {
-                        let (mut i0, mut i1, mut j0, mut j1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-                        for &(i, j) in l.cells.keys() {
-                            (i0, i1, j0, j1) = (i0.min(i), i1.max(i), j0.min(j), j1.max(j));
-                        }
-                        if i0 > i1 {
-                            return None;
-                        }
-                        let corners = [
-                            l.world_at(i0 as f32, j0 as f32),
-                            l.world_at(i1 as f32 + 1.0, j0 as f32),
-                            l.world_at(i1 as f32 + 1.0, j1 as f32 + 1.0),
-                            l.world_at(i0 as f32, j1 as f32 + 1.0),
-                        ];
-                        let lo = corners
-                            .iter()
-                            .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
-                        let hi = corners
-                            .iter()
-                            .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
-                        (lo, hi)
-                    };
-                    Some((
-                        id.0 as u32,
-                        [lo[0] - MARGIN, lo[1] - MARGIN],
-                        [hi[0] + MARGIN, hi[1] + MARGIN],
-                    ))
-                }),
-        )
+///
+/// Kept, not made again, as lattices and cells come ([`lattice_added`],
+/// [`cell_added`]: a lattice or cell gone leaves its slot listed, which
+/// only costs a look); made again after [`LazyIndex::clear`] or once many
+/// additions have piled up.
+pub(crate) fn lattices(z: &crate::Zoning) -> Overlaid {
+    z.index.0.get_with_extra(LATTICES_KEY, || {
+        let _p = crate::prof::span("zoning.lattice_index");
+        TileIndex::new(z.lattices().filter_map(|(id, l)| {
+            let (lo, hi) = lattice_box(id, l)?;
+            Some((id.0 as u32, lo, hi))
+        }))
     })
+}
+
+const LATTICES_KEY: IndexKey = (0, 0, 0);
+/// Additions to the lattices' index before it is made afresh.
+const MAX_ADDED: usize = 20_000;
+const LATTICE_MARGIN: f32 = 1.0;
+
+/// The box of a lattice's cells for the index (`None`: the world grid, or
+/// a straight lattice without cells).
+fn lattice_box(id: crate::LatticeId, l: &crate::Lattice) -> Option<([f32; 2], [f32; 2])> {
+    if id == crate::LatticeId::WORLD {
+        return None;
+    }
+    let (lo, hi) = if let Some(st) = &l.strip {
+        let r = crate::zoning::STRIP_REACH;
+        ([st.lo[0] - r, st.lo[1] - r], [st.hi[0] + r, st.hi[1] + r])
+    } else {
+        let (mut i0, mut i1, mut j0, mut j1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for &(i, j) in l.cells.keys() {
+            (i0, i1, j0, j1) = (i0.min(i), i1.max(i), j0.min(j), j1.max(j));
+        }
+        if i0 > i1 {
+            return None;
+        }
+        cells_box(l, i0, i1, j0, j1)
+    };
+    let m = LATTICE_MARGIN;
+    Some(([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]))
+}
+
+/// The box of rows `i0..=i1` and columns `j0..=j1` of a straight lattice.
+fn cells_box(l: &crate::Lattice, i0: i32, i1: i32, j0: i32, j1: i32) -> ([f32; 2], [f32; 2]) {
+    let corners = [
+        l.world_at(i0 as f32, j0 as f32),
+        l.world_at(i1 as f32 + 1.0, j0 as f32),
+        l.world_at(i1 as f32 + 1.0, j1 as f32 + 1.0),
+        l.world_at(i0 as f32, j1 as f32 + 1.0),
+    ];
+    let lo = corners
+        .iter()
+        .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+    let hi = corners
+        .iter()
+        .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+    (lo, hi)
+}
+
+/// A lattice was made (in slot `id`): listed where its cells can be.
+pub(crate) fn lattice_added(z: &crate::Zoning, id: crate::LatticeId) {
+    if let Some(l) = z.lattice(id)
+        && let Some((lo, hi)) = lattice_box(id, l)
+    {
+        z.index.0.extend(LATTICES_KEY, id.0 as u32, lo, hi);
+    }
+}
+
+/// A cell `(i, j)` was made in lattice `id` (none was there).
+pub(crate) fn cell_added(z: &crate::Zoning, id: crate::LatticeId, i: i32, j: i32) {
+    cells_added(z, id, i, i, j, j);
+}
+
+/// Cells were made in lattice `id` within rows `i0..=i1` and columns
+/// `j0..=j1`.
+pub(crate) fn cells_added(z: &crate::Zoning, id: crate::LatticeId, i0: i32, i1: i32, j0: i32, j1: i32) {
+    if id == crate::LatticeId::WORLD {
+        return;
+    }
+    let Some(l) = z.lattice(id) else { return };
+    if l.is_strip() {
+        // (Its whole reach is listed from its making.)
+        return;
+    }
+    let (lo, hi) = cells_box(l, i0, i1, j0, j1);
+    let m = LATTICE_MARGIN;
+    z.index.0.extend(
+        LATTICES_KEY,
+        id.0 as u32,
+        [lo[0] - m, lo[1] - m],
+        [hi[0] + m, hi[1] + m],
+    );
 }
 
 impl Clone for LazyIndex {
     fn clone(&self) -> Self {
         let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        LazyIndex(Mutex::new(held.clone()))
+        let extra = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        LazyIndex(Mutex::new(held.clone()), Mutex::new(extra.clone()))
     }
 }
 

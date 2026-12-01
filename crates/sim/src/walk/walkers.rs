@@ -405,6 +405,18 @@ const REDO_REACH_M: f32 = 50.0;
 /// when that is not known.
 pub(super) fn reroute(world: &mut World) {
     let redo = world.walking.redo.replace(Vec::new());
+    // (All the boxes together, grown by the reach: what misses it misses
+    // every box.)
+    let all = redo.as_ref().map(|boxes| {
+        boxes
+            .iter()
+            .fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), (blo, bhi)| {
+                (
+                    [lo[0].min(blo[0] - REDO_REACH_M), lo[1].min(blo[1] - REDO_REACH_M)],
+                    [hi[0].max(bhi[0] + REDO_REACH_M), hi[1].max(bhi[1] + REDO_REACH_M)],
+                )
+            })
+    });
     let ids: Vec<CitizenId> = world.walking.walkers.keys().copied().collect();
     for id in ids {
         let w = &world.walking.walkers[&id];
@@ -430,11 +442,15 @@ pub(super) fn reroute(world: &mut World) {
             let ahead = &w.route.pts[(w.leg as usize).min(w.route.pts.len())..];
             // A leg is near a box if its own box is: test both ends and
             // every point between (legs are short: pavement pieces).
+            let (alo, ahi) = all.unwrap_or(([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]));
             let leg_near = ahead.windows(2).any(|l| {
                 let (lo, hi) = (
                     [l[0][0].min(l[1][0]), l[0][1].min(l[1][1])],
                     [l[0][0].max(l[1][0]), l[0][1].max(l[1][1])],
                 );
+                if lo[0] > ahi[0] || hi[0] < alo[0] || lo[1] > ahi[1] || hi[1] < alo[1] {
+                    return false;
+                }
                 boxes.iter().any(|(blo, bhi)| {
                     lo[0] <= bhi[0] + REDO_REACH_M
                         && hi[0] >= blo[0] - REDO_REACH_M

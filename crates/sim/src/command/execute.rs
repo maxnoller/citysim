@@ -69,6 +69,7 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
             }
             if !cells.is_empty() {
                 world.versions.grid += 1;
+                crate::derived::note_zone_cells(world, cells.iter().copied());
                 world.zoning.zones_version += 1;
                 let areas: Vec<crate::changes::Area> = cells
                     .iter()
