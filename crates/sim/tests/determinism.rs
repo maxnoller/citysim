@@ -41,10 +41,10 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-/// (0xc4481662b5866628: save block 18, the block grids. The same world
-/// written with block 17 still sums to the value before, 0xd5a325a777fee017.
-/// 0x17108e952f41f6f6: fire, police and health, save block 19.)
-const PINNED_CHECKSUM: u64 = 0x17108e952f41f6f6;
+/// (0x7f9b58ef759e3df1: roads keep their real width and blocks that are no
+/// grid are built along every side, #35 and #21, with save block 19.
+/// Then fire, police and health, save block 20: see the next change.)
+const PINNED_CHECKSUM: u64 = 0x7f9b58ef759e3df1;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and

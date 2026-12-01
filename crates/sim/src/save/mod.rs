@@ -69,9 +69,11 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// happiness parts that come from them. 18: version 17 plus which lattices
 /// are block grids and how their bands join (a load used to find them
 /// again from the blocks, which a running town can differ from). 19:
-/// version 18 plus fire, police and health (calls, runs, patients, damage,
-/// ruins, crime, the stations' records) and their budget lines.
-pub const EXTENSION_VERSION: u32 = 19;
+/// version 18 plus which roads keep the reserve of saves from before road
+/// widths (absent: all of them). 20: version 19 plus fire, police and
+/// health (calls, runs, patients, damage, ruins, crime, the stations'
+/// records) and their budget lines.
+pub const EXTENSION_VERSION: u32 = 20;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -803,31 +805,68 @@ impl ExtensionV18 {
     }
 }
 
-/// Extension block, version 19: version 18 plus fire, police and health
-/// (`services::civic::CivicSave`: open calls, runs, patients, damaged
-/// buildings, ruins, crime, the stations' records, the grace period), the
-/// budget lines of the services that came later (`ServiceLines::civic`) of
-/// yesterday and of every booked day. Saves without it are towns with no
-/// stations, in a grace period of `CIVIC_GRACE_DAYS` from their load.
+/// Extension block, version 19: version 18 plus the roads laid out under
+/// the reserve of saves from before road widths
+/// (`RoadSegment::legacy_reserve`). A save without it is such a save: every
+/// road keeps that reserve, so the town loads with the lots it had.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct ExtensionV19 {
     v18: ExtensionV18,
-    civic: crate::services::civic::CivicSave,
-    last_day_lines: [i64; 5],
-    day_lines: Vec<[i64; 5]>,
+    legacy_reserve: Vec<crate::SegmentId>,
 }
 
 impl ExtensionV19 {
     pub(crate) fn of(w: &World) -> ExtensionV19 {
         ExtensionV19 {
             v18: ExtensionV18::of(w),
+            legacy_reserve: w
+                .roads
+                .segments
+                .iter()
+                .filter(|(_, s)| s.legacy_reserve)
+                .map(|(id, _)| id)
+                .collect(),
+        }
+    }
+
+    /// The roads' reserves (the rest is block 18's).
+    fn restore_own(self, w: &mut World) {
+        for seg in w.roads.segments.values_mut() {
+            seg.legacy_reserve = false;
+        }
+        for s in self.legacy_reserve {
+            if let Some(seg) = w.roads.segments.get_mut(s) {
+                seg.legacy_reserve = true;
+            }
+        }
+    }
+}
+
+/// Extension block, version 20: version 19 plus fire, police and health
+/// (`services::civic::CivicSave`: open calls, runs, patients, damaged
+/// buildings, ruins, crime, the stations' records, the grace period), the
+/// budget lines of the services that came later (`ServiceLines::civic`) of
+/// yesterday and of every booked day. Saves without it are towns with no
+/// stations, in a grace period of `CIVIC_GRACE_DAYS` from their load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV20 {
+    v19: ExtensionV19,
+    civic: crate::services::civic::CivicSave,
+    last_day_lines: [i64; 5],
+    day_lines: Vec<[i64; 5]>,
+}
+
+impl ExtensionV20 {
+    pub(crate) fn of(w: &World) -> ExtensionV20 {
+        ExtensionV20 {
+            v19: ExtensionV19::of(w),
             civic: crate::services::civic::CivicSave::of(w),
             last_day_lines: w.economy.last_day_costs.lines.civic,
             day_lines: w.economy.history.iter().map(|d| d.lines.civic).collect(),
         }
     }
 
-    /// Its own part (the rest is block 18's).
+    /// Its own part (the rest is block 19's).
     fn restore_own(self, w: &mut World) {
         self.civic.restore(w);
         w.economy.last_day_costs.lines.civic = self.last_day_lines;
@@ -964,7 +1003,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -997,7 +1036,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
         17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
         18 => postcard::to_stdvec(&(18u32, ExtensionV18::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(w))).ok(),
+        19 => postcard::to_stdvec(&(19u32, ExtensionV19::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -1117,22 +1157,15 @@ fn written_strips(rest: &[u8]) -> Option<Vec<(u16, crate::zoning::Strip)>> {
                 .v5
                 .v4
         }
-        18 => {
-            postcard::from_bytes::<ExtensionV18>(b)
-                .ok()?
-                .v17
-                .v16
-                .v14
-                .v13
-                .v12
-                .v11
-                .v10
-                .v9
-                .v8
-                .v7
-                .v6
-                .v5
-                .v4
+        18..=20 => {
+            let e = if v == 20 {
+                postcard::from_bytes::<ExtensionV20>(b).ok()?.v19.v18
+            } else if v == 19 {
+                postcard::from_bytes::<ExtensionV19>(b).ok()?.v18
+            } else {
+                postcard::from_bytes::<ExtensionV18>(b).ok()?
+            };
+            e.v17.v16.v14.v13.v12.v11.v10.v9.v8.v7.v6.v5.v4
         }
         _ => return None,
     };
@@ -1244,6 +1277,11 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
     drop(decode);
+    // Every road keeps the reserve of saves from before road widths unless
+    // block 18 says otherwise.
+    for seg in world.roads.segments.values_mut() {
+        seg.legacy_reserve = true;
+    }
     {
         let _p = crate::prof::span("load.check");
         check::structure(&world, version)?;
@@ -1255,8 +1293,8 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
     let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     let mut classes = false;
     let mut had_services = false;
-    let mut had_civic = false;
     let mut grids = false;
+    let mut had_civic = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -1358,6 +1396,19 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
                 let v17 = std::mem::take(&mut v18.v17);
                 walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
                 v18.restore_own(&mut world);
+                e.restore_own(&mut world);
+                classes = true;
+                had_services = true;
+                grids = true;
+            }
+            20 => {
+                let mut e = postcard::from_bytes::<ExtensionV20>(rest).map_err(bad)?;
+                let mut v19 = std::mem::take(&mut e.v19);
+                let mut v18 = std::mem::take(&mut v19.v18);
+                let v17 = std::mem::take(&mut v18.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
+                v18.restore_own(&mut world);
+                v19.restore_own(&mut world);
                 e.restore_own(&mut world);
                 classes = true;
                 had_services = true;
@@ -1552,12 +1603,18 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16..=19 => {
+        16..=20 => {
             let e = if version >= 17 {
                 let e = if version >= 18 {
-                    let e = if version == 19 {
-                        let e = postcard::from_bytes::<ExtensionV19>(bytes).map_err(read)?;
-                        check::civic(w, &e.civic, part)?;
+                    let e = if version >= 19 {
+                        let e = if version == 20 {
+                            let e = postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?;
+                            check::civic(w, &e.civic, part)?;
+                            e.v19
+                        } else {
+                            postcard::from_bytes::<ExtensionV19>(bytes).map_err(read)?
+                        };
+                        check::legacy_reserve(w, &e.legacy_reserve, part)?;
                         e.v18
                     } else {
                         postcard::from_bytes::<ExtensionV18>(bytes).map_err(read)?
@@ -1861,7 +1918,18 @@ mod tests {
     /// one grid between its kerbs), in an order whose first street is not
     /// the block's key, and a curve beside it.
     fn square_block() -> World {
+        square_block_on(World::new(5))
+    }
+
+    /// [`square_block`] in a world laid out as saves before block 19 were
+    /// (roads a row of cells wide).
+    fn old_square_block() -> World {
         let mut w = World::new(5);
+        w.use_old_reserves();
+        square_block_on(w)
+    }
+
+    fn square_block_on(mut w: World) -> World {
         w.economy.money = i64::MAX / 4;
         let mut street = |a: [f32; 2], b: [f32; 2]| {
             w.apply(Command::BuildCurve {
@@ -1892,7 +1960,8 @@ mod tests {
         let w = square_block();
         assert!(!w.zoning.face_lattices.is_empty(), "the square is a block grid");
         assert!(load(&save(&w)).unwrap() == w);
-        assert!(load(&save_with_extension(&w, 7, 17)).unwrap() == w);
+        let old = old_square_block();
+        assert!(load(&save_with_extension(&old, 7, 17)).unwrap() == old);
         // A grid no block is on any more: kept by block 18 only.
         let curve = w
             .zoning

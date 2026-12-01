@@ -224,7 +224,7 @@ pub struct Services {
     pub version: u64,
     pub(crate) net: network::Net,
     /// Fire, police and health: calls, runs, patients, damage, crime
-    /// (`civic`; save block 19).
+    /// (`civic`; save block 20).
     pub civic: Civic,
 }
 

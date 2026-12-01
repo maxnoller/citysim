@@ -129,8 +129,15 @@ pub fn add_industry_land(w: &mut World) {
 /// middle north-south street, giving traffic alternatives to the one
 /// junction.
 pub fn add_connections(w: &mut World) {
-    road(w, (EAST_X, NORTH_RIBS[4]), (EAST_X, SOUTH_RIBS[4]));
-    road(w, (50, NORTH_RIBS[4]), (50, SOUTH_RIBS[4]));
+    // Through what grew beside the line (a street is wider than the row of
+    // cells the line was kept clear by).
+    for x in [EAST_X, 50] {
+        let _ = w.apply(Command::Clearing(Box::new(Command::BuildRoad {
+            from: Cell::new(x, NORTH_RIBS[4]),
+            to: Cell::new(x, SOUTH_RIBS[4]),
+            kind: RoadKind::Street,
+        })));
+    }
 }
 
 /// Rescue a streets-only grid city: upgrade the built streets on the lines

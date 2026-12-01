@@ -10,7 +10,10 @@ use common::{DAY, HOUR, check_consistency, check_full, town};
 
 /// The building's own outline, pulled in a little (so the neighbours stay).
 fn inside(w: &World, b: BuildingId) -> [[f32; 2]; 4] {
-    let q = w.buildings[b].corners();
+    let q = w
+        .zoning
+        .lot_quad(&w.buildings[b].footprint)
+        .unwrap_or_else(|| w.buildings[b].corners());
     let c = w.buildings[b].center();
     q.map(|p| [p[0] + (c[0] - p[0]) * 0.2, p[1] + (c[1] - p[1]) * 0.2])
 }

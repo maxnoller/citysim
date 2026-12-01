@@ -147,7 +147,7 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
-        if block >= 19 {
+        if block >= 20 {
             let f = services::Facility::FireStation;
             let (cell, facing) = services::snap(w, f, c(56, 131).center(), 0).expect("a road side");
             w.apply(Command::Place {
@@ -162,8 +162,8 @@ fn rich_town_with(block: u32) -> World {
         w.step();
     }
     assert!(w.stats.population > 50, "{}", w.stats.population);
-    if block >= 19 {
-        // Every record block 19 carries: calls (one answered, two waiting
+    if block >= 20 {
+        // Every record block 20 carries: calls (one answered, two waiting
         // for want of a station), a run on the road, a patient, damage, a
         // ruin, crime, a station's log.
         let homes: Vec<BuildingId> = w

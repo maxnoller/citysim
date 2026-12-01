@@ -127,7 +127,7 @@ pub struct ServiceLines {
     /// Power sold through it (income: `Budget::services_income`).
     pub export: i64,
     /// Running the stations of the services that came later `[fire,
-    /// police, health, waste, schools]` (saved in extension block 19).
+    /// police, health, waste, schools]` (saved in extension block 20).
     #[serde(skip)]
     pub civic: [i64; 5],
 }

@@ -758,14 +758,15 @@ fn a_followed_persons_turns_at_12x_glide() {
     // metre in a frame) kicked the view: 4.1 and 358 (`camera::median_vel`).
     // Taking on the way's pace at the median speed: 2.3 and 100 over these
     // six towns (2.6 and 103 before), 2.5 and 115 in ten more (a figure
-    // stopping dead at a kerb).
+    // stopping dead at a kerb); 123 in these six towns with roads of their
+    // real width (the towns, and so the walks, changed).
     assert!(
         t.focus_dv <= 3.3,
         "the view changed velocity by {} m/s in a frame",
         t.focus_dv
     );
     assert!(
-        t.focus_da <= 120.0,
+        t.focus_da <= 130.0,
         "the view changed acceleration by {} m/s2 in a frame",
         t.focus_da
     );

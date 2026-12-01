@@ -271,6 +271,48 @@ fn street_spot(w: &World, curved: bool) -> Option<([f32; 2], [f32; 2])> {
         })
 }
 
+/// The straight street near the town's middle with the most homes an avenue would take down (#35): the two ends of
+/// the stretch the upgrade tool drags over (all but its ends).
+fn homes_street(w: &World) -> Option<([f32; 2], [f32; 2])> {
+    let s = sim(w);
+    let f = town_focus(w);
+    s.roads
+        .segments
+        .values()
+        .filter(|g| g.kind == RoadKind::Street && g.curve.is_straight() && g.length > 60.0)
+        .filter(|g| dist(g.curve.point_at(g.length * 0.5, 0.0), f) < 700.0)
+        .map(|g| {
+            let n = s
+                .buildings_in_reserve(&g.curve, RoadKind::Avenue)
+                .into_iter()
+                .filter(|&b| s.buildings[b].has_homes())
+                .count();
+            (n, g)
+        })
+        .filter(|(n, _)| *n > 0)
+        .max_by_key(|(n, g)| (*n, (g.length * 10.0) as i64))
+        .map(|(_, g)| {
+            (
+                g.curve.point_at(g.length * 0.15, 0.0),
+                g.curve.point_at(g.length * 0.85, 0.0),
+            )
+        })
+}
+
+fn mid(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+}
+
+/// A steeper, closer look than `look`.
+fn look_close(w: &mut World, p: [f32; 2], distance: f32) {
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(p, 0.0),
+        yaw: 0.35,
+        pitch: 1.0,
+        distance,
+    });
+}
+
 /// A home near the town's middle with a straight piece of `kind` that could be built from the road in front of it
 /// out through its lot: the point on the road and the direction to the home.
 fn home_front(w: &World, kind: RoadKind) -> Option<([f32; 2], [f32; 2])> {
@@ -345,6 +387,65 @@ fn extent(pts: &[[f32; 2]]) -> ([f32; 2], f32) {
 
 fn add(a: [f32; 2], b: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] + b[0] * k, a[1] + b[1] * k]
+}
+
+/// A 3 x 3 grid of `kind` at 45 degrees on open land, 100 m apart, and the
+/// zone tool (rectangle) over its middle (`zone-grid-*`).
+fn zone_grid(w: &mut World, kind: RoadKind) {
+    reset(w);
+    let Some(o) = open_land(w, 180.0) else { return };
+    // `CITYSIM_SHOT_GRID=spacing,degrees` (100, 45).
+    let g: Vec<f32> = std::env::var("CITYSIM_SHOT_GRID")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    let (spacing, deg) = (g.first().copied().unwrap_or(100.0), g.get(1).copied().unwrap_or(45.0));
+    let (u, v) = (rotate([1.0, 0.0], deg), rotate([0.0, 1.0], deg));
+    let p = |i: f32, j: f32| add(add(o, u, (i - 1.0) * spacing), v, (j - 1.0) * spacing);
+    let mut cmds = Vec::new();
+    for k in 0..3 {
+        let k = k as f32;
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(p(0.0, k), p(2.0, k)),
+            kind,
+        });
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(p(k, 0.0), p(k, 2.0)),
+            kind,
+        });
+    }
+    // Joined to the town so the land is zoneable.
+    if let Some((s, _, _)) = sim(w).roads.nearest_segment(o, 2000.0) {
+        let q = sim(w).roads.segments[s].nearest(p(0.0, 0.0)).2;
+        cmds.push(Command::BuildCurve {
+            curve: Curve::straight(q, p(0.0, 0.0)),
+            kind: RoadKind::Street,
+        });
+    }
+    // `CITYSIM_SHOT_ZONE_FIRST=1`: as a player might, the first road built
+    // and the land along it zoned before the rest of the grid.
+    if std::env::var("CITYSIM_SHOT_ZONE_FIRST").is_ok() {
+        let first = cmds.remove(0);
+        let link = cmds.pop();
+        build_now(w, &[first]);
+        let quad = [p(-0.2, -0.6), p(2.2, -0.6), p(2.2, 0.6), p(-0.2, 0.6)];
+        let _ = w.resource_mut::<SimWorld>().world.apply(Command::ZoneArea {
+            quad,
+            zone: Some(Zone::Residential),
+        });
+        cmds.extend(link);
+    }
+    build_now(w, &cmds);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Zone(Some(Zone::Residential));
+    w.resource_mut::<ToolModes>().zone = ZoneMode::Marquee;
+    point(w, Some(add(o, [1.0, 0.0], 20.0)));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(o, 0.0),
+        yaw: 0.6,
+        pitch: 0.85,
+        distance: 230.0,
+    });
 }
 
 /// A gently curved street built across open land (kept for `reset`).
@@ -846,6 +947,45 @@ fn steps() -> Vec<Step> {
                 look(w, c.point_at(len * 0.5, 0.0), 300.0);
             },
         },
+        // A lived-in street upgraded to an avenue: its preview marks the
+        // homes within the avenue's wider reserve (#35), then the result.
+        Step {
+            name: "road-upgrade-homes",
+            wait: 5.0,
+            setup: |w| {
+                reset(w);
+                let Some((a, b)) = homes_street(w) else { return };
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+                w.resource_mut::<ToolModes>().road = RoadMode::Upgrade;
+                *w.resource_mut::<RoadChoice>() = RoadChoice::Avenue;
+                press(w, a);
+                point(w, Some(b));
+                look_close(w, mid(a, b), 150.0);
+            },
+        },
+        Step {
+            name: "road-upgrade-homes-done",
+            wait: 6.0,
+            setup: |w| {
+                reset(w);
+                let Some((a, b)) = homes_street(w) else { return };
+                let s = sim(w);
+                let Some((seg, _, _)) = s.roads.nearest_segment(mid(a, b), 2.0) else {
+                    return;
+                };
+                let (from_m, to_m) = (s.roads.segments[seg].nearest(a).0, s.roads.segments[seg].nearest(b).0);
+                build_now(
+                    w,
+                    &[Command::Clearing(Box::new(Command::SetRoadKind {
+                        segment: seg,
+                        from_m: from_m.min(to_m),
+                        to_m: from_m.max(to_m),
+                        kind: RoadKind::Avenue,
+                    }))],
+                );
+                look_close(w, mid(a, b), 150.0);
+            },
+        },
         Step {
             name: "junction-tool",
             wait: 1.5,
@@ -1085,6 +1225,19 @@ fn steps() -> Vec<Step> {
                 point(w, Some(add(mid.pos, right_of(mid.dir), 10.0)));
                 look(w, mid.pos, 300.0);
             },
+        },
+        // A grid of avenues at 45 degrees, square blocks 100 m apart, the zone
+        // tool over it: the zoneable land drawn faint, cell by cell (#136);
+        // `zone-grid-streets` the same with streets.
+        Step {
+            name: "zone-grid-avenues",
+            wait: 2.5,
+            setup: |w| zone_grid(w, RoadKind::Avenue),
+        },
+        Step {
+            name: "zone-grid-streets",
+            wait: 2.5,
+            setup: |w| zone_grid(w, RoadKind::Street),
         },
         Step {
             name: "zone-fill",

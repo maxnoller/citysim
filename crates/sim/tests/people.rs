@@ -9,7 +9,18 @@ use citysim_sim::*;
 use common::{DAY, HOUR, check_consistency};
 
 fn grid_city(seed: u64, days: u64) -> (World, GridPlayer) {
+    grid_city_on(World::new(seed), days)
+}
+
+/// A grid city laid out as the world-grid formats laid towns out (one row
+/// per road), for saving in them.
+fn grid_city_old(seed: u64, days: u64) -> (World, GridPlayer) {
     let mut w = World::new(seed);
+    w.use_old_reserves();
+    grid_city_on(w, days)
+}
+
+fn grid_city_on(mut w: World, days: u64) -> (World, GridPlayer) {
     let mut p = GridPlayer::new(&Zone::APART);
     while w.time.tick < days * DAY {
         p.act(&mut w);
@@ -123,8 +134,8 @@ fn commuters_leave_early_enough() {
         on_time += o;
     }
     assert!(arrived > 600, "{arrived}");
-    // (83 %: signals turn green for fire engines and ambulances, and cars
-    // make way for them.)
+    // (83 %: single seeds range from 81 to 90 %; signals turn green for fire
+    // engines and ambulances, and cars make way for them.)
     assert!(on_time * 100 >= arrived * 83, "{on_time} of {arrived} on time");
 }
 
@@ -376,7 +387,7 @@ fn unhappiness_has_reasons() {
 /// save in the current format; damaged current saves never panic.
 #[test]
 fn version_4_saves_load_with_citizens() {
-    let (w, _) = grid_city(17, 1);
+    let (w, _) = grid_city_old(17, 1);
     let old = save::v4::save_as_v4(&w);
     assert_eq!(&old[4..8], &4u32.to_le_bytes());
     let mut l = World::load(&old).expect("format-4 save loads");

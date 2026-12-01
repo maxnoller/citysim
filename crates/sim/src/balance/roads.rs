@@ -67,7 +67,8 @@ pub const LONGEST_BODY_M: [f32; 2] = VEHICLE_BODY_M[5];
 /// The narrow residential street (`RoadKind::Narrow`): one narrow
 /// carriageway shared by both directions, 30 km/h, wide pavements, cheap;
 /// the default for housing. 2 x 2.25 m of carriageway and 1.75 m of
-/// pavement each side fill the same 4 m half reserve as a street.
+/// pavement each side, and a row of kerb bays on its right
+/// (`RoadKind::reserve`).
 pub const NARROW_SPEED_LIMIT: f32 = 8.33;
 pub const NARROW_HALF_WIDTH_M: f32 = 2.25;
 pub const NARROW_LANE_OFFSET_M: f32 = 1.1;
@@ -88,3 +89,10 @@ pub const PEDESTRIAN_MIN_RADIUS_M: f32 = 8.0;
 pub const PEDESTRIAN_COST_PER_CELL: i64 = 55;
 pub const PEDESTRIAN_UPKEEP_PER_CELL_PER_DAY: i64 = 4;
 pub const PEDESTRIAN_THROUGH_S: f32 = 240.0;
+
+/// The red cycle track beyond each of an avenue's pavements, metres (part of
+/// its reserve; drawn by the game).
+pub const AVENUE_CYCLE_M: f32 = 1.1;
+/// The highway's shoulder beyond its carriageway, metres (part of its
+/// reserve).
+pub const HIGHWAY_SHOULDER_M: f32 = 0.5;

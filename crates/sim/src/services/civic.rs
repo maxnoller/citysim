@@ -265,7 +265,7 @@ pub struct Notice {
     pub at: [f32; 2],
 }
 
-/// All of it (`world.services.civic`; save block 19).
+/// All of it (`world.services.civic`; save block 20).
 #[derive(Debug, Clone, Default)]
 pub struct Civic {
     pub incidents: BTreeMap<u32, Incident>,
@@ -735,7 +735,7 @@ pub fn is_station(f: Facility) -> bool {
     f.emergency().is_some()
 }
 
-/// Save block 19's part: everything above that is not derived.
+/// Save block 20's part: everything above that is not derived.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CivicSave {
     pub(crate) incidents: Vec<(u32, Incident)>,
