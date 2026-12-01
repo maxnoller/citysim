@@ -601,9 +601,18 @@ impl RoadNetwork {
     /// entry): it cannot be removed or changed. Highway the player builds on
     /// from it (#115) can.
     pub fn is_stub(&self, s: SegmentId) -> bool {
-        self.segments
-            .get(s)
-            .is_some_and(|seg| seg.kind == RoadKind::Highway && self.entry.is_some_and(|e| seg.a == e || seg.b == e))
+        // Its pieces lie within the stub's length of the entry (a road
+        // joining the stub part-way splits it: both parts are the stub).
+        let reach = (balance::HIGHWAY_STUB_CELLS - 1) as f32 * crate::CELL_SIZE + 0.5;
+        let Some(entry) = self.entry.and_then(|e| self.nodes.get(e)) else {
+            return false;
+        };
+        self.segments.get(s).is_some_and(|seg| {
+            seg.kind == RoadKind::Highway
+                && [seg.a, seg.b]
+                    .iter()
+                    .all(|&n| self.nodes.get(n).is_some_and(|n| geom::dist(n.pos, entry.pos) <= reach))
+        })
     }
 
     /// The reserve a road of `kind` built now keeps (`RoadKind::reserve`;
@@ -810,6 +819,11 @@ impl RoadNetwork {
                 let (s1, s2) = (node.segments[0], node.segments[1]);
                 let (seg1, seg2) = (&self.segments[s1], &self.segments[s2]);
                 if seg1.kind != seg2.kind || seg1.legacy_reserve != seg2.legacy_reserve {
+                    return false;
+                }
+                // The stub is not joined to the highway built on from it
+                // (that can be taken away again).
+                if self.is_stub(s1) != self.is_stub(s2) {
                     return false;
                 }
                 let (end1, end2) = (seg1.other(n), seg2.other(n));

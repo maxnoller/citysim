@@ -593,7 +593,8 @@ pub(crate) fn rings(
     part: SavePart,
 ) -> Result<(), Corruption> {
     for &(n, _) in rings {
-        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 3) || w.traffic.junction_states.get(n).is_none() {
+        // (A ring fits where two roads join, #135.)
+        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 2) || w.traffic.junction_states.get(n).is_none() {
             return Err(Corruption::new(part, Damage::Roundabouts, format!("a ring at {n:?}")));
         }
     }
