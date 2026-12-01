@@ -643,7 +643,9 @@ struct BandChunk {
 const BAND: super::merged::Band = super::merged::Band {
     size: BCHUNK_M,
     enter: LOD_DISTANCE.end + 50.0,
-    leave: LOD_DISTANCE.end + 90.0,
+    // (Wide: a camera moving over a small town crossed a narrow band's
+    // edge all the time, and every crossing spawns or despawns a chunk.)
+    leave: LOD_DISTANCE.end + 200.0,
 };
 
 #[derive(Resource, Default)]

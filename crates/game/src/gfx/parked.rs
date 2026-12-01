@@ -37,7 +37,7 @@ const CHUNK_M: f32 = 64.0;
 const BAND: Band = Band {
     size: CHUNK_M,
     enter: MID_TO_FAR.1 + 40.0,
-    leave: MID_TO_FAR.1 + 80.0,
+    leave: MID_TO_FAR.1 + 200.0,
 };
 /// A merged chunk whose cars changed is redone only within this of the camera (nearest point): beyond the cut-off
 /// nothing is drawn, so a farther one waits until the camera comes near. (Dropping the far chunks' meshes too saved

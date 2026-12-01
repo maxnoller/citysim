@@ -224,8 +224,8 @@ z-fight. Tests live in files of their own:
 - **Merged far meshes** (`merged.rs`; the first half of `docs/scale.md`'s drawing plan). Bevy's main thread walks
   every entity with a mesh each frame (visibility, visibility ranges, extraction, batching), so the many small things
   are entities only near the camera. Buildings (`buildings::BAND`) and parked cars (`parked::BAND`) are kept in 64 m
-  chunks; a chunk whose nearest point is within the band (buildings: `LOD_DISTANCE.end` + 50 m in, + 90 m out;
-  parked cars: the middle / distant fade's end + 40 m in, + 80 m out) is drawn as entities, each with shared meshes
+  chunks; a chunk whose nearest point is within the band (buildings: `LOD_DISTANCE.end` + 50 m in, + 200 m out;
+  parked cars: the middle / distant fade's end + 40 m in, + 200 m out) is drawn as entities, each with shared meshes
   (they batch) and its own cross-fades as before; beyond, where every one of them shows its distant model anyway,
   the chunk is one entity holding those distant models merged (`MergedBuildings`, "Buildings merged"; `MergedParked`,
   "Parked cars merged"). A chunk switches in one frame and looks the same either way. What an entity carried per
@@ -463,7 +463,7 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   simulation's wind (`citysim_sim::fields::wind`, the wind that carries the air pollution).
 - `fields`: the simulation's fields drawn, each as a textured layer with a pixel per 16 m field cell (linear
   filtering): the air, noise and land value maps (one quad over the map, `OverlayMode::field()`, coloured by
-  `shared::field_scale`; land value fades out where no work is within reach), haze (three thin layers at 21-44 m whose opacity follows the live air: it drifts with the wind; off on Low and
+  `shared::field_scale`; land value fades out where no work is within reach), haze (one layer at 31 m, as thick as the three at 21-44 m it replaced together; its opacity follows the live air: it drifts with the wind; off on Low and
   while a map is shown) and spoilt ground (a dull brown wash where the ground pollution is). Haze and spoilt ground
   are blended over everything under them, so their meshes are quads over only the 256 m tiles (`fields::TILE` cells)
   where a texture pass found something to show, and their neighbours; hidden where the air and ground are clean.
