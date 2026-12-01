@@ -50,7 +50,7 @@ pub(crate) use effects::{can_upgrade, home_comfort, open_for_customers};
 pub use effects::{day_curve, demand_penalty, need, sun, water_curve, wind};
 pub(crate) use network::check as check_networks;
 pub use place::{PlaceProblem, Plot, in_the_way, layout, plot, snap};
-pub(crate) use place::{place, plan_place};
+pub(crate) use place::{place, plan_place, snap_reach};
 
 use crate::side::SideTable;
 use crate::{Building, BuildingId, World};
