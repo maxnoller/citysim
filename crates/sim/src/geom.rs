@@ -159,8 +159,21 @@ impl CellRect {
     }
 }
 
-/// Tolerance for comparing positions in metres.
+/// Tolerance for comparing positions in metres (near the origin; see
+/// [`pos_eps`]).
 pub const POS_EPS: f32 = 1e-3;
+
+/// Tolerance for comparing positions near `p`: [`POS_EPS`], or three units
+/// in the last place of `p`'s larger coordinate where that is more. `f32`
+/// positions are 0.24 mm apart at 2 km and 0.98 mm at 8-12 km; the
+/// tolerance stays 1 mm up to 2,796 m (the whole standard map: nothing
+/// there compares otherwise) and grows to 4.4 mm at the far side of the
+/// largest map, so two positions a step or two apart still match there.
+/// (`examples/precision.rs` lays the same road work at 0.06 to 11.3 km.)
+pub fn pos_eps(p: [f32; 2]) -> f32 {
+    let m = p[0].abs().max(p[1].abs());
+    POS_EPS.max(3.0 * f32::EPSILON * m)
+}
 
 pub fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
@@ -180,23 +193,25 @@ pub fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 pub fn same_pos(a: [f32; 2], b: [f32; 2]) -> bool {
-    (a[0] - b[0]).abs() < POS_EPS && (a[1] - b[1]).abs() < POS_EPS
+    let eps = pos_eps(a).max(pos_eps(b));
+    (a[0] - b[0]).abs() < eps && (a[1] - b[1]).abs() < eps
 }
 
 /// Is `p` on the closed segment `a`-`b`?
 pub fn on_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> bool {
+    let eps = pos_eps(p).max(pos_eps(a)).max(pos_eps(b));
     let ab = sub(b, a);
     let ap = sub(p, a);
     let len2 = dot(ab, ab);
-    if len2 < POS_EPS * POS_EPS {
+    if len2 < eps * eps {
         return same_pos(p, a);
     }
     let len = len2.sqrt();
-    if (cross(ab, ap) / len).abs() > POS_EPS {
+    if (cross(ab, ap) / len).abs() > eps {
         return false;
     }
     let t = dot(ap, ab) / len;
-    t >= -POS_EPS && t <= len + POS_EPS
+    t >= -eps && t <= len + eps
 }
 
 pub fn add2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
