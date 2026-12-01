@@ -111,13 +111,18 @@ fn run_of_departure(world: &World, d: &Departure) -> Option<u32> {
 /// The class of the vehicle a service departure is for (`None`: its run is
 /// over: the departure is dropped).
 pub(crate) fn departure_class(world: &World, d: &Departure) -> Option<VehicleClass> {
-    let r = run_of_departure(world, d)?;
-    world.services.civic.runs.get(&r).map(|r| r.class)
+    if let Some(r) = run_of_departure(world, d) {
+        return world.services.civic.runs.get(&r).map(|r| r.class);
+    }
+    super::waste::departure_round(world, d).then_some(VehicleClass::RefuseLorry)
 }
 
 /// A service departure's vehicle pulled out.
 pub(crate) fn departed(world: &mut World, v: VehicleId, d: &Departure) {
-    let Some(id) = run_of_departure(world, d) else { return };
+    let Some(id) = run_of_departure(world, d) else {
+        super::waste::departed(world, v, d);
+        return;
+    };
     let Some(r) = world.services.civic.runs.get_mut(&id) else {
         return;
     };
@@ -154,7 +159,10 @@ fn run_of_trip(world: &World, e: &Ended) -> Option<u32> {
 
 /// A service trip ended (traffic callback).
 pub(crate) fn trip_ended(world: &mut World, e: Ended) {
-    let Some(id) = run_of_trip(world, &e) else { return };
+    let Some(id) = run_of_trip(world, &e) else {
+        super::waste::trip_ended(world, &e);
+        return;
+    };
     let now = world.time.tick;
     let Some(r) = world.services.civic.runs.get_mut(&id) else {
         return;

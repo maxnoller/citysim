@@ -34,7 +34,7 @@ use crate::{BuildingId, Use, World, balance, land};
 const MAX_RISK: [f32; 4] = [
     1.5 * 1.5 * 1.6 * 1.6 * 1.4 * 2.0,
     2.5 * 2.0 * 1.4 * 1.8,
-    3.0 * 3.5 * 1.8,
+    3.0 * 3.5 * 1.8 * (1.0 + balance::WASTE_ILLNESS),
     4.0,
 ];
 
@@ -113,7 +113,8 @@ pub fn illness_risk(world: &World, c: CitizenId) -> f32 {
         1.0
     };
     let care = 1.0 - balance::CARE_ILLNESS_CUT * super::civic::care_at(world, spot);
-    age * env * water * care
+    let refuse = 1.0 + balance::WASTE_ILLNESS * super::waste::waste_at(world, spot);
+    age * env * water * care * refuse
 }
 
 /// Does citizen `c` already have an open call or a sickness?

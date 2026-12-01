@@ -147,6 +147,22 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
+        if block >= 21 {
+            // (A depot unlocks with the town's size: as if it had grown.)
+            w.stats.population = 1_000;
+            for (f, x, y) in [
+                (services::Facility::WasteDepot, 43, 140),
+                (services::Facility::Landfill, 35, 114),
+            ] {
+                let (cell, facing) = services::snap(w, f, c(x, y).center(), 0).expect("a road side");
+                w.apply(Command::Place {
+                    facility: f,
+                    cell,
+                    facing,
+                })
+                .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+            }
+        }
         if block >= 20 {
             let f = services::Facility::FireStation;
             let (cell, facing) = services::snap(w, f, c(56, 131).center(), 0).expect("a road side");
@@ -205,6 +221,27 @@ fn rich_town_with(block: u32) -> World {
             w.services.civic.runs.values().any(|r| r.vehicle.is_some()),
             "a run on the road"
         );
+    }
+    if block >= 21 {
+        // Every record block 21 carries: streets emptied, a round, a
+        // landfill's fill, the day's room, the grid.
+        for _ in 0..2500 {
+            w.step();
+            if w.services.waste.rounds.values().any(|r| r.vehicle.is_some()) {
+                break;
+            }
+        }
+        let lf = w
+            .buildings
+            .iter()
+            .find(|(_, b)| b.placed.is_some_and(|p| p.facility == services::Facility::Landfill))
+            .map(|(id, _)| id)
+            .expect("a landfill");
+        let ws = &mut w.services.waste;
+        ws.filled.insert(lf, 12.0);
+        ws.taken.insert(lf, 3.0);
+        ws.grid.insert((7, 16), 0.8);
+        assert!(!ws.rounds.is_empty(), "a round");
     }
     w
 }

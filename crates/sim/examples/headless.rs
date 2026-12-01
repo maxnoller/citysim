@@ -400,6 +400,7 @@ struct CivicTotals {
     deaths: u32,
     response_s: [f32; 3],
     responses: [u32; 3],
+    waste: [f32; 5],
 }
 
 impl CivicTotals {
@@ -429,8 +430,18 @@ impl CivicTotals {
         let r = |k: usize| self.response_s[k] / self.responses[k].max(1) as f32;
         let medical = |a: &[u32; 4]| a[2] + a[3];
         let v = citysim_sim::services::civic_view(w);
+        let wv = citysim_sim::services::waste::waste_view(w);
         format!(
-            "civic: fire {} ({} in time, {} unanswered, {} damaged, {} burnt) {:.0} s; crime {} ({} in time) {:.0} s; medical {} ({} in time, {} deaths) {:.0} s; stations F{}+{} P{} C{} H{}; cover {:.0}/{:.0}/{:.0} %",
+            "waste: {:.0} t collected, {:.0} buried, {:.0} burnt, {:.0} recycled, {:.0} out of town; overdue {:.0} %, depots {}, landfill {:.0}/{:.0} t; civic: fire {} ({} in time, {} unanswered, {} damaged, {} burnt) {:.0} s; crime {} ({} in time) {:.0} s; medical {} ({} in time, {} deaths) {:.0} s; stations F{}+{} P{} C{} H{}; cover {:.0}/{:.0}/{:.0} %",
+            self.waste[0],
+            self.waste[1],
+            self.waste[2],
+            self.waste[3],
+            self.waste[4],
+            100.0 * wv.overdue,
+            wv.depots,
+            wv.landfill.0,
+            wv.landfill.1,
             self.calls[0],
             self.in_time[0],
             self.unanswered[0],
@@ -488,6 +499,13 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         }
         if w.time.tick_of_day == 1 && w.time.day > 1 {
             civic.add(&w.services.civic.yesterday);
+            let y = w.services.waste.yesterday;
+            for (k, v) in [y.collected, y.buried, y.burnt, y.recycled, y.exported]
+                .into_iter()
+                .enumerate()
+            {
+                civic.waste[k] += v;
+            }
         }
         if sc.name == "artery_fixed" && w.time.day == 2 && w.time.tick_of_day == 0 {
             scenarios::add_connections(&mut w);

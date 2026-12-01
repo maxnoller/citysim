@@ -711,6 +711,46 @@ pub(crate) fn civic(w: &World, c: &crate::services::civic::CivicSave, part: Save
     Ok(())
 }
 
+/// Refuse of extension block 21: sane counts, numbers in range, the
+/// rounds' depots and vehicles there.
+pub(crate) fn waste(w: &World, x: &crate::services::waste::WasteSave, part: SavePart) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Services, d));
+    let nb = w.buildings.slot_count() + 1;
+    if x.seg_last.len() > w.roads.segments.slot_count() + 4096 || x.rounds.len() > 64 * nb || x.grid.len() > 1_000_000 {
+        return bad("more refuse records than the town holds".into());
+    }
+    let now = w.time.tick;
+    let ok = |v: f32| v.is_finite() && (0.0..1.0e9).contains(&v);
+    if x.seg_last.iter().any(|&(_, t)| t > now) || x.epoch > now {
+        return bad("a street emptied in the future".into());
+    }
+    for (_, r) in &x.rounds {
+        if !ok(r.load) || r.started > now || r.requested > now || !r.at.iter().all(|v| v.is_finite()) {
+            return bad("a round's figures out of range".into());
+        }
+        if r.stops.len() > 64 {
+            return bad("a round of too many stops".into());
+        }
+        if let Some(v) = r.vehicle
+            && !w.vehicles.contains_key(v)
+        {
+            return bad(format!("a round's lorry {v:?} is missing"));
+        }
+    }
+    if x.filled.iter().chain(&x.bunker).chain(&x.taken).any(|(_, v)| !ok(*v)) || x.grid.iter().any(|(_, v)| !ok(*v)) {
+        return bad("a tip's or the grid's figures out of range".into());
+    }
+    let day = [x.today, x.yesterday];
+    if day.iter().any(|d| {
+        ![d.collected, d.buried, d.burnt, d.recycled, d.exported, d.export_cost]
+            .iter()
+            .all(|&v| ok(v))
+    }) {
+        return bad("a day's refuse out of range".into());
+    }
+    Ok(())
+}
+
 /// The walkers of extension block 6 (or 7).
 pub(crate) fn walkers(
     w: &World,

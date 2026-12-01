@@ -44,6 +44,7 @@ pub mod fleet;
 pub mod incidents;
 mod network;
 mod place;
+pub mod waste;
 
 use std::collections::BTreeMap;
 
@@ -226,6 +227,9 @@ pub struct Services {
     /// Fire, police and health: calls, runs, patients, damage, crime
     /// (`civic`; save block 20).
     pub civic: Civic,
+    /// Refuse: when streets were emptied, rounds, tips (`waste`; save block
+    /// 21).
+    pub waste: waste::Waste,
 }
 
 impl PartialEq for Services {
@@ -239,6 +243,7 @@ impl PartialEq for Services {
             && self.unmet == o.unmet
             && self.river == o.river
             && self.civic == o.civic
+            && self.waste == o.waste
     }
 }
 
@@ -259,6 +264,7 @@ impl Services {
         self.stored.remove(&b);
         self.output.remove(&b);
         self.civic.forget(b);
+        self.waste.forget(b);
     }
 
     /// `b`'s supply record.
@@ -287,6 +293,7 @@ pub(crate) fn ensure_cover(world: &mut World) {
 /// `INCIDENT_CHECK_TICKS`).
 pub(crate) fn civic_tick(world: &mut World) {
     civic::tick(world);
+    waste::tick(world);
 }
 
 /// Midnight, after the day's budget was booked: the day's shortages
@@ -295,6 +302,7 @@ pub(crate) fn civic_tick(world: &mut World) {
 pub(crate) fn day_ended(world: &mut World) {
     effects::night(world);
     civic::day_ended(world);
+    waste::day_ended(world);
     let s = &mut world.services;
     s.today = Bill::default();
     s.rounds_today = 0;

@@ -100,3 +100,52 @@ pub const CIVIC_GRACE_DAYS: u32 = 3;
 
 /// Notices kept for the interface.
 pub const NOTICES_KEPT: usize = 32;
+
+/// Refuse (`services::waste`): what a building puts out a day, tonnes, per
+/// resident at home and per job place of a shop floor, offices, works and
+/// the city's own staff, more per level (`WASTE_PER_LEVEL`).
+pub const WASTE_T_PER_RESIDENT_DAY: f32 = 0.0012;
+pub const WASTE_T_PER_SHOP_JOB_DAY: f32 = 0.002;
+pub const WASTE_T_PER_OFFICE_JOB_DAY: f32 = 0.0008;
+pub const WASTE_T_PER_INDUSTRY_JOB_DAY: f32 = 0.003;
+pub const WASTE_T_PER_STAFF_DAY: f32 = 0.0005;
+pub const WASTE_PER_LEVEL: f32 = 0.1;
+/// A building's pile grows at most to this many days of its refuse.
+pub const WASTE_PILE_CAP_DAYS: f32 = 6.0;
+/// A depot's lorries go to streets they reach within this many seconds.
+pub const WASTE_ROUND_S: f32 = 240.0;
+/// How often depots look for a round to send, ticks.
+pub const WASTE_CHECK_TICKS: u64 = 200;
+/// A round: at most this many streets, each with at least this much
+/// refuse waiting; a lorry carries this much.
+pub const WASTE_STOPS: usize = 8;
+/// At a stop the crew empties the bins of every street whose middle is
+/// within this many metres of it.
+pub const WASTE_STOP_AREA_M: f32 = 110.0;
+pub const WASTE_STOP_MIN_T: f32 = 0.15;
+pub const LORRY_T: f32 = 10.0;
+/// Seconds at a stop: a start, and a little per building emptied.
+pub const WASTE_STOP_S: f32 = 4.0;
+pub const WASTE_PER_BIN_S: f32 = 0.3;
+/// Seconds unloading at the tip.
+pub const WASTE_UNLOAD_S: f32 = 25.0;
+/// Without a tip the lorries take it to the highway: a neighbour's tip at
+/// this price a tonne.
+pub const WASTE_EXPORT_PRICE: f32 = 45.0;
+/// Of what a recycling yard takes in, this share is not buried.
+pub const RECYCLE_SHARE: f32 = 0.6;
+/// Refuse counts as overdue once it has waited this many days (a round every
+/// other day keeps a street clean).
+pub const WASTE_OVERDUE_DAYS: f32 = 2.0;
+/// Refuse overdue (beyond `WASTE_OVERDUE_DAYS` of it) per cell of `CRIME_CELL_M` at which
+/// the land loses `VALUE_WASTE` in full and health suffers most.
+pub const WASTE_BAD_T: f32 = 1.5;
+pub const VALUE_WASTE: f32 = 0.08;
+/// A home whose own refuse waits more than this many days: unhappy.
+pub const WASTE_HOME_DAYS: f32 = 2.0;
+pub const WASTE_COMFORT: f32 = 0.25;
+/// Illness is this much likelier where refuse piles up in full.
+pub const WASTE_ILLNESS: f32 = 0.8;
+/// A landfill's ground pollution at full use, and how near it spoils the land
+/// (as a works).
+pub const GROUND_PER_LANDFILL: f32 = 3.0;

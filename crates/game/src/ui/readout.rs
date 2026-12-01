@@ -668,6 +668,7 @@ pub fn amount_text(s: citysim_sim::Service, amount: f32) -> String {
         citysim_sim::Service::Fire | citysim_sim::Service::Police | citysim_sim::Service::Health => {
             format!("{amount:.0} vehicles")
         }
+        citysim_sim::Service::Waste => format!("{amount:.0} lorries"),
     }
 }
 

@@ -293,6 +293,93 @@ pub fn keep_civic(w: &mut World, reserve: i64) -> u32 {
     placed
 }
 
+/// Every in-game hour (from `keep_civic`): refuse depots where the town has
+/// outgrown their reach (one per `WASTE_RESIDENTS_PER_DEPOT` beyond the
+/// first), a landfill on land set apart near the highway when nothing takes
+/// the refuse (or the last fills up), a recycling yard and an incinerator
+/// once the town is big and rich enough. Returns how many were placed.
+pub fn keep_waste(w: &mut World, reserve: i64) -> u32 {
+    let pop = w.stats.population;
+    let count = |w: &World, f: Facility| {
+        w.buildings
+            .values()
+            .filter(|b| b.placed.is_some_and(|p| p.facility == f))
+            .count()
+    };
+    let mut placed = 0;
+    // A tip first: a landfill with room.
+    let room = w
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == Facility::Landfill))
+        .any(|(id, _)| services::waste::fill_share(w, id) < 0.85);
+    let f = Facility::Landfill;
+    if !room && pop >= 1_000 && w.economy.money >= f.spec().price + reserve.min(URGENT_RESERVE) {
+        if matches!(place_toward(w, f, 0.6), Ok(true)) {
+            placed += 1;
+        }
+    }
+    // Depots by reach.
+    let f = Facility::WasteDepot;
+    let have = count(w, f);
+    if pop >= f.spec().unlock && have < 1 + pop as usize / WASTE_RESIDENTS_PER_DEPOT {
+        let n = w.buildings.slot_count();
+        let step = (n / CIVIC_SAMPLES).max(1);
+        let (mut seen, mut lacking) = (0u32, Vec::new());
+        let mut k = 0;
+        while k < n {
+            if let Some(id) = w.buildings.key_at(k)
+                && w.buildings[id].placed.is_none()
+                && !w.buildings[id].uses.is_empty()
+            {
+                seen += 1;
+                if !services::covered(w, Service::Waste, id) {
+                    lacking.push(w.buildings[id].center());
+                }
+            }
+            k += step;
+        }
+        let share = lacking.len() as f32 / seen.max(1) as f32;
+        // (Or its lorries cannot keep up: much of the town's refuse waits.)
+        let behind = have > 0 && services::waste::waste_view(w).overdue > 0.35;
+        let keep = if have == 0 {
+            reserve.min(URGENT_RESERVE)
+        } else {
+            2 * reserve
+        };
+        let wanted = have == 0 || share > 0.15 || behind;
+        if wanted && seen > 0 && w.economy.money >= f.spec().price + keep {
+            let pts: Vec<[f32; 2]> = if lacking.is_empty() {
+                w.buildings
+                    .values()
+                    .filter(|b| b.has_homes())
+                    .map(|b| b.center())
+                    .collect()
+            } else {
+                lacking
+            };
+            let s = pts.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0], a[1] + p[1]]);
+            let at = [s[0] / pts.len().max(1) as f32, s[1] / pts.len().max(1) as f32];
+            if matches!(place_near(w, f, at, 260.0), Ok(true)) || matches!(place_near(w, f, at, 900.0), Ok(true)) {
+                placed += 1;
+            }
+        }
+    }
+    // Less to bury, then less to bury at all.
+    for (f, from) in [(Facility::RecyclingYard, 4_000), (Facility::Incinerator, 9_000)] {
+        if pop >= from.max(f.spec().unlock) && count(w, f) == 0 && w.economy.money >= f.spec().price + 4 * reserve {
+            if matches!(place_toward(w, f, 0.6), Ok(true)) {
+                placed += 1;
+            }
+        }
+    }
+    placed
+}
+
+/// Residents per refuse depot beyond the first the scripted player runs at
+/// most.
+const WASTE_RESIDENTS_PER_DEPOT: usize = 6_000;
+
 /// What the player keeps back when a service is needed today rather than planned.
 const URGENT_RESERVE: i64 = 5_300;
 
@@ -472,7 +559,7 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
     }
     // (The town's first fire station before more water: without it nothing
     // grows tall once the grace is over.)
-    let civic = keep_civic(w, reserve);
+    let civic = keep_civic(w, reserve) + keep_waste(w, reserve);
     placed + civic + keep_water(w, reserve)
 }
 

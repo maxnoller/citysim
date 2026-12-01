@@ -203,6 +203,10 @@ fn a_town_saved_before_road_widths_loads_with_its_lots_and_widens_only_what_is_r
     let grace = w.time.tick + balance::CIVIC_GRACE_DAYS as u64 * balance::TICKS_PER_DAY as u64;
     w.services.civic = Default::default();
     w.services.civic.grace_until = grace;
+    // (Nor refuse: its bins fill from the load on.)
+    assert!(w.services.waste.rounds.is_empty());
+    w.services.waste = Default::default();
+    w.services.waste.epoch = w.time.tick;
     let old = save::save_with_extension(&w, 7, 17);
     let mut l = World::load(&old).expect("loads");
     assert!(l.roads.segments.values().all(|s| s.legacy_reserve));

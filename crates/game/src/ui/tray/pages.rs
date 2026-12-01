@@ -1104,6 +1104,10 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             icon::HEART_PULSE,
                             "Clinics and hospitals: ambulances, beds, and care for the people living near.",
                         ),
+                        Group::Waste => (
+                            icon::TRASH,
+                            "Refuse lorries on rounds from a depot, and where it goes: buried, burnt or sorted again.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1196,5 +1200,9 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::PoliceStation => "Police",
         F::Clinic => "Clinic",
         F::Hospital => "Hospital",
+        F::WasteDepot => "Depot",
+        F::Landfill => "Landfill",
+        F::RecyclingYard => "Recycling",
+        F::Incinerator => "Incinerator",
     }
 }

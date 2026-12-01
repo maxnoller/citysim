@@ -72,8 +72,9 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// version 18 plus which roads keep the reserve of saves from before road
 /// widths (absent: all of them). 20: version 19 plus fire, police and
 /// health (calls, runs, patients, damage, ruins, crime, the stations'
-/// records) and their budget lines.
-pub const EXTENSION_VERSION: u32 = 20;
+/// records) and their budget lines. 21: version 20 plus refuse (when
+/// streets were emptied, rounds, landfills and bunkers).
+pub const EXTENSION_VERSION: u32 = 21;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -876,6 +877,26 @@ impl ExtensionV20 {
     }
 }
 
+/// Extension block, version 21: version 20 plus refuse
+/// (`services::waste::WasteSave`: when each street was emptied, when the
+/// service began, rounds under way, what landfills hold and bunkers wait to
+/// burn, what tips took today, the grid of overdue refuse, today's and
+/// yesterday's figures). A save without it: refuse from its load on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV21 {
+    v20: ExtensionV20,
+    waste: crate::services::waste::WasteSave,
+}
+
+impl ExtensionV21 {
+    pub(crate) fn of(w: &World) -> ExtensionV21 {
+        ExtensionV21 {
+            v20: ExtensionV20::of(w),
+            waste: crate::services::waste::WasteSave::of(w),
+        }
+    }
+}
+
 /// The grace period of a town without fire, police and health, ticks.
 fn civic_grace_ticks() -> u64 {
     crate::balance::CIVIC_GRACE_DAYS as u64 * crate::balance::TICKS_PER_DAY as u64
@@ -1003,7 +1024,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV21::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -1037,7 +1058,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
         18 => postcard::to_stdvec(&(18u32, ExtensionV18::of(w))).ok(),
         19 => postcard::to_stdvec(&(19u32, ExtensionV19::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(w))).ok(),
+        20 => postcard::to_stdvec(&(20u32, ExtensionV20::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV21::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -1157,8 +1179,10 @@ fn written_strips(rest: &[u8]) -> Option<Vec<(u16, crate::zoning::Strip)>> {
                 .v5
                 .v4
         }
-        18..=20 => {
-            let e = if v == 20 {
+        18..=21 => {
+            let e = if v == 21 {
+                postcard::from_bytes::<ExtensionV21>(b).ok()?.v20.v19.v18
+            } else if v == 20 {
                 postcard::from_bytes::<ExtensionV20>(b).ok()?.v19.v18
             } else if v == 19 {
                 postcard::from_bytes::<ExtensionV19>(b).ok()?.v18
@@ -1295,6 +1319,7 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
     let mut had_services = false;
     let mut grids = false;
     let mut had_civic = false;
+    let mut had_waste = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -1415,6 +1440,23 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
                 grids = true;
                 had_civic = true;
             }
+            21 => {
+                let mut e = postcard::from_bytes::<ExtensionV21>(rest).map_err(bad)?;
+                let mut v20 = std::mem::take(&mut e.v20);
+                let mut v19 = std::mem::take(&mut v20.v19);
+                let mut v18 = std::mem::take(&mut v19.v18);
+                let v17 = std::mem::take(&mut v18.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
+                v18.restore_own(&mut world);
+                v19.restore_own(&mut world);
+                v20.restore_own(&mut world);
+                e.waste.restore(&mut world);
+                classes = true;
+                had_services = true;
+                grids = true;
+                had_civic = true;
+                had_waste = true;
+            }
             _ => {}
         }
     }
@@ -1427,6 +1469,10 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
         world.services.civic.grace_until = world.time.tick.saturating_add(civic_grace_ticks());
     }
     crate::services::refresh_carers(&mut world);
+    // A town saved before refuse: its bins fill from now.
+    if !had_waste {
+        world.services.waste.epoch = world.time.tick;
+    }
     // A newer build's placed buildings read through an older block: empty
     // buildings no zone grows. The town is one without placed buildings.
     // (Formats 3 and 4: once their people are adopted, below.)
@@ -1603,12 +1649,18 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16..=20 => {
+        16..=21 => {
             let e = if version >= 17 {
                 let e = if version >= 18 {
                     let e = if version >= 19 {
-                        let e = if version == 20 {
-                            let e = postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?;
+                        let e = if version >= 20 {
+                            let e = if version == 21 {
+                                let e = postcard::from_bytes::<ExtensionV21>(bytes).map_err(read)?;
+                                check::waste(w, &e.waste, part)?;
+                                e.v20
+                            } else {
+                                postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?
+                            };
                             check::civic(w, &e.civic, part)?;
                             e.v19
                         } else {

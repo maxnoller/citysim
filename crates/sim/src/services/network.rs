@@ -335,7 +335,7 @@ pub(crate) fn round(world: &mut World) {
         let mut by_comp: BTreeMap<u32, Vec<Source>> = BTreeMap::new();
         for &(id, comp) in &net.providers[k] {
             let b = &world.buildings[id];
-            let available = effects::available(world, b, s, hour, lack.get(&id).copied().unwrap_or_default());
+            let available = effects::available(world, id, b, s, hour, lack.get(&id).copied().unwrap_or_default());
             let spec = b.placed.map(|p| p.spec());
             let dirty = s == Service::Water
                 && spec.is_some_and(|sp| sp.site == super::Site::River)

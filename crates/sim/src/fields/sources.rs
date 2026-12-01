@@ -119,6 +119,10 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
         // is four 8 m cells).
         let share = (w * d / 4.0) / (FIELD_M * FIELD_M);
         let built = libm::roundf(share * 255.0).clamp(0.0, 255.0) as u8;
+        let landfill = b
+            .placed
+            .filter(|p| p.facility == crate::services::Facility::Landfill)
+            .map(|_| crate::services::waste::fill_share(world, id));
         let fields = &mut world.fields;
         for (a, s) in [(0.25, -0.25), (0.25, 0.25), (0.75, -0.25), (0.75, 0.25)] {
             if let Some((p, i)) = fields.piece_at(at(d * a, w * s)) {
@@ -177,12 +181,28 @@ pub(super) fn buildings(world: &mut World, t: u64, cycle: u64) {
                 .count();
             m[6] = m[6].max([0, 128, 255][n]);
         }
-        // Plants, treatment works, outfalls and pumps are bad neighbours,
-        // running or not (parking, towers and wells are not).
+        // Plants, treatment works, outfalls, pumps and what handles refuse
+        // are bad neighbours, running or not (parking, towers, wells and
+        // the stations of fire, police and health are not). A landfill
+        // fouls the ground, more as it fills.
         if let Some(pl) = b.placed {
             use crate::services::Facility as F;
-            if !matches!(pl.facility, F::CarPark | F::Garage | F::WaterTower | F::Well) {
+            if !matches!(
+                pl.facility,
+                F::CarPark
+                    | F::Garage
+                    | F::WaterTower
+                    | F::Well
+                    | F::FireStation
+                    | F::FireHq
+                    | F::PoliceStation
+                    | F::Clinic
+                    | F::Hospital
+            ) {
                 m[5] = 255;
+            }
+            if let Some(full) = landfill {
+                s.ground[i] += balance::GROUND_PER_LANDFILL * (0.3 + 0.7 * full);
             }
         }
     }

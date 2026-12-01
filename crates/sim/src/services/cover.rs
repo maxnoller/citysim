@@ -160,7 +160,7 @@ fn station_list(world: &World) -> Vec<(BuildingId, Facility)> {
         .buildings
         .iter()
         .filter_map(|(id, b)| b.placed.map(|p| (id, p.facility)))
-        .filter(|(_, f)| f.emergency().is_some())
+        .filter(|(_, f)| f.emergency().is_some() || f.is_depot())
         .collect()
 }
 
@@ -203,7 +203,7 @@ pub(crate) fn ensure(world: &mut World) {
     cover.stations.retain(|id, _| list.iter().any(|x| x.0 == *id));
     for &(id, f) in &list {
         if !cover.stations.contains_key(&id) || redo.contains(&id) {
-            let s = f.emergency().expect("a station");
+            let s = f.emergency().unwrap_or(Service::Waste);
             cover.stations.insert(id, reach_of(world, id, s));
             cover.computed += 1;
         }

@@ -183,7 +183,7 @@ pub fn sun(world: &World) -> f32 {
 
 /// What placed provider `b` can give of `s` now: its capacity at its
 /// funding; nothing while it goes without the power it runs on.
-pub(crate) fn available(world: &World, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
+pub(crate) fn available(world: &World, id: BuildingId, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
     let Some(p) = b.placed else { return 0.0 };
     let spec = p.spec();
     let Some((what, amount)) = spec.provides else {
@@ -198,6 +198,14 @@ pub(crate) fn available(world: &World, b: &Building, s: Service, _hour: f32, lac
     let weather = match p.facility {
         crate::Facility::WindTurbine => wind(world),
         crate::Facility::SolarField => sun(world),
+        // (An incinerator makes power while it has refuse to burn.)
+        crate::Facility::Incinerator => {
+            if super::waste::burning(world, id) {
+                1.0
+            } else {
+                0.0
+            }
+        }
         _ => 1.0,
     };
     amount * p.share() * weather
@@ -253,6 +261,12 @@ pub(crate) fn home_comfort(world: &World, home: BuildingId) -> f32 {
     // A fire's damage not yet repaired.
     if world.services.civic.damaged.contains_key(&home) {
         c -= 0.4;
+    }
+    // Refuse waiting for days.
+    if !world.services.civic.in_grace(world.time.tick)
+        && super::waste::days_waiting(world, home) > balance::WASTE_HOME_DAYS
+    {
+        c -= balance::WASTE_COMFORT;
     }
     c.max(0.0)
 }

@@ -516,6 +516,8 @@ pub fn service_lines(world: &World) -> ServiceLines {
             l.upkeep[k] += p.upkeep();
         }
     }
+    // Refuse taken out of town for want of a tip.
+    l.civic[3] += world.services.waste.today.export_cost.round() as i64;
     let t = &world.services.today;
     l.fuel = t.fuel.round() as i64;
     for k in 0..3 {

@@ -52,6 +52,9 @@ pub struct Hooks {
     pub transit: f32,
     /// Crime nearby (0..1: `services::crime_at`), taken off.
     pub crime: f32,
+    /// Refuse piling up nearby (0..1: `services::waste::waste_at`), taken
+    /// off.
+    pub waste: f32,
 }
 
 impl Hooks {
@@ -91,6 +94,7 @@ impl LandParts {
             + balance::VALUE_SCHOOLS * h.schools
             + balance::VALUE_TRANSIT * h.transit
             - balance::VALUE_CRIME * h.crime
+            - balance::VALUE_WASTE * h.waste
             - balance::VALUE_WORKS * self.works
     }
 
@@ -138,6 +142,7 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
         hooks: Hooks {
             services: f.at(Layer::Served, pos),
             crime: crate::services::crime_at(world, pos),
+            waste: crate::services::waste::waste_at(world, pos),
             ..Hooks::at(pos)
         },
     }
