@@ -289,13 +289,7 @@ fn record(
     mut images: ResMut<Assets<Image>>,
     mut cams: Query<(Entity, Option<&RenderTarget>, &mut Camera), With<WorldCamera>>,
     mut exit: MessageWriter<AppExit>,
-    (sim, people, mut hour, entities, tfs): (
-        Res<SimWorld>,
-        Query<&crate::gfx::people::PersonVisual>,
-        ResMut<crate::gfx::daynight::PinnedHour>,
-        Res<VehicleEntities>,
-        Query<&GlobalTransform>,
-    ),
+    (sim, people, mut hour, entities, tfs): RecordReads,
 ) {
     clock.speed = rec.speed;
     // Frames before the piece asked for are not drawn (but the last few
@@ -395,6 +389,16 @@ fn record(
         }
     }
 }
+
+/// What the recorder reads of the world: the simulation, the people drawn,
+/// the pinned hour, the vehicles drawn and where.
+type RecordReads<'w, 's> = (
+    Res<'w, SimWorld>,
+    Query<'w, 's, &'static crate::gfx::people::PersonVisual>,
+    ResMut<'w, crate::gfx::daynight::PinnedHour>,
+    Res<'w, VehicleEntities>,
+    Query<'w, 's, &'static GlobalTransform>,
+);
 
 /// The path's pose at `t`, the speed its keyframes set, and the focus on
 /// a person walking during `CITYSIM_RECORD_FOLLOW` or on a vehicle with its

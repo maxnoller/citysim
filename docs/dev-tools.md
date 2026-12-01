@@ -315,6 +315,7 @@ about 0.3 s in release: record long flights in pieces of about 400 frames. Join 
 | `CITYSIM_RECORD_FPS` | frames per second of video | 30 |
 | `CITYSIM_RECORD_HOURS` | `a,b`: the drawn hour moves from a to b over the path | sim's |
 | `CITYSIM_RECORD_FOLLOW` | `t0,t1`: the focus follows a person walking (to work if any, nearest the focus) | off |
+| `CITYSIM_RECORD_FOLLOW_SIREN` | `t0,t1`: the focus follows a vehicle with its siren on (a fire engine if any, nearest the path's focus at `t0`), eased in and out over 1.5 s; where it stops, the focus stays | off |
 | `CITYSIM_RECORD_SPEED` | `1\|3\|6\|12`: sim speed | 1 |
 | `CITYSIM_RECORD_DT` | `8,25`: frame times in ms to cycle through instead of 1/fps | - |
 | `CITYSIM_RECORD_PAUSE` | `a,b`: paused from a to b seconds | - |
