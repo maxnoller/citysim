@@ -113,6 +113,14 @@ impl Plugin for TreesPlugin {
     }
 }
 
+/// `CITYSIM_NO_TREES=1` (development): no trees at all (on a large map the
+/// trees of every chunk take more memory than a machine may have:
+/// `docs/dev-tools.md`).
+fn no_trees() -> bool {
+    static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO.get_or_init(|| std::env::var("CITYSIM_NO_TREES").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
 /// Expected trees per cell at a point (0 in meadows, up to ~4 in woods).
 fn density(x: f32, z: f32) -> f32 {
     let n = noise::fbm(x / 260.0, z / 260.0, 4, 77);
@@ -422,6 +430,9 @@ fn rebuild_trees(
     ),
 ) {
     let _t = crate::gfx::dev::systimes::time("trees::rebuild_trees");
+    if no_trees() {
+        return;
+    }
     {
         use citysim_sim::changes::Kind;
         // Trees keep clear of roads (16 m round a road's box) and taken cells.
@@ -668,6 +679,9 @@ fn rebuild_outside(
         Option<Res<bevy::diagnostic::FrameCount>>,
     ),
 ) {
+    if no_trees() {
+        return;
+    }
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
     let entry_key = entry.map(|(p, _)| [p.x.to_bits(), p.y.to_bits()]);

@@ -1760,9 +1760,20 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
         crate::drive::ensure_tables(&mut world);
         // (The buildings' index: edits keep it from here.)
         crate::spatial::largest_lot(&world);
-        // Every junction's tables for every pair of vehicle sizes, as the
-        // driving step would ask for them, worked out now and side by side.
-        crate::junction::warm_tables(&world.traffic.junction_states);
+        // The tables of the junctions vehicles are in or coming to, worked
+        // out now side by side (the first steps ask for them); every other
+        // junction's the first time the driving step asks (most junctions
+        // see few kinds of vehicle, many none for hours).
+        let mut near: Vec<crate::NodeId> = Vec::new();
+        for v in world.vehicles.values() {
+            near.extend(v.junction.map(|jm| jm.node));
+            if let Some(seg) = v.segment.and_then(|s| world.roads.segments.get(s)) {
+                near.push(if v.forward { seg.b } else { seg.a });
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        crate::junction::warm_tables(&world.traffic.junction_states, &near);
     }
     {
         let _p = crate::prof::span("load.check_settled");

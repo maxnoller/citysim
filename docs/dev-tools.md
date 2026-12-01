@@ -451,6 +451,7 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_SEED=n` | world seed (default 1) |
 | `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`); the only one a scripted run uses |
 | `CITYSIM_SAVE_DIR=dir` | save folder (keeps scripts off the player's quick save) |
+| `CITYSIM_NO_TREES=1` | no trees (on a large map the trees of every chunk take more memory than a 16 GB machine has; for measuring the rest there) |
 | `CITYSIM_LOG_FPS=1` | log frame time and FPS every second (meaningless under Xvfb: use `CITYSIM_BENCH`) |
 | `CITYSIM_FRAME_STEP=fps` | every frame advances exactly 1/fps of game time (smooth video of play on a slow renderer) |
 | `CITYSIM_ROUTE_STATS=1` | log route searches per second (`ui/route.rs`) |
