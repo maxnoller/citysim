@@ -25,13 +25,13 @@ windowless on the avenue city of 20,000 residents (`hierarchy`, seed 3) on High 
 image, 600 frames (a software renderer held to three threads and 256-texel shadow maps), and `scripts/frame-budget.py` prints the table from the benchmark's `budget` section
 (`CITYSIM_BENCH` writes it in every report):
 
-| figure, per 1,000 residents | budget | before #86 (7a66954) | `main` before this budget (b4bc77f) | with it |
+| figure, per 1,000 residents | budget | before #86 (7a66954) | `main` before this budget | with it |
 |---|---|---|---|---|
-| entities | <= 750 | 722 | 1,932 | 488 |
-| entities with a mesh | <= 450 | 379 | 1,289 | 249 |
-| mesh assets | <= 375 | 110 | 331 | 339 |
-| mesh memory (MB) | <= 27.5 | 22.0 | 39.6 | 25.8 |
-| main thread a frame | the base's x 1.05 + 0.15 ms | 6.6-7.4 ms | 8.8-9.5 ms | 8.3-8.8 ms |
+| entities | <= 750 | 722 | 2,182 | 498 |
+| entities with a mesh | <= 450 | 379 | 1,551 | 263 |
+| mesh assets | <= 375 | 110 | 317 | 344 |
+| mesh memory (MB) | <= 27.5 | 22.0 | 37.3 | 26.0 |
+| main thread a frame (20,000 residents) | the base's x 1.05 + 0.15 ms | 4.2 ms | 7.3 ms | 5.9 ms |
 
 (Measured on an 8-core cloud machine with a software renderer: the counts are exact; the main thread's times are
 the medians of 600-frame runs with the renderer limited to three threads and vary by about 10 % from run to run.)
