@@ -69,7 +69,7 @@ Where the code lives:
   a change to saves, zoning, parking, walking or the bulldozer. `.github/workflows/fuzz.yml` runs them every Monday and
   on demand (Actions, "Long fuzz", "Run workflow"), apart from the pull-request CI. Their short versions
   (`fuzz_a_busy_city_with_reloads`, `edited_towns_load_as_they_were_saved`) are in the ordinary suite.
-  `LOAD_RULE_SEED=n` replays one load-rule search, `LOAD_RULE_DUMP=dir` writes the last save it checked there.
+  `LOAD_RULE_SEED=n` replays one load-rule search (`=a-b` those seeds), `LOAD_RULE_DUMP=dir` writes the last save it checked there.
 
 ## Demo towns: `CITYSIM_DEMO`
 

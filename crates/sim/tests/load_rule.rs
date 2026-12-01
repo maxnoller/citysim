@@ -6,7 +6,7 @@
 //! and the loaded fixtures are checked too. A failure names the seed and
 //! the action.
 //!
-//! `LOAD_RULE_SEED=n` replays one sequence.
+//! `LOAD_RULE_SEED=n` replays one sequence, `LOAD_RULE_SEED=a-b` those seeds.
 
 mod common;
 
@@ -121,7 +121,10 @@ fn loaded_fixtures_load_as_they_were_saved() {
 
 fn seeds(default: std::ops::RangeInclusive<u64>) -> Vec<u64> {
     match std::env::var("LOAD_RULE_SEED") {
-        Ok(s) => vec![s.parse().expect("a seed")],
+        Ok(s) => match s.split_once('-') {
+            Some((a, b)) => (a.parse().expect("a seed")..=b.parse().expect("a seed")).collect(),
+            None => vec![s.parse().expect("a seed")],
+        },
         Err(_) => default.collect(),
     }
 }
