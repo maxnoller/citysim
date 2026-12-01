@@ -330,7 +330,7 @@ fn apply_materials(
     pools: Option<Res<LampPools>>,
     mut std_mats: ResMut<Assets<StandardMaterial>>,
     mut pool_meshes: Query<&mut Visibility, With<LampPoolMesh>>,
-    mut last: Local<Option<(f32, f32, f32, f32, GraphicsQuality)>>,
+    mut last: Local<Option<(f32, f32, f32, f32, GraphicsQuality, f32)>>,
 ) {
     // New chunks spawn hidden: show them while the lamps are on.
     let lamps_on = light.night > 0.02;
@@ -349,9 +349,17 @@ fn apply_materials(
     } else {
         0.0
     };
-    let now = (light.night, light.windows, light.elevation, clouds, quality);
+    let now = (
+        light.night,
+        light.windows,
+        light.elevation,
+        clouds,
+        quality,
+        super::scene::map_m(),
+    );
     if let Some(prev) = *last
         && prev.4 == now.4
+        && prev.5 == now.5
         && (prev.0 - now.0).abs() < 0.004
         && (prev.1 - now.1).abs() < 0.004
         && (prev.2 - now.2).abs() < 0.08
@@ -370,6 +378,7 @@ fn apply_materials(
         night: light.night,
         windows: light.windows,
         clouds,
+        map_m: super::scene::map_m(),
         ..default()
     };
     if let Some(mut b) = buffers.get_mut(&mats.day) {
