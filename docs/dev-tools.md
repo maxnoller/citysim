@@ -455,7 +455,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
   the highway first as land runs short, grown with demand held high and growth at four times its pace, power, water
   and sewage kept as the scripted players keep them, `scenarios::keep_services`) and writes
-  snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, ... (`city-<k>.citysave` at
+  snapshots when the population passes 20,000, 50,000, 100,000, 150,000, 200,000, 300,000, 356,000, ... (`city-<k>.citysave` at
   06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
   holds about 77,000 residents this way at today's densities (22,500 buildings, 2,281 road pieces; 356,000 before the
   European building forms); growing it takes ≈8 min on 8 cores,

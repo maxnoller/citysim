@@ -57,8 +57,8 @@ use std::time::Instant;
 use citysim_sim::scenarios::{self, GridPlayer};
 use citysim_sim::*;
 
-const THRESHOLDS: [u32; 11] = [
-    20_000, 50_000, 100_000, 150_000, 200_000, 300_000, 400_000, 500_000, 750_000, 1_000_000, 1_500_000,
+const THRESHOLDS: [u32; 12] = [
+    20_000, 50_000, 100_000, 150_000, 200_000, 300_000, 356_000, 400_000, 500_000, 750_000, 1_000_000, 1_500_000,
 ];
 
 /// The map `grow` lays the city out on: `CITYSIM_SCALE_MAP=cells` (256,
