@@ -1154,7 +1154,12 @@ for what going without does.
   (older saves find them from the blocks, `blocks::derive_faces`). A face's plan is a pure function of the face: it is
   read from the face's key (its smallest half-edge), wherever the walk round it began (`faces::plan`); a face none of
   whose roads changed keeps its blocks when they are on the plan from any of its streets (an older build's,
-  `FacePlans::as_laid`).
+  `FacePlans::as_laid`). A road edit lays out again the faces round the roads it changed, the sides of those faces
+  that are not as planned, and every road on a grid that one of these leaves (it went, or its face plans it
+  elsewhere: a face that can no longer be walked, a side with no plan, comes off its grid) (`close_over_faces`); the
+  grids by strip, the roads with blocks by lattice and by where their blocks lie (`blocks::BlockIx`) and the
+  lattices by where their cells lie (`spatial::lattices`, extended as lattices and cells come) are kept from edit to
+  edit, so an edit looks only at the land round it.
 - Every other face (a triangle, a wedge where several streets meet at odd angles, a block with a curved side; #21) is
   built along all its sides (`faces::perimeter`): each side (pieces joined without a corner of 8° or more) gets one
   strip of rows parallel to its kerb, the kerb divided into whole cells; at a corner the columns of the two sides
