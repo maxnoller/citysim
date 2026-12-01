@@ -183,7 +183,9 @@ pub(crate) fn may_use_way(
     building: Option<crate::BuildingId>,
 ) -> bool {
     match purpose {
-        TripPurpose::MoveIn | TripPurpose::MoveOut => true,
+        // (Fire engines, police cars, ambulances and refuse lorries: any
+        // time.)
+        TripPurpose::MoveIn | TripPurpose::MoveOut | TripPurpose::Service => true,
         TripPurpose::Goods => {
             let h = world.time.hour();
             (balance::DELIVERY_WINDOW_H[0]..balance::DELIVERY_WINDOW_H[1]).contains(&h)

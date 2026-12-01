@@ -105,9 +105,12 @@ pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
 
 /// What `stats::update` counts over the buildings (derived, kept in
 /// `world.cache` by the buildings version).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct BuildingSums {
     placed: u32,
+    /// The placed buildings (their staff places follow their funding: summed
+    /// each time).
+    placed_ids: Vec<crate::BuildingId>,
     mixed: u32,
     houses: u32,
     by_kind: [u32; 3],
@@ -118,9 +121,10 @@ pub(crate) struct BuildingSums {
 
 fn building_sums(world: &World) -> BuildingSums {
     let mut s = BuildingSums::default();
-    for b in world.buildings.values() {
+    for (id, b) in world.buildings.iter() {
         if b.is_placed() {
             s.placed += 1;
+            s.placed_ids.push(id);
             continue;
         }
         match b.zone {
@@ -155,14 +159,15 @@ pub(crate) fn update(world: &mut World) {
         ..Stats::default()
     };
     // (Counted again only when the buildings changed.)
-    let sums = match world.cache.building_sums {
-        Some((v, sums)) if v == world.versions.buildings => sums,
-        _ => {
-            let sums = building_sums(world);
-            world.cache.building_sums = Some((world.versions.buildings, sums));
-            sums
-        }
-    };
+    if world
+        .cache
+        .building_sums
+        .as_ref()
+        .is_none_or(|(v, _)| *v != world.versions.buildings)
+    {
+        world.cache.building_sums = Some((world.versions.buildings, building_sums(world)));
+    }
+    let sums = &world.cache.building_sums.as_ref().expect("just counted").1;
     s.buildings_placed = sums.placed;
     s.buildings_mixed = sums.mixed;
     s.buildings_houses = sums.houses;
@@ -170,7 +175,14 @@ pub(crate) fn update(world: &mut World) {
     s.residential_capacity = sums.homes;
     s.commercial_jobs = sums.commercial;
     s.industrial_jobs = sums.industrial;
-    s.jobs = s.commercial_jobs + s.industrial_jobs;
+    // The city's own staff (placed buildings): jobs, neither trade.
+    let public: u32 = sums
+        .placed_ids
+        .iter()
+        .filter_map(|&id| world.buildings.get(id))
+        .map(|b| b.uses.jobs())
+        .sum();
+    s.jobs = s.commercial_jobs + s.industrial_jobs + public;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);
     s.vacant_jobs = s.jobs.saturating_sub(s.employed);

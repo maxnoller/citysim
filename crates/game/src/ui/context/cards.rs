@@ -12,6 +12,9 @@ pub fn readout_card(r: &Readout) -> Card {
         Symbol::Upgrade => (icon::ROUTE, t::ACCENT),
         Symbol::Zone(z) => (zone_icon(z), t::zone_color(z)),
         Symbol::Bulldoze => (icon::BULLDOZE, t::NEGATIVE),
+        Symbol::Place(f) if f.spec().group == citysim_sim::services::Group::Waste => {
+            (icon::facility(f), t::service_color(citysim_sim::Service::Waste))
+        }
         Symbol::Place(f) => (
             icon::facility(f),
             f.spec().provides.map_or(t::ACCENT, |p| t::service_color(p.0)),
@@ -364,7 +367,8 @@ pub(super) fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<
         .traffic
         .trips
         .get(id)
-        .is_some_and(|t| t.purpose == citysim_sim::TripPurpose::Goods);
+        .is_some_and(|t| t.purpose == citysim_sim::TripPurpose::Goods)
+        || v.class == citysim_sim::VehicleClass::RefuseLorry;
     let mut card = Card::new(if truck { icon::TRUCK } else { icon::CAR }, t::ACCENT);
     card.title = title;
     for l in lines.iter().take(MAX_ROWS - 1) {
@@ -378,9 +382,31 @@ pub(super) fn vehicle_card(world: &World, id: citysim_sim::VehicleId) -> Option<
 pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Option<Card> {
     if let Some(v) = citysim_sim::services::facility_view(world, id) {
         let spec = v.spec;
-        let color = spec.provides.map_or(t::ACCENT, |p| t::service_color(p.0));
+        let refuse = spec.group == citysim_sim::services::Group::Waste;
+        let color = if refuse {
+            t::service_color(citysim_sim::Service::Waste)
+        } else {
+            spec.provides.map_or(t::ACCENT, |p| t::service_color(p.0))
+        };
         let mut card = Card::new(icon::facility(v.placed.facility), color);
         card.title = spec.name.into();
+        if refuse && let Some((share, rows)) = refuse_rows(world, id, &v) {
+            card.bar = Some((share.clamp(0.0, 1.0), color));
+            card.rows.extend(rows);
+            card.rows.push(Row::new(
+                "Upkeep",
+                format!("{}/day · {}% funded", format::money(v.upkeep), v.placed.funding),
+                Tone::Muted,
+            ));
+            for sv in v.lack.services() {
+                card.rows.push(Row::line(
+                    format!("No {}: it stands idle", sv.name().to_lowercase()),
+                    Tone::Bad,
+                ));
+            }
+            card.hint = "Click: its panel and budget".into();
+            return Some(card);
+        }
         let (used, of) = if v.placed.facility.is_parking() {
             (v.spaces.0 as f32, v.spaces.1 as f32)
         } else if spec.store > 0.0 {
@@ -500,13 +526,21 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
             citysim_sim::Service::Power => "No power",
             citysim_sim::Service::Water => "No water",
             citysim_sim::Service::Sewage => "Sewage backing up",
-            citysim_sim::Service::Parking => continue,
+            _ => continue,
         };
         card.rows.insert(0, Row::line(what, Tone::Bad));
     }
     if lack.dirty_water() {
         card.rows
             .push(Row::line("Unsafe water: drawn downstream of sewage", Tone::Warn));
+    }
+    // Refuse, only once it is overdue (the panel always says it).
+    let days = citysim_sim::services::waste::days_waiting(world, id);
+    if crate::shared::waste_band(days) == crate::shared::WasteBand::Overdue && !b.uses.is_empty() {
+        card.rows.push(Row::line(
+            format!("Refuse waits {}", crate::ui::waste::days_text(days)),
+            Tone::Warn,
+        ));
     }
     // At-risk state, from the sim's own bookkeeping (`world.growth`).
     let meta = world.growth.meta.get(id).copied().unwrap_or_default();
@@ -764,4 +798,88 @@ pub fn junction_card(world: &World, n: citysim_sim::NodeId) -> Option<Card> {
     };
     card.rows.truncate(MAX_ROWS);
     Some(card)
+}
+
+/// A refuse building's card: its bar (lorries out, landfill filled, sorted or taken in today) and rows.
+fn refuse_rows(world: &World, id: BuildingId, v: &citysim_sim::services::FacilityView) -> Option<(f32, Vec<Row>)> {
+    use crate::ui::waste::{full_in_days, full_in_text, tonnes};
+    use citysim_sim::Facility;
+    use citysim_sim::services::waste;
+    let w = &world.services.waste;
+    let taken = w.taken.get(&id).copied().unwrap_or(0.0);
+    let room = v.spec.tip * v.placed.share();
+    Some(match v.placed.facility {
+        Facility::WasteDepot => {
+            let (out, all) = waste::lorries(world, id);
+            (
+                out as f32 / all.max(1) as f32,
+                vec![Row::new(
+                    "Lorries",
+                    format!("{out} of {all} out on rounds"),
+                    Tone::Normal,
+                )],
+            )
+        }
+        Facility::Landfill => {
+            let share = waste::fill_share(world, id);
+            let held = w.filled.get(&id).copied().unwrap_or(0.0);
+            let mut rows = vec![
+                Row::new(
+                    "Filled",
+                    format!("{} / {}", tonnes(held), tonnes(v.spec.holds)),
+                    if share >= crate::ui::waste::FILL_WARN {
+                        Tone::Bad
+                    } else {
+                        Tone::Normal
+                    },
+                ),
+                Row::new("Today", format!("{} taken in", tonnes(taken)), Tone::Muted),
+            ];
+            if share >= 0.999 {
+                rows.push(Row::line("Full: it takes no more", Tone::Bad));
+            } else if let Some(d) = full_in_days(world, id) {
+                rows.push(Row::line(crate::ui::civic::capital(&full_in_text(d)), Tone::Muted));
+            }
+            (share, rows)
+        }
+        Facility::RecyclingYard => (
+            taken / room.max(1e-3),
+            vec![Row::new(
+                "Sorted today",
+                format!("{} / {}", tonnes(taken), tonnes(room)),
+                Tone::Normal,
+            )],
+        ),
+        Facility::Incinerator => {
+            let bunker = w.bunker.get(&id).copied().unwrap_or(0.0);
+            (
+                v.output.available / v.capacity.max(1e-3),
+                vec![
+                    Row::new(
+                        "Power",
+                        if v.output.available > 0.0 {
+                            format!(
+                                "{} while burning",
+                                readout::amount_text(citysim_sim::Service::Power, v.output.available)
+                            )
+                        } else {
+                            "none: nothing to burn".into()
+                        },
+                        if v.output.available > 0.0 {
+                            Tone::Normal
+                        } else {
+                            Tone::Warn
+                        },
+                    ),
+                    Row::new("Bunker", format!("{} waiting", tonnes(bunker)), Tone::Normal),
+                    Row::new(
+                        "Today",
+                        format!("{} / {} taken in", tonnes(taken), tonnes(room)),
+                        Tone::Muted,
+                    ),
+                ],
+            )
+        }
+        _ => return None,
+    })
 }

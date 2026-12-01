@@ -18,8 +18,9 @@ modules are directories with submodules, re-exported at the old paths.
   without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
   (`Outcome` is `Preview`). A refused command changes nothing.
 - `World::step()` advances one tick, in this order: zone blocks follow roads edited directly, the clock advances,
-  demand, growth, midnight booking (on a new day), the hourly money, city services shared out (`services::tick`, every
-  `ROUND_TICKS`), parking spaces up to date (`parking::ensure`),
+  the stations' reach up to date (`services::ensure_cover`), demand, growth, midnight booking (on a new day), the hourly
+  money, city services shared out (`services::tick`, every `ROUND_TICKS`), fire, police and health
+  (`services::civic_tick`, every `INCIDENT_CHECK_TICKS`), parking spaces up to date (`parking::ensure`),
   households and citizens, goods errands, `walk::prepare`, traffic, `walk::tick`, cars looked after
   (`day::parking_tick`), the fields (`fields::tick`, a slice of the map), statistics.
 - `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
@@ -475,7 +476,8 @@ half): always re-check ids held across frames.
   `segment` / `progress` then stay at the end of the segment it left.
 - Trips: `world.traffic.trips.get(id) -> Trip { purpose, from, to, dest, requested_tick, started_tick, citizen,
   owner, from_building, to_building, party, cargo, .. }`. `TripPurpose::{ToWork, ToHome, MoveIn, MoveOut, Shopping,
-  Goods, Leisure}`; `Goods` is a truck. `party` counts people aboard who are no longer citizens (a household leaving
+  Goods, Leisure, Service}`; `Goods` is a truck; `Service` a city service's vehicle on a run (outside `ALL` / `COUNT`,
+  the people's purposes the statistics count; saves write it as `MoveOut` and block 20 gives it back). `party` counts people aboard who are no longer citizens (a household leaving
   drives out); citizens aboard: `inspect::occupants`. `Place::{Entry, At(pos)}`.
 - Vehicle classes (`traffic::VehicleClass`, `Vehicle::class`, chosen at departure by `traffic::class_for`): a driver
   takes the household car they hold (`parking::car_of`; its class by the car's looks seed, `traffic::private_car`:
@@ -496,6 +498,10 @@ half): always re-check ids held across frames.
   | `LongLorry` | 7.6 × 2.45 m | 2.4 | 0.85 |
   | `Bus` (a line's, `transit`) | 12.0 × 2.55 m | 1.3 | 0.75 |
   | `ArticBus` (a line's, articulated) | 18.0 × 2.55 m | 1.1 | 0.7 |
+  | `FireEngine` | 7.4 × 2.5 m | 2.4 | 0.85 |
+  | `PoliceCar` | 4.9 × 1.86 m | 3.8 | 1.05 |
+  | `Ambulance` | 6.0 × 2.2 m | 3.0 | 0.95 |
+  | `RefuseLorry` (later) | 7.5 × 2.5 m | 2.2 | 0.8 |
 
   Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
   id)`) is what the rules keep apart; `drive::body_pose(world, id, v)` is where a vehicle's body is: the chord between
@@ -951,7 +957,8 @@ for what going without does.
     0.003, works 0.012, times `services::water_curve` (homes: a breakfast peak of 1.7 around 6:30, the evening 1.3,
     0.3 at night; workplaces as for power). A 10,000-resident town draws about 100 m³/h, 170 at breakfast.
   - `Reach::Road(m)` and `Reach::Area(m)`: `services::coverage_by_road(world, from, p, reach)` and
-    `coverage_by_area(providers, p, reach)`, for fire, police, health, schools and parks to come.
+    `coverage_by_area(providers, p, reach)`, for schools and parks to come (fire, police and health use
+    `Reach::Response`: below).
   - `Reach::Spaces`: car parks and garages offer their spaces to everyone through `parking` (below).
   - Who needs what is `services::need(world, building, service, hour)`: placed buildings their `needs`; every other
     building with uses draws power by use (`POWER_KW_PER_RESIDENT` 0.5 kW per resident at home,
@@ -984,6 +991,110 @@ for what going without does.
 - Saved in extension block 16 (`ServicesSave`): which buildings are placed (facility index, funding), every
   building's supply record, water in towers, providers' output, the networks, the day's bill, the river; and the
   budget's service lines. A save without it is a town with the highway connection and no placed buildings.
+- **Staff.** Every placed building gives jobs: a `Use::Public` slot of `Spec::staff` places at its funding
+  (`services::staff_places`; a lower funding takes places away only as people leave). Public jobs pay no business tax,
+  count in `Stats::jobs` (neither trade) and in residential demand as free jobs; tier skilled, office hours. In the
+  body a placed building is written empty (its staff travel in the blocks).
+
+### Fire, police and health (`services::civic`, `cover`, `incidents`, `fleet`)
+
+- **Stations** (`Group::Safety`, `Group::Health`; `Spec::vehicles`, `beds`, `care_m`, `staff`):
+
+  | Facility | Lot | Price / upkeep | Vehicles, beds | Unlock |
+  |---|---|---|---|---|
+  | `FireStation` | 3 × 3 | $9,000 / $1,400 | 2 fire engines | 0 |
+  | `FireHq` (main fire station) | 4 × 4 | $26,000 / $3,600 | 5 fire engines | 4,000 |
+  | `PoliceStation` | 3 × 2 | $8,000 / $1,300 | 3 police cars | 400 |
+  | `Clinic` | 2 × 2 | $6,000 / $900 | 1 ambulance, 8 beds, care 450 m | 300 |
+  | `Hospital` | 5 × 4 | $30,000 / $4,200 | 4 ambulances, 60 beds, care 1,000 m | 3,000 |
+
+  Vehicles at funding: `round(vehicles × share)`, at least one. Their upkeep is a budget line each
+  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.72) is the share of
+  the old per-resident services figure the placed services now stand for (power 20 %, water and sewage 15 %, fire
+  10 %, police 8 %, health 7 %, refuse 12 %).
+- **Cover** (`Reach::Response(s)`, `cover`): a station's reach is the road travel time from its drive to every
+  junction within `COVER_SEARCH_S` (600 s): each road at its limit times `SIREN_SPEED_FACTOR` (1.2), `COVER_NODE_S`
+  (2.5 s) a junction. A response estimate is that time times the station's measured slowdown (`StationLog::slowdown`:
+  a moving average of what its runs took over the free-flow estimate, `COVER_SLOWDOWN_WEIGHT` 0.2, starting at 1.25,
+  saved) plus `TURNOUT_S` (8 s): a jammed town's stations cover less. Covered: within `FIRE_COVER_S` 120 s,
+  `POLICE_COVER_S` 150, `HEALTH_COVER_S` 180. The free-flow reach is derived, never saved: worked out when a station
+  is placed, again for the stations whose reach box a road edit's area touched (the change log; all of them when the
+  log cannot say, the same answer), never on a whole-map pass. Read: `services::response_to(world, s, b)`,
+  `covered`, `segment_response(world, s, segment)`, `cover_s(s)`, `cover::reach_count`.
+- **Calls** (`incidents`): every `INCIDENT_CHECK_TICKS` (40) each kind owes draws at its rate times its highest risk;
+  each draw picks one building (fires) or citizen (the rest) at random and keeps it with its risk over the highest
+  (rejection sampling: a few draws a check, never a pass over the buildings). Rates: `FIRE_PER_BUILDING_DAY` 0.001,
+  `CRIME_PER_RESIDENT_DAY` 0.0004, `ILLNESS_PER_RESIDENT_DAY` 0.0007, `ACCIDENT_PER_WORKER_DAY` 0.0001 (at work). Risk:
+  a fire by age, level, a works, outside fire cover (×1.6), bad air, a brown-out (×2); a break-in at a citizen's home by
+  cheap land, a household out of work (×2), density, outside police cover (×1.8); illness by age (seniors ×3), air and
+  ground at home, dirty water (×1.8), less with care nearby; accidents four times as often at works. A town of
+  about 10,000 sees some 4 fires, 10 break-ins and 6 medical calls a day.
+- **Dispatch and runs** (`fleet`): the free vehicle with the best estimate (an ambulance only with a bed free at its
+  base) goes; a call nobody can take waits. A run is a real vehicle on a `TripPurpose::Service` trip from the station
+  to the building's road point (`Vehicle::siren` on), then `Working` off the road at the kerb (`services::at_work`:
+  `FIRE_WORK_S` 70, `POLICE_WORK_S` 45, `AMBULANCE_WORK_S` 35), then back with lights off. A leg the road cannot carry
+  (no route, stuck, its road removed, no start in time) is finished off the map in its expected time (`Away`). Runs
+  of a station that went drop; a call whose building went sends its vehicle home.
+- **Priority** (`drive`): a vehicle with its lights on drives at `SIREN_SPEED_FACTOR` over the limit; a car ahead
+  in its lane within `SIREN_YIELD_M` (60 m) moves to the lane beside where there is room; a signalled arm with it
+  within the detection range gets the green (the running phase ends after `SIREN_MIN_GREEN_S`, 3 s, if it may; a
+  green serving it is held).
+- **Outcomes**: in time within `FIRE_REACH_S` 200 s, `CRIME_REACH_S` 240, `MEDICAL_REACH_S` 300 from the call. A fire
+  not reached by then damages its building (`civic.damaged`: no levelling up, its residents unhappy, repaired after
+  `REPAIR_DAYS` 2); a second burns it out (taken down, its people leave; a `Ruin` stands until something is built there,
+  at most `RUIN_DAYS`). A break-in adds crime to its 64 m cell (`CRIME_WEIGHT` [0.5 caught, 1.0 got away], ×0.6 a day):
+  `services::crime_at` takes land value down by up to `VALUE_CRIME` (0.12) through `land::Hooks::crime`. A patient
+  reached in time goes to a bed (`TREAT_H` 8 h) and misses `SICK_TREATED_H` (14 h) of work; one not reached misses
+  `SICK_UNTREATED_H` (40 h) and, if old, dies in the night with `UNTREATED_FRAIL` (8) times the old-age chance (at
+  least `UNTREATED_DEATH_MIN`). The ill stay home (`services::is_sick`, `day::decide`). Everyday care: within a
+  clinic's or hospital's area (`care_at`, `land::health_care`) residents' health is better and illness rarer.
+- **Effects in one place** (`services::effects`): a damaged building does not level up; nothing grows to the third
+  level outside a fire station's cover.
+- **Grace**: a new town, and a town saved before these services, has `CIVIC_GRACE_DAYS` (3) of grace
+  (`civic.grace_until`): fires do no damage, crime no harm, the untreated do not die.
+- **Read**: `services::calls`, `at_work`, `run_of(world, vehicle) -> RunView`, `runs_of(world, station)`,
+  `civic_view(world) -> CivicView` (today and yesterday's `CivicDay`, open calls, stations, vehicles, beds, the ill,
+  cover shares of a sample), `beds`, `vehicles_of`, `vehicles_out`, `damaged`, `crime_at`, `care_at`, `is_sick`,
+  `world.services.civic.{incidents, runs, stations, sick, damaged, ruins, crime, notices, version}` (`notices`: what
+  the interface tells, not saved). `services::incidents::raise` raises a call by hand (tests and dev demos only).
+- Saved in extension block 20 (`civic::CivicSave`).
+
+### Refuse (`services::waste`)
+
+- **Facilities** (`Group::Waste`; `Spec::tip` tonnes a day taken in, `Spec::holds` tonnes held):
+
+  | Facility | Lot | Price / upkeep | What it does | Unlock |
+  |---|---|---|---|---|
+  | `WasteDepot` (refuse depot) | 3 × 3 | $7,000 / $900 | 4 refuse lorries | 600 |
+  | `Landfill` | 5 × 5 | $9,000 / $500 | takes 400 t a day, holds 2,500 t; fouls the ground, a bad neighbour | 0 |
+  | `RecyclingYard` | 3 × 3 | $10,000 / $700 | sorts up to 25 t a day off the burial (`RECYCLE_SHARE` 0.6 of each load) | 3,000 |
+  | `Incinerator` | 4 × 4 | $28,000 / $1,600 | burns 60 t a day, up to 4 MW while it burns, smoke 0.5 | 6,000 |
+
+  Every waste facility's upkeep, and what refuse taken out of town cost, is the refuse budget line (`civic[3]`).
+- **Piles, never swept**: a building puts out `waste::rate` tonnes a day (`WASTE_T_PER_RESIDENT_DAY` 0.0012 per
+  resident, per job place 0.002 shops, 0.0008 offices, 0.003 works, 0.0005 the city's staff; `WASTE_PER_LEVEL` 10 %
+  more a level). Its pile is that rate times the days since its street (the road segment of its front) was last
+  emptied (`waste.seg_last`), since it was built or since the service began (`waste.epoch`), at most
+  `WASTE_PILE_CAP_DAYS` (6): `waste::pile`, `days_waiting`. No pass over the buildings per tick.
+- **Rounds**: every `WASTE_CHECK_TICKS` (200) a depot with a free lorry looks at the streets its lorries reach within
+  `WASTE_ROUND_S` (240 s; its reach is worked out as the stations' are) and, when refuse waits there (at least
+  `WASTE_STOP_MIN_T` a street), sends a lorry (`VehicleClass::RefuseLorry`, real `TripPurpose::Service` legs) to up
+  to `WASTE_STOPS` (8) of the fullest, nearest next. At each stop the crew empties every street whose middle is within
+  `WASTE_STOP_AREA_M` (110 m) (`WASTE_STOP_S` 4 s, 0.3 s a building, at most 45 s); a lorry carries `LORRY_T` (10 t).
+  Full or done, it drives to the nearest incinerator with room in its day, else the nearest landfill not full, else
+  out to the highway, where a neighbour takes it at `WASTE_EXPORT_PRICE` ($45 a tonne); it unloads
+  (`WASTE_UNLOAD_S` 25 s; a recycling yard takes its share first) and drives home. A leg the road cannot carry is
+  made off the map in a minute. Incinerators burn a 24th of their day each hour.
+- **What uncollected refuse does** (from `WASTE_OVERDUE_DAYS`, 2 days): every hour, overdue tonnes are counted per
+  64 m cell (`waste.grid`, saved); `waste::waste_at` takes land value down by up to `VALUE_WASTE` (0.08) through
+  `land::Hooks::waste` and makes illness up to `WASTE_ILLNESS` (0.8) likelier; a home whose own refuse waits more than
+  `WASTE_HOME_DAYS` loses `WASTE_COMFORT` (0.25) of its comfort. Nothing during the town's grace. A landfill fouls the
+  ground (`GROUND_PER_LANDFILL`, more as it fills) and, like every waste facility, is a bad neighbour for land value
+  (stations of fire, police and health are not).
+- **Read**: `waste::rounds`, `round_of_vehicle`, `waste_view` (made a day, today's and yesterday's `WasteDay`,
+  overdue share, lorries, landfill held and room), `lorries`, `fill_share`, `pile`, `days_waiting`, `rate`,
+  `waste_at`; `world.services.waste.{filled, bunker, taken, version}`.
+- Saved in extension block 21 (`waste::WasteSave`). A save without it: its bins fill from its load.
 
 ## Zoning (`zoning`)
 
@@ -1524,7 +1635,7 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 20 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 22 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1572,7 +1683,15 @@ for what going without does.
       transit budget lines of yesterday and every booked day (with the track's upkeep).
       Checked before it is put in (`save::check::transit`, `Damage::Transit`). A save without it is a city without
       lines.
-- What loads: format 7 with any block 1-14 or 16-20 (a block older than 6 leaves walks timed off screen); before block
+  21. Block 20 plus fire, police and health (`services::civic::CivicSave`: calls, runs, the stations' records,
+      patients, damaged buildings, ruins, crime, the draws owed, the grace, today's and yesterday's calls) and the
+      later services' budget lines (`ServiceLines::civic`) of yesterday and every booked day; checked by
+      `save::check::civic`. A run's trips and departures get their purpose and their vehicles their class and lights
+      back from it. A save without it: no stations, a grace period from the load.
+  22. Block 21 plus refuse (`services::waste::WasteSave`: when each street was emptied, the service's start, rounds
+      under way, landfills' and bunkers' tonnes, today's intake per tip, the grid of overdue refuse, today's and
+      yesterday's figures); checked by `save::check::waste`. A save without it: its bins fill from its load.
+- What loads: format 7 with any block 1-14 or 16-22 (a block older than 6 leaves walks timed off screen); before block
   18 the block grids are found again (`blocks::derive_faces`; a face whose blocks are on the plan from any of its
   streets is as laid; a format-7 save from before block grids gets its faces' blocks remade: zones move onto the new
   cells, buildings onto the new lots). Format 6 loads with the same body; its zoning is remade (`blocks::renew_all`:

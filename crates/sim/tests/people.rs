@@ -52,7 +52,9 @@ fn people_stay_with_their_car_and_nights_are_quiet() {
     eprintln!(
         "residents travelling at 03:00 {night:?} (mean {n:.3}), newcomers {m:.3}, at 08:00 {rush:?} (mean {r:.3})"
     );
-    assert!(n < 0.01, "residents' night travel {night:?}");
+    // (1.2 %: night-shift workers on their way; towns with the city's own
+    // staff since fire, police and health grow a little differently.)
+    assert!(n < 0.012, "residents' night travel {night:?}");
     assert!(m < 0.1, "newcomers still driving in at 03:00 {newcomers:?}");
     assert!((n + m) * 1.6 < r, "nights quieter than mornings: {n} + {m} vs {r}");
 }
@@ -78,7 +80,7 @@ fn nights_and_mornings(seed: u64) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
                 }
             }
             for (vid, t) in w.traffic.trips.iter() {
-                if t.purpose == TripPurpose::Goods {
+                if t.purpose == TripPurpose::Goods || t.purpose == TripPurpose::Service {
                     continue;
                 }
                 cars += 1;
@@ -134,8 +136,9 @@ fn commuters_leave_early_enough() {
         on_time += o;
     }
     assert!(arrived > 600, "{arrived}");
-    // (84: single seeds range from 81 to 90 %.)
-    assert!(on_time * 100 >= arrived * 84, "{on_time} of {arrived} on time");
+    // (83 %: single seeds range from 81 to 90 %; signals turn green for fire
+    // engines and ambulances, and cars make way for them.)
+    assert!(on_time * 100 >= arrived * 83, "{on_time} of {arrived} on time");
 }
 
 /// Commuters on day 2 who were at home when they planned to leave, and how

@@ -23,13 +23,36 @@ pub enum Service {
     /// Parking spaces offered to everyone (car parks and garages), through
     /// `crate::parking`.
     Parking,
+    /// Fire engines that reach a fire in time (`services::cover`, by road
+    /// travel time from the station).
+    Fire,
+    /// Police cars answering crime.
+    Police,
+    /// Ambulances and beds; clinics and hospitals also care for the people
+    /// living within their area.
+    Health,
+    /// Refuse collected on rounds from a depot, tonnes a day
+    /// (`services::waste`).
+    Waste,
 }
 
 impl Service {
     /// The services with a network along the roads, in the order they are
     /// worked out (water pumps need power, sewage follows the water used).
     pub const NETWORKED: [Service; 3] = [Service::Power, Service::Water, Service::Sewage];
-    pub const ALL: [Service; 4] = [Service::Power, Service::Water, Service::Sewage, Service::Parking];
+    pub const ALL: [Service; 8] = [
+        Service::Power,
+        Service::Water,
+        Service::Sewage,
+        Service::Parking,
+        Service::Fire,
+        Service::Police,
+        Service::Health,
+        Service::Waste,
+    ];
+    /// The services that answer calls with vehicles from their stations
+    /// (`services::cover`, `services::fleet`).
+    pub const EMERGENCY: [Service; 3] = [Service::Fire, Service::Police, Service::Health];
 
     /// Stable index (`ALL` order); also the bit of [`crate::services::Lack`].
     pub fn index(self) -> usize {
@@ -42,6 +65,8 @@ impl Service {
             Service::Power => "MW",
             Service::Water | Service::Sewage => "m³/h",
             Service::Parking => "spaces",
+            Service::Fire | Service::Police | Service::Health => "vehicles",
+            Service::Waste => "t/day",
         }
     }
 
@@ -52,7 +77,22 @@ impl Service {
             Service::Water => "Water",
             Service::Sewage => "Sewage",
             Service::Parking => "Parking",
+            Service::Fire => "Fire",
+            Service::Police => "Police",
+            Service::Health => "Health",
+            Service::Waste => "Waste",
         }
+    }
+
+    /// Does it answer calls with vehicles (fire, police, ambulances)?
+    pub fn is_emergency(self) -> bool {
+        matches!(self, Service::Fire | Service::Police | Service::Health)
+    }
+
+    /// Its place in [`Service::EMERGENCY`] (per-service arrays of the
+    /// emergency services).
+    pub fn emergency_index(self) -> Option<usize> {
+        Service::EMERGENCY.iter().position(|&s| s == self)
     }
 
     /// How it reaches the buildings it serves.
@@ -60,6 +100,10 @@ impl Service {
         match self {
             Service::Power | Service::Water | Service::Sewage => Reach::Network,
             Service::Parking => Reach::Spaces,
+            Service::Fire => Reach::Response(crate::balance::FIRE_COVER_S),
+            Service::Police => Reach::Response(crate::balance::POLICE_COVER_S),
+            Service::Health => Reach::Response(crate::balance::HEALTH_COVER_S),
+            Service::Waste => Reach::Response(crate::balance::WASTE_ROUND_S),
         }
     }
 }
@@ -73,8 +117,12 @@ pub enum Reach {
     /// first (power, water, sewage).
     Network,
     /// Within this many metres along the roads from the provider's drive
-    /// (fire, police, health, schools: not built yet).
+    /// (schools: not built yet).
     Road(f32),
+    /// Within this many seconds of a station's vehicles (fire, police,
+    /// ambulances): road travel time at their speed, times what their runs
+    /// through traffic measured (`services::cover`).
+    Response(f32),
     /// Within this many metres as the crow flies (parks: not built yet).
     Area(f32),
     /// Spaces the parking module hands out (car parks).
@@ -102,10 +150,21 @@ pub enum Group {
     Water,
     Parking,
     Transit,
+    Safety,
+    Health,
+    Waste,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Power, Group::Water, Group::Parking, Group::Transit];
+    pub const ALL: [Group; 7] = [
+        Group::Power,
+        Group::Water,
+        Group::Parking,
+        Group::Transit,
+        Group::Safety,
+        Group::Health,
+        Group::Waste,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -113,6 +172,9 @@ impl Group {
             Group::Water => "Water & sewage",
             Group::Parking => "Parking",
             Group::Transit => "Public transport",
+            Group::Safety => "Fire & police",
+            Group::Health => "Health",
+            Group::Waste => "Waste",
         }
     }
 }
@@ -135,6 +197,15 @@ pub enum Facility {
     BusDepot,
     /// Where the trams start and end their day: a shed over tracks, reached by track (`transit::track`).
     TramDepot,
+    FireStation,
+    FireHq,
+    PoliceStation,
+    Clinic,
+    Hospital,
+    WasteDepot,
+    Landfill,
+    RecyclingYard,
+    Incinerator,
 }
 
 /// One entry of the catalogue.
@@ -175,16 +246,33 @@ pub struct Spec {
     pub unlock: u32,
     /// Storeys or decks (the model and, for garages, the spaces).
     pub storeys: u8,
+    /// Vehicles it sends out at full funding (fire engines, police cars,
+    /// ambulances: `services::fleet`).
+    pub vehicles: u8,
+    /// Beds for patients (clinics, hospitals).
+    pub beds: u16,
+    /// Everyday care for the people living within this many metres
+    /// (clinics, hospitals: `land::health_care`), 0 for none.
+    pub care_m: f32,
+    /// Jobs it gives at full funding (staff: `Use::Public` places that pay
+    /// no business tax).
+    pub staff: u16,
+    /// Refuse it takes in a day, tonnes (a tip: landfill, incinerator,
+    /// recycling yard; `services::waste`), 0 for none.
+    pub tip: f32,
+    /// Refuse it holds before it is full, tonnes (landfills).
+    pub holds: f32,
 }
 
 const POWER_SMALL: &[(Service, f32)] = &[(Service::Power, 0.05)];
 const POWER_PUMP: &[(Service, f32)] = &[(Service::Power, 0.4)];
 const POWER_WORKS: &[(Service, f32)] = &[(Service::Power, 0.6)];
 const POWER_DEPOT: &[(Service, f32)] = &[(Service::Power, 0.15)];
+const POWER_HOSPITAL: &[(Service, f32)] = &[(Service::Power, 0.3)];
 const NOTHING: &[(Service, f32)] = &[];
 
 /// The catalogue, in drawer order.
-pub const CATALOGUE: [Spec; 13] = [
+pub const CATALOGUE: [Spec; 22] = [
     Spec {
         facility: Facility::GasPlant,
         name: "Gas power station",
@@ -203,6 +291,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 2,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 12,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::WindTurbine,
@@ -222,6 +316,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 1,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::SolarField,
@@ -241,6 +341,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 600,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 2,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::CoalPlant,
@@ -260,6 +366,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 4_000,
         storeys: 3,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 60,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::WaterPump,
@@ -279,6 +391,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::River,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 6,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::Well,
@@ -298,6 +416,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 1,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::WaterTower,
@@ -317,6 +441,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 800,
         storeys: 4,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 1,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::TreatmentWorks,
@@ -336,6 +466,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::River,
         unlock: 1_000,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 14,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::Outfall,
@@ -355,6 +491,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::River,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 1,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::CarPark,
@@ -374,6 +516,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 1,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::Garage,
@@ -393,6 +541,12 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 3_000,
         storeys: 4,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 4,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::BusDepot,
@@ -412,6 +566,13 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        // (Drivers and fitters.)
+        staff: 30,
+        tip: 0.0,
+        holds: 0.0,
     },
     Spec {
         facility: Facility::TramDepot,
@@ -431,11 +592,243 @@ pub const CATALOGUE: [Spec; 13] = [
         site: Site::Road,
         unlock: 0,
         storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        // (Drivers and fitters.)
+        staff: 40,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::FireStation,
+        name: "Fire station",
+        blurb: "Two fire engines for the streets they reach in time",
+        group: Group::Safety,
+        size: [3, 3],
+        door: 0.3,
+        access: 0.3,
+        price: 9_000,
+        upkeep: 1_400,
+        provides: Some((Service::Fire, 2.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 2,
+        vehicles: 2,
+        beds: 0,
+        care_m: 0.0,
+        staff: 14,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::FireHq,
+        name: "Main fire station",
+        blurb: "Five engines and a training yard: the brigade of a large town",
+        group: Group::Safety,
+        size: [4, 4],
+        door: 0.25,
+        access: 0.25,
+        price: 26_000,
+        upkeep: 3_600,
+        provides: Some((Service::Fire, 5.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 4_000,
+        storeys: 3,
+        vehicles: 5,
+        beds: 0,
+        care_m: 0.0,
+        staff: 36,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::PoliceStation,
+        name: "Police station",
+        blurb: "Three patrol cars that answer crime in the streets they reach",
+        group: Group::Safety,
+        size: [3, 2],
+        door: 0.5,
+        access: 0.85,
+        price: 8_000,
+        upkeep: 1_300,
+        provides: Some((Service::Police, 3.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 400,
+        storeys: 3,
+        vehicles: 3,
+        beds: 0,
+        care_m: 0.0,
+        staff: 18,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::Clinic,
+        name: "Clinic",
+        blurb: "Doctors for the neighbourhood, an ambulance and a few beds",
+        group: Group::Health,
+        size: [2, 2],
+        door: 0.5,
+        access: 0.8,
+        price: 6_000,
+        upkeep: 900,
+        provides: Some((Service::Health, 1.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 300,
+        storeys: 2,
+        vehicles: 1,
+        beds: 8,
+        care_m: 450.0,
+        staff: 12,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::Hospital,
+        name: "Hospital",
+        blurb: "Four ambulances, sixty beds and care for a whole district",
+        group: Group::Health,
+        size: [5, 4],
+        door: 0.5,
+        access: 0.15,
+        price: 30_000,
+        upkeep: 4_200,
+        provides: Some((Service::Health, 4.0)),
+        needs: POWER_HOSPITAL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 3_000,
+        storeys: 5,
+        vehicles: 4,
+        beds: 60,
+        care_m: 1_000.0,
+        staff: 80,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::WasteDepot,
+        name: "Refuse depot",
+        blurb: "Four refuse lorries that empty the bins on their rounds",
+        group: Group::Waste,
+        size: [3, 3],
+        door: 0.2,
+        access: 0.6,
+        price: 7_000,
+        upkeep: 900,
+        provides: Some((Service::Waste, 4.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 600,
+        storeys: 1,
+        vehicles: 4,
+        beds: 0,
+        care_m: 0.0,
+        staff: 16,
+        tip: 0.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::Landfill,
+        name: "Landfill",
+        blurb: "Buries the town's refuse until it is full: a poor neighbour",
+        group: Group::Waste,
+        size: [5, 5],
+        door: 0.1,
+        access: 0.1,
+        price: 9_000,
+        upkeep: 500,
+        provides: None,
+        needs: NOTHING,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 6,
+        tip: 400.0,
+        holds: 2_500.0,
+    },
+    Spec {
+        facility: Facility::RecyclingYard,
+        name: "Recycling yard",
+        blurb: "Sorts what can be used again: less to bury",
+        group: Group::Waste,
+        size: [3, 3],
+        door: 0.3,
+        access: 0.7,
+        price: 10_000,
+        upkeep: 700,
+        provides: None,
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 3_000,
+        storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 14,
+        tip: 25.0,
+        holds: 0.0,
+    },
+    Spec {
+        facility: Facility::Incinerator,
+        name: "Waste incinerator",
+        blurb: "Burns refuse and makes a little power; smoke over the land around",
+        group: Group::Waste,
+        size: [4, 4],
+        door: 0.2,
+        access: 0.75,
+        price: 28_000,
+        upkeep: 1_600,
+        provides: Some((Service::Power, 4.0)),
+        needs: NOTHING,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.5,
+        site: Site::Road,
+        unlock: 6_000,
+        storeys: 3,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 24,
+        tip: 60.0,
+        holds: 0.0,
     },
 ];
 
 impl Facility {
-    pub const ALL: [Facility; 13] = [
+    pub const ALL: [Facility; 22] = [
         Facility::GasPlant,
         Facility::WindTurbine,
         Facility::SolarField,
@@ -449,6 +842,15 @@ impl Facility {
         Facility::Garage,
         Facility::BusDepot,
         Facility::TramDepot,
+        Facility::FireStation,
+        Facility::FireHq,
+        Facility::PoliceStation,
+        Facility::Clinic,
+        Facility::Hospital,
+        Facility::WasteDepot,
+        Facility::Landfill,
+        Facility::RecyclingYard,
+        Facility::Incinerator,
     ];
 
     /// Its catalogue entry.
@@ -469,6 +871,21 @@ impl Facility {
     /// Does it offer parking to everyone?
     pub fn is_parking(self) -> bool {
         matches!(self, Facility::CarPark | Facility::Garage)
+    }
+
+    /// Does it send refuse lorries on rounds?
+    pub fn is_depot(self) -> bool {
+        self == Facility::WasteDepot
+    }
+
+    /// Does it take refuse in (landfill, incinerator, recycling yard)?
+    pub fn is_tip(self) -> bool {
+        self.spec().tip > 0.0
+    }
+
+    /// The emergency service it sends vehicles for, if any.
+    pub fn emergency(self) -> Option<Service> {
+        self.spec().provides.map(|p| p.0).filter(|s| s.is_emergency())
     }
 }
 

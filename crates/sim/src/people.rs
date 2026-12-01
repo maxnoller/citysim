@@ -245,6 +245,8 @@ pub(crate) fn place(world: &mut World, b: BuildingId) -> &mut PlacePeople {
 pub fn job_tier(b: &Building, work: Use) -> JobTier {
     match (work, b.level) {
         (Use::Shops | Use::Offices, l) if l >= 3 => JobTier::Professional,
+        // The city's staff: crews, nurses, operators.
+        (Use::Public, _) => JobTier::Skilled,
         (_, l) if l >= 2 => JobTier::Skilled,
         _ => JobTier::Basic,
     }

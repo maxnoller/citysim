@@ -71,8 +71,11 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// again from the blocks, which a running town can differ from). 19:
 /// version 18 plus which roads keep the reserve of saves from before road
 /// widths (absent: all of them). 20: version 19 plus public transport (stops,
-/// lines, their vehicles and riders, the day's fares and costs).
-pub const EXTENSION_VERSION: u32 = 20;
+/// lines, their vehicles and riders, the day's fares and costs). 21: version
+/// 20 plus fire, police and health (calls, runs, patients, damage, ruins,
+/// crime, the stations' records) and their budget lines. 22: version 21 plus
+/// refuse (when streets were emptied, rounds, landfills and bunkers).
+pub const EXTENSION_VERSION: u32 = 22;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -906,6 +909,65 @@ impl ExtensionV20 {
     }
 }
 
+/// Extension block, version 21: version 20 plus fire, police and health
+/// (`services::civic::CivicSave`: open calls, runs, patients, damaged
+/// buildings, ruins, crime, the stations' records, the grace period), the
+/// budget lines of the services that came later (`ServiceLines::civic`) of
+/// yesterday and of every booked day. Saves without it are towns with no
+/// stations, in a grace period of `CIVIC_GRACE_DAYS` from their load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV21 {
+    v20: ExtensionV20,
+    civic: crate::services::civic::CivicSave,
+    last_day_lines: [i64; 5],
+    day_lines: Vec<[i64; 5]>,
+}
+
+impl ExtensionV21 {
+    pub(crate) fn of(w: &World) -> ExtensionV21 {
+        ExtensionV21 {
+            v20: ExtensionV20::of(w),
+            civic: crate::services::civic::CivicSave::of(w),
+            last_day_lines: w.economy.last_day_costs.lines.civic,
+            day_lines: w.economy.history.iter().map(|d| d.lines.civic).collect(),
+        }
+    }
+
+    /// Its own part (the rest is block 20's).
+    fn restore_own(self, w: &mut World) {
+        self.civic.restore(w);
+        w.economy.last_day_costs.lines.civic = self.last_day_lines;
+        for (d, l) in w.economy.history.iter_mut().zip(self.day_lines) {
+            d.lines.civic = l;
+        }
+    }
+}
+
+/// Extension block, version 22: version 21 plus refuse
+/// (`services::waste::WasteSave`: when each street was emptied, when the
+/// service began, rounds under way, what landfills hold and bunkers wait to
+/// burn, what tips took today, the grid of overdue refuse, today's and
+/// yesterday's figures). A save without it: refuse from its load on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV22 {
+    v21: ExtensionV21,
+    waste: crate::services::waste::WasteSave,
+}
+
+impl ExtensionV22 {
+    pub(crate) fn of(w: &World) -> ExtensionV22 {
+        ExtensionV22 {
+            v21: ExtensionV21::of(w),
+            waste: crate::services::waste::WasteSave::of(w),
+        }
+    }
+}
+
+/// The grace period of a town without fire, police and health, ticks.
+fn civic_grace_ticks() -> u64 {
+    crate::balance::CIVIC_GRACE_DAYS as u64 * crate::balance::TICKS_PER_DAY as u64
+}
+
 /// Everything of a block of version 17 (returns the walkers' block).
 fn restore_v17(mut e: ExtensionV17, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
     let v16 = std::mem::take(&mut e.v16);
@@ -1028,7 +1090,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV22::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -1062,7 +1124,9 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
         18 => postcard::to_stdvec(&(18u32, ExtensionV18::of(w))).ok(),
         19 => postcard::to_stdvec(&(19u32, ExtensionV19::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(w))).ok(),
+        20 => postcard::to_stdvec(&(20u32, ExtensionV20::of(w))).ok(),
+        21 => postcard::to_stdvec(&(21u32, ExtensionV21::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV22::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -1182,8 +1246,10 @@ fn written_strips(rest: &[u8]) -> Option<Vec<(u16, crate::zoning::Strip)>> {
                 .v5
                 .v4
         }
-        18..=20 => {
+        18..=22 => {
             let e = match v {
+                22 => postcard::from_bytes::<ExtensionV22>(b).ok()?.v21.v20.v19.v18,
+                21 => postcard::from_bytes::<ExtensionV21>(b).ok()?.v20.v19.v18,
                 20 => postcard::from_bytes::<ExtensionV20>(b).ok()?.v19.v18,
                 19 => postcard::from_bytes::<ExtensionV19>(b).ok()?.v18,
                 _ => postcard::from_bytes::<ExtensionV18>(b).ok()?,
@@ -1317,6 +1383,8 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
     let mut classes = false;
     let mut had_services = false;
     let mut grids = false;
+    let mut had_civic = false;
+    let mut had_waste = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
@@ -1436,12 +1504,56 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
                 had_services = true;
                 grids = true;
             }
+            21 => {
+                let mut e = postcard::from_bytes::<ExtensionV21>(rest).map_err(bad)?;
+                let mut v20 = std::mem::take(&mut e.v20);
+                let mut v19 = std::mem::take(&mut v20.v19);
+                let mut v18 = std::mem::take(&mut v19.v18);
+                let v17 = std::mem::take(&mut v18.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
+                v18.restore_own(&mut world);
+                v19.restore_own(&mut world);
+                v20.restore_own(&mut world);
+                e.restore_own(&mut world);
+                classes = true;
+                had_services = true;
+                grids = true;
+                had_civic = true;
+            }
+            22 => {
+                let mut e = postcard::from_bytes::<ExtensionV22>(rest).map_err(bad)?;
+                let mut v21 = std::mem::take(&mut e.v21);
+                let mut v20 = std::mem::take(&mut v21.v20);
+                let mut v19 = std::mem::take(&mut v20.v19);
+                let mut v18 = std::mem::take(&mut v19.v18);
+                let v17 = std::mem::take(&mut v18.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
+                v18.restore_own(&mut world);
+                v19.restore_own(&mut world);
+                v20.restore_own(&mut world);
+                v21.restore_own(&mut world);
+                e.waste.restore(&mut world);
+                classes = true;
+                had_services = true;
+                grids = true;
+                had_civic = true;
+                had_waste = true;
+            }
             _ => {}
         }
     }
     if !classes {
         restore_classes(&mut world);
         report.classes_given = !world.vehicles.is_empty();
+    }
+    // A town saved before fire, police and health: a grace period from now.
+    if !had_civic {
+        world.services.civic.grace_until = world.time.tick.saturating_add(civic_grace_ticks());
+    }
+    crate::services::refresh_carers(&mut world);
+    // A town saved before refuse: its bins fill from now.
+    if !had_waste {
+        world.services.waste.epoch = world.time.tick;
     }
     // A newer build's placed buildings read through an older block: empty
     // buildings no zone grows. The town is one without placed buildings.
@@ -1619,12 +1731,24 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16..=20 => {
+        16..=22 => {
             let e = if version >= 17 {
                 let e = if version >= 18 {
                     let e = if version >= 19 {
-                        let e = if version == 20 {
-                            let e = postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?;
+                        let e = if version >= 20 {
+                            let e = if version >= 21 {
+                                let e = if version == 22 {
+                                    let e = postcard::from_bytes::<ExtensionV22>(bytes).map_err(read)?;
+                                    check::waste(w, &e.waste, part)?;
+                                    e.v21
+                                } else {
+                                    postcard::from_bytes::<ExtensionV21>(bytes).map_err(read)?
+                                };
+                                check::civic(w, &e.civic, part)?;
+                                e.v20
+                            } else {
+                                postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?
+                            };
                             check::transit(w, &e.transit, &e.rides, part)?;
                             e.v19
                         } else {

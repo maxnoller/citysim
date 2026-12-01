@@ -892,9 +892,12 @@ fn replan_lines(world: &mut World, lines: std::collections::BTreeSet<LineId>) {
         };
         // A plan that still runs is kept (as a car keeps its route: a new road is not looked at until the line is
         // changed); only a broken one is planned again.
+        // (A stop lost from the line's points is still a call of the old plan:
+        // that plan does not hold.)
         if line.plan.cut.is_empty()
             && plan_holds(world, line)
             && line.stops().all(|s| world.transit.stops.contains_key(s))
+            && line.plan.calls.iter().all(|c| line.stops().any(|s| s == c.stop))
         {
             continue;
         }

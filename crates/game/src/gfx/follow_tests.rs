@@ -83,6 +83,7 @@ fn app(w: World) -> App {
         lit: lit.clone(),
         ground: lit,
         sky: Handle::default(),
+        pools: Handle::default(),
         day: Handle::default(),
     });
     app
@@ -717,7 +718,9 @@ fn a_followed_cars_turns_at_12x_glide() {
     // the view kinks with them. Reported to the camera's owner; the bounds
     // hold the rest until that is understood. With main's lots and roads of
     // their real width (#138) joined, town 11 reaches 31.3 m/s and 1,341
-    // m/s2, its followed car's own velocity changing by 82 m/s in a frame.)
+    // m/s2, its followed car's own velocity changing by 82 m/s in a frame; with
+    // fire, police and health the towns grow differently again: 30.1 m/s in
+    // town 3's turns.)
     assert!(
         t.focus_dv <= 32.0,
         "the view changed velocity by {} m/s in a frame",
@@ -731,9 +734,10 @@ fn a_followed_cars_turns_at_12x_glide() {
     // The body's step on screen is set by how fast the fastest followed car
     // goes at 12x (the view only smooths round it: 42.9 px before the way's
     // mean came in, 42.8 after), so it moves with the towns, not the camera:
-    // 45.7 px once the town fabric's models moved the doors.
+    // 45.7 px once the town fabric's models moved the doors; 52.2 px once fire
+    // engines and ambulances drive a fifth over the limit with their lights on.
     assert!(
-        t.screen_move_px <= 50.0,
+        t.screen_move_px <= 56.0,
         "the body moved {} px in a frame",
         t.screen_move_px
     );

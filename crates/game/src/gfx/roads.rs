@@ -29,13 +29,6 @@ struct RoadChunks {
     chunks: HashMap<IVec2, (u64, Option<Entity>, Option<Entity>)>,
 }
 
-/// Additive material of the street lamps' light pools; its brightness
-/// follows the night (set by `daynight`).
-#[derive(Resource, Clone)]
-pub struct LampPools {
-    pub material: Handle<StandardMaterial>,
-}
-
 /// Marker for the light pool meshes (shown only after dusk).
 #[derive(Component)]
 pub struct LampPoolMesh;
@@ -83,7 +76,6 @@ impl Plugin for RoadsPlugin {
         crate::gfx::follow::needed(app);
         app.init_resource::<SharedLayout>()
             .init_resource::<super::budget::SharedRemesh>()
-            .add_systems(PreStartup, init_pools)
             .add_systems(Update, update_layout.after(GameSet::Sim).before(GameSet::Render))
             .add_systems(
                 Update,
@@ -114,17 +106,6 @@ fn update_layout(sim: Res<SimWorld>, mut shared: ResMut<SharedLayout>) {
     }
 }
 
-fn init_pools(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    commands.insert_resource(LampPools {
-        material: materials.add(StandardMaterial {
-            base_color: Color::BLACK,
-            unlit: true,
-            alpha_mode: AlphaMode::Add,
-            ..default()
-        }),
-    });
-}
-
 #[allow(clippy::too_many_arguments)]
 fn rebuild_roads(
     mut commands: Commands,
@@ -132,7 +113,6 @@ fn rebuild_roads(
     mut state: Local<RoadChunks>,
     mut meshes: ResMut<Assets<Mesh>>,
     mats: Res<WorldMaterials>,
-    pools: Res<LampPools>,
     (requested, applied): (Res<GraphicsQuality>, Option<Res<QualityApplied>>),
     mouths: Res<DrivewayMouths>,
     shared: Res<SharedLayout>,
@@ -231,7 +211,10 @@ fn rebuild_roads(
             break;
         }
         let mut m = MeshBuilder::new();
+        // The lamps' light pools: their own additive material (`WorldMaterials::pools`), lit by the night and
+        // dark in a brown-out (`Glow::Pool`).
         let mut glow = MeshBuilder::new();
+        glow.tag = [super::mesh_util::Glow::Pool as u32 as f32, 0.0];
         for &i in nodes.get(&c).map(Vec::as_slice).unwrap_or(&[]) {
             road_geom::mesh_node(&mut m, &layout.nodes[i]);
             if let Some(r) = &layout.nodes[i].ring {
@@ -285,7 +268,7 @@ fn rebuild_roads(
                             Name::new(format!("Lamp light {c}")),
                             LampPoolMesh,
                             Mesh3d(meshes.add(glow.build())),
-                            MeshMaterial3d(pools.material.clone()),
+                            MeshMaterial3d(mats.pools.clone()),
                             Transform::default(),
                             Visibility::Hidden,
                             bevy::light::NotShadowCaster,

@@ -21,7 +21,7 @@ pub(crate) fn shift_for(world: &mut World, b: BuildingId, work: Use, part_time: 
                 base(balance::INDUSTRY_START_H[0], balance::INDUSTRY_START_H[1]),
                 balance::SHIFT_H,
             ),
-            (Use::Offices, _) | (Use::Shops, 3..) => (
+            (Use::Offices | Use::Public, _) | (Use::Shops, 3..) => (
                 base(balance::OFFICE_START_H[0], balance::OFFICE_START_H[1]),
                 balance::SHIFT_H,
             ),

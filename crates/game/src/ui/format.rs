@@ -39,6 +39,27 @@ pub fn signed_money(v: i64) -> String {
     }
 }
 
+/// Short figures for narrow places: "950", "6k", "2.5k".
+pub fn group_short(v: u64) -> String {
+    if v < 1_000 {
+        group(v)
+    } else if v.is_multiple_of(1_000) || v >= 100_000 {
+        format!("{}k", group((v as f64 / 1_000.0).round() as u64))
+    } else {
+        format!("{:.1}k", v as f64 / 1_000.0)
+    }
+}
+
+/// Money for narrow places: "$9,000" below ten thousand, else "$28k", "$12.5k".
+pub fn money_short(v: i64) -> String {
+    if v.unsigned_abs() < 10_000 {
+        money(v)
+    } else {
+        let s = format!("${}", group_short(v.unsigned_abs()));
+        if v < 0 { format!("\u{2212}{s}") } else { s }
+    }
+}
+
 pub fn percent(fraction: f32) -> String {
     let p = fraction * 100.0;
     if p.fract().abs() < 0.05 {
@@ -61,6 +82,16 @@ mod tests {
         assert_eq!(money(-4_200), "\u{2212}$4,200");
         assert_eq!(signed_money(1_240), "+$1,240");
         assert_eq!(signed_money(-3), "\u{2212}$3");
+    }
+
+    #[test]
+    fn short_figures() {
+        assert_eq!(group_short(950), "950");
+        assert_eq!(group_short(6_000), "6k");
+        assert_eq!(group_short(2_500), "2.5k");
+        assert_eq!(money_short(9_000), "$9,000");
+        assert_eq!(money_short(28_000), "$28k");
+        assert_eq!(money_short(12_500), "$12.5k");
     }
 
     #[test]

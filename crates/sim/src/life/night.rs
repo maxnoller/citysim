@@ -145,7 +145,11 @@ pub(crate) fn age_household(world: &mut World, hid: HouseholdId) {
             };
             // Poor health (the air at home) shortens old age.
             let frail = 1.0 + balance::DEATH_HEALTH_FACTOR * (1.0 - world.citizens[m].happiness.health).clamp(0.0, 1.0);
-            let p_day = (p_year * frail / balance::DAYS_PER_YEAR as f32).min(1.0);
+            // An untreated patient (`services::civic`).
+            let (untreated, least) = crate::services::frailty(world, m);
+            let p_day = (p_year * frail * untreated / balance::DAYS_PER_YEAR as f32)
+                .max(least)
+                .min(1.0);
             let home = world.households[hid].home;
             if world.citizens[m].location == Location::In(home) && world.rng.next_f32() < p_day {
                 died.push(m);
@@ -153,6 +157,7 @@ pub(crate) fn age_household(world: &mut World, hid: HouseholdId) {
         }
     }
     for m in died {
+        crate::services::died(world, m);
         households::remove_member(world, m);
         world.people.events_today.deaths += 1;
         for o in world.households[hid].citizens.clone() {

@@ -37,17 +37,30 @@
 //! State travels in save extension block 16.
 
 pub mod catalogue;
+pub mod civic;
+pub mod cover;
 mod effects;
+pub mod fleet;
+pub mod incidents;
 mod network;
 mod place;
+pub mod waste;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 pub use catalogue::{CATALOGUE, Facility, Group, RIVER_SITE_M, Reach, Service, Site, Spec};
+pub use civic::{
+    AtWork, CallState, Civic, CivicDay, CivicView, Incident, IncidentKind, Notice, NoticeKind, Ruin, Run, RunStage,
+    RunView, Sick, StationLog, at_work, beds, calls, care_at, civic_view, crime_at, damaged, is_sick, run_of, runs_of,
+    vehicles_of, vehicles_out,
+};
+pub(crate) use civic::{died, frailty, refresh_carers};
+pub use cover::{cover_s, covered, response_to, segment_response};
 pub(crate) use effects::{can_upgrade, home_comfort, open_for_customers};
 pub use effects::{day_curve, demand_penalty, need, sun, water_curve, wind};
+pub(crate) use fleet::{departed, departure_class, trip_ended};
 pub use place::{PlaceProblem, Plot, in_the_way, layout, plot, snap};
 pub(crate) use place::{place, plan_place};
 
@@ -211,6 +224,12 @@ pub struct Services {
     /// Bumped at every sharing-out (renderers re-read who lacks what).
     pub version: u64,
     pub(crate) net: network::Net,
+    /// Fire, police and health: calls, runs, patients, damage, crime
+    /// (`civic`; save block 20).
+    pub civic: Civic,
+    /// Refuse: when streets were emptied, rounds, tips (`waste`; save block
+    /// 21).
+    pub waste: waste::Waste,
 }
 
 impl PartialEq for Services {
@@ -223,6 +242,8 @@ impl PartialEq for Services {
             && self.rounds_today == o.rounds_today
             && self.unmet == o.unmet
             && self.river == o.river
+            && self.civic == o.civic
+            && self.waste == o.waste
     }
 }
 
@@ -242,6 +263,8 @@ impl Services {
         self.supply.remove(b);
         self.stored.remove(&b);
         self.output.remove(&b);
+        self.civic.forget(b);
+        self.waste.forget(b);
     }
 
     /// `b`'s supply record.
@@ -260,14 +283,43 @@ pub(crate) fn tick(world: &mut World) {
     network::round(world);
 }
 
+/// Stations' reach up to date (the start of every step; cheap when nothing
+/// changed).
+pub(crate) fn ensure_cover(world: &mut World) {
+    cover::ensure(world);
+}
+
+/// Calls, runs and patients (every tick; acts every
+/// `INCIDENT_CHECK_TICKS`).
+pub(crate) fn civic_tick(world: &mut World) {
+    civic::tick(world);
+    waste::tick(world);
+}
+
 /// Midnight, after the day's budget was booked: the day's shortages
 /// counted, households that went without too long move away, the bill
 /// starts again.
 pub(crate) fn day_ended(world: &mut World) {
     effects::night(world);
+    civic::day_ended(world);
+    waste::day_ended(world);
     let s = &mut world.services;
     s.today = Bill::default();
     s.rounds_today = 0;
+}
+
+/// Staff places of a placed building at its funding.
+pub fn staff_places(p: Placed) -> u32 {
+    libm::roundf(p.spec().staff as f32 * p.share()) as u32
+}
+
+/// A placed building's uses: its staff's places (offices that pay no
+/// business tax).
+pub(crate) fn staff_uses(p: Placed) -> crate::Uses {
+    match staff_places(p) {
+        0 => crate::Uses::default(),
+        n => crate::Uses::one(crate::Use::Public, n),
+    }
 }
 
 /// Is `b` a placed building (and which)?
@@ -469,10 +521,15 @@ impl ServicesSave {
                 continue;
             };
             if let Some(b) = w.buildings.get_mut(id) {
-                b.placed = Some(Placed { facility, funding });
+                let p = Placed { facility, funding };
+                b.placed = Some(p);
                 b.zone = crate::Zone::Square;
                 b.form = crate::Form::Detached;
-                b.uses = crate::Uses::default();
+                // Its staff's places as saved; a save from before staff:
+                // empty places.
+                if !b.uses.has(crate::Use::Public) {
+                    b.uses = staff_uses(p);
+                }
             }
         }
         let s = &mut w.services;

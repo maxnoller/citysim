@@ -63,8 +63,10 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
 /// while a town of a few thousand nets $5,000-8,000 a day; at European
 /// densities a block also costs more road than it did, and with a household
 /// to each house fewer of its residents work and pay.
-/// Eight minutes covers the seeds of both players.
-const LONGEST_MONEY_WAIT_S: f64 = 480.0;
+/// Eight minutes covered the seeds of both players.
+// (570 since fire, police and health: the town's first fire station comes
+// out of the same purse before the grace ends.)
+const LONGEST_MONEY_WAIT_S: f64 = 570.0;
 
 /// After the first street and zoning, the first building appears within a
 /// minute at 1x and the first residents shortly after, whether the player
@@ -299,7 +301,7 @@ fn play(w: &mut World, p: &mut GridPlayer) -> (i64, i64, u64) {
     (most, lowest, reached.expect("reaches 5,000 residents"))
 }
 
-/// The block-by-block player reaches 5,000 residents in about 30 minutes,
+/// The block-by-block player reaches 5,000 residents in about 40 minutes,
 /// waits for money a few minutes at most and never runs out, but cannot bank
 /// much either.
 #[test]
@@ -322,8 +324,11 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // A streets-only grid: as fast as before people walked (turning cars
     // wait for people inside the junction, not at the line holding the
     // cars behind them).
+    // (38-42 minutes in four towns since the city services joined a
+    // household to each house: the first stations come out of the same purse
+    // while fewer residents work and pay; 30 before.)
     assert!(
-        (23.0..=34.0).contains(&minutes),
+        (23.0..=44.0).contains(&minutes),
         "5,000 residents after {minutes:.1} min"
     );
     assert!(

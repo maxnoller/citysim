@@ -156,18 +156,35 @@ pub struct ServiceLines {
     pub import: [i64; 3],
     /// Power sold through it (income: `Budget::services_income`).
     pub export: i64,
+    /// Running the stations of the services that came later `[fire,
+    /// police, health, waste, schools]` (saved in extension block 20).
+    #[serde(skip)]
+    pub civic: [i64; 5],
 }
 
 impl ServiceLines {
     /// Everything they cost.
     pub fn costs(&self) -> i64 {
-        self.upkeep.iter().sum::<i64>() + self.fuel + self.import.iter().sum::<i64>()
+        self.upkeep.iter().sum::<i64>() + self.fuel + self.import.iter().sum::<i64>() + self.civic.iter().sum::<i64>()
     }
 
     /// The cost of one service: its buildings, its fuel, what was bought in.
     pub fn of(&self, s: crate::Service) -> i64 {
         let k = s.index();
+        if k >= 4 {
+            return self.civic.get(k - 4).copied().unwrap_or(0);
+        }
         self.upkeep[k] + if k == 0 { self.fuel } else { 0 } + self.import.get(k).copied().unwrap_or(0)
+    }
+
+    /// The upkeep of one service's buildings.
+    pub fn upkeep_of(&self, s: crate::Service) -> i64 {
+        let k = s.index();
+        if k >= 4 {
+            self.civic.get(k - 4).copied().unwrap_or(0)
+        } else {
+            self.upkeep[k]
+        }
     }
 }
 
@@ -529,9 +546,20 @@ pub fn service_lines(world: &World) -> ServiceLines {
         if matches!(p.facility, crate::Facility::BusDepot | crate::Facility::TramDepot) {
             continue;
         }
-        let k = p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index();
-        l.upkeep[k] += p.upkeep();
+        // (What handles refuse is the refuse line, whatever else it makes.)
+        let k = if p.spec().group == crate::services::Group::Waste {
+            crate::Service::Waste.index()
+        } else {
+            p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index()
+        };
+        if k >= 4 {
+            l.civic[k - 4] += p.upkeep();
+        } else {
+            l.upkeep[k] += p.upkeep();
+        }
     }
+    // Refuse taken out of town for want of a tip.
+    l.civic[3] += world.services.waste.today.export_cost.round() as i64;
     let t = &world.services.today;
     l.fuel = t.fuel.round() as i64;
     for k in 0..3 {

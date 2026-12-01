@@ -38,6 +38,8 @@ pub enum UiAction {
     Funding(citysim_sim::BuildingId, i32),
     /// Pick an overlay (the maps tray).
     Overlay(OverlayMode),
+    /// The maps tray's "Safety" item: the fire map, or the fire, police or health map already shown.
+    SafetyMaps,
     /// An overlay key: `Some(map)` toggles that map (T), `None` steps
     /// through them (O). Works in every state; the maps drawer comes up
     /// only where nothing else is open.
@@ -126,6 +128,8 @@ pub enum UiAction {
     LineEdit(citysim_sim::LineId),
     LineRemove(citysim_sim::LineId),
     StopBay(citysim_sim::StopId),
+    /// Move the camera to a building and open its panel (a toast's "Show").
+    ShowPlace(citysim_sim::BuildingId),
     /// Does nothing (a locked item).
     None,
 }
@@ -227,6 +231,8 @@ pub struct Tooltip {
     pub desc: &'static str,
     pub key: Option<&'static str>,
     pub price: Option<String>,
+    /// Figures under the description (a station's vehicles, beds and staff).
+    pub detail: Option<String>,
 }
 
 impl Tooltip {
@@ -236,6 +242,7 @@ impl Tooltip {
             desc,
             key: None,
             price: None,
+            detail: None,
         }
     }
 
@@ -246,6 +253,11 @@ impl Tooltip {
 
     pub fn price(mut self, price: impl Into<String>) -> Tooltip {
         self.price = Some(price.into());
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Tooltip {
+        self.detail = Some(detail.into());
         self
     }
 }
@@ -739,6 +751,7 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         UiAction::TrackTool => *cx.tool == ActiveTool::Track,
         UiAction::TrackKind(k) => cx.opts.track_kind == k,
         UiAction::Overlay(o) => *cx.overlay == o,
+        UiAction::SafetyMaps => matches!(*cx.overlay, OverlayMode::Service(s) if s.is_emergency()),
         UiAction::TogglePause => cx.clock.paused,
         UiAction::Speed(i) => !cx.clock.paused && cx.clock.speed == i,
         UiAction::ToggleBudget => cx.state.window == Some(CityPage::Budget),

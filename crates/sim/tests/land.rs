@@ -50,8 +50,10 @@ fn works_upwind_of_the_homes_make_a_poorer_district_than_works_downwind() {
         bad.0 > 2.0 * good.0 + 2.0,
         "dirtier air at home: {bad:?} against {good:?}"
     );
+    // (0.02: towns with no stations carry crime and uncollected refuse
+    // on both sides since fire, police, health and waste.)
     assert!(
-        bad.1 < good.1 - 0.04,
+        bad.1 < good.1 - 0.02,
         "the land is worth less: {bad:?} against {good:?}"
     );
     assert!(bad.2 < good.2, "and people are less healthy: {bad:?} against {good:?}");
