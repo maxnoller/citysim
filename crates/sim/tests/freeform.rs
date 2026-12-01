@@ -8,6 +8,8 @@ const HOUR: u32 = balance::TICKS_PER_HOUR;
 
 fn grown(seed: u64, days: u32) -> World {
     let mut w = World::new(seed);
+    // (Laid out as the world-grid formats laid towns out: one row per road.)
+    w.use_old_reserves();
     let mut p = GridPlayer::hierarchy();
     for _ in 0..days * DAY {
         p.act(&mut w);
@@ -514,6 +516,8 @@ fn zoning_survives_splits_and_rebuilding() {
 #[test]
 fn zoning_queries_for_tools() {
     let mut w = W::new(6);
+    // (Roads one row wide, as on the world grid of older towns.)
+    w.use_old_reserves();
     w.economy.money = 10_000_000;
     let c = |x: i32, y: i32| citysim_sim::Cell::new(x, y).center();
     // A closed 10 x 5 block on the world lattice.

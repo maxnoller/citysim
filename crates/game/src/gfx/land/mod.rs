@@ -62,6 +62,7 @@ mod tests {
         }
         RoadEdges {
             key: None,
+            fits: vec![true; lines.len()],
             lines,
             buckets,
             hashes: HashMap::new(),

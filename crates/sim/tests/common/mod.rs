@@ -426,7 +426,8 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
             }
             reported.extend(b.footprint.rect().cells());
         } else {
-            if !convex_quads_overlap(&b.corners(), &rect_quad) {
+            let lot = before.zoning.lot_quad(&b.footprint).unwrap_or_else(|| b.corners());
+            if !convex_quads_overlap(&lot, &rect_quad) {
                 continue;
             }
             reported.insert(Cell::from_pos(b.center()));
@@ -437,9 +438,14 @@ pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Ce
     after.roads.validate().unwrap();
     let covered: BTreeSet<Cell> = got.iter().flat_map(|&(a, b, _)| [a, b]).collect();
     let view = after.grid_view();
+    // Roads a row wide (an older town's): exactly their cells; wider ones
+    // reach into the rows beside them too.
+    let one_row = after.roads.segments.values().all(|s| s.reserve() == Reserve::LEGACY);
     for i in 0..MAP_CELLS * MAP_CELLS {
         let cell = c(i % MAP_CELLS, i / MAP_CELLS);
-        assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?} after {rect:?}");
+        if one_row || covered.contains(&cell) {
+            assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?} after {rect:?}");
+        }
     }
 }
 
@@ -480,8 +486,13 @@ pub fn check_roads(w: &World) {
     w.roads.validate().unwrap();
     let covered: BTreeSet<Cell> = pieces(w).into_iter().flat_map(|(a, b, _)| [a, b]).collect();
     let view = w.grid_view();
+    // Roads a row wide (an older town's): exactly their cells; wider ones
+    // reach into the rows beside them too.
+    let one_row = w.roads.segments.values().all(|s| s.reserve() == Reserve::LEGACY);
     for i in 0..MAP_CELLS * MAP_CELLS {
         let cell = c(i % MAP_CELLS, i / MAP_CELLS);
-        assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?}");
+        if one_row || covered.contains(&cell) {
+            assert_eq!(view.is_road(cell), covered.contains(&cell), "{cell:?}");
+        }
     }
 }

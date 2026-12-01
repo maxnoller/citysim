@@ -1245,6 +1245,310 @@ fn draw_blocks(c: &mut Canvas, w: &World, v: &View) {
     }
 }
 
+// ------------------------------------------------------------ lot sheet ----
+
+/// The hand-drawn blocks of `scripts/bplay.py` (a hand-drawn grid, a square,
+/// a rectangle, a block 2 degrees off, a trapezoid, a right triangle, an L,
+/// a block with an avenue side, two small rings) and three odd blocks: an
+/// acute wedge, a block with one curved side and five streets meeting at a
+/// small square. Name, centre (metres) and view size (metres).
+fn lot_bed(w: &mut World) -> Vec<(&'static str, [f32; 2], f32)> {
+    let st = RoadKind::Street;
+    let b = |w: &mut World, c: Curve, k: RoadKind| {
+        if let Err(e) = w.apply(Command::BuildCurve { curve: c, kind: k }) {
+            eprintln!("refused {:?} -> {:?}: {e}", c.start(), c.end());
+        }
+    };
+    let s = |a: (f32, f32), z: (f32, f32)| Curve::straight(zm(a.0, a.1), zm(z.0, z.1));
+    let cv =
+        |a: (f32, f32), c: (f32, f32), z: (f32, f32)| Curve::through_corner(zm(a.0, a.1), zm(c.0, c.1), zm(z.0, z.1));
+    // The trunk from the highway.
+    b(w, s((11.0, 128.0), (232.0, 128.0)), st);
+    // The owner's hand-drawn grid.
+    let ox = [16.0f32, 27.3, 38.9, 50.2];
+    for (k, &x) in ox.iter().enumerate() {
+        b(
+            w,
+            s((x, 128.0), (x + 0.15 * (k % 2) as f32, 106.6 - 0.1 * k as f32)),
+            st,
+        );
+    }
+    b(w, s((ox[0], 117.2), (ox[3] + 0.1, 117.45)), st);
+    for k in 0..3 {
+        let p = |k: usize| (ox[k] + 0.15 * (k % 2) as f32, 106.6 - 0.1 * k as f32);
+        b(w, s(p(k), p(k + 1)), st);
+    }
+    // Square, rectangle, skewed block, trapezoid.
+    b(w, s((18.2, 128.0), (18.0, 137.4)), st);
+    b(w, s((27.3, 128.0), (27.8, 137.1)), st);
+    b(w, s((18.0, 137.4), (27.8, 137.1)), st);
+    b(w, s((32.4, 128.0), (32.4, 136.0)), st);
+    b(w, s((46.1, 128.0), (46.1, 136.3)), st);
+    b(w, s((32.4, 136.0), (46.1, 136.3)), st);
+    b(w, s((58.3, 128.0), (58.3, 117.9)), st);
+    b(w, s((69.6, 128.0), (69.95, 117.9)), st);
+    b(w, s((58.3, 117.9), (69.95, 117.9)), st);
+    b(w, s((52.0, 128.0), (54.5, 138.5)), st);
+    b(w, s((67.0, 128.0), (64.8, 138.5)), st);
+    b(w, s((54.5, 138.5), (64.8, 138.5)), st);
+    // A right triangle.
+    b(w, s((76.3, 128.0), (76.3, 116.0)), st);
+    b(w, s((76.3, 116.0), (89.6, 128.0)), st);
+    // An L.
+    b(w, s((89.6, 128.0), (89.3, 134.4)), st);
+    b(w, s((89.3, 134.4), (81.6, 134.4)), st);
+    b(w, s((81.6, 134.4), (81.6, 141.6)), st);
+    b(w, s((81.6, 141.6), (74.2, 141.6)), st);
+    b(w, s((74.2, 141.6), (74.2, 128.0)), st);
+    // A block with an avenue side.
+    b(w, s((96.4, 128.0), (96.4, 116.4)), RoadKind::Avenue);
+    b(w, s((109.7, 128.0), (109.7, 116.4)), st);
+    b(w, s((96.4, 116.4), (109.7, 116.4)), st);
+    // Two small rings on stems.
+    b(w, s((102.0, 128.0), (102.0, 131.0)), st);
+    b(w, s((118.0, 128.0), (118.0, 132.0)), st);
+    for ((cx, cy), r) in [((102.0f32, 135.0f32), 4.0f32), ((118.0, 138.5), 6.5)] {
+        let top = (cx, cy - r);
+        b(w, cv(top, (cx + r, cy - r), (cx + r, cy)), st);
+        b(w, cv((cx + r, cy), (cx + r, cy + r), (cx, cy + r)), st);
+        b(w, cv((cx, cy + r), (cx - r, cy + r), (cx - r, cy)), st);
+        b(w, cv((cx - r, cy), (cx - r, cy - r), top), st);
+    }
+    // An acute wedge north of the trunk.
+    b(w, s((132.0, 128.0), (170.0, 108.0)), st);
+    b(w, s((170.0, 108.0), (184.0, 128.0)), st);
+    // A block with one curved side south of it.
+    b(w, s((140.0, 128.0), (140.0, 145.0)), st);
+    b(w, s((176.0, 128.0), (176.0, 145.0)), st);
+    b(w, cv((140.0, 145.0), (158.0, 158.0), (176.0, 145.0)), st);
+    // Five streets meeting at a small square, closed by streets round them.
+    let hub = (210.0f32, 104.0f32);
+    let arm = |deg: f32, r: f32| {
+        let a = deg.to_radians();
+        (hub.0 + r * libm::cosf(a), hub.1 + r * libm::sinf(a))
+    };
+    let degs = [12.0f32, 84.0, 158.0, 222.0, 292.0];
+    let rs = [17.0f32, 19.0, 16.0, 18.0, 17.5];
+    for k in 0..5 {
+        b(w, s(hub, arm(degs[k], rs[k])), st);
+    }
+    for k in 0..5 {
+        b(w, s(arm(degs[k], rs[k]), arm(degs[(k + 1) % 5], rs[(k + 1) % 5])), st);
+    }
+    b(w, s(arm(84.0, 19.0), (arm(84.0, 19.0).0, 128.0)), st);
+    vec![
+        ("HAND-DRAWN GRID", zm(33.0, 117.0), 330.0),
+        ("SQUARE", zm(23.0, 133.0), 190.0),
+        ("RECTANGLE", zm(39.0, 132.5), 210.0),
+        ("TWO DEGREES OFF", zm(64.0, 122.5), 200.0),
+        ("TRAPEZOID", zm(60.0, 133.5), 200.0),
+        ("RIGHT TRIANGLE", zm(82.0, 122.0), 200.0),
+        ("L", zm(82.0, 135.0), 220.0),
+        ("AVENUE SIDE", zm(103.0, 122.0), 210.0),
+        ("RINGS", zm(112.0, 138.0), 300.0),
+        ("ACUTE WEDGE", zm(158.0, 120.0), 380.0),
+        ("CURVED SIDE", zm(158.0, 141.0), 340.0),
+        ("FIVE STREETS MEET", zm(210.0, 106.0), 380.0),
+    ]
+}
+
+/// `lotsheet out.png [days] [cells]`: the blocks of [`lot_bed`] zoned
+/// (town housing; the five streets town centre), grown for `days` (4), one
+/// panel per block: cells by lattice beside zones and buildings. `cells`
+/// writes a second sheet of the cells alone at `out` with `-cells` added.
+fn lot_sheet(out: &str, days: u32) {
+    let mut w = World::new(7);
+    w.economy.money = i64::MAX / 4;
+    let sites = lot_bed(&mut w);
+    for (name, c, size) in &sites {
+        let h = size * 0.5;
+        let z = match *name {
+            "FIVE STREETS MEET" => Zone::Mixed,
+            "CURVED SIDE" => Zone::Houses,
+            _ => Zone::Residential,
+        };
+        let quad = [
+            [c[0] - h, c[1] - h],
+            [c[0] + h, c[1] - h],
+            [c[0] + h, c[1] + h],
+            [c[0] - h, c[1] + h],
+        ];
+        let cells: Vec<CellRef> = w
+            .zoning
+            .cells()
+            .filter(|(_, cd)| cd.usable() && cd.zone.is_none())
+            .map(|(c, _)| c)
+            .filter(|&cr| {
+                w.zoning
+                    .cell_center(cr)
+                    .is_some_and(|p| citysim_sim::zoning::in_quad(&quad, p))
+            })
+            .collect();
+        let _ = w.apply(Command::ZoneCells { cells, zone: Some(z) });
+    }
+    // Work for them: workshops and shops along the trunk's far end.
+    let _ = w.apply(Command::ZoneArea {
+        quad: [zm(186.0, 129.0), zm(232.0, 129.0), zm(232.0, 150.0), zm(186.0, 150.0)],
+        zone: Some(Zone::Industrial),
+    });
+    let _ = w.apply(Command::ZoneArea {
+        quad: [zm(120.0, 124.0), zm(132.0, 124.0), zm(132.0, 127.0), zm(120.0, 127.0)],
+        zone: Some(Zone::Commercial),
+    });
+    for _ in 0..days * balance::TICKS_PER_DAY {
+        w.step();
+    }
+    // `CITYSIM_TOPDOWN_SAVE=path`: the grown world's save too.
+    if let Ok(p) = std::env::var("CITYSIM_TOPDOWN_SAVE") {
+        std::fs::write(&p, w.save()).expect("save written");
+    }
+    // `CITYSIM_TOPDOWN_ONLY=NAME,NAME`: those blocks alone, larger.
+    let only: Vec<String> = std::env::var("CITYSIM_TOPDOWN_ONLY")
+        .map(|v| v.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    let sites: Vec<_> = sites
+        .into_iter()
+        .filter(|(n, _, _)| only.is_empty() || only.iter().any(|o| o == n))
+        .collect();
+    let (pw, ph, cols) = if only.is_empty() {
+        (460usize, 460usize, 3)
+    } else {
+        (800, 800, only.len().min(2))
+    };
+    let rows = sites.len().div_ceil(cols);
+    let mut cv = Canvas::new(pw * cols * 2, ph * rows + 64, GRASS);
+    for (k, (name, c, size)) in sites.iter().enumerate() {
+        let kpx = pw as f32 / size;
+        let view = View::centred(*c, pw - 6, ph - 6, kpx);
+        let mut a = Canvas::new(pw - 6, ph - 6, GRASS);
+        draw_cells(&mut a, &w, &view, true);
+        draw_world_opts(&mut a, &w, &view, false, false);
+        a.text(6, 6, name, 2, [250, 250, 250]);
+        let mut bm = Canvas::new(pw - 6, ph - 6, GRASS);
+        draw_world_opts(&mut bm, &w, &view, true, false);
+        let (x, y) = ((k % cols) * 2 * pw, (k / cols) * ph + 64);
+        cv.blit(&a, x + 3, y + 3);
+        cv.blit(&bm, x + pw + 3, y + 3);
+    }
+    let n = |f: &dyn Fn(&ZoneCell) -> bool| w.zoning.cells().filter(|(_, c)| f(c)).count();
+    let title = std::env::var("CITYSIM_TOPDOWN_TITLE").unwrap_or_else(|_| "HAND-DRAWN BLOCKS".into());
+    header(
+        &mut cv,
+        &format!("{title}: CELLS BY LATTICE (RED CONTESTED, GREY UNDER ROAD) | ZONES AND BUILDINGS"),
+        &format!(
+            "{} LATTICES, {} BLOCKS. CELLS {} USABLE, {} CONTESTED, {} UNDER ROADS. {} BUILDINGS, {} RESIDENTS AFTER {} DAYS",
+            w.zoning.lattices().count(),
+            w.zoning.blocks.len(),
+            n(&|c| c.usable()),
+            n(&|c| c.blocked == Some(Blocked::Contested)),
+            n(&|c| c.blocked == Some(Blocked::Road)),
+            w.buildings.len(),
+            w.stats.population,
+            days
+        ),
+    );
+    ffmpeg_png(&cv, out);
+}
+
+// ------------------------------------------------------------ grid check ----
+
+/// `gridcheck out.png [spacing]`: square blocks between roads at right
+/// angles (#136): grids of avenues and of streets, straight on and at 45
+/// degrees, 3 x 3 roads `spacing` metres apart (100), every usable cell
+/// zoned, one panel each with cells by lattice; counts of contested cells
+/// and of overlapping usable cells.
+fn grid_check(out: &str, spacing: f32) {
+    let panels: [(&str, RoadKind, f32, [f32; 2]); 4] = [
+        ("AVENUES, STRAIGHT", RoadKind::Avenue, 0.0, [400.0, 600.0]),
+        ("AVENUES, 45 DEG", RoadKind::Avenue, 45.0, [1100.0, 600.0]),
+        ("STREETS, STRAIGHT", RoadKind::Street, 0.0, [400.0, 1450.0]),
+        ("STREETS, 45 DEG", RoadKind::Street, 45.0, [1100.0, 1450.0]),
+    ];
+    let mut w = World::new(3);
+    w.economy.money = i64::MAX / 4;
+    // `CITYSIM_TOPDOWN_FIRST=1`: a straight road across each panel's middle
+    // built and its land zoned first (a player's first road), the grid
+    // drawn over it afterwards.
+    if std::env::var("CITYSIM_TOPDOWN_FIRST").is_ok() {
+        for &(_, kind, deg, o) in &panels {
+            // Beside the grid, just outside it (a straight grid: below its
+            // last road; one at 45 degrees: across its lower corner's land).
+            let y = if deg == 0.0 {
+                o[1] + spacing * 2.0 + 22.0
+            } else {
+                o[1] + spacing * 2.83 + 18.0
+            };
+            build(
+                &mut w,
+                Curve::straight([o[0] - spacing * 1.4, y], [o[0] + spacing * 2.4, y]),
+                kind,
+            );
+        }
+        let cells: Vec<CellRef> = w.zoning.cells().filter(|(_, c)| c.usable()).map(|(c, _)| c).collect();
+        let _ = w.apply(Command::ZoneCells {
+            cells,
+            zone: Some(Zone::Residential),
+        });
+    }
+    for &(_, kind, deg, o) in &panels {
+        let th = deg.to_radians();
+        let (u, v) = ([libm::cosf(th), libm::sinf(th)], [-libm::sinf(th), libm::cosf(th)]);
+        let p = |i: f32, j: f32| {
+            [
+                o[0] + (u[0] * i + v[0] * j) * spacing,
+                o[1] + (u[1] * i + v[1] * j) * spacing,
+            ]
+        };
+        for k in 0..3 {
+            let k = k as f32;
+            build(&mut w, Curve::straight(p(0.0, k), p(2.0, k)), kind);
+        }
+        for k in 0..3 {
+            let k = k as f32;
+            build(&mut w, Curve::straight(p(k, 0.0), p(k, 2.0)), kind);
+        }
+    }
+    let cells: Vec<CellRef> = w.zoning.cells().filter(|(_, c)| c.usable()).map(|(c, _)| c).collect();
+    let _ = w.apply(Command::ZoneCells {
+        cells,
+        zone: Some(Zone::Residential),
+    });
+    let (pw, ph) = (700usize, 700usize);
+    let mut cv = Canvas::new(pw * 2, ph * 2 + 64, GRASS);
+    for (k, &(name, _, _, o)) in panels.iter().enumerate() {
+        let c = if k % 2 == 1 {
+            [o[0], o[1] + spacing * 1.9]
+        } else {
+            [o[0] + spacing, o[1] + spacing * 1.3]
+        };
+        let view = View::centred(c, pw - 6, ph - 6, (pw as f32 - 6.0) / (spacing * 2.6));
+        let mut a = Canvas::new(pw - 6, ph - 6, GRASS);
+        draw_cells(&mut a, &w, &view, true);
+        draw_world_opts(&mut a, &w, &view, false, false);
+        a.text(6, 6, name, 2, [250, 250, 250]);
+        cv.blit(&a, (k % 2) * pw + 3, (k / 2) * ph + 67);
+    }
+    // Usable cells of different lattices overlapping (`check_invariants`).
+    let overlap = match w.check_invariants() {
+        Ok(()) => "NONE".to_string(),
+        Err(e) => e,
+    };
+    let n = |f: &dyn Fn(&ZoneCell) -> bool| w.zoning.cells().filter(|(_, c)| f(c)).count();
+    let title = std::env::var("CITYSIM_TOPDOWN_TITLE").unwrap_or_else(|_| "SQUARE BLOCKS".into());
+    header(
+        &mut cv,
+        &format!("{title}: CELLS BY LATTICE (RED CONTESTED, GREY UNDER ROAD), BLOCKS {spacing} M"),
+        &format!(
+            "{} LATTICES. CELLS {} USABLE, {} CONTESTED. OVERLAP: {}",
+            w.zoning.lattices().count(),
+            n(&|c| c.usable()),
+            n(&|c| c.blocked == Some(Blocked::Contested)),
+            overlap
+        ),
+    );
+    ffmpeg_png(&cv, out);
+}
+
 // ------------------------------------------------------------ zone bed ----
 
 /// Cell coordinates (integer = centre) to metres.
@@ -2283,6 +2587,8 @@ fn main() {
         "curve" => curve_sheet(&out),
         "junctions" => junction_sheet(&out),
         "blocks" => blocks_sheet(&out),
+        "gridcheck" => grid_check(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100.0)),
+        "lotsheet" => lot_sheet(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(4)),
         "lattices" => lattice_sheet(&out),
         "queue" => queue_sheet(&out),
         "organic-zoom" => organic_zoom(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(12)),
