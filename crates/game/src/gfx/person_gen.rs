@@ -578,7 +578,9 @@ mod tests {
                 let lo = m.pos.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
                 let hi = m.pos.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
                 assert!(lo.abs() < 0.03, "build {build} pose {pose} floats or sinks: {lo}");
-                assert!((1.6..1.95).contains(&hi), "build {build} pose {pose} height {hi}");
+                // (Seated about a quarter lower.)
+                let tall = if pose == SIT { 1.2..1.6 } else { 1.6..1.95 };
+                assert!(tall.contains(&hi), "build {build} pose {pose} height {hi}");
                 assert!(m.triangle_count() < 400, "{}", m.triangle_count());
                 let far = person_model(build, pose, true);
                 assert!(far.triangle_count() * 2 < m.triangle_count());

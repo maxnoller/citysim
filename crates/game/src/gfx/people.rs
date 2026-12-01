@@ -146,12 +146,17 @@ fn sample_people(
     entities: Res<PeopleEntities>,
     mut q: Query<&mut PersonVisual>,
     mut last: Local<u64>,
+    mut last_tick: Local<u64>,
 ) {
     if clock.newest() == *last || clock.generation() != sim.generation {
         *last = clock.newest();
+        *last_tick = sim.world.time.tick;
         return;
     }
     *last = clock.newest();
+    // Ticks since the last sample (several at the higher speeds).
+    let ticks = sim.world.time.tick.saturating_sub(*last_tick).clamp(1, 64) as f32;
+    *last_tick = sim.world.time.tick;
     let walkers = &sim.world.walking.walkers;
     for (&(id, slot), &e) in &entities.0 {
         if let Ok(mut vis) = q.get_mut(e)
@@ -161,25 +166,26 @@ fn sample_people(
             vis.poses = if vis.poses[2].0.0.distance(now.0.0) > TELEPORT_M {
                 [now; 3]
             } else {
-                [vis.poses[1], vis.poses[2], drawn_next(&vis.poses[2], now)]
+                [vis.poses[1], vis.poses[2], drawn_next(&vis.poses[2], now, ticks)]
             };
         }
     }
 }
 
 /// The next drawn sample of a figure on foot after `prev`, towards where the
-/// sim has them now (#120): it moves at most `STEP_M` and turns at most
-/// `TURN_PER_SAMPLE` a tick. Where the sim's point jumps (sideways at the
+/// sim has them now (#120), `ticks` ticks later: it moves at most `STEP_M`
+/// and turns at most `TURN_PER_SAMPLE` a tick. Where the sim's point jumps (sideways at the
 /// joins of a corner's short legs, a queue at a kerb shuffled four ticks'
 /// worth at a time) the figure glides there and catches up: drawn, nobody
 /// hops or zigzags; walking it follows the sim's point exactly.
-fn drawn_next(prev: &Sample, mut now: Sample) -> Sample {
+fn drawn_next(prev: &Sample, mut now: Sample, ticks: f32) -> Sample {
+    let (turn, most) = (TURN_PER_SAMPLE * ticks, STEP_M * ticks);
     let d = wrap_angle(now.0.1 - prev.0.1);
-    now.0.1 = prev.0.1 + d.clamp(-TURN_PER_SAMPLE, TURN_PER_SAMPLE);
+    now.0.1 = prev.0.1 + d.clamp(-turn, turn);
     let (from, to) = (prev.0.0, now.0.0);
     let step = from.distance(to);
-    if step > STEP_M {
-        now.0.0 = from + (to - from) * (STEP_M / step);
+    if step > most {
+        now.0.0 = from + (to - from) * (most / step);
     }
     now
 }
@@ -628,7 +634,7 @@ mod tests {
                     Some((prev, before)) => {
                         // Where the sim's point jumps, the drawn one glides.
                         jumps += usize::from(prev.0.0.distance(now.0.0) > wk.speed * dt * 1.5);
-                        let d = drawn_next(prev, now);
+                        let d = drawn_next(prev, now, 1.0);
                         assert!(d.0.0.distance(prev.0.0) <= STEP_M + 1e-4, "{id:?} hops");
                         waited += usize::from(now.1);
                         stepped_off += usize::from(*before == WalkState::Waiting && wk.state == WalkState::Crossing);
