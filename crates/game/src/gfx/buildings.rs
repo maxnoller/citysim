@@ -490,7 +490,13 @@ fn evict_models(
     cams: Query<&GlobalTransform, With<WorldCamera>>,
     mut models: ResMut<BuildingModels>,
     mut since: Local<(f32, u32)>,
+    mut clock: Local<f32>,
 ) {
+    // The keep's clock runs with real time, but at most 1/60 s a frame: a
+    // model is kept `KEEP_S` and at least `KEEP_S` x 60 frames (a slow frame
+    // rate, as on a software renderer, would let go and upload the same
+    // models again and again).
+    *clock += time.delta_secs().min(1.0 / 60.0);
     // (Every `EVICT_EVERY_S`, and not more often than every 120 frames: it
     // looks at every building.)
     since.0 += time.delta_secs();
@@ -510,7 +516,7 @@ fn evict_models(
             near_used.insert(d.key);
         }
     }
-    models.evict(&used, &near_used, time.elapsed_secs());
+    models.evict(&used, &near_used, *clock);
 }
 
 #[derive(Component)]
