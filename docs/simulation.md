@@ -497,8 +497,10 @@ half): always re-check ids held across frames.
   | `Bus` (no trips yet) | 12.0 × 2.55 m | 1.6 | 0.75 |
 
   Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
-  id)`) is what the rules keep apart; `drive::body_pose(world, v)` is where a vehicle's body is: the chord between its
-  front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift).
+  id)`) is what the rules keep apart; `drive::body_pose(world, id, v)` is where a vehicle's body is: the chord between
+  its front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift;
+  just out of a box, its tail on the movement it left until the tail is out too, #28: the cache keeps the movement each
+  vehicle last left a box by, `Derived::left_box`, not saved).
   `traffic::car_bodies(world)` and `overlapping_bodies(..)` check them (`examples/overlap`, `tests/bodies.rs`).
 
 ### Routing
