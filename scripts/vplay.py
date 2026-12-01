@@ -20,6 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import play  # noqa: E402
 import rplay  # noqa: E402
 
+# `VPLAY_DISPLAY=:7`: a bare Xvfb display (no window frame or panel in the capture).
+play.DISPLAY = os.environ.get("VPLAY_DISPLAY", play.DISPLAY)
+
 
 def view(x, y, yaw=0.0, pitch=0.9, dist=160.0):
     play.cmd(f"camera {x} {y} {yaw} {pitch} {dist}")
@@ -72,6 +75,7 @@ def follow(kind, seconds, dist=60.0):
     view(x, y, h + 1.2, 0.75, dist)
     click_sim(x, y)
     play.key("f")
+    play.move_px(1300, 20)
     rplay.wait_game(seconds)
     play.key("Escape")
     play.wait_frames(2)
@@ -98,16 +102,24 @@ def scene():
     play.key("Return")
     rplay.wait_game(1.5)
     play.key("Escape")
-    play.move_px(1500, 200)
+    play.move_px(1300, 20)
     # The depot: the new line's first bus comes out.
     dx, dy = (float(v) for v in play.cmd("find-depot").split())
     view(dx, dy, 0.6, 0.6, 70.0)
+    play.move_px(1300, 20)
     rplay.wait_game(8)
     # A bus followed from the houses into the centre (at 3x), then a tram along its strip.
     play.key("2")
     follow("riders", 16)
     play.key("1")
-    follow("tram", 14, 55.0)
+    # A tram along its strip: the camera on the avenue ahead of one, which drives through the view.
+    hit = play.cmd("find-bus tram")
+    x, y, h = (float(v) for v in hit.split()[:3])
+    import math
+    ax, ay = x + math.cos(h) * 45.0, y + math.sin(h) * 45.0
+    view(ax, ay, h + 2.4, 0.55, 60.0)
+    play.move_px(1300, 20)
+    rplay.wait_game(12)
     # The town with its lines: the buses map (O cycles the maps).
     view(cx, cy, 0.0, 1.0, 900.0)
     for _ in range(10):
