@@ -28,6 +28,10 @@ pub(crate) fn end_trips(world: &mut World, ended: Vec<Ended>) {
 
 /// A car trip ended (traffic callback).
 pub(crate) fn trip_ended(world: &mut World, e: Ended) {
+    if e.purpose == TripPurpose::Service {
+        crate::services::trip_ended(world, e);
+        return;
+    }
     if e.purpose == TripPurpose::Goods {
         crate::errands::delivered(world, e.to, e.to_building);
         return;

@@ -91,5 +91,7 @@ fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
     // on average (its rush hours past the 2.5 where newcomers start to stay
     // away), the avenue city's well under 2.
     assert!(a < 1.9, "{a}");
-    assert!(s > 2.0 && s > a * 1.5, "{s} against {a}");
+    // (Fire, police and health: some of the ill stay home, the town's own
+    // staff work near: a little less than 2.2.)
+    assert!(s > 1.9 && s > a * 1.5, "{s} against {a}");
 }

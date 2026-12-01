@@ -483,7 +483,8 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
     // Buildings the action placed go again, last first, under the ids they
-    // had never been given.
+    // had never been given (their staff, hired since, lose their jobs).
+    let mut gone_staffed = Vec::new();
     for (id, b) in rec.added.iter().rev() {
         if world
             .buildings
@@ -495,6 +496,9 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             world.growth.meta.remove(*id);
             world.services.forget(*id);
             if let Some(g) = gone {
+                if g.uses.workers() > 0 {
+                    gone_staffed.push(*id);
+                }
                 world.versions.buildings += 1;
                 crate::changes::note(
                     world,
@@ -504,6 +508,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             }
         }
     }
+    crate::households::buildings_removed(world, &gone_staffed);
     for &(id, before, _) in &rec.lots {
         if let Some(b) = world.buildings.get_mut(id) {
             b.footprint = before;

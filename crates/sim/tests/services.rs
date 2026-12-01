@@ -374,7 +374,9 @@ fn a_town_without_power_stations_goes_short() {
         "pop {} short {short_seen} unmet {:?} import {}",
         w.stats.population, w.services.unmet, t.import
     );
-    assert!(short_seen > 20, "{short_seen}");
+    // (A town with no stations at all grows a little slower since fire,
+    // police and health: its peak comes later.)
+    assert!(short_seen > 12, "{short_seen}");
     assert!(t.import > 0.0, "{t:?}");
     // The power bought in is a budget line.
     assert!(w.economy.last_day_costs.lines.import[0] > 0);

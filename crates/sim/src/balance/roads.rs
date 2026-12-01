@@ -41,9 +41,10 @@ pub const LATTICE_ANGLE_TOL_DEG: f32 = 0.2;
 pub const LATTICE_OFFSET_TOL: f32 = 0.02;
 /// Body size of each vehicle class (`traffic::VehicleClass`, in its
 /// order: compact, car, estate, van, lorry, long lorry, bus, articulated
-/// bus, tram), length and width in metres. Renderers draw each class at its size; queues keep
+/// bus, tram, fire engine, police car, ambulance, refuse lorry), length and
+/// width in metres. Renderers draw each class at its size; queues keep
 /// `BUMPER_GAP_M` between bumpers.
-pub const VEHICLE_BODY_M: [[f32; 2]; 9] = [
+pub const VEHICLE_BODY_M: [[f32; 2]; 13] = [
     [4.05, 1.76],
     [4.6, 1.84],
     [4.8, 1.86],
@@ -53,6 +54,10 @@ pub const VEHICLE_BODY_M: [[f32; 2]; 9] = [
     [12.0, 2.55],
     [18.0, 2.55],
     [30.0, 2.65],
+    [7.4, 2.5],
+    [4.9, 1.86],
+    [6.0, 2.2],
+    [7.5, 2.5],
 ];
 /// The ordinary car's body (`VehicleClass::Car`): the queue spacing
 /// (`MIN_GAP_M`, centre to centre) is its length plus `BUMPER_GAP_M`.

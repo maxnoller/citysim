@@ -50,6 +50,11 @@ pub struct Hooks {
     pub services: f32,
     pub schools: f32,
     pub transit: f32,
+    /// Crime nearby (0..1: `services::crime_at`), taken off.
+    pub crime: f32,
+    /// Refuse piling up nearby (0..1: `services::waste::waste_at`), taken
+    /// off.
+    pub waste: f32,
 }
 
 impl Hooks {
@@ -92,6 +97,8 @@ impl LandParts {
             + balance::VALUE_SERVICES * h.services
             + balance::VALUE_SCHOOLS * h.schools
             + balance::VALUE_TRANSIT * h.transit
+            - balance::VALUE_CRIME * h.crime
+            - balance::VALUE_WASTE * h.waste
             - balance::VALUE_WORKS * self.works
     }
 
@@ -138,6 +145,8 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
         foul: foul_at(&world.services.river, pos),
         hooks: Hooks {
             services: f.at(Layer::Served, pos),
+            crime: crate::services::crime_at(world, pos),
+            waste: crate::services::waste::waste_at(world, pos),
             ..Hooks::at(&crate::transit::cover(world), pos)
         },
     }
@@ -221,10 +230,10 @@ pub fn surroundings(p: &LandParts) -> f32 {
 }
 
 /// Health care within reach of a home (0..1). **The hook** for health
-/// services: a clinic's coverage raises its residents' health towards full
-/// (nothing provides any yet).
-pub fn health_care(_world: &World, _pos: [f32; 2]) -> f32 {
-    0.0
+/// services: a clinic's or hospital's area raises its residents' health
+/// towards full (`services::care_at`).
+pub fn health_care(world: &World, pos: [f32; 2]) -> f32 {
+    crate::services::care_at(world, pos)
 }
 
 /// How healthy the residents of a home are (0..1): mostly the air, the

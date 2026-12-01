@@ -7,7 +7,15 @@
 //! * shops: a shop floor without power has no customers (`open_for_customers`);
 //! * homes: a home without power, water or sewers, or with dirty water, makes
 //!   its people unhappy (`home_comfort`), and households whose home went
-//!   without for days move away (`night`).
+//!   without for days move away (`night`);
+//! * fire, police, health (the calls themselves: `incidents`): a building a
+//!   fire damaged does not level up and its people are unhappy until it is
+//!   repaired; nothing grows to the third level outside a fire station's
+//!   cover; crime lowers the land value around it (`civic::crime_at`, read
+//!   by `land::parts_at`); care within a clinic's or hospital's area raises
+//!   its residents' health (`civic::care_at`, read by `land::health_care`)
+//!   and lowers illness; the ill miss work (`civic::is_sick`), the untreated
+//!   old may die (`civic::frailty`).
 
 use super::{Lack, Service};
 use crate::{Building, BuildingId, HouseholdId, World, balance};
@@ -65,7 +73,7 @@ pub fn day_curve(u: crate::Use, hour: f32) -> f32 {
             ],
             hour,
         ),
-        Use::Offices => curve(
+        Use::Offices | Use::Public => curve(
             &[
                 (0.0, 0.15),
                 (7.0, 0.15),
@@ -129,6 +137,7 @@ pub fn need(_world: &World, b: &Building, s: Service, hour: f32) -> f32 {
                 crate::Use::Shops => (balance::WATER_M3H_PER_SHOP_JOB, u.capacity),
                 crate::Use::Offices => (balance::WATER_M3H_PER_OFFICE_JOB, u.capacity),
                 crate::Use::Industry => (balance::WATER_M3H_PER_INDUSTRY_JOB, u.capacity),
+                crate::Use::Public => (0.0, 0),
             };
             m3h += per * n as f32 * water_curve(u.kind, hour);
         }
@@ -145,6 +154,7 @@ pub fn need(_world: &World, b: &Building, s: Service, hour: f32) -> f32 {
             crate::Use::Shops => (balance::POWER_KW_PER_SHOP_JOB, u.capacity),
             crate::Use::Offices => (balance::POWER_KW_PER_OFFICE_JOB, u.capacity),
             crate::Use::Industry => (balance::POWER_KW_PER_INDUSTRY_JOB, u.capacity),
+            crate::Use::Public => (0.0, 0),
         };
         kw += per * n as f32 * day_curve(u.kind, hour);
     }
@@ -173,7 +183,7 @@ pub fn sun(world: &World) -> f32 {
 
 /// What placed provider `b` can give of `s` now: its capacity at its
 /// funding; nothing while it goes without the power it runs on.
-pub(crate) fn available(world: &World, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
+pub(crate) fn available(world: &World, id: BuildingId, b: &Building, s: Service, _hour: f32, lack: Lack) -> f32 {
     let Some(p) = b.placed else { return 0.0 };
     let spec = p.spec();
     let Some((what, amount)) = spec.provides else {
@@ -188,6 +198,14 @@ pub(crate) fn available(world: &World, b: &Building, s: Service, _hour: f32, lac
     let weather = match p.facility {
         crate::Facility::WindTurbine => wind(world),
         crate::Facility::SolarField => sun(world),
+        // (An incinerator makes power while it has refuse to burn.)
+        crate::Facility::Incinerator => {
+            if super::waste::burning(world, id) {
+                1.0
+            } else {
+                0.0
+            }
+        }
         _ => 1.0,
     };
     amount * p.share() * weather
@@ -199,7 +217,7 @@ pub(crate) fn import_capacity(s: Service) -> f32 {
         Service::Power => balance::IMPORT_CAPACITY[0],
         Service::Water => balance::IMPORT_CAPACITY[1],
         Service::Sewage => balance::IMPORT_CAPACITY[2],
-        Service::Parking => 0.0,
+        _ => 0.0,
     }
 }
 
@@ -209,13 +227,19 @@ pub(crate) fn import_price(s: Service) -> f32 {
         Service::Power => balance::IMPORT_PRICE[0],
         Service::Water => balance::IMPORT_PRICE[1],
         Service::Sewage => balance::IMPORT_PRICE[2],
-        Service::Parking => 0.0,
+        _ => 0.0,
     }
 }
 
-/// May `b` level up (it goes without nothing)?
+/// May `b` level up? Not while it goes without anything, nor while a fire's
+/// damage is unrepaired; and to the third level only within a fire
+/// station's cover (after the town's grace).
 pub(crate) fn can_upgrade(world: &World, b: BuildingId) -> bool {
-    world.services.lack(b).is_empty()
+    if !world.services.lack(b).is_empty() || world.services.civic.damaged.contains_key(&b) {
+        return false;
+    }
+    let tall = world.buildings.get(b).is_some_and(|x| x.level >= 2);
+    !tall || world.services.civic.in_grace(world.time.tick) || super::cover::covered(world, Service::Fire, b)
 }
 
 /// Do customers come to `b` (its shop floor has power)?
@@ -233,6 +257,16 @@ pub(crate) fn home_comfort(world: &World, home: BuildingId) -> f32 {
     }
     if l.dirty_water() {
         c -= balance::DIRTY_WATER_COMFORT;
+    }
+    // A fire's damage not yet repaired.
+    if world.services.civic.damaged.contains_key(&home) {
+        c -= 0.4;
+    }
+    // Refuse waiting for days.
+    if !world.services.civic.in_grace(world.time.tick)
+        && super::waste::days_waiting(world, home) > balance::WASTE_HOME_DAYS
+    {
+        c -= balance::WASTE_COMFORT;
     }
     c.max(0.0)
 }

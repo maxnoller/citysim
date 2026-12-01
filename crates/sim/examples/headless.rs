@@ -16,6 +16,8 @@
 //! on the road, the share of cars with an identified driver, trucks, cars
 //! given up, departures waiting). `--days N` overrides the length;
 //! `--first-seed k` runs seeds `k..k + n` instead (a sweep in pieces).
+//! `--seed-from K` starts the sweep at seed K (a sweep split over several
+//! runs).
 //! `CITYSIM_HEADLESS_SAVES=dir` also writes each run's final save and the
 //! same world loaded and saved again (`<scenario>_seed<k>[_reload].citysave`).
 //! "min" is real minutes assuming the player runs at 2.5x on average.
@@ -342,7 +344,9 @@ fn sample(w: &World, a: &mut HourAcc) {
     a.peak = a.peak.max(n);
     a.pending += w.traffic.pending.len() as u64;
     for t in w.traffic.trips.values() {
-        a.by_purpose[t.purpose.index()] += 1;
+        if let Some(x) = a.by_purpose.get_mut(t.purpose.index()) {
+            *x += 1;
+        }
         if t.purpose == TripPurpose::Goods {
             a.trucks += 1;
         } else if t.citizen.is_some_and(|c| w.citizens.contains_key(c)) {
@@ -407,6 +411,84 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
 }
 
 /// One scenario with one seed, quietly: CSVs and a summary line.
+/// Fire, police and health over a run (the days booked).
+#[derive(Default)]
+struct CivicTotals {
+    calls: [u32; 4],
+    in_time: [u32; 4],
+    unanswered: [u32; 4],
+    damaged: u32,
+    burnt: u32,
+    deaths: u32,
+    response_s: [f32; 3],
+    responses: [u32; 3],
+    waste: [f32; 5],
+}
+
+impl CivicTotals {
+    fn add(&mut self, d: &citysim_sim::services::CivicDay) {
+        for k in 0..4 {
+            self.calls[k] += d.calls[k] as u32;
+            self.in_time[k] += d.in_time[k] as u32;
+            self.unanswered[k] += d.unanswered[k] as u32;
+        }
+        for k in 0..3 {
+            self.response_s[k] += d.response_s[k];
+            self.responses[k] += d.responses[k] as u32;
+        }
+        self.damaged += d.damaged as u32;
+        self.burnt += d.burnt as u32;
+        self.deaths += d.deaths as u32;
+    }
+
+    fn line(&self, w: &World) -> String {
+        use citysim_sim::services::Facility as F;
+        let n = |f: F| {
+            w.buildings
+                .values()
+                .filter(|b| b.placed.is_some_and(|p| p.facility == f))
+                .count()
+        };
+        let r = |k: usize| self.response_s[k] / self.responses[k].max(1) as f32;
+        let medical = |a: &[u32; 4]| a[2] + a[3];
+        let v = citysim_sim::services::civic_view(w);
+        let wv = citysim_sim::services::waste::waste_view(w);
+        format!(
+            "waste: {:.0} t collected, {:.0} buried, {:.0} burnt, {:.0} recycled, {:.0} out of town; overdue {:.0} %, depots {}, landfill {:.0}/{:.0} t; civic: fire {} ({} in time, {} unanswered, {} damaged, {} burnt) {:.0} s; crime {} ({} in time) {:.0} s; medical {} ({} in time, {} deaths) {:.0} s; stations F{}+{} P{} C{} H{}; cover {:.0}/{:.0}/{:.0} %",
+            self.waste[0],
+            self.waste[1],
+            self.waste[2],
+            self.waste[3],
+            self.waste[4],
+            100.0 * wv.overdue,
+            wv.depots,
+            wv.landfill.0,
+            wv.landfill.1,
+            self.calls[0],
+            self.in_time[0],
+            self.unanswered[0],
+            self.damaged,
+            self.burnt,
+            r(0),
+            self.calls[1],
+            self.in_time[1],
+            r(1),
+            medical(&self.calls),
+            medical(&self.in_time),
+            self.deaths,
+            r(2),
+            n(F::FireStation),
+            n(F::FireHq),
+            n(F::PoliceStation),
+            n(F::Clinic),
+            n(F::Hospital),
+            100.0 * v.covered[0],
+            100.0 * v.covered[1],
+            100.0 * v.covered[2],
+        )
+    }
+}
+
 fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let mut w = World::new(seed);
     let mut player = start(sc, &mut w);
@@ -432,6 +514,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         t.trams = true;
         t
     });
+    let mut civic = CivicTotals::default();
     while w.time.tick < total {
         if let Some(t) = transit.as_mut()
             && w.time.tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR / 4)
@@ -446,6 +529,16 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         }
         if w.time.tick.is_multiple_of(citysim_sim::services::ROUND_TICKS) {
             worst_short = worst_short.max(citysim_sim::services::totals(&w, citysim_sim::Service::Power).short);
+        }
+        if w.time.tick_of_day == 1 && w.time.day > 1 {
+            civic.add(&w.services.civic.yesterday);
+            let y = w.services.waste.yesterday;
+            for (k, v) in [y.collected, y.buried, y.burnt, y.recycled, y.exported]
+                .into_iter()
+                .enumerate()
+            {
+                civic.waste[k] += v;
+            }
         }
         if sc.name == "artery_fixed" && w.time.day == 2 && w.time.tick_of_day == 0 {
             scenarios::add_connections(&mut w);
@@ -702,6 +795,7 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
         w.economy.last_day_costs.services_per_resident(),
         last.net(),
     );
+    let svc = format!("{svc}; {}", civic.line(&w));
     format!(
         "{:<14} seed {seed:>2}: pop {:>6} on day {}, 5k day {} 10k day {} 20k day {}, money final ${} max ${money_max}, given up {}{wait}; step mean {:.0} us max {:.1} ms{svc}",
         sc.name,
@@ -825,7 +919,9 @@ fn run(sc: &Scenario, out_dir: &str) {
             );
             let mut vp = [0u32; TripPurpose::COUNT];
             for t in w.traffic.trips.values() {
-                vp[t.purpose.index()] += 1;
+                if let Some(x) = vp.get_mut(t.purpose.index()) {
+                    *x += 1;
+                }
             }
             let a = citysim_sim::inspect::activity_shares(&w);
             csv.pop();
@@ -997,13 +1093,22 @@ fn main() {
         v
     };
     let seeds = flag("--seeds");
+    let seed_from = flag("--seed-from").unwrap_or(1) as u64;
     let days = flag("--days");
     let first = flag("--first-seed").unwrap_or(1) as u64;
     if let Some(seeds) = seeds {
         let jobs: Vec<(&Scenario, u64)> = SCENARIOS
             .iter()
             .filter(|sc| args.is_empty() || args.iter().any(|a| a == sc.name))
-            .flat_map(|sc| (first..first + seeds as u64).map(move |k| (sc, k)))
+            .flat_map(|sc| {
+                // (`--seed-from K`: seeds K to n; `--first-seed k`: n seeds from k.)
+                let (lo, hi) = if seed_from > 1 {
+                    (seed_from, seeds as u64)
+                } else {
+                    (first, first + seeds as u64 - 1)
+                };
+                (lo..=hi).map(move |k| (sc, k))
+            })
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         // One run per core (`CITYSIM_HEADLESS_THREADS=n` caps it).

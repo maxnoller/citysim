@@ -13,12 +13,16 @@ use super::format;
 use super::readout::{Line, Tone};
 
 mod build;
+mod civic;
 mod names;
 mod transit;
+mod waste;
 mod words;
 pub use build::*;
+pub use civic::*;
 pub use names::*;
 pub use transit::*;
+pub use waste::*;
 pub use words::*;
 
 // ---------------------------------------------------------------- names
@@ -124,6 +128,10 @@ pub enum FoldKey {
     Aboard,
     /// A building's land: its value and what raises and lowers it.
     Land,
+    /// A building's fire, police and ambulance cover, crime near it.
+    Safety,
+    /// A station's vehicles out on calls.
+    Runs,
 }
 
 impl FoldKey {
@@ -131,7 +139,7 @@ impl FoldKey {
     pub fn open_by_default(self) -> bool {
         matches!(
             self,
-            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard | FoldKey::Land
+            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard | FoldKey::Land | FoldKey::Runs
         )
     }
 }
@@ -194,6 +202,10 @@ pub enum SheetKind {
     Line,
     Stop,
     Bus,
+    /// A building the player placed (its catalogue icon).
+    Facility(citysim_sim::Facility),
+    /// A fire engine, police car or ambulance on a call.
+    ServiceVehicle(citysim_sim::Service),
 }
 
 /// A trip in progress: what, how long to go, how far along, from and to.

@@ -32,10 +32,14 @@ pub enum Use {
     Offices,
     /// Workshops and factories: jobs, the goods shops sell, exports.
     Industry,
+    /// The city's own staff in a building the player placed (a power
+    /// station, a fire station, a clinic): jobs that pay no business tax.
+    /// (Saves keep it in the extension block only.)
+    Public,
 }
 
 impl Use {
-    pub const ALL: [Use; 4] = [Use::Homes, Use::Shops, Use::Offices, Use::Industry];
+    pub const ALL: [Use; 5] = [Use::Homes, Use::Shops, Use::Offices, Use::Industry, Use::Public];
 
     /// Is this use a workplace (its capacity counts jobs)?
     pub fn is_work(self) -> bool {
@@ -56,7 +60,7 @@ impl Use {
     /// industrial. `None` for homes (residents pay from their wages).
     pub fn business(self) -> Option<Business> {
         match self {
-            Use::Homes => None,
+            Use::Homes | Use::Public => None,
             Use::Shops | Use::Offices => Some(Business::Commercial),
             Use::Industry => Some(Business::Industrial),
         }
@@ -374,12 +378,17 @@ impl From<Building> for BuildingBody {
     fn from(b: Building) -> BuildingBody {
         // The use of its zone (the one an older build expects), else the
         // ground floor's.
-        let first = b
-            .uses
-            .get(body_use(b.zone))
-            .or(b.uses.first())
-            .copied()
-            .unwrap_or_default();
+        // (A placed building is empty in the body: its staff's places travel
+        // in the extension blocks, and a reader without them drops it.)
+        let first = if b.placed.is_some() {
+            UseSlot::default()
+        } else {
+            b.uses
+                .get(body_use(b.zone))
+                .or(b.uses.first())
+                .copied()
+                .unwrap_or_default()
+        };
         BuildingBody {
             kind: b.zone,
             footprint: b.footprint,

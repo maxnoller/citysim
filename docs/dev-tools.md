@@ -174,7 +174,16 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `place-ok`, `place-refused`, `place-water` (the placing tool), `carpark-before`, `carpark-after` (a garage in the
   district with most cars out of sight, two hours later, on the parking map; best on `european`), `power-plants`,
   `power-short`, `power-dark` (every station at half funding; with `CITYSIM_DEMO_HOUR=20` a brown-out),
-  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), `road-curve`,
+  `power-budget`, `water-works`, `water-map`, `water-foul` (the river below an outfall), the `safety-*` states (a
+  fire station, police station, clinic and hospital placed near the middle if the town has none, a fire and a patient
+  raised by hand: `safety-station` with its engines out, `safety-engine` and `safety-ambulance` followed with their
+  panels, `safety-hospital`, `safety-page`, `safety-fire-map`, `safety-police-map`, `safety-health-map`,
+  `safety-home` (a home's panel), `safety-drawer` (the fire station's card and tooltip), `safety-budget`,
+  `safety-toast` (a fire's alarm), `safety-patient` (the ambulance's patient)), the `waste-*` states (a depot and a
+  landfill placed near the middle if the town has none, the town stepped until a lorry drives its round, and for
+  `waste-landfill`, `waste-page` and `waste-budget` until one has tipped its load: `waste-depot`, `waste-landfill`,
+  `waste-map`, `waste-page`, `waste-lorry` (a lorry followed with its panel), `waste-home` (the building whose refuse
+  has waited longest), `waste-drawer` (the landfill's card and tooltip), `waste-budget`), `road-curve`,
   `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `maps-air`, `maps-noise`, `maps-value`, `land-home` (the panel of the home on the worst land;
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
@@ -407,6 +416,10 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
 | `CITYSIM_GFX_SHOWCASE_SITES=x,z` | building sites with cranes at a spot |
 | `CITYSIM_GFX_PEOPLE_SHOWCASE=x,z` | every figure build standing and walking at a spot |
 | `CITYSIM_PEOPLE_TIMING=1` | people sync CPU time, logged every 5 s |
+| `CITYSIM_GFX_CIVIC=1\|x,z` | fire, police and health in a demo town for stills: stations, a fire fought and one the engines drive to, a ruin, a damaged building, a break-in, an illness (changes the world: dev only) |
+| `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health\|waste` | with it (or `CITYSIM_GFX_WASTE`), hold that service's map on |
+| `CITYSIM_GFX_CIVIC_DARK=1` | with it, the lamps west of the spot dark (the brown-out grid at night) |
+| `CITYSIM_GFX_WASTE=1\|x,z` | refuse in a demo town for stills: five days of refuse at the fronts, a depot, a recycling yard, a smoking incinerator and a half-full landfill near the spot, a lorry held at a stop (changes the world: dev only; `CITYSIM_SHOT_DELAY=25`) |
 
 `CITYSIM_GFX_TOOLDEMO` fills the ui-owned tool feedback with a fixed example round `CITYSIM_GFX_TOOLDEMO_AT=x,z`
 (default 900,1150, a spot of `shapes`), so its drawing can be checked without input: 1 a hovered junction and the
@@ -455,7 +468,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   static towns keep their services up through `scenarios::keep_services`. A seed run's summary line ends with the
   delay factor, cars given up as a share of trips, the placed buildings, buildings short of power now and at the
   worst, the power bought in, and yesterday's power and per-resident services costs and net. `--seeds N` runs each for seeds 1..=N, one per core
-  (`CITYSIM_HEADLESS_THREADS=n` for fewer), and writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; `--days N`
+  (`CITYSIM_HEADLESS_THREADS=n` for fewer; `--seed-from K` starts at seed K, a sweep split over several runs), and
+  writes `<scenario>_seed<k>_days.csv` and `_hours.csv`; each seed's line ends with its fire, police and health
+  figures (calls, in time, unanswered, damaged, burnt out, deaths, mean responses, stations, cover shares); `--days N`
   sets the length (the avenue and streets-only cities run 22 days, the avenue city to about 18,000 residents). The
   daily CSV also has the day's parkings by kind (`parked_lot`, `parked_kerb`, `parked_far`, `parked_gave_up`), the
   household cars and the hourly mean and peak share of them out of sight for want of a space (`unseen_mean`,

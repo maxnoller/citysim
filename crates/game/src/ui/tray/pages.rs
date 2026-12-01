@@ -680,10 +680,18 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
 pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     page(p, Page::Maps, |pg| {
         title_block(pg, fonts, "Maps", "Over the city", false);
-        pg.spawn(layout(Node {
-            column_gap: px(8),
-            ..default()
-        }))
+        pg.spawn((
+            layout(Node {
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(MAP_GAP),
+                row_gap: px(MAP_GAP),
+                width: px(map_grid_w(0)),
+                flex_shrink: 0.0,
+                align_content: AlignContent::Center,
+                ..default()
+            }),
+            TrayMapGrid,
+        ))
         .with_children(|items| {
             for (mode, name, desc) in [
                 (OverlayMode::None, "Off", "The city as it is."),
@@ -733,11 +741,28 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Buses",
                     "Every bus line in its colour; the stops by how many wait there.",
                 ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Fire),
+                    "Safety",
+                    "Fire, police and health: how fast the nearest station's vehicles reach every street, with crime \
+                     and care on their maps.",
+                ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Waste),
+                    "Refuse",
+                    "How long refuse has waited at every building, the depots and the tips, and how full the \
+                     landfills are.",
+                ),
             ] {
-                item(
+                let fire = mode == OverlayMode::Service(citysim_sim::Service::Fire);
+                map_item(
                     items,
                     fonts,
-                    UiAction::Overlay(mode),
+                    if fire {
+                        UiAction::SafetyMaps
+                    } else {
+                        UiAction::Overlay(mode)
+                    },
                     name,
                     Tooltip::new(name, desc).key(match mode {
                         OverlayMode::Traffic => "T",
@@ -747,9 +772,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         OverlayMode::LandValue => "L",
                         _ => "O",
                     }),
-                    None,
-                    Text::new(""),
-                    |pc| map_pic(pc, mode),
+                    mode,
                 );
             }
         });
@@ -866,6 +889,8 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     ));
                 }
             }
+            cover_legend(l, fonts);
+            waste_legend(l, fonts);
             l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
             for (c, name, what) in [
                 (t::POSITIVE, "Served", "has what it needs"),
@@ -994,6 +1019,175 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     });
 }
 
+/// The fire, police and health maps' legend: a switch between the three, the bands of the response by road (the
+/// scale gfx paints them with, `shared::cover_band`), crime or care, and a line on how it is worked out (or the grace).
+fn cover_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    use crate::shared::{CARE_SRGB, COVER_NEAR, CRIME_SRGB, CoverBand};
+    use citysim_sim::Service;
+    l.spawn((layout(Node::default()), ShowWhen::CoverMap(None)))
+        .with_children(|r| {
+            spawn_segments(
+                r,
+                fonts,
+                &Service::EMERGENCY.map(|s| {
+                    let (glyph, name, tip) = match s {
+                        Service::Fire => (icon::FLAME, "Fire", "How fast fire engines reach every street."),
+                        Service::Police => (
+                            icon::SHIELD,
+                            "Police",
+                            "How fast police cars reach every street, and where break-ins happen.",
+                        ),
+                        _ => (
+                            icon::HEART_PULSE,
+                            "Health",
+                            "How fast ambulances reach every street, and who lives near a doctor.",
+                        ),
+                    };
+                    (
+                        UiAction::Overlay(OverlayMode::Service(s)),
+                        Some(glyph),
+                        name,
+                        Some(Tooltip::new(name, tip)),
+                    )
+                }),
+            );
+        });
+    let swatch = |r: &mut ChildSpawnerCommands, rgb: [f32; 3], name: &str, what: String| {
+        r.spawn((
+            layout(Node {
+                width: px(26),
+                height: px(7),
+                ..default()
+            }),
+            BackgroundColor(Color::srgb(rgb[0], rgb[1], rgb[2])),
+        ));
+        r.spawn((
+            label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+            Node {
+                width: px(78),
+                ..default()
+            },
+        ));
+        r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+    };
+    for s in Service::EMERGENCY {
+        let show = ShowWhen::CoverMap(Some(s));
+        let cover = citysim_sim::services::cover_s(s);
+        let time = crate::ui::civic::response_text;
+        let who = match s {
+            Service::Fire => "Fire engines reach the street",
+            Service::Police => "Police cars reach the street",
+            _ => "Ambulances reach the street",
+        };
+        l.spawn((caps(fonts, who, t::FONT_CAP, t::TEXT_MUTED), show));
+        for band in CoverBand::ALL {
+            let (name, what) = match band {
+                CoverBand::Covered => ("In time", format!("within {}", time(cover))),
+                CoverBand::Near => ("Late", format!("up to {}", time(cover * COVER_NEAR))),
+                CoverBand::Beyond => ("Too late", format!("over {}", time(cover * COVER_NEAR))),
+                CoverBand::Unreached => ("Not reached", "no station reaches it".to_string()),
+            };
+            l.spawn((
+                layout(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: px(9),
+                    ..default()
+                }),
+                show,
+            ))
+            .with_children(|r| swatch(r, band.srgb(), name, what));
+        }
+        let extra = match s {
+            Service::Police => Some((CRIME_SRGB, "Crime", "break-ins lately")),
+            Service::Health => Some((CARE_SRGB, "Care", "near a clinic or hospital")),
+            _ => None,
+        };
+        if let Some((rgb, name, what)) = extra {
+            l.spawn((
+                layout(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: px(9),
+                    ..default()
+                }),
+                show,
+            ))
+            .with_children(|r| swatch(r, rgb, name, what.to_string()));
+        }
+    }
+    l.spawn((
+        paragraph(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
+        TrayLabel::CoverNote,
+        ShowWhen::CoverMap(None),
+        Node {
+            width: px(220),
+            ..default()
+        },
+    ));
+}
+
+/// The waste map's legend: how long refuse has waited at the buildings (the bands gfx paints them with,
+/// `shared::waste_band`), the depots and tips, how full the landfills are.
+fn waste_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    use crate::shared::WasteBand;
+    let show = ShowWhen::WasteMap;
+    let row = |l: &mut ChildSpawnerCommands, swatch: Color, square: bool, name: &str, what: String| {
+        l.spawn((
+            layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(9),
+                ..default()
+            }),
+            show,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                layout(Node {
+                    width: px(if square { 12.0 } else { 26.0 }),
+                    height: px(if square { 12.0 } else { 7.0 }),
+                    margin: UiRect::horizontal(px(if square { 7.0 } else { 0.0 })),
+                    ..default()
+                }),
+                BackgroundColor(swatch),
+            ));
+            r.spawn((
+                label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                Node {
+                    width: px(78),
+                    ..default()
+                },
+            ));
+            r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+        });
+    };
+    l.spawn((
+        caps(fonts, "Refuse waiting at a building", t::FONT_CAP, t::TEXT_MUTED),
+        show,
+    ));
+    let overdue = citysim_sim::balance::WASTE_OVERDUE_DAYS.round() as u32;
+    for band in WasteBand::ALL {
+        let (name, what) = match band {
+            WasteBand::Fresh => ("Fresh", "collected within a day".to_string()),
+            WasteBand::Waiting => ("Waiting", format!("up to {overdue} days")),
+            WasteBand::Overdue => ("Overdue", "longer: land loses value, people fall ill".to_string()),
+        };
+        let [r, g, b] = band.srgb();
+        row(l, Color::srgb(r, g, b), false, name, what);
+    }
+    l.spawn((caps(fonts, "Depots and tips", t::FONT_CAP, t::TEXT_MUTED), show));
+    let c = t::service_color(citysim_sim::Service::Waste);
+    row(l, c, true, "Depots", "where the lorries' rounds start".into());
+    row(l, c, true, "Tips", "landfills by how full they are".into());
+    l.spawn((
+        paragraph(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
+        TrayLabel::WasteNote,
+        show,
+        Node {
+            width: px(260),
+            ..default()
+        },
+    ));
+}
+
 /// The catalogue of buildings to place: a group switch (power, water and sewage, parking), the buildings of the
 /// group (a locked one hatched until the town is big enough), the rotate key, and the group's network at a glance.
 pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
@@ -1024,6 +1218,18 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             icon::BUS,
                             "A depot for the buses: lines send their vehicles out from it.",
                         ),
+                        Group::Safety => (
+                            icon::SIREN,
+                            "Fire and police stations: their vehicles answer the calls they reach in time.",
+                        ),
+                        Group::Health => (
+                            icon::HEART_PULSE,
+                            "Clinics and hospitals: ambulances, beds, and care for the people living near.",
+                        ),
+                        Group::Waste => (
+                            icon::TRASH,
+                            "Refuse lorries on rounds from a depot, and where it goes: buried, burnt or sorted again.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1040,7 +1246,7 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             .with_children(|items| {
                 for spec in CATALOGUE.iter() {
                     let f = spec.facility;
-                    let tip = Tooltip::new(spec.name, spec.blurb).key("V").price(if spec.unlock > 0 {
+                    let mut tip = Tooltip::new(spec.name, spec.blurb).key("V").price(if spec.unlock > 0 {
                         format!(
                             "{} · {}/day · from {} residents",
                             format::money(spec.price),
@@ -1050,6 +1256,11 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     } else {
                         format!("{} · {}/day", format::money(spec.price), format::money(spec.upkeep))
                     });
+                    if let Some(d) =
+                        crate::ui::civic::facility_detail(spec).or_else(|| crate::ui::waste::facility_detail(spec))
+                    {
+                        tip = tip.detail(d);
+                    }
                     let id = item(
                         items,
                         fonts,
@@ -1106,6 +1317,18 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     .entity(id)
                     .insert(ShowWhen::ServiceGroup(Group::Transit));
             });
+            // While the town is in its grace: who answers the calls its stations cannot reach.
+            for g in [Group::Safety, Group::Health] {
+                col.spawn((
+                    paragraph(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::ACCENT_TEXT),
+                    TrayLabel::Grace,
+                    ShowWhen::ServiceGroup(g),
+                    Node {
+                        max_width: px(460),
+                        ..default()
+                    },
+                ));
+            }
         });
         tray_rule(pg);
         options(pg, |o| {
@@ -1253,5 +1476,14 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Garage => "Garage",
         F::BusDepot => "Depot",
         F::TramDepot => "Tram depot",
+        F::FireStation => "Fire",
+        F::FireHq => "Main fire",
+        F::PoliceStation => "Police",
+        F::Clinic => "Clinic",
+        F::Hospital => "Hospital",
+        F::WasteDepot => "Depot",
+        F::Landfill => "Landfill",
+        F::RecyclingYard => "Recycling",
+        F::Incinerator => "Burner",
     }
 }

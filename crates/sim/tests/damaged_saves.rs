@@ -171,11 +171,102 @@ fn rich_town_with(block: u32) -> World {
                 "a line over {stops:?}"
             );
         }
+        if block >= 22 {
+            // (A depot unlocks with the town's size: as if it had grown.)
+            w.stats.population = 1_000;
+            for (f, x, y) in [
+                (services::Facility::WasteDepot, 43, 140),
+                (services::Facility::Landfill, 35, 114),
+            ] {
+                let (cell, facing) = services::snap(w, f, c(x, y).center(), 0).expect("a road side");
+                w.apply(Command::Place {
+                    facility: f,
+                    cell,
+                    facing,
+                })
+                .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+            }
+        }
+        if block >= 21 {
+            let f = services::Facility::FireStation;
+            let (cell, facing) = services::snap(w, f, c(56, 131).center(), 0).expect("a road side");
+            w.apply(Command::Place {
+                facility: f,
+                cell,
+                facing,
+            })
+            .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        }
     });
     while w.time.tick < DAY + 9 * HOUR {
         w.step();
     }
     assert!(w.stats.population > 50, "{}", w.stats.population);
+    if block >= 21 {
+        // Every record block 21 carries: calls (one answered, two waiting
+        // for want of a station), a run on the road, a patient, damage, a
+        // ruin, crime, a station's log.
+        let homes: Vec<BuildingId> = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.has_homes() && b.residents() > 0)
+            .map(|(id, _)| id)
+            .collect();
+        services::incidents::raise(&mut w, services::IncidentKind::Fire, homes[0]).unwrap();
+        services::incidents::raise(&mut w, services::IncidentKind::Crime, homes[1]).unwrap();
+        services::incidents::raise(&mut w, services::IncidentKind::Illness, homes[2]).unwrap();
+        for _ in 0..200 {
+            w.step();
+        }
+        let c0 = w.citizens.keys().next().unwrap();
+        let civic = &mut w.services.civic;
+        civic.sick.insert(
+            c0,
+            services::Sick {
+                until: w.time.tick + 2_000,
+                bed: None,
+                bed_until: 0,
+                treated: false,
+            },
+        );
+        civic.damaged.insert(homes[3], w.time.tick);
+        civic.crime.insert((7, 16), 1.5);
+        let b = &w.buildings[homes[4]];
+        civic.ruins.push(services::Ruin {
+            footprint: b.footprint,
+            facing: b.facing,
+            zone_index: 4,
+            form: b.form,
+            level: b.level,
+            seed: b.seed,
+            tick: w.time.tick,
+        });
+        assert!(
+            w.services.civic.runs.values().any(|r| r.vehicle.is_some()),
+            "a run on the road"
+        );
+    }
+    if block >= 22 {
+        // Every record block 22 carries: streets emptied, a round, a
+        // landfill's fill, the day's room, the grid.
+        for _ in 0..8000 {
+            w.step();
+            if w.services.waste.rounds.values().any(|r| r.vehicle.is_some()) {
+                break;
+            }
+        }
+        let lf = w
+            .buildings
+            .iter()
+            .find(|(_, b)| b.placed.is_some_and(|p| p.facility == services::Facility::Landfill))
+            .map(|(id, _)| id)
+            .expect("a landfill");
+        let ws = &mut w.services.waste;
+        ws.filled.insert(lf, 12.0);
+        ws.taken.insert(lf, 3.0);
+        ws.grid.insert((7, 16), 0.8);
+        assert!(!ws.rounds.is_empty(), "a round");
+    }
     w
 }
 
@@ -509,5 +600,6 @@ fn a_strip_without_a_column_is_refused() {
     l.strip.as_mut().unwrap().frames[0].0 = [f32::NAN, 0.0];
     assert!(matches!(World::load(&bad.save()), Err(LoadError::Corrupt(_))));
     // And the undamaged town loads as it was.
-    assert!(World::load(&w.save()).unwrap() == w);
+    let loaded = World::load(&w.save()).unwrap();
+    assert!(loaded == w);
 }

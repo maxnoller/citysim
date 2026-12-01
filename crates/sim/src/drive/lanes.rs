@@ -215,6 +215,13 @@ pub(super) fn lane_changes(world: &mut World) {
             std::cmp::Ordering::Less => v.lane - 1,
             std::cmp::Ordering::Equal => l,
         });
+        // A vehicle with its lights on close behind in this lane: make way
+        // where the lane beside has room.
+        let siren_behind = !v.siren
+            && i > 0
+            && lanes[i - 1].0 == key
+            && vehicles[lanes[i - 1].3].siren
+            && p - lanes[i - 1].1 < balance::SIREN_YIELD_M;
         let want = match need {
             Some(l) => l,
             None => {
@@ -223,6 +230,14 @@ pub(super) fn lane_changes(world: &mut World) {
                 }
                 let other = if v.lane == 0 { 1 } else { 0 };
                 if allowed & (1 << other) == 0 {
+                    continue;
+                }
+                if siren_behind {
+                    let okey = lane_key(s, v.forward, other) as u32;
+                    let (ga, _, gb, sb) = around(okey, p, id);
+                    if ga >= balance::BUMPER_GAP_M + 1.0 + 0.3 * speed && gb >= balance::BUMPER_GAP_M + 1.0 + 0.6 * sb {
+                        changes.push((id, other));
+                    }
                     continue;
                 }
                 // The car ahead in this lane is the next entry of the list.

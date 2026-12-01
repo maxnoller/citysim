@@ -134,7 +134,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
     drop(p);
     // 3. Signals, by the demand of those fronts and of people waiting.
     let p = span("drive.signals");
-    fronts::call_signals(&net, traffic, &fronts, &queues, &walk_calls);
+    fronts::call_signals(&net, traffic, vehicles, &fronts, &queues, &walk_calls);
     drop(p);
     // 4. Who may enter which box.
     let p = span("drive.entry");

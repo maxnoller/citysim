@@ -1,4 +1,4 @@
-//! One shared tooltip: name + hotkey, one-line description, price. Appears
+//! One shared tooltip: name + hotkey, one-line description, figures, price. Appears
 //! after a short hover delay next to the hovered button, kept on screen.
 
 use bevy::picking::hover::Hovered;
@@ -31,6 +31,7 @@ struct TooltipRoot;
 enum TipPart {
     Title,
     Desc,
+    Detail,
     Price,
     Key,
     KeyBadge,
@@ -128,6 +129,14 @@ fn spawn_tooltip(
                     ..default()
                 },
             ));
+            tip.spawn((
+                paragraph(fonts, "", t::FONT_SMALL, t::W_SEMIBOLD, t::SLOT_INK),
+                TipPart::Detail,
+                Node {
+                    width: px(TIP_TEXT_W),
+                    ..default()
+                },
+            ));
             tip.spawn((figure(fonts, "", 16.0, t::ACCENT_TEXT), TipPart::Price));
         });
 }
@@ -196,6 +205,7 @@ fn update_tooltip(
             let (value, shown) = match part {
                 TipPart::Title => (tip.title.to_uppercase(), true),
                 TipPart::Desc => (tip.desc.to_string(), !tip.desc.is_empty()),
+                TipPart::Detail => (tip.detail.clone().unwrap_or_default(), tip.detail.is_some()),
                 TipPart::Price => (tip.price.clone().unwrap_or_default(), tip.price.is_some()),
                 TipPart::Key => (tip.key.unwrap_or("").to_string(), tip.key.is_some()),
                 TipPart::KeyBadge => (String::new(), tip.key.is_some()),

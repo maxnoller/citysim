@@ -71,6 +71,8 @@ pub(super) fn spawn_window(
                         .with_children(|pages| {
                             stats_page(pages, fonts);
                             people_page(pages, fonts);
+                            safety_page(pages, fonts);
+                            waste_page(pages, fonts);
                             budget_page(pages, fonts);
                         });
                     });
@@ -194,6 +196,8 @@ pub(super) fn page_icon(p: CityPage) -> char {
     match p {
         CityPage::Stats => icon::CHART,
         CityPage::People => icon::USERS,
+        CityPage::Safety => icon::SIREN,
+        CityPage::Waste => icon::TRASH,
         CityPage::Budget => icon::WALLET,
     }
 }
@@ -202,6 +206,7 @@ pub(super) fn page_key(p: CityPage) -> Option<&'static str> {
     match p {
         CityPage::Stats => None,
         CityPage::People => Some("P"),
+        CityPage::Safety | CityPage::Waste => None,
         CityPage::Budget => Some("U"),
     }
 }
@@ -210,6 +215,8 @@ pub(super) fn page_desc(p: CityPage) -> &'static str {
     match p {
         CityPage::Stats => "Population, work, money, commutes and traffic, day by day.",
         CityPage::People => "Ages, households, work, happiness and its reasons, trips.",
+        CityPage::Safety => "Fire, police and health: calls, response times, cover, damage and patients.",
+        CityPage::Waste => "Refuse: what the town puts out, the rounds that collect it, where it goes, the tips.",
         CityPage::Budget => "Income and costs by line and by day, the tax rate.",
     }
 }
@@ -536,7 +543,77 @@ pub(super) fn people_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         });
         group(pg, fonts, "The people", |g| {
             g.spawn((
-                CitySheetBody,
+                CitySheetBody(CityPage::People),
+                layout(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(26),
+                    row_gap: px(16),
+                    width: percent(100),
+                    align_items: AlignItems::FlexStart,
+                    ..default()
+                }),
+            ));
+        });
+    });
+}
+
+/// Fire, police and health: the cover and what is out now as tiles, the grace or today's calls in a line, then a
+/// section per service (`people::safety_sheet`, drawn by `panel/` like the people page's).
+pub(super) fn safety_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    page(p, CityPage::Safety, |pg| {
+        group(pg, fonts, "Now", |g| {
+            tiles(g, fonts, CityPage::Safety, SAFETY_TILES);
+            g.spawn(layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                ..default()
+            }))
+            .with_children(|r| {
+                r.spawn((caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED), SafetyNote(true)));
+                r.spawn((
+                    label(fonts, "", t::FONT_BODY, t::W_MEDIUM, t::SLOT_INK),
+                    SafetyNote(false),
+                ));
+            });
+        });
+        group(pg, fonts, "Today and yesterday", |g| {
+            g.spawn((
+                CitySheetBody(CityPage::Safety),
+                layout(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(26),
+                    row_gap: px(16),
+                    width: percent(100),
+                    align_items: AlignItems::FlexStart,
+                    ..default()
+                }),
+            ));
+        });
+    });
+}
+
+/// Refuse: what is put out, overdue, the lorries and the landfill as tiles, what went out of town in a line, then
+/// collection, where it went and the tips (`people::waste_sheet`, drawn by `panel/` like the safety page's).
+pub(super) fn waste_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    page(p, CityPage::Waste, |pg| {
+        group(pg, fonts, "Now", |g| {
+            tiles(g, fonts, CityPage::Waste, WASTE_TILES);
+            g.spawn(layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                ..default()
+            }))
+            .with_children(|r| {
+                r.spawn((caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED), WasteNote(true)));
+                r.spawn((
+                    label(fonts, "", t::FONT_BODY, t::W_MEDIUM, t::SLOT_INK),
+                    WasteNote(false),
+                ));
+            });
+        });
+        group(pg, fonts, "Today and yesterday", |g| {
+            g.spawn((
+                CitySheetBody(CityPage::Waste),
                 layout(Node {
                     flex_wrap: FlexWrap::Wrap,
                     column_gap: px(26),

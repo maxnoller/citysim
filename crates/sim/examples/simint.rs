@@ -104,7 +104,9 @@ fn classify(w: &World, acc: &mut Where, by_node: &mut BTreeMap<NodeId, [u64; 3]>
         if t.to == traffic::Place::Entry || t.from == traffic::Place::Entry {
             acc.highway += 1;
         }
-        acc.purpose[t.purpose.index()] += 1;
+        if let Some(x) = acc.purpose.get_mut(t.purpose.index()) {
+            *x += 1;
+        }
     }
     for v in w.vehicles.values() {
         if v.junction.is_some() {

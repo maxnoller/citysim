@@ -54,6 +54,9 @@ pub struct WorldMaterials {
     /// The ground: like `lit`, fully rough.
     pub ground: Handle<CityMaterial>,
     pub sky: Handle<SkyMaterial>,
+    /// The street lamps' light pools on the ground: additive, unlit, no fog (`Glow::Pool`: their brightness follows
+    /// the night and the brown-out grid in the shader).
+    pub pools: Handle<CityMaterial>,
     /// Time-of-day inputs shared by every city material (`DayParams`).
     pub day: Handle<ShaderBuffer>,
 }
@@ -124,6 +127,16 @@ fn init_materials(
                 base_color: Color::WHITE,
                 perceptual_roughness: 1.0,
                 reflectance: 0.1,
+                ..default()
+            },
+            day.clone(),
+        )),
+        pools: materials.add(city_material(
+            StandardMaterial {
+                base_color: Color::WHITE,
+                alpha_mode: AlphaMode::Add,
+                unlit: true,
+                fog_enabled: false,
                 ..default()
             },
             day.clone(),

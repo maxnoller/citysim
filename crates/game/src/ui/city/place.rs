@@ -178,7 +178,7 @@ pub(super) struct Warm {
 }
 
 /// Every character the window's figures and live words use: drawn once into the glyph atlas at each text's size.
-const GLYPH_SAMPLE: &str = "0123456789 $,.:%+-\u{2212}\u{2013}\u{2014}\u{00b7}\u{2026}/()x \
+const GLYPH_SAMPLE: &str = "0123456789 $,.:%+-\u{2212}\u{2013}\u{2014}\u{00b7}\u{2026}/()x&' \
     ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz";
 
 /// A page's first layout took a 10-20 ms frame the first time it opened (#33), almost all of it its figures' glyphs

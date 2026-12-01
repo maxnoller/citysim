@@ -337,6 +337,18 @@ fn handle_actions(
                         OverlayMode::Service(citysim_sim::Service::Water) => {
                             OverlayMode::Service(citysim_sim::Service::Sewage)
                         }
+                        OverlayMode::Service(citysim_sim::Service::Sewage) => {
+                            OverlayMode::Service(citysim_sim::Service::Fire)
+                        }
+                        OverlayMode::Service(citysim_sim::Service::Fire) => {
+                            OverlayMode::Service(citysim_sim::Service::Police)
+                        }
+                        OverlayMode::Service(citysim_sim::Service::Police) => {
+                            OverlayMode::Service(citysim_sim::Service::Health)
+                        }
+                        OverlayMode::Service(citysim_sim::Service::Health) => {
+                            OverlayMode::Service(citysim_sim::Service::Waste)
+                        }
                         OverlayMode::Service(_) => OverlayMode::Transit,
                         OverlayMode::Transit => OverlayMode::None,
                     },
@@ -353,8 +365,15 @@ fn handle_actions(
                     ui.maps_by_key = true;
                 }
             }
-            UiAction::Overlay(o) => {
-                // The maps tray picks one.
+            UiAction::Overlay(_) | UiAction::SafetyMaps => {
+                // The maps tray picks one ("Safety": the fire map, unless one of the three shows).
+                let o = match *action {
+                    UiAction::Overlay(o) => o,
+                    _ => match *overlay {
+                        OverlayMode::Service(s) if s.is_emergency() => *overlay,
+                        _ => OverlayMode::Service(citysim_sim::Service::Fire),
+                    },
+                };
                 overlay.set_if_neq(o);
                 if o != OverlayMode::None && ui.tray.is_none() && ui.window.is_none() && *tool == ActiveTool::Inspect {
                     ui.tray = Some(InfoTray::Maps);
@@ -436,7 +455,7 @@ fn handle_actions(
                 ui.perf = d;
                 ui.perf_choice = d;
             }
-            // Handled in tools/, panel/ and route.rs.
+            // Handled in tools/, panel/, route.rs and civic.rs.
             UiAction::Undo
             | UiAction::Person(_)
             | UiAction::Place(_)
@@ -450,6 +469,7 @@ fn handle_actions(
             | UiAction::SetJunction(_)
             | UiAction::Fold(_)
             | UiAction::JumpToDestination
+            | UiAction::ShowPlace(_)
             | UiAction::None => {}
             // Handled in save_load.rs.
             UiAction::Save | UiAction::Load => {}

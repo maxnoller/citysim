@@ -2,6 +2,7 @@
 //! game only through `crate::shared` (never import from `crate::ui`).
 
 mod budget;
+mod building_civic;
 mod building_com;
 mod building_facade;
 mod building_gen;
@@ -11,6 +12,7 @@ mod building_res;
 mod building_slab;
 mod building_svc;
 mod building_town;
+mod building_waste;
 mod building_work;
 mod buildings;
 mod bus_gen;
@@ -19,6 +21,7 @@ mod city_material;
 mod cursor;
 mod daynight;
 mod dev;
+mod emergency;
 mod fields;
 mod follow;
 mod follow_way;
@@ -41,12 +44,14 @@ mod people;
 mod perf;
 mod person_gen;
 mod props;
+mod refuse;
 mod ring_geom;
 mod road_geom;
 mod road_tool;
 mod roads;
 mod route;
 mod scene;
+mod service_gen;
 mod signals;
 mod smoke;
 mod squares;
@@ -106,9 +111,14 @@ impl Plugin for GfxPlugin {
             dev::model_sheet::ModelSheetPlugin,
             people::PeoplePlugin,
         ));
-        app.add_plugins(water::WaterPlugin);
-        app.add_plugins(transit::TransitGfxPlugin);
-        app.add_plugins(track::TrackGfxPlugin);
+        app.add_plugins((
+            water::WaterPlugin,
+            transit::TransitGfxPlugin,
+            track::TrackGfxPlugin,
+            emergency::EmergencyPlugin,
+            refuse::RefusePlugin,
+            dev::civic_showcase::CivicShowcasePlugin,
+        ));
     }
 }
 

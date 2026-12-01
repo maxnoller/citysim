@@ -522,6 +522,7 @@ impl Plugin for BuildingsPlugin {
             .init_resource::<BuildingEntities>()
             .init_resource::<DrivewayMouths>()
             .init_resource::<BuildingDoors>()
+            .init_resource::<super::city_material::BrownoutGrid>()
             .add_systems(
                 Update,
                 (
@@ -531,7 +532,8 @@ impl Plugin for BuildingsPlugin {
                     advance_sites,
                     animate_buildings,
                     swap_near,
-                    brownout,
+                    building_tags,
+                    brownout_grid,
                 )
                     .chain()
                     .in_set(GameSet::Render)
@@ -1009,56 +1011,136 @@ fn animate_buildings(
     }
 }
 
+use super::city_material::TAG_SCORCHED;
+
 /// `MeshTag` bit of a building's models: it has no power, so its windows, shop fronts, signs and lamps stay dark
 /// at night (`city.wesl`).
 pub const TAG_DARK: u32 = 2;
 
-/// Buildings that go without power: their models (middle, far and near, however often they are rebuilt) carry
-/// `TAG_DARK`; the others none. Only the buildings whose state changed, or whose entities are new, are touched.
+/// Buildings that go without power, and buildings a fire scorched (`civic.damaged`, and those burning now): their
+/// models (middle, far and near, however often they are rebuilt) carry `TAG_DARK` and `TAG_SCORCHED`; the others
+/// none. Only the buildings whose state changed, or whose entities are new, are touched.
 #[allow(clippy::too_many_arguments)]
-fn brownout(
+fn building_tags(
     mut commands: Commands,
     sim: Res<SimWorld>,
     entities: Res<BuildingEntities>,
     children: Query<&Children>,
     tags: Query<Option<&bevy::mesh::MeshTag>>,
-    mut dark: Local<HashMap<BuildingId, Entity>>,
-    mut last: Local<Option<(u64, u64)>>,
+    mut tagged: Local<HashMap<BuildingId, (Entity, u32)>>,
+    mut last: Local<Option<(u64, u64, u64)>>,
     mut frames: Local<u32>,
 ) {
     let w = &sim.world;
-    let key = (sim.generation, w.services.version);
+    let key = (sim.generation, w.services.version, w.services.civic.version);
     // (Every few frames anyway: near models come and go with the camera.)
     *frames += 1;
     if *last == Some(key) && !entities.is_changed() && !frames.is_multiple_of(20) {
         return;
     }
     *last = Some(key);
-    let mut now: HashMap<BuildingId, Entity> = HashMap::new();
-    for id in w.services.short_of(citysim_sim::Service::Power) {
+    let mut now: HashMap<BuildingId, (Entity, u32)> = HashMap::new();
+    let mut add = |id: BuildingId, bit: u32| {
         if let Some(&(e, _, _)) = entities.0.get(&id) {
-            now.insert(id, e);
+            now.entry(id).or_insert((e, 0)).1 |= bit;
+        }
+    };
+    for id in w.services.short_of(citysim_sim::Service::Power) {
+        add(id, TAG_DARK);
+    }
+    for &id in w.services.civic.damaged.keys() {
+        add(id, TAG_SCORCHED);
+    }
+    for (_, call) in citysim_sim::services::calls(w) {
+        if call.kind == citysim_sim::services::IncidentKind::Fire {
+            add(call.building, TAG_SCORCHED);
         }
     }
-    let set = |commands: &mut Commands, root: Entity, on: bool| {
+    let set = |commands: &mut Commands, root: Entity, want: u32| {
         let Ok(kids) = children.get(root) else { return };
         for k in kids.iter() {
-            let want = if on { TAG_DARK } else { 0 };
             let has = tags.get(k).ok().flatten().map_or(0, |t| t.value);
             if has != want {
                 commands.entity(k).insert(bevy::mesh::MeshTag::new(want));
             }
         }
     };
-    for (id, &e) in dark.iter() {
-        if now.get(id) != Some(&e) {
-            set(&mut commands, e, false);
+    for (id, &(e, _)) in tagged.iter() {
+        if now.get(id).map(|n| n.0) != Some(e) {
+            set(&mut commands, e, 0);
         }
     }
-    for &e in now.values() {
-        set(&mut commands, e, true);
+    for &(e, bits) in now.values() {
+        set(&mut commands, e, bits);
     }
-    *dark = now;
+    *tagged = now;
+}
+
+/// How often the brown-out grid may be worked out again, seconds (it walks every building when some go without).
+const BROWNOUT_EVERY_S: f32 = 2.0;
+
+/// The street lamps' and lit signs' brown-out (`city_material::BrownoutGrid`): a cell is dark when at least half the
+/// buildings within a cell of it go without power. Worked out again when the sharing-out changes (at most every
+/// `BROWNOUT_EVERY_S`); with nobody short of power, nothing is walked.
+fn brownout_grid(
+    sim: Res<SimWorld>,
+    time: Res<Time<Real>>,
+    mut grid: ResMut<super::city_material::BrownoutGrid>,
+    mut last: Local<Option<(u64, u64, f32)>>,
+) {
+    use super::city_material::{BROWNOUT_CELL_M, BROWNOUT_N, BrownoutGrid};
+    let w = &sim.world;
+    let now = time.elapsed_secs();
+    let key = (sim.generation, w.services.version);
+    if let Some((g, v, at)) = *last
+        && ((g, v) == key || (g == key.0 && now - at < BROWNOUT_EVERY_S))
+    {
+        return;
+    }
+    *last = Some((key.0, key.1, now));
+    let n = BROWNOUT_N as i32;
+    let cell = |p: [f32; 2]| {
+        let c = (Vec2::from(p) / BROWNOUT_CELL_M).floor().as_ivec2();
+        (c.x >= 0 && c.y >= 0 && c.x < n && c.y < n).then_some(c)
+    };
+    let mut short = vec![0u16; BROWNOUT_N * BROWNOUT_N];
+    let mut any = false;
+    for id in w.services.short_of(citysim_sim::Service::Power) {
+        if let Some(c) = w.buildings.get(id).and_then(|b| cell(b.center())) {
+            short[(c.y * n + c.x) as usize] += 1;
+            any = true;
+        }
+    }
+    let mut next = BrownoutGrid::default();
+    if any {
+        let mut all = vec![0u16; BROWNOUT_N * BROWNOUT_N];
+        for (_, b) in w.buildings.iter() {
+            if let Some(c) = cell(b.center()) {
+                all[(c.y * n + c.x) as usize] += 1;
+            }
+        }
+        for y in 0..n {
+            for x in 0..n {
+                let (mut s, mut a) = (0u32, 0u32);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (cx, cy) = (x + dx, y + dy);
+                        if cx >= 0 && cy >= 0 && cx < n && cy < n {
+                            let k = (cy * n + cx) as usize;
+                            s += short[k] as u32;
+                            a += all[k] as u32;
+                        }
+                    }
+                }
+                if s > 0 && s * 2 >= a {
+                    next.0[(y * n + x) as usize] = 1.0;
+                }
+            }
+        }
+    }
+    if *grid != next {
+        *grid = next;
+    }
 }
 
 #[cfg(test)]

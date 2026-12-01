@@ -33,6 +33,10 @@ pub(super) fn people_input(
         match *a {
             UiAction::Person(c) => view.open(Target::Person(c)),
             UiAction::Place(b) => view.open(Target::Place(b)),
+            UiAction::ShowPlace(b) => {
+                ui.following = false;
+                view.open(Target::Place(b));
+            }
             UiAction::Vehicle(v) => view.open(Target::Vehicle(v)),
             UiAction::Line(l) => view.open(Target::Line(l)),
             UiAction::Stop(s) => view.open(Target::Stop(s)),
