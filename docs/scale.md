@@ -244,6 +244,14 @@ first two can start now and in parallel; the rest follow in order.
    tolerances scale with the map (section 2). Goal: an 8 km map (1,024 cells) that loads, grows a yardstick city of
    1 million at today's densities and steps with per-tick costs per resident no higher than at 356,000; all saves of
    today load unchanged.
+   *Built (#95):* the map is `World::map` (block 20), positions keep `f32` with `geom::pos_eps`, a new game offers 2 to
+   12 km. Measured on the 8 km map (`CITYSIM_SCALE_MAP=1024`, release, 8-core sandbox): the yardstick grew to 306,000
+   residents, not a million (about 30,000 a game day and a game day of 8-9 minutes of computing at that size: the
+   million would have taken some ten hours more); a tick costs 32.9 ns per resident at 104,000 (a city still laying
+   out land), 23.8 ns at 204,000 and 24.4 ns at 306,000, against 23.7 ns at the standard map's largest city (77,000);
+   memory 2.2 KB per resident (659 MB at 306,000, about 230 MB of it junction tables worked out at load); one road
+   edit there costs 0.2-1.4 s, because an edit redoes every road of a grid of lots and the yardstick's grids reach
+   hundreds of blocks (`docs/performance.md`).
 3. **The level-of-detail seam for citizens.** A level per household (all at level 0), the focus as state
    (`SetFocus`), level 1 (records without trips on the street). Goal: the pinned checksum does not move with every
    household at level 0; with a focus of 3 x 3 km on the 1-million yardstick city, a tick under 3 ms on average and the

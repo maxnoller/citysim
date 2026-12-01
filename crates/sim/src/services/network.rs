@@ -99,7 +99,7 @@ impl Net {
 
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
-        self.links.get(&b).is_some()
+        self.links.contains_key(&b)
     }
 }
 
