@@ -280,41 +280,9 @@ pub(super) fn close_over_faces(
     let ix = GridIndex::new(z);
     let as_planned =
         |s: SegmentId, sd: Side, p: Option<&Plan>| planned(z, side_blocks(z, s, sd), s, sd, p, |band| ix.find(z, band));
-    // The blocks of each grid, by index (made once, when a grid is met).
-    let mut of_grid: Option<std::collections::BTreeMap<LatticeId, Vec<usize>>> = None;
+    // The blocks of each grid, by index (made once, when a grid is left).
+    let mut of_grid: Option<BTreeMap<LatticeId, Vec<usize>>> = None;
     while let Some(s) = todo.pop() {
-        // Grids this segment's blocks are on now: all their roads redo (a
-        // face's plan depends on its neighbours' grids: `faces::plan`).
-        let lats: BTreeSet<LatticeId> = {
-            z.blocks_of_sorted(s)
-                .iter()
-                .filter(|b| z.face_lattices.contains(&b.lattice))
-                .map(|b| b.lattice)
-                .collect()
-        };
-        if !lats.is_empty() {
-            let of_grid = of_grid.get_or_insert_with(|| {
-                let mut m: std::collections::BTreeMap<LatticeId, Vec<usize>> = Default::default();
-                for (i, b) in z.blocks.iter().enumerate() {
-                    if z.face_lattices.contains(&b.lattice) {
-                        m.entry(b.lattice).or_default().push(i);
-                    }
-                }
-                m
-            });
-            // (In the blocks' order, as a scan of them all would meet them.)
-            let mut idx: Vec<usize> = lats
-                .iter()
-                .flat_map(|l| of_grid.get(l).into_iter().flatten().copied())
-                .collect();
-            idx.sort_unstable();
-            for i in idx {
-                let b = &z.blocks[i];
-                if changed.insert(b.segment) {
-                    todo.push(b.segment);
-                }
-            }
-        }
         if roads.segments.contains_key(s) {
             starts.extend([(s, true), (s, false)]);
         }
@@ -322,7 +290,18 @@ pub(super) fn close_over_faces(
             if fp.face_of.contains_key(&h) {
                 continue;
             }
-            let Some(k) = fp.visit(roads, h, depth) else { continue };
+            let Some(k) = fp.visit(roads, h, depth) else {
+                // (No face to plan, as `derive_faces` reads it: a side on a
+                // face's grid comes off it.)
+                if roads.segments.contains_key(h.0)
+                    && !changed.contains(&h.0)
+                    && !as_planned(h.0, faces::side_of(h), None)
+                {
+                    changed.insert(h.0);
+                    todo.push(h.0);
+                }
+                continue;
+            };
             let untouched = fp.plans[&k].0.iter().all(|x| !changed.contains(&x.0));
             // A face none of whose roads changed keeps its blocks when
             // they are on a plan of it (see `FacePlans::as_laid`).
@@ -334,6 +313,40 @@ pub(super) fn close_over_faces(
                 if !changed.contains(&x.0) && !as_planned(x.0, faces::side_of(x), plan.as_ref()) {
                     changed.insert(x.0);
                     todo.push(x.0);
+                }
+            }
+        }
+        // Grids this road leaves (it went, or its side's face plans it
+        // elsewhere now): all their roads redo, so a face that cannot be
+        // walked any more (no plan) is found through them.
+        let leaves =
+            |side: Side| !roads.segments.contains_key(s) || !as_planned(s, side, fp.plan_of(faces::half(s, side)));
+        let lats: BTreeSet<LatticeId> = z
+            .blocks_of_sorted(s)
+            .iter()
+            .filter(|b| z.face_lattices.contains(&b.lattice) && leaves(b.side))
+            .map(|b| b.lattice)
+            .collect();
+        if !lats.is_empty() {
+            let of_grid = of_grid.get_or_insert_with(|| {
+                let mut m: BTreeMap<LatticeId, Vec<usize>> = BTreeMap::new();
+                for (i, b) in z.blocks.iter().enumerate() {
+                    if z.face_lattices.contains(&b.lattice) {
+                        m.entry(b.lattice).or_default().push(i);
+                    }
+                }
+                m
+            });
+            // (In the blocks' order.)
+            let mut idx: Vec<usize> = lats
+                .iter()
+                .flat_map(|l| of_grid.get(l).into_iter().flatten().copied())
+                .collect();
+            idx.sort_unstable();
+            for i in idx {
+                let b = &z.blocks[i];
+                if changed.insert(b.segment) {
+                    todo.push(b.segment);
                 }
             }
         }
