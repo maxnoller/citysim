@@ -96,6 +96,25 @@ fn sweeps_waiting(
     })
 }
 
+/// Would long vehicle `f`, turning into a ring from an inner lane, swing over
+/// a vehicle waiting near the line in a lane to its right (ring entries have
+/// no set-back lines for long vehicles)?
+fn sweeps_ring_neighbour(
+    f: &Front,
+    fronts: &[Front],
+    cars: &[(u32, f32, VehicleId)],
+    vehicles: &IdMap<VehicleId, traffic::Vehicle>,
+) -> bool {
+    let lane = vehicles[cars[f.idx].2].lane;
+    lane > 0
+        && fronts.iter().any(|g| {
+            g.idx != f.idx
+                && g.arm == f.arm
+                && vehicles[cars[g.idx].2].lane < lane
+                && g.d_line - g.half < balance::RING_LONG_SWEEP_M
+        })
+}
+
 /// A car that could not reach its turning lane takes that lane's path: only
 /// while no car waits at that lane's stop line.
 fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_front: &[f32]) -> bool {
@@ -215,7 +234,13 @@ fn ring_entries(
             crate::roundabout::way_in_free(ring, f.movement, f.d_line, half, seen)
                 && crate::roundabout::way_in_clear_now(j, f.movement, f.d_line, f.class, seen)
         } else {
-            room && !lane_busy && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, f.class, seen)
+            // (A long vehicle turning in from an inner lane swings over the
+            // lanes to its right: it waits while one stands at the line
+            // there.)
+            let sweeps = f.tier >= 2 && sweeps_ring_neighbour(&f, fronts, cars, vehicles);
+            room && !lane_busy
+                && !sweeps
+                && crate::roundabout::may_enter(ring, j, f.movement, f.d_line, f.speed, f.class, seen)
         };
         fronts[fi].permit = ok;
         if ok {
