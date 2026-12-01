@@ -392,8 +392,9 @@ pub(crate) fn sync_junctions(world: &mut World) {
         // Only junctions whose own roads changed are built again; the rest
         // get what a rebuild would give them (`rebuild_unchanged`). A
         // roundabout is always built again: whether it still fits depends
-        // on its neighbours too (its geometry is reused when unchanged); so
-        // is a ring this edit left no room for (its movements went round).
+        // on its neighbours too (its geometry is reused when unchanged).
+        // (A junction whose ring this edit took away is built again: its
+        // state still has the ring's arms and turns.)
         if let Some(j) = states.get_mut(n)
             && j.ring.is_none()
             && !decided.iter().any(|d| d.0 == n)

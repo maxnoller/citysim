@@ -56,6 +56,7 @@ Where the code lives:
 - `scripts/ci-local.sh` runs what `.github/workflows/ci.yml` checks, in the same order, stopping at the first failure.
   `sim` or `game` runs one job; `--full` adds clippy on the game in all three feature sets. Sim tests run through
   cargo-nextest when installed, else `cargo test` (or with `CI_LOCAL_CARGO_TEST=1`).
+- `headless --seeds n --first-seed k` runs seeds `k..k + n` (a sweep in pieces).
 - `.config/nextest.toml` has two tiers for the sim. `cargo nextest run -p citysim_sim` runs every test in parallel;
   `-P quick` leaves out the tests that take 10 s or more in a debug build (grown cities, long fuzz runs). Add a new
   slow test to the `quick` profile's filter. Tests with a wall-clock limit run alone. A test is reported as slow
@@ -68,7 +69,7 @@ Where the code lives:
   a change to saves, zoning, parking, walking or the bulldozer. `.github/workflows/fuzz.yml` runs them every Monday and
   on demand (Actions, "Long fuzz", "Run workflow"), apart from the pull-request CI. Their short versions
   (`fuzz_a_busy_city_with_reloads`, `edited_towns_load_as_they_were_saved`) are in the ordinary suite.
-  `LOAD_RULE_SEED=n` replays one load-rule search, `LOAD_RULE_DUMP=dir` writes the last save it checked there.
+  `LOAD_RULE_SEED=n` replays one load-rule search (`=a-b` those seeds), `LOAD_RULE_DUMP=dir` writes the last save it checked there.
 
 ## Demo towns: `CITYSIM_DEMO`
 
@@ -517,7 +518,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
   HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
-  file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`
+  file's buildings that are gone outlined red, those cut off from the highway orange), `squarewalk out.png
+  european|grid HOUR X Y PX_PER_M [title]` (the walking network round a square, its paths across it yellow, people on
+  foot red, people out on squares blue; `HOUR` from the start of the second day), `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
 - `clearprobe SAVE [N]` (debug build is fine): roads through grown buildings in a saved city and what each takes

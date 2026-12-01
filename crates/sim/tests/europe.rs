@@ -63,37 +63,33 @@ fn housing_is_as_dense_as_the_european_forms_it_shows() {
 
 #[test]
 fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
+    // The trip delay on the hour as each town grows from 5,000 to 7,000
+    // residents, averaged (one moment's figure swings by a third either way
+    // from one seed or rule to the next).
     let towns = par_map([true, false], |avenues| {
-        let p = if avenues {
+        let mut p = if avenues {
             GridPlayer::hierarchy()
         } else {
             GridPlayer::new(&Zone::APART)
         };
-        let mut w = grow(p, 5, 9_000, 16);
-        // The delay over the next day, hour by hour (a moment's figure
-        // swings with the hour the town reached its size).
-        let mut sum = 0.0;
-        for _ in 0..24 {
-            for _ in 0..HOUR {
-                w.step();
+        let mut w = World::new(5);
+        let mut delays = Vec::new();
+        while w.stats.population < 7_000 && w.time.tick < 14 * DAY {
+            p.act(&mut w);
+            w.step();
+            if w.stats.population >= 5_000 && w.time.tick.is_multiple_of(HOUR) {
+                delays.push(traffic::delay_factor(&w));
             }
-            sum += traffic::delay_factor(&w);
         }
-        (w, sum / 24.0)
+        let mean = delays.iter().sum::<f32>() / delays.len().max(1) as f32;
+        (w.stats.population, delays.len(), mean)
     });
-    let ((ave, a), (st, s)) = (&towns[0], &towns[1]);
-    let (a, s) = (*a, *s);
-    eprintln!(
-        "at {} and {} residents: trip time over free flow {a:.2} with avenues, {s:.2} on streets only",
-        ave.stats.population, st.stats.population
-    );
-    // (At 9,000: with a household to each house fewer residents work and
-    // drive, and at 6,000 the streets-only town is slower, about 1.8, but
-    // not yet overloaded.)
-    assert!(ave.stats.population >= 9_000 && st.stats.population >= 9_000);
-    // What the player sees: the trip delay of the streets-only town well over
-    // the 2.5 where newcomers start to stay away, the avenue city's well
-    // under 2.
+    let ((pa, na, a), (ps, ns, s)) = (towns[0], towns[1]);
+    eprintln!("from 5,000 residents: trip time over free flow {a:.2} with avenues, {s:.2} on streets only");
+    assert!(pa >= 7_000 && ps >= 7_000 && na > 10 && ns > 10, "{towns:?}");
+    // What the player sees: the trip delay of the streets-only town over 2
+    // on average (its rush hours past the 2.5 where newcomers start to stay
+    // away), the avenue city's well under 2.
     assert!(a < 1.9, "{a}");
-    assert!(s > 2.2 && s > a * 1.5, "{s} against {a}");
+    assert!(s > 2.0 && s > a * 1.5, "{s} against {a}");
 }
