@@ -55,15 +55,12 @@ pub struct BuildingModels {
     meshes: HashMap<ModelKey, Models>,
     mid_cpu: HashMap<ModelKey, Geometry>,
     far_cpu: HashMap<ModelKey, Geometry>,
-    /// The distant model without its windows (`merged::without_windows`).
-    distant_cpu: HashMap<ModelKey, Geometry>,
     emitters: HashMap<ModelKey, Vec<Vec3>>,
     driveways: HashMap<ModelKey, Vec<(f32, f32)>>,
     doors: HashMap<ModelKey, Vec<Vec2>>,
     sites: HashMap<(ModelKey, u8), Handle<Mesh>>,
-    /// When each model was last used by a building drawn as an entity, and
-    /// each near model by one near the camera (seconds).
-    seen: HashMap<ModelKey, f32>,
+    /// When each near model was last used near the camera (`evict_models`'
+    /// clock, seconds).
     near_seen: HashMap<ModelKey, f32>,
 }
 
@@ -76,15 +73,7 @@ const NEAR_KEPT: usize = 120;
 
 /// One generated model: middle and distant geometry, smoke emitters,
 /// driveways and doors.
-type Generated = (
-    ModelKey,
-    Geometry,
-    Geometry,
-    Geometry,
-    Vec<Vec3>,
-    Vec<(f32, f32)>,
-    Vec<Vec2>,
-);
+type Generated = (ModelKey, Geometry, Geometry, Vec<Vec3>, Vec<(f32, f32)>, Vec<Vec2>);
 
 fn generate_pair(key: ModelKey) -> Generated {
     let mut mid = building_gen::generate(key, Lod::Mid);
@@ -98,12 +87,10 @@ fn generate_pair(key: ModelKey) -> Generated {
     far.driveways.clear();
     far.doors.clear();
     far.spots.clear();
-    let distant = super::merged::without_windows(&far);
     (
         key,
         std::sync::Arc::new(mid),
         std::sync::Arc::new(far),
-        std::sync::Arc::new(distant),
         emitters,
         driveways,
         doors,
@@ -150,10 +137,9 @@ impl BuildingModels {
         if todo.is_empty() {
             return;
         }
-        for (key, mid, far, distant, emitters, driveways, doors) in in_parallel(todo, generate_pair) {
+        for (key, mid, far, emitters, driveways, doors) in in_parallel(todo, generate_pair) {
             self.mid_cpu.insert(key, mid);
             self.far_cpu.insert(key, far);
-            self.distant_cpu.insert(key, distant);
             self.emitters.insert(key, emitters);
             self.driveways.insert(key, driveways);
             self.doors.insert(key, doors);
@@ -195,31 +181,18 @@ impl BuildingModels {
         (mid, far)
     }
 
-    /// Let go of the meshes of models nothing near the camera has used for
-    /// `KEEP_S`: middle and distant ones no building drawn as an entity had
-    /// (`used` now), near ones no building near the camera had (`near_used`;
-    /// at most `NEAR_KEPT`, the most recently used). A camera moving to and
-    /// fro finds them made; the entities hold their own handles, so what is
-    /// shown stays.
-    fn evict(
-        &mut self,
-        used: &std::collections::HashSet<ModelKey>,
-        near_used: &std::collections::HashSet<ModelKey>,
-        now: f32,
-    ) {
-        for k in used {
-            self.seen.insert(*k, now);
-        }
+    /// Let go of the near models no building near the camera has had for
+    /// `KEEP_S` (`near_used` now; of those not in use, at most `NEAR_KEPT`,
+    /// the most recently used): the entities hold their own handles, so what
+    /// is shown stays. Middle and distant meshes stay: they are small, and
+    /// letting them go made a camera panning to and fro upload them again
+    /// and again.
+    fn evict(&mut self, near_used: &std::collections::HashSet<ModelKey>, now: f32) {
         for k in near_used {
             self.near_seen.insert(*k, now);
         }
         let mut kept: Vec<(f32, ModelKey)> = Vec::new();
         for (k, m) in self.meshes.iter_mut() {
-            let seen = self.seen.get(k).copied().unwrap_or(f32::NEG_INFINITY);
-            if now - seen > KEEP_S {
-                m.mid = None;
-                m.far = None;
-            }
             if m.near.is_some() {
                 let seen = self.near_seen.get(k).copied().unwrap_or(f32::NEG_INFINITY);
                 if now - seen > KEEP_S {
@@ -240,8 +213,6 @@ impl BuildingModels {
                 }
             }
         }
-        self.seen
-            .retain(|k, _| self.meshes.get(k).is_some_and(|m| m.mid.is_some()));
         self.near_seen
             .retain(|k, _| self.meshes.get(k).is_some_and(|m| m.near.is_some()));
     }
@@ -257,9 +228,9 @@ impl BuildingModels {
         self.doors.get(&key).map_or(&[], Vec::as_slice)
     }
 
-    /// The distant model's geometry, and without its windows (after `get`).
-    fn far_model(&self, key: ModelKey) -> Option<(Geometry, Geometry)> {
-        Some((self.far_cpu.get(&key)?.clone(), self.distant_cpu.get(&key)?.clone()))
+    /// The distant model's geometry (after `get`).
+    fn far_model(&self, key: ModelKey) -> Option<Geometry> {
+        self.far_cpu.get(&key).cloned()
     }
 
     /// Chimney tops that smoke, in model space (after `get`).
@@ -509,15 +480,13 @@ fn evict_models(
     let eye = cams.single().ok().map(GlobalTransform::translation);
     let reach = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested))
         .map_or(0.0, |f| f.end + NEAR_DROP + NEAR_KEEP_M);
-    let mut used = std::collections::HashSet::new();
     let mut near_used = std::collections::HashSet::new();
     for d in spawned.entities.values().filter(|d| d.entity.is_some()) {
-        used.insert(d.key);
         if eye.is_none_or(|e| d.tf.translation.distance(e) < reach) {
             near_used.insert(d.key);
         }
     }
-    models.evict(&used, &near_used, *clock);
+    models.evict(&near_used, *clock);
 }
 
 #[derive(Component)]
@@ -645,9 +614,8 @@ struct BandChunk {
     /// Drawn as entities (else merged).
     entities: bool,
     members: Vec<BuildingId>,
-    /// The merged meshes' entities (the distant models; without their
-    /// windows beyond `DISTANT`) and the hash of what they hold.
-    merged: Option<[Entity; 2]>,
+    /// The merged mesh's entity and the hash of what it holds.
+    merged: Option<Entity>,
     merged_hash: Option<u64>,
 }
 
@@ -1359,47 +1327,34 @@ fn merged_hash(sp: &Spawned, ch: &BandChunk) -> u64 {
 
 /// The merged mesh of a chunk's finished buildings' distant models (local
 /// to the chunk's centre), or none if it has none.
-fn merged_mesh(sp: &Spawned, ch: &BandChunk, models: &BuildingModels, c: IVec2) -> Option<[Mesh; 2]> {
+fn merged_mesh(sp: &Spawned, ch: &BandChunk, models: &BuildingModels, c: IVec2) -> Option<Mesh> {
     let centre = super::merged::chunk_centre(c, BCHUNK_M);
     let to_local = Transform::from_translation(-centre);
-    let mut far = super::mesh_util::MeshBuilder::new();
-    let mut distant = super::mesh_util::MeshBuilder::new();
+    let mut out = super::mesh_util::MeshBuilder::new();
     let mut ids: Vec<BuildingId> = ch.members.clone();
     ids.sort();
     for id in ids {
         let Some(d) = sp.entities.get(&id).filter(|d| !d.site) else {
             continue;
         };
-        let Some((model, bare)) = models.far_model(d.key) else {
-            continue;
-        };
+        let Some(model) = models.far_model(d.key) else { continue };
         let world = d.tf * d.model_tf;
         let xf = (to_local * world).compute_affine();
-        let dark = sp.dark.contains(&id);
-        super::merged::append(&mut far, &model, xf, world.translation, dark);
-        super::merged::append(&mut distant, &bare, xf, world.translation, dark);
+        super::merged::append(&mut out, &model, xf, world.translation, sp.dark.contains(&id));
     }
-    (!far.is_empty()).then(|| [far.build_gpu(), distant.build_gpu()])
+    (!out.is_empty()).then(|| out.build_gpu())
 }
 
-/// Where a merged chunk's distant models give way to the same without their
-/// windows (camera distance to the chunk's centre, m).
-const DISTANT: std::ops::Range<f32> = 950.0..1050.0;
-
-/// Show or hide a chunk's merged meshes.
+/// Show or hide a chunk's merged mesh.
 fn show_merged(commands: &mut Commands, ch: &BandChunk, v: Visibility) {
-    for e in ch.merged.into_iter().flatten() {
+    if let Some(e) = ch.merged {
         commands.entity(e).insert(v);
     }
 }
 
-/// The merged far meshes' entities (with windows; the window-free ones
-/// beyond `DISTANT` are `MergedDistant`).
+/// The merged far meshes' entities.
 #[derive(Component)]
 pub(super) struct MergedBuildings;
-
-#[derive(Component)]
-pub(super) struct MergedDistant;
 
 /// Draw each chunk of buildings as entities near the camera and as one
 /// merged mesh beyond (`BAND`), switching in one frame when the camera
@@ -1423,7 +1378,7 @@ fn band_buildings(
     let sp = &mut *spawned;
     sp.bands.retain(|c, ch| {
         if ch.members.is_empty() {
-            for e in ch.merged.into_iter().flatten() {
+            if let Some(e) = ch.merged {
                 commands.entity(e).despawn();
             }
             sp.stale.remove(c);
@@ -1552,47 +1507,24 @@ fn rebuild_merged(
         Visibility::Hidden
     };
     match (mesh, ch.merged) {
-        (Some([far, distant]), Some([e, d])) => {
+        (Some(m), Some(e)) => {
             commands
                 .entity(e)
-                .insert((Mesh3d(super::mesh_util::add_gpu(meshes, far)), vis));
-            commands
-                .entity(d)
-                .insert((Mesh3d(super::mesh_util::add_gpu(meshes, distant)), vis));
+                .insert((Mesh3d(super::mesh_util::add_gpu(meshes, m)), vis));
         }
-        (Some([far, distant]), None) => {
-            let at = Transform::from_translation(super::merged::chunk_centre(c, BCHUNK_M));
-            let e = commands
-                .spawn((
-                    Name::new("Buildings merged"),
-                    MergedBuildings,
-                    Mesh3d(super::mesh_util::add_gpu(meshes, far)),
-                    MeshMaterial3d(mats.shown(super::merged::Shown::Merged)),
-                    at,
-                    vis,
-                    VisibilityRange {
-                        start_margin: 0.0..0.0,
-                        end_margin: DISTANT,
-                        use_aabb: false,
-                    },
-                ))
-                .id();
-            let d = commands
-                .spawn((
-                    Name::new("Buildings merged distant"),
-                    MergedDistant,
-                    Mesh3d(super::mesh_util::add_gpu(meshes, distant)),
-                    MeshMaterial3d(mats.shown(super::merged::Shown::MergedDistant)),
-                    at,
-                    vis,
-                    VisibilityRange {
-                        start_margin: DISTANT,
-                        end_margin: 1e6..1e6,
-                        use_aabb: false,
-                    },
-                ))
-                .id();
-            ch.merged = Some([e, d]);
+        (Some(m), None) => {
+            ch.merged = Some(
+                commands
+                    .spawn((
+                        Name::new("Buildings merged"),
+                        MergedBuildings,
+                        Mesh3d(super::mesh_util::add_gpu(meshes, m)),
+                        MeshMaterial3d(mats.shown(super::merged::Shown::Merged)),
+                        Transform::from_translation(super::merged::chunk_centre(c, BCHUNK_M)),
+                        vis,
+                    ))
+                    .id(),
+            );
         }
         // Nothing finished in it: hidden (never remove `Mesh3d`).
         (None, Some(_)) => show_merged(commands, ch, Visibility::Hidden),

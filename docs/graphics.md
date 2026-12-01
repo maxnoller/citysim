@@ -227,10 +227,7 @@ z-fight. Tests live in files of their own:
   parked cars: the middle / distant fade's end + 40 m in, + 80 m out) is drawn as entities, each with shared meshes
   (they batch) and its own cross-fades as before; beyond, where every one of them shows its distant model anyway,
   the chunk is one entity holding those distant models merged (`MergedBuildings`, "Buildings merged"; `MergedParked`,
-  "Parked cars merged"). Beyond `buildings::DISTANT` (950-1050 m from the chunk's centre, cross-faded) a building chunk
-  shows its second merged mesh, the distant models without their windows' glass (`merged::without_windows`,
-  `MergedDistant`): a window is a pixel or less there, the wall is behind it, and at night the distant body's glow
-  carries their light (`docs/scale.md`: beyond a kilometre or so, no windows). A chunk switches in one frame and looks the same either way. What an entity carried per
+  "Parked cars merged"). A chunk switches in one frame and looks the same either way. What an entity carried per
   instance is baked into the merged vertices: the windows' lit share hashed from the model's origin
   (`merged::window_hash`, in the window vertices' alpha) and a building without power (its glow tags plus
   `merged::DARK_KIND`). Building sites stay entities wherever they are; a building growing in or shrinking out far
@@ -239,13 +236,12 @@ z-fight. Tests live in files of their own:
   within `parked::MERGE_MS` a frame, and only within `parked::MAKE_M` of the camera (beyond the cut-off nothing is
   drawn; a far chunk is redone when the camera comes near). Coming into the band, at most 60 buildings and 400 parked cars become entities a frame,
   nearest first. Without a camera (tests) every chunk is drawn as entities.
-- **Model meshes are let go when unused** (`buildings::evict_models`, every 2 s): the middle and distant meshes of
-  models no building drawn as an entity has had for `KEEP_S` (60 s, and at least 3,600 frames: a slow frame rate
-  does not let them go sooner; their geometry stays on the CPU and is uploaded
-  again), and the near meshes of models no building within the near reach plus 60 m has had as long, keeping at
-  most `NEAR_KEPT` (120) of those not near now, the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
-  ever made stayed on the GPU; letting go at once made a camera panning to and fro upload the same meshes again and
-  again.
+- **Near models are let go when unused** (`buildings::evict_models`, every 2 s): the near meshes of models no
+  building within the near reach plus 60 m has had for `KEEP_S` (60 s, and at least 3,600 frames: a slow frame rate
+  does not let them go sooner), keeping at most `NEAR_KEPT` (120) of those not near now, the most recently used (they
+  are made again, `NEAR_PER_FRAME` a frame). Before, every near model ever made stayed on the GPU (238 MB at 20,000
+  residents). The middle and distant meshes of every model stay (about 55 MB there): letting them go made a camera
+  panning to and fro upload them again and again. Their geometry is kept on the CPU too, for the merged meshes.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).
   People: detailed up to 130 m (back at 120 m), simple beyond, nobody beyond 420 m. Yards: near (everything) and far
   (ground, hedges, walls and kerbs, trees), switching 380-420 m from the 256 m chunk's centre (560-610 m before). Trees: two levels, switching at 600-650 m.
