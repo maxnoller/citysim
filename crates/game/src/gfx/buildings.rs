@@ -72,7 +72,7 @@ pub struct BuildingModels {
 /// in or panning to and fro finds them made; near ones at most `NEAR_KEPT`
 /// (the most recently used).
 const KEEP_S: f32 = 60.0;
-const NEAR_KEPT: usize = 300;
+const NEAR_KEPT: usize = 120;
 
 /// One generated model: middle and distant geometry, smoke emitters,
 /// driveways and doors.
@@ -338,7 +338,7 @@ fn spawn_models(
     p.spawn((
         model_tf,
         Mesh3d(mid.clone()),
-        MeshMaterial3d(mats.lit.clone()),
+        MeshMaterial3d(mats.shown(super::merged::Shown::Mid)),
         VisibilityRange {
             start_margin: 0.0..0.0,
             end_margin: LOD_DISTANCE,
@@ -359,7 +359,7 @@ fn far_model(model_tf: Transform, far: Handle<Mesh>, mats: &WorldMaterials) -> i
     (
         model_tf,
         Mesh3d(far),
-        MeshMaterial3d(mats.lit.clone()),
+        MeshMaterial3d(mats.shown(super::merged::Shown::Far)),
         VisibilityRange {
             start_margin: LOD_DISTANCE,
             end_margin: 1e6..1e6,
@@ -443,7 +443,7 @@ fn swap_near(
                         BuildingNear,
                         p.model_tf,
                         Mesh3d(mesh),
-                        MeshMaterial3d(mats.lit.clone()),
+                        MeshMaterial3d(mats.shown(super::merged::Shown::Near)),
                         VisibilityRange {
                             start_margin: 0.0..0.0,
                             end_margin: f.clone(),
@@ -482,6 +482,7 @@ const NEAR_KEEP_M: f32 = 60.0;
 /// keys no building drawn as an entity has, the near meshes of keys no
 /// building within reach of the near band has. Their geometry stays on the
 /// CPU (the near model is made again when needed).
+#[allow(clippy::too_many_arguments)]
 fn evict_models(
     time: Res<Time<Real>>,
     applied: Option<Res<QualityApplied>>,
@@ -1566,7 +1567,7 @@ fn rebuild_merged(
                     Name::new("Buildings merged"),
                     MergedBuildings,
                     Mesh3d(super::mesh_util::add_gpu(meshes, far)),
-                    MeshMaterial3d(mats.lit.clone()),
+                    MeshMaterial3d(mats.shown(super::merged::Shown::Merged)),
                     at,
                     vis,
                     VisibilityRange {
@@ -1581,7 +1582,7 @@ fn rebuild_merged(
                     Name::new("Buildings merged distant"),
                     MergedDistant,
                     Mesh3d(super::mesh_util::add_gpu(meshes, distant)),
-                    MeshMaterial3d(mats.lit.clone()),
+                    MeshMaterial3d(mats.shown(super::merged::Shown::MergedDistant)),
                     at,
                     vis,
                     VisibilityRange {

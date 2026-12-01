@@ -243,7 +243,7 @@ z-fight. Tests live in files of their own:
   models no building drawn as an entity has had for `KEEP_S` (60 s, and at least 3,600 frames: a slow frame rate
   does not let them go sooner; their geometry stays on the CPU and is uploaded
   again), and the near meshes of models no building within the near reach plus 60 m has had as long, keeping at
-  most `NEAR_KEPT` (300) of those not near now, the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
+  most `NEAR_KEPT` (120) of those not near now, the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
   ever made stayed on the GPU; letting go at once made a camera panning to and fro upload the same meshes again and
   again.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).

@@ -78,6 +78,44 @@ pub fn append(out: &mut MeshBuilder, model: &MeshBuilder, xf: Affine3A, origin: 
     out.idx.extend(model.idx.iter().map(|i| i + base));
 }
 
+/// What a model is drawn as (dev aid `CITYSIM_GFX_SHOW_BANDS=1` tints each:
+/// `scene::WorldMaterials::shown`).
+#[derive(Clone, Copy, Debug)]
+pub enum Shown {
+    Near,
+    Mid,
+    Far,
+    Merged,
+    MergedDistant,
+    ParkedCar,
+    ParkedMerged,
+}
+
+impl Shown {
+    pub const ALL: [Shown; 7] = [
+        Shown::Near,
+        Shown::Mid,
+        Shown::Far,
+        Shown::Merged,
+        Shown::MergedDistant,
+        Shown::ParkedCar,
+        Shown::ParkedMerged,
+    ];
+
+    /// The tint of the dev aid.
+    pub fn tint(self) -> Color {
+        match self {
+            Shown::Near => Color::srgb(0.45, 1.0, 0.45),
+            Shown::Mid => Color::srgb(1.0, 0.95, 0.35),
+            Shown::Far => Color::srgb(0.45, 0.75, 1.0),
+            Shown::Merged => Color::srgb(1.0, 0.45, 1.0),
+            Shown::MergedDistant => Color::srgb(1.0, 0.35, 0.3),
+            Shown::ParkedCar => Color::srgb(0.35, 1.0, 1.0),
+            Shown::ParkedMerged => Color::srgb(1.0, 0.6, 0.2),
+        }
+    }
+}
+
 /// `model` without its windows' glass (every triangle with a `Glow::Window`
 /// vertex), for the most distant merged meshes: there a window is a pixel
 /// or less, the wall is behind it, and at night the distant body's glow

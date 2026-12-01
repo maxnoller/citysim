@@ -56,6 +56,19 @@ pub struct WorldMaterials {
     pub sky: Handle<SkyMaterial>,
     /// Time-of-day inputs shared by every city material (`DayParams`).
     pub day: Handle<ShaderBuffer>,
+    /// Dev aid (`CITYSIM_GFX_SHOW_BANDS=1`): `lit` tinted, one per
+    /// `merged::Shown`, to see what is drawn as entities and what merged.
+    pub bands: Option<Vec<Handle<CityMaterial>>>,
+}
+
+impl WorldMaterials {
+    /// The material of a model drawn as `s`: `lit` (tinted with the dev aid).
+    pub fn shown(&self, s: super::merged::Shown) -> Handle<CityMaterial> {
+        self.bands
+            .as_ref()
+            .and_then(|b| b.get(s as usize).cloned())
+            .unwrap_or_else(|| self.lit.clone())
+    }
 }
 
 #[derive(Component)]
@@ -117,7 +130,20 @@ fn init_materials(
         reflectance: 0.25,
         ..default()
     };
+    let bands = std::env::var("CITYSIM_GFX_SHOW_BANDS")
+        .is_ok_and(|v| v == "1")
+        .then(|| {
+            super::merged::Shown::ALL
+                .iter()
+                .map(|s| {
+                    let mut m = lit.clone();
+                    m.base_color = s.tint();
+                    materials.add(city_material(m, day.clone()))
+                })
+                .collect()
+        });
     commands.insert_resource(WorldMaterials {
+        bands,
         lit: materials.add(city_material(lit, day.clone())),
         ground: materials.add(city_material(
             StandardMaterial {

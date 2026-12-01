@@ -54,6 +54,7 @@ fn app(w: World, q: GraphicsQuality) -> App {
             Handle::default(),
         ));
     app.insert_resource(WorldMaterials {
+        bands: None,
         lit: lit.clone(),
         ground: lit,
         sky: Handle::default(),

@@ -422,6 +422,7 @@ commercial, 7 de-zoning the zoned cells round the spot.
 | `CITYSIM_SEED=n` | world seed (default 1) |
 | `CITYSIM_CONFIG_DIR=dir` | settings folder (`settings.cfg`); the only one a scripted run uses |
 | `CITYSIM_SAVE_DIR=dir` | save folder (keeps scripts off the player's quick save) |
+| `CITYSIM_GFX_SHOW_BANDS=1` | each drawing band of buildings and parked cars in its own tint (`merged::Shown`): near models green, middle yellow, distant entities blue, merged chunks magenta, merged without windows red, parked cars cyan, merged parked cars orange |
 | `CITYSIM_GFX_SHOW_BLEND=tiles\|full` | the haze and spoilt ground in flat magenta: what the transparent pass covers (`full`: as before they were tiled, three haze layers and the ground each over the whole map) |
 | `CITYSIM_LOG_FPS=1` | log frame time and FPS every second (meaningless under Xvfb: use `CITYSIM_BENCH`) |
 | `CITYSIM_FRAME_STEP=fps` | every frame advances exactly 1/fps of game time (smooth video of play on a slow renderer) |

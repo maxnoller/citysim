@@ -131,7 +131,7 @@ fn spawn_car(
         .spawn((
             ParkedCar,
             Mesh3d(mid),
-            MeshMaterial3d(mats.lit.clone()),
+            MeshMaterial3d(mats.shown(super::merged::Shown::ParkedCar)),
             tf,
             Visibility::default(),
             VisibilityRange {
@@ -145,7 +145,7 @@ fn spawn_car(
         .spawn((
             ParkedCar,
             Mesh3d(far),
-            MeshMaterial3d(mats.lit.clone()),
+            MeshMaterial3d(mats.shown(super::merged::Shown::ParkedCar)),
             tf,
             Visibility::default(),
             // (Beyond 220 m a car's shadow is a pixel or two.)
@@ -371,7 +371,7 @@ fn rebuild(commands: &mut Commands, st: &mut Parked, mats: &WorldMaterials, mesh
                         Name::new("Parked cars merged"),
                         MergedParked,
                         mesh,
-                        MeshMaterial3d(mats.lit.clone()),
+                        MeshMaterial3d(mats.shown(super::merged::Shown::ParkedMerged)),
                         Transform::from_translation(centre),
                         Visibility::Inherited,
                         bevy::light::NotShadowCaster,
