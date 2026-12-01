@@ -10,8 +10,17 @@ pub(super) fn lane_changes(world: &mut World) {
         vehicles,
         traffic,
         cache,
+        transit,
         ..
     } = world;
+    // Tram track (`transit::track`): a reserved strip's lane is the trams'.
+    let tracks = &transit.tracks;
+    let strip = |s: SegmentId| {
+        !tracks.is_empty()
+            && tracks
+                .get(&s)
+                .is_some_and(|t| t.kind == crate::transit::TrackKind::Reserved)
+    };
     let setbacks: &[[f32; 2]] = &cache.setbacks;
     let pockets: &[[f32; 2]] = &cache.pockets;
     // Cars on multi-lane roads, by lane, sorted by progress (rear first).
@@ -173,6 +182,29 @@ pub(super) fn lane_changes(world: &mut World) {
         // In a pocket it no longer needs (a new route): back out.
         if v.lane >= n && need.is_none() && allowed & (1 << v.lane.min(7)) == 0 {
             need = Some(n - 1);
+        }
+        // A tram keeps to its lane (`tram_lane`) but for a turn that needs another; anyone else keeps out of a
+        // reserved strip's lane (and out of the one ahead, close to it) but to turn across it, and never moves
+        // into it of their own accord.
+        if n >= 2 && !tracks.is_empty() {
+            let tl = tram_lane(seg.kind);
+            if v.class.is_tram() {
+                // (Its stops are on its lane too: no pulling over to arrive.)
+                if allowed & (1 << tl) != 0 && v.lane < n {
+                    need = (v.lane != tl).then_some(tl);
+                }
+                if need.is_none() {
+                    continue;
+                }
+            } else {
+                let here = strip(s);
+                let ahead = d_line < 2.0 * balance::LANE_PREPARE_M && v.route.first().is_some_and(|&x| strip(x));
+                if need.is_none() && v.lane == tl && allowed & 1 != 0 && (here || ahead) {
+                    need = Some(0);
+                } else if need.is_none() && here {
+                    continue;
+                }
+            }
         }
         if v.lane >= n && need.is_none() {
             continue;

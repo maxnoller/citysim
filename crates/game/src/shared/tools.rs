@@ -15,6 +15,11 @@ pub enum ActiveTool {
     Bulldoze,
     /// Place a building of the catalogue (`citysim_sim::services`).
     Place(Facility),
+    /// Draw or change a public transport line (`citysim_sim::transit`): click stops along the roads.
+    Line,
+    /// Lay or lift tram track along the roads (`citysim_sim::transit::track`): click points, the track follows the
+    /// roads between them.
+    Track,
 }
 
 /// What kind of change a [`ToolPreview`] shows.
@@ -261,4 +266,23 @@ pub struct CurveToolView {
     /// plan checked; a newer one has been in the works for a moment (gfx
     /// draws it dimmed). The points, handles and snap are always current.
     pub stale: bool,
+}
+
+/// What the line tool shows (sim metres): the line as it would run (each leg along its roads, on the side it is
+/// driven), its stops (`true`: new), the points clicked (stops and via points, in order) and the live point under
+/// the pointer, where the sim says the problem is, and the line's colour (index into `LINE_COLOURS`). Written by
+/// ui while the tool is on, drawn by gfx.
+#[derive(Resource, Debug, Clone, PartialEq, Default)]
+pub struct LineToolView {
+    pub active: bool,
+    pub legs: Vec<Vec<[f32; 2]>>,
+    pub stops: Vec<([f32; 2], bool)>,
+    /// Points clicked, `true` for a via point.
+    pub points: Vec<([f32; 2], bool)>,
+    pub live: Option<[f32; 2]>,
+    pub error_at: Option<[f32; 2]>,
+    pub ok: bool,
+    pub colour: u8,
+    /// The track tool (the way drawn is track, not a line).
+    pub track: bool,
 }

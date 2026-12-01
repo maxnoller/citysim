@@ -87,6 +87,23 @@ What the tools do:
   - fill: click land enclosed by roads (at most 6,000 cells);
   - marquee: a rectangle turned to the cell it starts on, taking the cells of every lattice inside.
   - De-zoning is the same with no zone. Z cycles residential, commercial, industrial, de-zone.
+- **Line** (X, or the Services drawer's Public transport page; `ActiveTool::Line`, `tools/line.rs`): click stops
+  along the streets and avenues (an existing stop near the click is used), Shift-click a point the line passes
+  without stopping; click a point again to take it out, drag one to move it, click on the way between two points
+  to put one in there. The line as it would run (`SetLine`) is checked on the planner thread like a road; gfx draws
+  it from `LineToolView` (its legs along the roads, the stops, new ones white, where it is refused in red) and the
+  cursor card says the stops, length, a round's time, the buses it gets and the price, or why not
+  (`context::line_problem_text`). Enter or a double-click builds it (one undo step), Backspace drops the last point,
+  Esc the whole line. The drawer's switches: there and back or a loop, bays at new stops or stops in the lane, buses
+  or trams for a new line (`ToolOptions::line_tram`; a tram line's stops go on track). The line panel's "Change
+  route" opens the tool on a line's points (`ToolState::edit_line`). Panel actions on lines and stops go out as
+  checked plans too (`ToolState::send_line`), each one undo step.
+- **Track** (Y, or the Public transport page's Track card; `ActiveTool::Track`, the same drawing in `tools/line.rs`):
+  click places on the roads; the track follows the roads between them (`TransitCommand::LayTrack`), checked on the
+  planner thread; gfx draws the way (blue, red where refused) over the track there is (green strips, steel street
+  track; `LineToolView::track`), the cursor card says how much road and the price. The drawer's Track switch: a
+  reserved strip (on avenues; in the street elsewhere), in the street, or lift (`ToolOptions::track_kind`). Enter
+  or a double-click lays it, one undo step.
 - **Place** (V, the Services slot; `ActiveTool::Place(Facility)`): the building of the catalogue picked in the
   Services drawer follows the pointer, laid out on the road side nearest it (`citysim_sim::services::snap`); R (or
   the drawer's Turn button, `UiAction::Rotate`) turns it to the next road side or corner (`ToolOptions::place_turn`).
@@ -221,6 +238,18 @@ What the tools do:
   parking" row (`parking::segment_use`: spaces taken of all), a building's card one for its lot (`lot_use`), both
   coloured by the parking map's bands. The maps page has the parking map's legend (`tray::parts::parking_bands`).
 
+### Public transport in the panel
+
+- Inspect picks a stop on its pole (before cars) and near it (before buildings). A stop's sheet (`people::stop_sheet`):
+  the lines calling, people waiting, the next buses by line, a bay on or off. A line's (`line_sheet`, from a stop's or
+  a bus's link): fleet, stops, length, headway and round; buses, fare, vehicles and colour each a step
+  (`Target::LineSet`, `UiAction::LineSet`); the day's riders, fares, running cost, net, the fullest load and where,
+  lateness, people left behind and who gave up; its stops as links; "Change route" and "Remove line". A bus's sheet
+  (`bus_sheet`): its line, load, next stop, how late, who is aboard. A person on a ride shows its rides and the
+  change (`ride_section`). The selected line is drawn over the map (`WorldTarget::Line`), a stop ringed.
+- The budget page has "Bus fares" and "Buses and depots" lines; toasts say when a road edit cuts, reroutes or mends
+  a line, a stop goes with its road, or a line has no depot.
+
 ## The look
 
 - **`ui/theme.rs` is the only place for colours, sizes, fonts and icons.**
@@ -303,11 +332,12 @@ What the tools do:
 |---|---|
 | I, R, Z, J | Inspect; road (again: street / avenue); zone (cycles R / C / I / de-zone); the road tool's junction mode |
 | V, R | Services: place the last building of the catalogue (again: off); while placing, R turns it |
+| X | the line tool (again: off) |
 | B | bulldozer on, and off back to the tool before |
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, off); traffic map on / off in every state; parking map on / off |
+| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, buses, off); traffic map on / off in every state; parking map on / off |
 | H, N, L | air map, noise map, land value map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |

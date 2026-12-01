@@ -76,6 +76,9 @@ pub(super) fn drive_job(state: &mut ToolState, sim: &SimWorld, toasts: &mut Mess
                 if let Some(t) = toast {
                     toasts.write(t);
                 }
+                if then == Then::Line && sent {
+                    state.line = LineDraw::default();
+                }
                 if then == Then::Road {
                     if sent {
                         state.reset();
@@ -241,6 +244,20 @@ pub(super) fn commit(state: &mut ToolState, sim: &SimWorld, pending: &Pending, d
                     "de-zoning".into()
                 };
                 push_undo(state, UndoRecord::new(label, base, after, &sim.world));
+            }
+        }
+        Pending::Line { label, .. } => {
+            push_undo(state, UndoRecord::new(label.clone(), base, after, &sim.world));
+            if let Some(Ok(p)) = eval.steps.first().map(|s| &s.result)
+                && p.line.is_some()
+            {
+                toast = Some(Toast::new(
+                    ToastKind::Info,
+                    format!(
+                        "Line drawn · {} · Ctrl+Z takes it back",
+                        crate::ui::format::money(eval.cost)
+                    ),
+                ));
             }
         }
         Pending::None => {}

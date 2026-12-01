@@ -150,6 +150,10 @@ pub struct KerbIndex {
     pub kerb_count: usize,
     /// The public car parks the index was made with.
     parks: Vec<(BuildingId, u32, u32)>,
+    /// Kerb spaces at a stop (`transit`): nobody parks there. For
+    /// `transit.version` `stops_for`.
+    blocked: Vec<bool>,
+    stops_for: Option<u64>,
 }
 
 /// A building's lot spaces and the building fields they follow.
@@ -451,6 +455,10 @@ pub(crate) fn ensure(world: &mut World) {
     }
     if !world.parking.occ_ok {
         rebuild_occ(world);
+    }
+    // The kerb at stops (after the spaces and who stands where are known).
+    if world.parking.index.stops_for != Some(world.transit.version) {
+        block_stops(world);
     }
 }
 
@@ -835,7 +843,10 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
                     let s = &ix.spots[i as usize];
                     let d = geom::dist(p, s.pos);
                     let kerb = (i as usize) < ix.kerb_count;
-                    if d > if kerb { r } else { public } || ix.taken[i as usize] {
+                    if d > if kerb { r } else { public }
+                        || ix.taken[i as usize]
+                        || ix.blocked.get(i as usize).copied().unwrap_or(false)
+                    {
                         continue;
                     }
                     // A space across the street counts as further (people
@@ -851,6 +862,58 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
         }
     }
     best.map(|b| (b.1, b.2))
+}
+
+/// Kerb spaces at stops are kept clear (`transit`): within half the longest
+/// vehicle calling there and `STOP_KERB_CLEAR_M` of each side a stop is
+/// served on. Cars standing there park again nearby (or go out of sight).
+fn block_stops(world: &mut World) {
+    let ix = &world.parking.index;
+    let mut blocked = vec![false; ix.spots.len()];
+    for (sid, st) in world.transit.stops.iter() {
+        let sides = crate::transit::stop_sides(world, sid);
+        let long = world
+            .transit
+            .lines
+            .values()
+            .filter(|l| l.stops().any(|x| x == sid))
+            .map(|l| l.fleet.class().dims()[0])
+            .fold(0.0f32, f32::max);
+        let reach = long * 0.5 + balance::STOP_KERB_CLEAR_M;
+        let Some(&(a, b)) = ix.by_seg.get(key_index(st.segment)) else {
+            continue;
+        };
+        for i in a..b {
+            let sp = &ix.spots[i as usize];
+            let SpotKey::Kerb { side, .. } = sp.key else { continue };
+            if !sides[usize::from(side == 1)] {
+                continue;
+            }
+            if geom::dist(sp.pos, st.pos) <= reach + crate::RoadKind::Street.half_width_m() + 1.5 {
+                blocked[i as usize] = true;
+            }
+        }
+    }
+    let moved: Vec<(CarKey, SpotKey)> = world
+        .parking
+        .cars
+        .iter()
+        .filter_map(|(&k, c)| match c.at {
+            CarAt::Spot(s @ SpotKey::Kerb { .. }) => {
+                let i = *world.parking.index.by_key.get(&s)?;
+                blocked.get(i as usize).copied().unwrap_or(false).then_some((k, s))
+            }
+            _ => None,
+        })
+        .collect();
+    world.parking.index.blocked = blocked;
+    world.parking.index.stops_for = Some(world.transit.version);
+    for (k, s) in moved {
+        let at = last_pos(world, s)
+            .and_then(|p| nearest_free_kerb(world, p, balance::PARK_WALK_MAX_M))
+            .map_or(CarAt::Away, |(s, _)| CarAt::Spot(s));
+        put(world, k, at);
+    }
 }
 
 /// The space a car going to building `to` takes: a free space on its lot, else the nearest free kerb space within

@@ -492,6 +492,34 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   300 m starts gently. After the glide in, the clamp never acted in those sixteen towns (closest: 17.46 m from a car
   in its 17.5 m box).
 
+### Public transport (`transit.rs`, `bus_gen.rs`, `track.rs`, `tram_gen.rs`)
+
+- `bus_gen::bus_model(artic, number, lod)`: a low-floor 12 m bus and an 18 m articulated one (sections, bellows) in
+  the town's invented livery (ivory, a green skirt, a yellow line), doors on the kerb side, the line number lit on
+  the front display and beside the front door (near model only; `VModel::Bus { artic, number }`, the middle and far
+  meshes shared by number 0). The depot (`building_svc::bus_depot`): a brick hall with four doors on the yard, the
+  office by the gate, buses standing in the yard.
+- `transit.rs`: the stops' mesh (made again on `Transit::version` or `versions.roads`): on each kerb a line calls
+  at, the round "H" sign and a timetable case at the kerb (`signs::bus_stop`) and a glass shelter at the back of the
+  pavement (not on narrow streets), the yellow zigzag in the parking lane where a bay is used. People waiting: up to
+  14 a side at the stops within `SHOW_M` of the camera, each drawn as themselves (`people::looks` of the citizen in
+  the queue) standing in a loose group by the shelter, from a reused pool of 240 figures. Ribbons: the buses map
+  (every line's way in its colour beside its lanes, the stops as discs by how many wait), the selected line, and the
+  line tool's view, one unlit mesh made again at most once a second or on change (the track tool's view adds the
+  track there is). Road furniture no longer draws stops of its own.
+- `tram_gen::tram_model(number, lod)`: a 30 m low-floor tram of five sections (cabs at both ends, bellows between,
+  bogies under the cabs and the middle), the pantograph up to the wire, doors on both sides, the line number on
+  the display (`VModel::Tram { number }`). One rigid mesh at the body's pose (`drive::body_pose`): on tight curves
+  it cuts the inside. The tram depot (`building_svc::tram_depot`): a brick shed with a saw-tooth roof, tracks across
+  the yard, two trams on them.
+- `track.rs`: the track's mesh (made again with the stops'): two grooved steel rails at standard gauge along the
+  lane trams use (`drive::tram_lane`), between the stop lines; on a reserved strip, grass over both inner lanes
+  between low kerbs; masts every 32 m (in an avenue's middle with an arm over both tracks, at both kerbs of a
+  street with an arm out) and the contact wire at `TRAM_WIRE_HEIGHT_M` over each track; through a junction, rails
+  and wire on a curve to the tracked piece straight on (or the only other one). A tram stop on a strip is an island
+  platform in the middle (a raised slab with tactile edges and back-to-back shelters; waiting people stand on it:
+  `transit::kerb_of`); in the street the tram stops at the kerb stop.
+
 ## Camera
 
 An orbit round a focus on the ground. WASD / arrows pan (faster zoomed out), Q / E rotate, the wheel zooms towards

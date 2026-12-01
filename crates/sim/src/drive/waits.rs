@@ -31,6 +31,16 @@ pub(super) fn count_waits(
             continue;
         }
         let Some(t) = traffic.trips.get_mut(id) else { continue };
+        // A line's vehicle at a stop is not stuck.
+        if net
+            .transit
+            .buses
+            .get(id)
+            .is_some_and(|b| b.state == crate::transit::BusState::AtStop)
+        {
+            t.wait_ticks = 0;
+            continue;
+        }
         let at_red = v.junction.is_none()
             && v.segment.is_some_and(|s| {
                 held_by_red

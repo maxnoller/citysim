@@ -82,6 +82,10 @@ pub struct World {
     /// 16).
     #[serde(skip)]
     pub services: crate::services::Services,
+    /// Public transport: stops, lines, their vehicles and riders (see
+    /// [`crate::transit`]; travels in save extension block 19).
+    #[serde(skip)]
+    pub transit: crate::transit::Transit,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -114,6 +118,7 @@ impl World {
             parking: Default::default(),
             fields: Default::default(),
             services: Default::default(),
+            transit: Default::default(),
             cache: Derived::default(),
         };
         let start = World::highway_entry_cell();
@@ -214,12 +219,20 @@ impl World {
         w.traffic.junction_states = self.traffic.junction_states.clone();
         w.cache.junction_inputs = self.cache.junction_inputs.clone();
         w.traffic.junctions_version = self.traffic.junctions_version;
+        // Stops and lines (line commands read and change them; road edits move
+        // them), without the people and vehicles on them.
+        w.transit = self.transit.shapes();
         // Distinct from the fresh world's versions so its lazily built indices
         // are rebuilt for the copied roads and zoning.
         w.versions.roads += 1;
         w.versions.grid += 1;
         w.versions.buildings += 1;
         w
+    }
+
+    /// Bring the road index and connectivity up to date (tools, tests).
+    pub fn cache_roads(&mut self) {
+        self.cache.ensure_roads(&self.roads, self.versions.roads);
     }
 
     /// Map-edge cell where the highway stub starts.
@@ -350,6 +363,11 @@ impl World {
             traffic::tick(self);
         }
         {
+            // Line vehicles at stops and leaving the depot, people giving up.
+            let _p = span("step.transit");
+            crate::transit::tick(self);
+        }
+        {
             let _p = span("step.walk");
             crate::walk::tick(self);
         }
@@ -448,6 +466,7 @@ impl World {
         crate::people::check(self)?;
         // Every car in one place, never two on a space.
         crate::parking::check(self)?;
+        crate::transit::check(self)?;
         for (cid, c) in self.citizens.iter() {
             if let Location::Travelling(j) = &c.location
                 && j.mode == crate::citizens::TravelMode::Passenger

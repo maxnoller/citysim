@@ -54,6 +54,10 @@ pub fn vehicle_near(world: &World, p: [f32; 2], reach: f32) -> Option<citysim_si
 pub fn target_at(world: &World, p: [f32; 2], radius: f32) -> Option<WorldTarget> {
     // Cars are small from far away: the reach grows with the zoom (the
     // cursor radius is a fixed number of pixels in metres).
+    // A stop pointed at right on its pole (a bus standing at it is picked by its body further along).
+    if let Some(s) = stop_near(world, p, 4.0) {
+        return Some(WorldTarget::Stop(s));
+    }
     if let Some(v) = vehicle_near(world, p, 3.2f32.max(radius * 0.45)) {
         return Some(WorldTarget::Vehicle(v));
     }
@@ -63,6 +67,9 @@ pub fn target_at(world: &World, p: [f32; 2], radius: f32) -> Option<WorldTarget>
         && let Some(c) = walker_near(world, p, 1.2f32.max(radius * 0.35))
     {
         return Some(WorldTarget::Walker(c));
+    }
+    if let Some(s) = stop_near(world, p, 7.0f32.max(radius * 0.5)) {
+        return Some(WorldTarget::Stop(s));
     }
     if let Some(b) = zoning::building_at(world, p) {
         return Some(WorldTarget::Building(b));
@@ -92,6 +99,8 @@ pub fn target_exists(world: &World, t: &WorldTarget) -> bool {
         WorldTarget::Junction { node, .. } => world.roads.nodes.get(*node).is_some_and(|n| n.segments.len() >= 3),
         WorldTarget::Vehicle(v) => world.vehicles.contains_key(*v),
         WorldTarget::Walker(c) => citysim_sim::walk::walker_of(world, *c).is_some(),
+        WorldTarget::Stop(s) => world.transit.stops.contains_key(*s),
+        WorldTarget::Line(l) => world.transit.lines.contains_key(*l),
     }
 }
 
@@ -106,4 +115,16 @@ pub fn walker_near(world: &World, p: [f32; 2], reach: f32) -> Option<citysim_sim
         }
     }
     best.map(|b| b.1)
+}
+
+/// The public transport stop nearest to `p` within `reach` metres.
+pub fn stop_near(world: &World, p: [f32; 2], reach: f32) -> Option<citysim_sim::StopId> {
+    world
+        .transit
+        .stops
+        .iter()
+        .map(|(id, s)| (dist(s.pos, p), id))
+        .filter(|x| x.0 <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1)
 }

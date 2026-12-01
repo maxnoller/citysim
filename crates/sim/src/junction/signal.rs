@@ -203,6 +203,9 @@ pub(crate) struct ArmDemand {
     /// People wait to cross this arm (`walk`): a through phase that sends
     /// no traffic from it serves them.
     pub walk_call: bool,
+    /// A tram within detection on this arm (not turning left): signal
+    /// priority (`balance::TRAM_PRIORITY_EXTEND_S`).
+    pub tram: bool,
 }
 
 pub(super) fn phase_demand(phase: &SignalPhase, demand: &[ArmDemand]) -> bool {
@@ -242,6 +245,24 @@ pub(crate) fn tick_signal(j: &mut JunctionState, demand: &[ArmDemand], now: u64,
             let phase = &plan.phases[s.phase as usize];
             let elapsed = s.ticks;
             if elapsed < ticks(phase.min_green_s) {
+                return;
+            }
+            // Tram priority: a green that serves a tram coming is held (up to its longest and a little more); a
+            // tram at a red ends the running phase now and its phase comes next.
+            let tram_on = |p: &SignalPhase| {
+                !p.left_only && p.arms.iter().any(|&a| demand.get(a as usize).is_some_and(|d| d.tram))
+            };
+            if tram_on(phase) {
+                if elapsed < ticks(phase.max_green_s + balance::TRAM_PRIORITY_EXTEND_S) {
+                    return;
+                }
+            } else if let Some(p) = (1..np)
+                .map(|k| (s.phase as usize + k) % np)
+                .find(|&p| tram_on(&plan.phases[p]))
+            {
+                s.stage = SignalStage::Yellow;
+                s.ticks = 0;
+                s.next = p as u8;
                 return;
             }
             // Next phase with demand: in plan order on a coordinated

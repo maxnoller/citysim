@@ -41,12 +41,19 @@ pub struct Budget {
     /// (`ServiceLines::export`). (Saved in extension block 16.)
     #[serde(skip)]
     pub services_income: i64,
+    /// Public transport: the fares taken (income) and what running the lines
+    /// cost (vehicles in service, depots: `TransitLines`). (Saved in
+    /// extension block 19.)
+    #[serde(skip)]
+    pub transit_fares: i64,
+    #[serde(skip)]
+    pub transit_costs: i64,
 }
 
 impl Budget {
     /// All income of the day: the taxes and what the services sold.
     pub fn income(&self) -> i64 {
-        self.residential_tax + self.commercial_tax + self.industrial_tax + self.services_income
+        self.residential_tax + self.commercial_tax + self.industrial_tax + self.services_income + self.transit_fares
     }
 
     /// The tax income alone.
@@ -56,7 +63,7 @@ impl Budget {
 
     /// All running costs of the day (road upkeep and services).
     pub fn expenses(&self) -> i64 {
-        self.road_upkeep + self.services
+        self.road_upkeep + self.services + self.transit_costs
     }
 
     /// `income() - expenses()`: what the day added to the money.
@@ -112,6 +119,29 @@ pub struct DaySummary {
     /// for days booked before it).
     #[serde(skip)]
     pub lines: ServiceLines,
+    /// Public transport's lines of the day (saved in extension block 19).
+    #[serde(skip)]
+    pub transit: TransitLines,
+}
+
+/// Public transport's budget lines of a day (whole dollars, positive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TransitLines {
+    /// Fares taken (income: `Budget::transit_fares`).
+    pub fares: i64,
+    /// Running the vehicles: hours in service by `transit::Fleet::cost_per_hour`.
+    pub running: i64,
+    /// The depots' upkeep at their funding.
+    pub depots: i64,
+    /// Keeping the tram track (`balance::TRACK_UPKEEP_PER_M`).
+    pub track: i64,
+}
+
+impl TransitLines {
+    /// What running the lines cost (`Budget::transit_costs`).
+    pub fn costs(&self) -> i64 {
+        self.running + self.depots + self.track
+    }
 }
 
 /// The city services' budget lines of a day (whole dollars, positive).
@@ -466,6 +496,9 @@ pub struct RunningCosts {
     /// block 16).
     #[serde(skip)]
     pub lines: ServiceLines,
+    /// Public transport (saved in extension block 19).
+    #[serde(skip)]
+    pub transit: TransitLines,
 }
 
 impl RunningCosts {
@@ -492,6 +525,10 @@ pub fn service_lines(world: &World) -> ServiceLines {
     let mut l = ServiceLines::default();
     for b in world.buildings.values() {
         let Some(p) = b.placed else { continue };
+        // (Depots are public transport's: `transit_lines`.)
+        if matches!(p.facility, crate::Facility::BusDepot | crate::Facility::TramDepot) {
+            continue;
+        }
         let k = p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index();
         l.upkeep[k] += p.upkeep();
     }
@@ -502,6 +539,28 @@ pub fn service_lines(world: &World) -> ServiceLines {
     }
     l.export = t.export.round() as i64;
     l
+}
+
+/// Public transport's lines if the day ended now: fares and running so far
+/// today, the depots' upkeep for the day.
+pub fn transit_lines(world: &World) -> TransitLines {
+    let t = &world.transit.today;
+    let depots = world
+        .buildings
+        .values()
+        .filter_map(|b| {
+            b.placed
+                .filter(|p| matches!(p.facility, crate::Facility::BusDepot | crate::Facility::TramDepot))
+        })
+        .map(|p| p.upkeep())
+        .sum();
+    let metres: f64 = world.transit.tracks.values().map(|t| t.length as f64).sum();
+    TransitLines {
+        fares: t.fares.round() as i64,
+        running: t.running.round() as i64,
+        depots,
+        track: libm::round(metres * balance::TRACK_UPKEEP_PER_M) as i64,
+    }
 }
 
 /// Running costs if the day ended now (`O(buildings + junctions)`).
@@ -548,6 +607,7 @@ pub fn running_costs(world: &World) -> RunningCosts {
         services_city_size: (res as f64 * size * level).round() as i64,
         services_density: (dense * level).round() as i64,
         lines: service_lines(world),
+        transit: transit_lines(world),
     }
 }
 
@@ -594,6 +654,8 @@ fn budget_before_traffic(world: &World) -> Budget {
         road_upkeep: costs.road_upkeep(),
         services: costs.services(),
         services_income: costs.lines.export,
+        transit_fares: costs.transit.fares,
+        transit_costs: costs.transit.costs(),
     }
 }
 
@@ -653,6 +715,7 @@ pub(crate) fn end_of_day(world: &mut World) {
         budget: b,
         traffic: Some(traffic),
         lines: costs.lines,
+        transit: costs.transit,
     };
     e.history.push(summary);
     update_fiscal(world, b);

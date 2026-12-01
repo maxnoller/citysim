@@ -7,6 +7,8 @@ pub(super) fn target_of(t: &WorldTarget) -> Option<Target> {
         WorldTarget::Building(b) => Some(Target::Place(*b)),
         WorldTarget::Vehicle(v) => Some(Target::Vehicle(*v)),
         WorldTarget::Walker(c) => Some(Target::Person(*c)),
+        WorldTarget::Stop(s) => Some(Target::Stop(*s)),
+        WorldTarget::Line(l) => Some(Target::Line(*l)),
         _ => None,
     }
 }
@@ -32,6 +34,8 @@ pub(super) fn people_input(
             UiAction::Person(c) => view.open(Target::Person(c)),
             UiAction::Place(b) => view.open(Target::Place(b)),
             UiAction::Vehicle(v) => view.open(Target::Vehicle(v)),
+            UiAction::Line(l) => view.open(Target::Line(l)),
+            UiAction::Stop(s) => view.open(Target::Stop(s)),
             UiAction::Follow => ui.following = !ui.following && view.current().is_some(),
             UiAction::StopFollow => ui.following = false,
             UiAction::PeopleBack => {
@@ -181,6 +185,7 @@ pub(super) fn follow(
             w.vehicles.get(v).map(|veh| citysim_sim::drive::vehicle_pose(w, veh).0),
             FollowOn::Vehicle(v),
         ),
+        Some(t) => (super::leader::transit_point(w, t), FollowOn::Point),
         None => (None, FollowOn::Point),
     };
     let focus = at.filter(|_| ui.following);
@@ -208,12 +213,15 @@ pub(super) fn follow(
             highlight.selected = sel;
         }
     }
-    // A car shown in the panel stays marked.
-    if let Some(Target::Vehicle(v)) = view.current() {
-        let sel = Some(WorldTarget::Vehicle(v));
-        if highlight.selected != sel {
-            highlight.selected = sel;
-        }
+    // A car shown in the panel stays marked; a line's way and a stop show on the map.
+    let sel = match view.current().map(Target::view) {
+        Some(Target::Vehicle(v)) => Some(WorldTarget::Vehicle(v)),
+        Some(Target::Line(l)) => Some(WorldTarget::Line(l)),
+        Some(Target::Stop(s)) => Some(WorldTarget::Stop(s)),
+        _ => None,
+    };
+    if sel.is_some() && highlight.selected != sel {
+        highlight.selected = sel;
     }
 }
 
@@ -229,7 +237,12 @@ pub(super) fn panel_sheet(
         return match t {
             Target::Person(c) => people::person_sheet(world, c, routes),
             Target::Place(b) | Target::Funding(b, _) => people::place_sheet(world, b),
-            Target::Vehicle(v) => people::vehicle_sheet(world, v),
+            Target::Vehicle(v) => people::bus_sheet(world, v).or_else(|| people::vehicle_sheet(world, v)),
+            t => match t.view() {
+                Target::Line(l) => people::line_sheet(world, l),
+                Target::Stop(s) => people::stop_sheet(world, s),
+                _ => None,
+            },
         };
     }
     let target = hl.selected.as_ref()?;

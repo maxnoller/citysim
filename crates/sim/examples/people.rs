@@ -340,6 +340,7 @@ fn describe(w: &World, c: CitizenId) -> String {
                 (TravelMode::Passenger, None) => "riding along (off screen)".into(),
                 (TravelMode::NoCar, _) => "without a car".into(),
                 (TravelMode::Walking, _) => "walking".into(),
+                (TravelMode::Transit, _) => "by bus".into(),
             };
             format!(
                 "{:?} to {} ({how}), expected {}",

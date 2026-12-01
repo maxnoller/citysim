@@ -58,6 +58,8 @@ pub enum Damage {
     Fields,
     /// City services and placed buildings (block 16).
     Services,
+    /// Public transport: stops, lines, their vehicles and riders (block 18).
+    Transit,
 }
 
 impl Corruption {
@@ -84,6 +86,7 @@ impl fmt::Display for Damage {
             Damage::Economy => "the money or the clock",
             Damage::Fields => "the air, noise and land values",
             Damage::Services => "the city services",
+            Damage::Transit => "the public transport",
         })
     }
 }
@@ -745,6 +748,137 @@ pub(crate) fn redo(
     }
     if boxes.iter().any(|(lo, hi)| !near_map(*lo) || !near_map(*hi)) {
         return bad("off the map");
+    }
+    Ok(())
+}
+
+/// Public transport as block 18 holds it, before it is put in: every stop on a road, every line's stops and plan
+/// consistent, its numbers in range, every line vehicle a vehicle, every rider a citizen on the way, every queue and
+/// load naming riders.
+pub(crate) fn transit(
+    w: &World,
+    t: &crate::transit::Transit,
+    rides: &[(crate::CitizenId, Option<u64>, Option<crate::VehicleId>)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Transit, d));
+    let near = |p: [f32; 2]| {
+        p.iter()
+            .all(|v| v.is_finite() && (-1000.0..=crate::MAP_SIZE_M + 1000.0).contains(v))
+    };
+    if t.stops.len() > crate::balance::MAX_STOPS * 2 || t.lines.len() > 4096 {
+        return bad(format!("{} stops, {} lines", t.stops.len(), t.lines.len()));
+    }
+    for (id, s) in t.stops.iter() {
+        let Some(seg) = w.roads.segments.get(s.segment) else {
+            return bad(format!("stop {id:?} on a road that is not there"));
+        };
+        if !near(s.pos) || !s.from_a.is_finite() || s.from_a < -1.0 || s.from_a > seg.length + 1.0 {
+            return bad(format!("stop {id:?} at {:?} / {}", s.pos, s.from_a));
+        }
+        if s.queue.len() > 100_000 {
+            return bad(format!("stop {id:?}: {} waiting", s.queue.len()));
+        }
+        for q in &s.queue {
+            if !t
+                .riders
+                .get(q.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Waiting && r.at == Some(id))
+            {
+                return bad(format!("stop {id:?}: {:?} waits but is not a rider waiting", q.who));
+            }
+        }
+    }
+    for (id, l) in t.lines.iter() {
+        let p = &l.plan;
+        if l.vehicles > crate::balance::MAX_LINE_VEHICLES
+            || l.fare > crate::balance::MAX_FARE_CENTS
+            || l.colour >= crate::transit::LINE_COLOURS
+            || l.points.len() > crate::balance::MAX_LINE_STOPS * 2
+        {
+            return bad(format!("line {id:?}: out of range"));
+        }
+        if p.legs.len() != p.calls.len() || p.at_s.len() != p.calls.len() || !p.cycle_s.is_finite() || p.cycle_s < 0.0 {
+            return bad(format!(
+                "line {id:?}: plan of {} calls, {} legs",
+                p.calls.len(),
+                p.legs.len()
+            ));
+        }
+        if p.cut.iter().any(|&c| c as usize >= p.legs.len().max(1)) {
+            return bad(format!("line {id:?}: cut leg out of range"));
+        }
+        for pt in &l.points {
+            match *pt {
+                crate::transit::LinePoint::Stop(s) if !t.stops.contains_key(s) => {
+                    return bad(format!("line {id:?} calls at a stop that is not there"));
+                }
+                crate::transit::LinePoint::Via(v) if !near(v) => return bad(format!("line {id:?}: via {v:?}")),
+                _ => {}
+            }
+        }
+        for c in &p.calls {
+            if !t.stops.contains_key(c.stop) {
+                return bad(format!("line {id:?}: a call at a stop that is not there"));
+            }
+        }
+        for (k, leg) in p.legs.iter().enumerate() {
+            if !p.cut.contains(&(k as u16)) && leg.route.iter().any(|s| !w.roads.segments.contains_key(*s)) {
+                return bad(format!("line {id:?}: leg {k} over a road that is not there"));
+            }
+            if !leg.length.is_finite() || !leg.run_s.is_finite() || leg.route.len() > w.roads.segments.len() + 1 {
+                return bad(format!("line {id:?}: leg {k}"));
+            }
+        }
+        if p.at_s.iter().any(|x| !x.is_finite()) {
+            return bad(format!("line {id:?}: timetable"));
+        }
+    }
+    for (v, b) in t.buses.iter() {
+        if !w.vehicles.contains_key(v) || !w.traffic.trips.get(v).is_some() {
+            return bad(format!("line vehicle {v:?} is not on the road"));
+        }
+        match t.lines.get(b.line) {
+            Some(l) if (b.call as usize) < l.plan.calls.len().max(1) => {}
+            None if b.state == crate::transit::BusState::ToDepot => {}
+            _ => return bad(format!("line vehicle {v:?}: line or call")),
+        }
+        for a in &b.aboard {
+            if !t
+                .riders
+                .get(a.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Riding(v))
+            {
+                return bad(format!("line vehicle {v:?}: {:?} aboard is not riding it", a.who));
+            }
+        }
+    }
+    for (c, r) in t.riders.iter() {
+        // (The destination may be gone, demolished under way: on arrival they go home, as from any journey.)
+        if !w.citizens.contains_key(c) {
+            return bad(format!("rider {c:?}: no such citizen"));
+        }
+        if r.legs.is_empty() || r.legs.len() > 2 || r.leg as usize >= r.legs.len() {
+            return bad(format!("rider {c:?}: legs"));
+        }
+        for l in &r.legs {
+            let Some(line) = t.lines.get(l.line) else {
+                return bad(format!("rider {c:?}: a line that is not there"));
+            };
+            if l.board as usize >= line.plan.calls.len() || l.alight as usize >= line.plan.calls.len() {
+                return bad(format!("rider {c:?}: a call that is not there"));
+            }
+        }
+        if let crate::transit::RideStage::Riding(v) = r.stage
+            && !t.buses.get(v).is_some_and(|b| b.aboard.iter().any(|a| a.who == c))
+        {
+            return bad(format!("rider {c:?}: not aboard {v:?}"));
+        }
+    }
+    for &(c, _, v) in rides {
+        if !w.citizens.contains_key(c) || v.is_some_and(|v| !w.vehicles.contains_key(v)) {
+            return bad(format!("ride of {c:?}"));
+        }
     }
     Ok(())
 }

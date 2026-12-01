@@ -250,7 +250,8 @@ pub(crate) fn tick(world: &mut World) {
             bench
                 || world.citizens.get(id).is_some_and(|c| {
                     matches!(c.location, Location::Travelling(j) if j.to == to && j.arrive_tick.is_none()
-                    && (j.mode == TravelMode::Walking || crate::parking::on_foot(world, id)))
+                    && (j.mode == TravelMode::Walking || crate::parking::on_foot(world, id)
+                        || crate::transit::on_foot(world, id)))
                 })
         };
         if (tick + key_index(id) as u64).is_multiple_of(16) && !still(world) {

@@ -428,6 +428,8 @@ pub fn citizen(world: &World, id: CitizenId) -> Option<CitizenView<'_>> {
                     .and_then(|d| world.citizens.get(d))
                     .and_then(|d| d.location.journey())
                     .and_then(|dj| dj.vehicle),
+                // A ride's vehicle is the line's, not theirs (`transit::ride_view` names it).
+                TravelMode::Transit => None,
                 _ => j.vehicle,
             };
             Some(TripView {
@@ -435,7 +437,11 @@ pub fn citizen(world: &World, id: CitizenId) -> Option<CitizenView<'_>> {
                 from: j.from,
                 to: j.to,
                 mode: j.mode,
-                vehicle: vehicle.or(j.vehicle),
+                vehicle: if j.mode == TravelMode::Transit {
+                    None
+                } else {
+                    vehicle.or(j.vehicle)
+                },
                 driver: j.driver,
                 departed_tick: j.departed_tick,
                 eta_tick: j.arrive_tick,
