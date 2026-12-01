@@ -276,7 +276,7 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
         &Command::RemoveRoad { segment, from_m, to_m } => {
             let p = build::part(&world.roads, segment, from_m, to_m).ok_or(CommandError::NoSuchRoad)?;
             let seg = &world.roads.segments[segment];
-            if seg.kind == RoadKind::Highway {
+            if world.roads.is_stub(segment) {
                 return Err(CommandError::InvalidRoadKind(RoadKind::Highway));
             }
             let curve = seg.curve.sub(p.lo, p.hi);
@@ -298,7 +298,7 @@ pub(crate) fn plan(world: &World, cmd: &Command) -> Result<Plan, CommandError> {
                 }
                 let p = build::part(&world.roads, segment, from_m, to_m).ok_or(CommandError::NoSuchRoad)?;
                 let seg = &world.roads.segments[segment];
-                if seg.kind == RoadKind::Highway {
+                if world.roads.is_stub(segment) {
                     return Err(CommandError::InvalidRoadKind(RoadKind::Highway));
                 }
                 removed.push(seg.curve.sub(p.lo, p.hi));
@@ -535,7 +535,7 @@ pub(super) fn plan_area(world: &World, quad: &[[f32; 2]; 4], rect: Option<CellRe
     let mut parts = Vec::new();
     let mut removed = Vec::new();
     for (s, seg) in world.roads.segments.iter() {
-        if seg.kind == RoadKind::Highway {
+        if world.roads.is_stub(s) {
             continue;
         }
         let (a, b) = seg.curve.bounds();
@@ -649,7 +649,7 @@ pub(super) fn plan_roundabout(
             cost: 0,
         });
     };
-    if deg < 3 {
+    if deg < 2 {
         return Err(CommandError::Roundabout(RingProblem::TooFewArms));
     }
     crate::roundabout::fit(&world.roads, &world.traffic.junction_states, node, size)

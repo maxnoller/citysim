@@ -637,7 +637,7 @@ fn use_tool(
         ActiveTool::Road if modes.road == RoadMode::Junction => {
             if pressed
                 && let Some(c) = state.cursor
-                && let Some((node, _)) = junction_near(&sim.world, c, state.radius.max(8.0))
+                && let Some((node, _)) = node_near(&sim.world, c, state.radius.max(8.0), true)
             {
                 if !all_applied || state.junction_wait.is_some() {
                     state.junction_wait = Some(node);

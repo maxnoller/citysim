@@ -293,7 +293,8 @@ impl JunctionState {
     /// with) if it is empty.
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.pairs.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
-            let pairs = build_tables(&self.movements);
+            let ways: Vec<bool> = self.arms.iter().map(|a| a.kind.pedestrian()).collect();
+            let pairs = build_tables(&self.movements, &ways);
             self.conflicts = pairs[0].0.clone();
             self.clear_after.pairs = pairs;
         }

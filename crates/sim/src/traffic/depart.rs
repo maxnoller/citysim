@@ -37,7 +37,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             ended.push(gone(TripEnd::Cancelled));
             continue;
         }
-        let (Some(from), Some(to)) = (resolve_cached(world, dep.from), resolve_cached(world, dep.to)) else {
+        let (Some(from), Some(to)) = (
+            super::routing::resolve_end_cached(world, dep.from, dep.purpose, dep.household, dep.from_building),
+            super::routing::resolve_end_cached(world, dep.to, dep.purpose, dep.household, dep.to_building),
+        ) else {
             ended.push(gone(TripEnd::NoRoute));
             continue;
         };
@@ -46,9 +49,17 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         if lanes.is_none() {
             // Only the segments this tick's departures start on (the first
             // `tries` in the queue; blocked ones go to its back).
-            let starts: Vec<Place> = world.traffic.pending.iter().take(tries).map(|d| d.from).collect();
-            for p in starts {
-                if let Some(a) = resolve_cached(world, p) {
+            // (Where each really starts: a pedestrian street's end moved to
+            // the road beside it, `resolve_end`.)
+            let starts: Vec<_> = world
+                .traffic
+                .pending
+                .iter()
+                .take(tries)
+                .map(|d| (d.from, d.purpose, d.household, d.from_building))
+                .collect();
+            for (p, purpose, household, building) in starts {
+                if let Some(a) = super::routing::resolve_end_cached(world, p, purpose, household, building) {
                     marked.push(key_index(a.segment));
                 }
             }

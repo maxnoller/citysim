@@ -427,10 +427,11 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   clock's overstep) at the pace of real time, so bodies move evenly whatever the frame times. After a stall it
   catches up a little faster. Paused, it glides to the newest sample and stops (no jump); resumed, it runs on.
   It starts over with a new world. `gfx/motion.rs` holds what both use (`lerp_angle`).
-- **Placement.** Bodies are where the sim's rules keep them: `drive::body_pose(world, v)` gives the centre and
+- **Placement.** Bodies are where the sim's rules keep them: `drive::body_pose(world, id, v)` gives the centre and
   direction of the chord between the vehicle's front and rear on its way (on a lane at `progress`, offset to `lane`
   plus what is left of a lane change, the nose turned the way it is moving over; in a box along the movement, the
-  rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
+  rear on the approach lane until it is in; round a ring on its path; out of a box, the rear on the movement it left
+  until it is out). gfx draws the model there and adds nothing of
   its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
 - **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback; a car
   a saloon, a liftback or (a few) a compact crossover; an estate an estate or a people carrier (`car_for(class, seed)`:

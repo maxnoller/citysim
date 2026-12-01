@@ -91,3 +91,18 @@ pub const AVENUE_CYCLE_M: f32 = 1.1;
 /// The highway's shoulder beyond its carriageway, metres (part of its
 /// reserve).
 pub const HIGHWAY_SHOULDER_M: f32 = 0.5;
+
+/// The ramp (`RoadKind::Ramp`, #115): a 3.5 m lane each way and a shoulder,
+/// 60 km/h, costly like a short piece of motorway.
+pub const RAMP_SPEED_LIMIT: f32 = 16.7;
+pub const RAMP_HALF_WIDTH_M: f32 = 3.5;
+pub const RAMP_LANE_OFFSET_M: f32 = 1.75;
+pub const RAMP_COST_PER_CELL: i64 = 90;
+/// A highway built on from its stub (`RoadKind::Highway`), per cell.
+pub const HIGHWAY_COST_PER_CELL: i64 = 140;
+/// Where a ramp meets the highway it may join at this shallow an angle
+/// (other roads keep `MIN_ARM_ANGLE_DEG`), degrees.
+pub const RAMP_MIN_ANGLE_DEG: f32 = 12.0;
+/// Deliveries may drive along a pedestrian street from this hour to this
+/// one (#114); its residents always, nobody else.
+pub const DELIVERY_WINDOW_H: [f32; 2] = [6.0, 11.0];

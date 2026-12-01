@@ -332,7 +332,7 @@ fn braking(v: &Vehicle) -> bool {
 impl VehicleVisual {
     fn new(world: &World, id: VehicleId, v: &Vehicle) -> Self {
         let model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         VehicleVisual {
             poses: [now; 3],
             shown: now,
@@ -359,7 +359,7 @@ impl VehicleVisual {
             return;
         }
         self.model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         self.speed = v.speed;
         if self.poses[2].0.distance(now.0) > TELEPORT_M {
             self.poses = [now; 3];
@@ -483,8 +483,8 @@ pub(super) struct VehicleEntities(pub HashMap<VehicleId, Entity>);
 
 /// Centre and heading of a vehicle's body: the simulation's body pose
 /// (`drive::body_pose`), the one rule for where a body is.
-fn place(world: &World, v: &Vehicle) -> (Vec2, f32) {
-    let (p, d) = citysim_sim::drive::body_pose(world, v);
+fn place(world: &World, id: VehicleId, v: &Vehicle) -> (Vec2, f32) {
+    let (p, d) = citysim_sim::drive::body_pose(world, id, v);
     (Vec2::from(p), d[1].atan2(d[0]))
 }
 
@@ -775,7 +775,7 @@ mod tests {
         v.progress = 10.0;
         let (pa, pb) = w.roads.segment_ends(s);
         let dir = (Vec2::from(pb) - Vec2::from(pa)).normalize();
-        let (p, h) = place(&w, &v);
+        let (p, h) = place(&w, VehicleId::default(), &v);
         let on_line = Vec2::from(pa) + dir * 8.0;
         let side = p - on_line;
         assert!(side.dot(Vec2::new(-dir.y, dir.x)) > 1.0, "{side}");
@@ -797,7 +797,7 @@ mod tests {
                 .iter()
                 .map(|(id, v)| {
                     let (l, w) = model_for(world, id, v).size();
-                    let (p, h) = place(world, v);
+                    let (p, h) = place(world, id, v);
                     (id, (p, h, l * 0.5, w * 0.5))
                 })
                 .collect();

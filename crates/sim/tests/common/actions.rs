@@ -129,7 +129,7 @@ pub fn segment(w: &World, r: &mut ActionRng) -> Option<SegmentId> {
         .roads
         .segments
         .iter()
-        .filter(|(_, s)| s.kind != RoadKind::Highway)
+        .filter(|&(k, _)| !w.roads.is_stub(k))
         .map(|(k, _)| k)
         .collect();
     (!ss.is_empty()).then(|| ss[r.below(ss.len())])
@@ -177,10 +177,14 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
         } else {
             Curve::straight(a, b)
         };
-        let kind = match r.below(8) {
+        // (Now and then a ramp or the highway built on, #115: refused
+        // unless they meet the highway as they must.)
+        let kind = match r.below(10) {
             0 | 1 => RoadKind::Avenue,
             2 => RoadKind::Narrow,
             3 => RoadKind::Pedestrian,
+            8 => RoadKind::Ramp,
+            9 => RoadKind::Highway,
             _ => RoadKind::Street,
         };
         return Some(Command::Clearing(Box::new(Command::BuildCurve { curve, kind })));
@@ -230,8 +234,16 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
         .filter(|(_, n)| n.segments.len() >= 3)
         .map(|(k, _)| k)
         .collect();
-    if roll < 0.73 && !junctions.is_empty() {
-        let n = junctions[r.below(junctions.len())];
+    // Rings also where two roads join (#135).
+    let joints: Vec<NodeId> = w
+        .roads
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.segments.len() >= 2)
+        .map(|(k, _)| k)
+        .collect();
+    if roll < 0.73 && !joints.is_empty() {
+        let n = joints[r.below(joints.len())];
         let has = junction::junction(w, n).and_then(|j| j.ring);
         let size = if has.is_some() && r.chance(0.6) {
             None

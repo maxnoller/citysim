@@ -41,7 +41,8 @@ modules are directories with submodules, re-exported at the old paths.
 - Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
   are `atan2(dy, dx)` in sim axes.
 - A new world has a highway stub entering at the middle of the west edge, cells `(0, 128)..=(11, 128)`
-  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
+  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt; the highway can
+  be built on from it (#115).
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
@@ -129,12 +130,30 @@ half): always re-check ids held across frames.
   avenue costs the price difference; downgrading is free (no refund). `rank()`: street 0, avenue 1, highway 2 (higher
   wins priority). Variants are only ever appended (saves store the index).
 
+- The highway and ramps (#115). `RoadKind::Highway` is buildable (`HIGHWAY_COST_PER_CELL` 140): the player builds it
+  on from the stub. Only the stub (the highway piece at `roads.entry`, `RoadNetwork::is_stub`) can never be removed,
+  bulldozed or changed; highway built on can. `RoadKind::Ramp` (appended; written as `Street` in the body, block 12
+  keeps it as kind 5): a 3.5 m lane each way and a shoulder, 60 km/h, `RAMP_COST_PER_CELL` 90, priority rank 1,
+  nothing grows beside it, no pavements. A ramp may meet another road at `RAMP_MIN_ANGLE_DEG` (12°) where other kinds
+  need `MIN_ARM_ANGLE_DEG`. Where a ramp meets the highway (`junction::build_geometry`): no U-turns and no ramp into
+  another; a highway direction with the ramp on its right leaves onto it from its kerb lane only (diverge), and the
+  ramp's traffic joins that direction into its kerb lane (merge), giving way as a minor road; with no bridges, ramp
+  traffic may also cross to the far carriageway and the far carriageway turn onto the ramp, giving way. The highway
+  arms are the major road. Nothing assumes one stub: the stub's end is an ordinary node (a two-road joint takes a
+  grand ring, #135; three roads or more any control).
 - European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
   - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
     1.1 m), 30 km/h, 1.75 m pavements, $32 a cell, upkeep $3, tightest radius 10 m;
   - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
     2 m pavements, $55 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
     (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
+    Who may drive along it to its buildings is decided by a time window (#114, `traffic::routing::may_use_way`): a
+    household's car to or from its home there and people moving in or out always, deliveries from 06:00 to 11:00
+    (`DELIVERY_WINDOW_H`), nobody else. Any other car trip ending on it (`routing::resolve_end`, on departure and at
+    every replan) ends 12 m into the nearest other road at the end nearer its door, where it parks; its people walk
+    the rest. Where its way meets a junction a car turning in and one coming out are checked against each other at
+    their real size, without the conflict tables' margins (`junction::build_tables(movements, ways)`), so the two
+    right turns, whose paths do not cross, pass side by side as they do along the street.
   - Their reserves are their real widths (below). Priority rank 0, like a street.
   - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
     housing, houses, the town centre, shops and squares (no workshops); pedestrian streets the town centre, shops and
@@ -224,7 +243,8 @@ half): always re-check ids held across frames.
 
 - Every node has one arm per attached segment, in `node.segments` order: `Arm { segment, dir, kind, setback, lanes_in,
   lanes_out, major, opposite }`; `dir` is the curve's tangent at the node. Junction state is kept per node in
-  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms.
+  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms, and for a
+  roundabout where two roads join.
 - An arm's stop line sits `setback` metres from the node. At a junction (three or more arms) it lies
   `JUNCTION_MARGIN_M` (2.5 m) beyond the crossing carriageways, room for the zebra; at a bend `BEND_MARGIN_M` (0.5 m).
   Two pieces meeting at a kink of more than about 1.8° (`BEND_KINK_COS`) get a bend box sized to it. A degree-2 node
@@ -386,7 +406,8 @@ half): always re-check ids held across frames.
   class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
-  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
+  `TooFewArms` (a road's end: a ring needs two arms or more; a bend, a straight joint of two kinds and the highway's
+  end with the first road take one, #135), `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
   `AvenueOnMini` (minis are for streets only),
   `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
   { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
@@ -476,8 +497,10 @@ half): always re-check ids held across frames.
   | `Bus` (no trips yet) | 12.0 × 2.55 m | 1.6 | 0.75 |
 
   Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
-  id)`) is what the rules keep apart; `drive::body_pose(world, v)` is where a vehicle's body is: the chord between its
-  front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift).
+  id)`) is what the rules keep apart; `drive::body_pose(world, id, v)` is where a vehicle's body is: the chord between
+  its front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift;
+  just out of a box, its tail on the movement it left until the tail is out too, #28: the cache keeps the movement each
+  vehicle last left a box by, `Derived::left_box`, not saved).
   `traffic::car_bodies(world)` and `overlapping_bodies(..)` check them (`examples/overlap`, `tests/bodies.rs`).
 
 ### Routing

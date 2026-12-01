@@ -115,6 +115,20 @@ fn rich_town_with(block: u32) -> World {
             size: Some(roundabout::RoundaboutSize::Small),
         })
         .unwrap();
+        // A ramp off the highway stub down to the narrow street (#115) and
+        // a ring where the straight street meets the curve (two arms,
+        // #135).
+        w.apply(Command::BuildCurve {
+            curve: Curve::straight(c(3, 128).center(), c(24, 142).center()),
+            kind: kind(RoadKind::Ramp),
+        })
+        .unwrap();
+        let joint = w.roads.node_at(c(70, 128).center()).unwrap();
+        w.apply(Command::SetRoundabout {
+            node: joint,
+            size: Some(roundabout::RoundaboutSize::Small),
+        })
+        .unwrap();
         zone(w, (12, 129), (39, 140), Zone::Residential);
         zone(w, (25, 129), (39, 145), houses);
         zone(w, (41, 120), (54, 127), centre);

@@ -156,9 +156,6 @@ fn handle_actions(
 ) {
     for action in actions.read() {
         match *action {
-            UiAction::Tool(ActiveTool::Road) if *tool == ActiveTool::Road && modes.road == RoadMode::Junction => {
-                modes.road = RoadMode::Straight;
-            }
             UiAction::Tool(t) => {
                 // A bar slot clicked again puts the tool away; the zone
                 // pictures in the tray are a choice, not a switch.
@@ -303,15 +300,10 @@ fn handle_actions(
             }
             UiAction::DismissHint => ui.hint_visible = false,
             UiAction::RoadMode(m) => {
-                // The toolbar's Junctions button toggles like a tool.
-                if m == RoadMode::Junction && *tool == ActiveTool::Road && modes.road == m {
-                    tool.set_if_neq(ActiveTool::Inspect);
-                } else {
-                    modes.road = m;
-                    tool.set_if_neq(ActiveTool::Road);
-                    ui.tray = None;
-                    ui.window = None;
-                }
+                modes.road = m;
+                tool.set_if_neq(ActiveTool::Road);
+                ui.tray = None;
+                ui.window = None;
             }
             UiAction::ZoneMode(m) => modes.zone = m,
             UiAction::BulldozeMode(m) => modes.bulldoze = m,

@@ -34,6 +34,7 @@ pub(super) fn move_boxed(
                 net,
                 traffic,
                 vehicles,
+                &mut cache.left_box,
                 node,
                 &ring,
                 &ids,
@@ -107,12 +108,22 @@ fn leave_box(
     }
 }
 
+/// Note the movement vehicle `id` just left a box by (`drive::body_pose`).
+fn remember_box(left: &mut Vec<Option<(VehicleId, NodeId, u16)>>, id: VehicleId, jm: &JunctionMove) {
+    let k = key_index(id);
+    if left.len() <= k {
+        left.resize(k + 1, None);
+    }
+    left[k] = Some((id, jm.node, jm.movement));
+}
+
 /// The cars of one ring, all at once.
 #[allow(clippy::too_many_arguments)]
 fn move_ring(
     net: &Net<'_>,
     traffic: &TrafficState,
     vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
+    left: &mut Vec<Option<(VehicleId, NodeId, u16)>>,
     node: NodeId,
     ring: &crate::roundabout::Ring,
     ids: &[VehicleId],
@@ -231,6 +242,7 @@ fn move_ring(
         jm.distance += speed * DT;
         if jm.distance >= m.length {
             leave_box(roads, v, &jm, m.length, exit_start, rear, rear_half);
+            remember_box(left, id, &jm);
         } else {
             let (p, d) = m.pose_at(jm.distance);
             v.pos = p;
@@ -319,6 +331,7 @@ fn move_movement(
         jm.distance += speed * DT;
         if jm.distance >= m.length {
             leave_box(roads, v, &jm, m.length, exit_start, rear, rear_half);
+            remember_box(&mut cache.left_box, id, &jm);
             lead = None;
         } else {
             let (p, d) = m.pose_at(jm.distance);

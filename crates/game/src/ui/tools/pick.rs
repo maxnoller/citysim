@@ -2,11 +2,19 @@
 
 use super::*;
 
-/// A junction (three or more arms) within `reach` of `p`.
+/// A junction (three or more arms, or a roundabout) within `reach` of `p`.
 pub fn junction_near(world: &World, p: [f32; 2], reach: f32) -> Option<(NodeId, [f32; 2])> {
+    node_near(world, p, reach, false)
+}
+
+/// [`junction_near`], and with `joints` also where two roads join (a bend, a
+/// straight joint, the highway's end): the junction tool builds a ring
+/// there too (#135).
+pub fn node_near(world: &World, p: [f32; 2], reach: f32, joints: bool) -> Option<(NodeId, [f32; 2])> {
     let mut best: Option<(f32, NodeId, [f32; 2])> = None;
     for (n, node) in world.roads.nodes.iter() {
-        if node.segments.len() < 3 {
+        let ring = citysim_sim::roundabout::roundabout(world, n).is_some();
+        if node.segments.len() < 3 && !ring && !(joints && node.segments.len() == 2) {
             continue;
         }
         let d = dist(node.pos, p);

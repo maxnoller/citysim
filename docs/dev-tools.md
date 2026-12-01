@@ -86,6 +86,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
 | `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market, the west and east gates and the foot of the road in (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
+| `gateway` | `dev/scenario.rs::gateway`: the highway built on 640 m past its stub, a ramp off it to a grid of streets 80 m apart, a street across the grid at 45° cutting its blocks into wedges and triangles, workshops and shops along an avenue (`CITYSIM_DEMO_POP=0`: zoned and empty, for watching it fill) | 3,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -449,6 +450,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   at 2.5x on average. Ten avenue cities take ≈8 min on 8 cores (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
   loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
+- `giveups [SCENARIO] [SEED] [DAYS]` (european, 1, 10): grows a scripted town (`organic`, `european`, `hierarchy`,
+  `streets`) and prints the car trips given up by the kind of road they stood on, the ten junctions the most of them
+  waited for, and the cars on pedestrian streets from 12:00 to 17:00 of the last day by why they are there.
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
   a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
   hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
@@ -515,7 +519,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
   acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
   lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
-  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `ringexit out.png [skip]` (a van or lorry leaving a ring on a curve, rings town seed 2 from 16:00 of day 2: six ticks round its exit, its body as drawn now and, outlined red, the old pose with the tail straight back along the lane, #28), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
   HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
   file's buildings that are gone outlined red, those cut off from the highway orange), `squarewalk out.png
