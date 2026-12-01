@@ -16,6 +16,9 @@
 //! * `works_upwind`, `works_downwind` — the same town with its works upwind
 //!   or downwind of the homes (`scenarios::works_and_homes`), to day 3
 //!   (`CITYSIM_DEMO_DAYS`).
+//! * `gateway` — the highway built on past its stub, a ramp off it into a
+//!   grid of streets cut by a diagonal street into wedge blocks
+//!   ([`gateway`]), until ~3,000 (`CITYSIM_DEMO_POP=1`: zoned and empty).
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.
 //!
@@ -57,6 +60,7 @@ pub fn focus(kind: DemoKind) -> (Cell, f32) {
             760.0 * scenarios::EUROPEAN_SCALE * 0.8,
         ),
         DemoKind::WorksUpwind | DemoKind::WorksDownwind => (Cell::new(50, 128), 700.0),
+        DemoKind::Gateway => (Cell::from_pos(gateway_at(560.0, 180.0)), 900.0),
         _ => (Cell::new(45, 128), 560.0),
     }
 }
@@ -73,6 +77,7 @@ pub fn street(kind: DemoKind) -> Cell {
         // street to it.
         DemoKind::European => Cell::from_pos(scenarios::european_at([424.0, 1044.0])),
         DemoKind::WorksUpwind | DemoKind::WorksDownwind => Cell::new(34, 126),
+        DemoKind::Gateway => Cell::from_pos(gateway_at(480.0, 64.0)),
         _ => Cell::new(30, 128),
     }
 }
@@ -116,6 +121,14 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
             for (c, e) in refused {
                 warn!("European demo: refused {e}: {c:?}");
             }
+            while w.stats.population < target && w.time.day <= MAX_DAYS {
+                w.step();
+            }
+            run_to_hour(&mut w, hour, |_| {});
+        }
+        DemoKind::Gateway => {
+            let target = env::<u32>("CITYSIM_DEMO_POP").unwrap_or(3_000);
+            scenarios::prebuilt(&mut w, gateway);
             while w.stats.population < target && w.time.day <= MAX_DAYS {
                 w.step();
             }
@@ -184,6 +197,60 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
         started.elapsed().as_secs_f32()
     );
     w
+}
+
+/// A point of the gateway town, metres east and south of the highway
+/// stub's end.
+pub fn gateway_at(dx: f32, dy: f32) -> [f32; 2] {
+    let end = World::highway_entry_cell()
+        .offset(balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    [end[0] + dx, end[1] + dy]
+}
+
+/// The gateway town: the highway built on 640 m from its stub, an avenue on
+/// from it, a grid of streets 80 m apart south of them, a ramp off the
+/// highway 260 m on down to the grid's first street, and a street across the
+/// grid at 45 degrees that cuts its blocks into wedges and triangles. Homes
+/// in the grid, workshops north of the avenue, shops with flats along it.
+pub fn gateway(w: &mut World) {
+    use citysim_sim::{Command, Curve, RoadKind};
+    let at = gateway_at;
+    let road = |w: &mut World, a: [f32; 2], b: [f32; 2], kind: RoadKind| {
+        if let Err(e) = w.apply(Command::BuildCurve {
+            curve: Curve::straight(a, b),
+            kind,
+        }) {
+            warn!("gateway demo: refused {kind:?} {a:?}-{b:?}: {e}");
+        }
+    };
+    road(w, at(0.0, 0.0), at(640.0, 0.0), RoadKind::Highway);
+    road(w, at(640.0, 0.0), at(1040.0, 0.0), RoadKind::Avenue);
+    for k in 0..5 {
+        let y = 64.0 + 80.0 * k as f32;
+        road(w, at(460.0, y), at(1040.0, y), RoadKind::Street);
+    }
+    for k in 0..8 {
+        let x = 480.0 + 80.0 * k as f32;
+        road(
+            w,
+            at(x, if k >= 2 { 0.0 } else { 64.0 }),
+            at(x, 384.0),
+            RoadKind::Street,
+        );
+    }
+    road(w, at(520.0, 384.0), at(840.0, 64.0), RoadKind::Street);
+    road(w, at(260.0, 0.0), at(480.0, 64.0), RoadKind::Ramp);
+    let zone = |w: &mut World, x0: f32, y0: f32, x1: f32, y1: f32, z: Zone| {
+        let _ = w.apply(Command::ZoneArea {
+            quad: [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)],
+            zone: Some(z),
+        });
+    };
+    zone(w, 470.0, 70.0, 1040.0, 300.0, Zone::Residential);
+    zone(w, 470.0, 300.0, 1040.0, 390.0, Zone::Houses);
+    zone(w, 640.0, -60.0, 1040.0, -6.0, Zone::Industrial);
+    zone(w, 640.0, 6.0, 1040.0, 60.0, Zone::Mixed);
 }
 
 /// `CITYSIM_DEMO_AVENUES=1`: upgrade the main road (`y = 128`, east of the

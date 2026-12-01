@@ -85,6 +85,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
 | `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market and the west and east gates (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
+| `gateway` | `dev/scenario.rs::gateway`: the highway built on 640 m past its stub, a ramp off it to a grid of streets 80 m apart, a street across the grid at 45° cutting its blocks into wedges and triangles, workshops and shops along an avenue (`CITYSIM_DEMO_POP=0`: zoned and empty, for watching it fill) | 3,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 

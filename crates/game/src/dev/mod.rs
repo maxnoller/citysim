@@ -56,6 +56,9 @@ pub enum DemoKind {
     /// (`scenarios::works_and_homes`), on its fourth day.
     WorksUpwind,
     WorksDownwind,
+    /// The highway built on past its stub with a ramp off it into a grid of
+    /// streets that a diagonal street cuts into wedge blocks (`gateway`).
+    Gateway,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,10 +153,11 @@ impl DevConfig {
             Some("works_upwind") => Some(DemoKind::WorksUpwind),
             Some("works_downwind") => Some(DemoKind::WorksDownwind),
             Some("models") => Some(DemoKind::Models),
+            Some("gateway") => Some(DemoKind::Gateway),
             Some("" | "0") | None => None,
             Some(other) => {
                 eprintln!(
-                    "unknown CITYSIM_DEMO={other:?} (use town, city, hierarchy, organic, shapes, rings, european, works_upwind, works_downwind, models or jam)"
+                    "unknown CITYSIM_DEMO={other:?} (use town, city, hierarchy, organic, shapes, rings, european, works_upwind, works_downwind, gateway, models or jam)"
                 );
                 None
             }
