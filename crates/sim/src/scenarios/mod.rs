@@ -578,6 +578,13 @@ impl GridPlayer {
         out
     }
 
+    /// [`keep_services`] with the facilities kept clear of the roads this
+    /// player still means to build (as [`Self::act`] keeps them; for players
+    /// driven from outside, `examples/scale.rs`).
+    pub fn keep_services(&self, w: &mut World, reserve: i64) -> u32 {
+        utilities::with_plans(self.planned_roads(), || keep_services(w, reserve))
+    }
+
     /// Call every tick; acts once per in-game hour.
     pub fn act(&mut self, w: &mut World) {
         if !w.time.tick.is_multiple_of(crate::balance::TICKS_PER_HOUR as u64) {
