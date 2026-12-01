@@ -70,9 +70,14 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
         && p.activity == Activity::Leisure
         && p.next
             .is_some_and(|n| n.activity == Activity::Working || n.reason == Some(TripReason::HomeFromLunch));
+    // A pupil at school, or on the way there.
+    let at_school = p.trip.is_none() && super::education::at_school(world, id);
+    let to_school = p.trip.is_some_and(|t| trip_word(world, id, &t) == "to school");
     let activity = |a: Activity, lunch: bool| {
         if lunch && a == Activity::Leisure {
             "At lunch"
+        } else if at_school && a == Activity::Working {
+            "At school"
         } else {
             activity_word(a)
         }
@@ -92,7 +97,7 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
             };
             format!(
                 "{how} {} · {} so far",
-                reason_word(t.reason),
+                trip_word(world, id, &t),
                 travel(now.saturating_sub(t.departed_tick))
             )
         }
@@ -113,6 +118,10 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
                 .map(|b| format!(" · {}", building_name(world, b)))
                 .unwrap_or_default();
             match (n.activity, n.purpose, p.trip.is_some()) {
+                (_, _, true) if to_school => match n.at_tick {
+                    Some(t) => format!("Expected about {}, then at school", tick_clock(world, t)),
+                    None => "Then at school".into(),
+                },
                 (_, _, true) => match n.at_tick {
                     Some(t) => format!(
                         "Expected about {}, then {}",
@@ -189,9 +198,12 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView, who: Option<Citizen
         )
     };
     TripBar {
-        title: match stage {
-            Some(w) => format!("{w}, {}", reason_word(t.reason)),
-            None => format!("{how} {}", reason_word(t.reason)),
+        title: {
+            let why = who.map_or_else(|| reason_word(t.reason), |w| trip_word(world, w, t));
+            match stage {
+                Some(w) => format!("{w}, {why}"),
+                None => format!("{how} {why}"),
+            }
         },
         on_foot: t.mode == TravelMode::Walking,
         left,
@@ -243,7 +255,7 @@ pub(super) fn route_section(
         (Some(t), _) => {
             sec = Section::new("Route");
             sec.jump("Going to", to);
-            sec.line("Why", t.reason.text(), Tone::Normal);
+            sec.line("Why", super::education::trip_text(world, id, t), Tone::Normal);
             let time = bar.filter(|b| !b.late).map(|b| format!("about {}", b.left));
             let left = match (km, time) {
                 (Some(k), Some(t)) => format!("{k} · {t}"),
@@ -267,7 +279,9 @@ pub(super) fn route_section(
             let next = p.next?;
             sec = Section::new("Next trip");
             sec.jump("Going to", to);
-            if let Some(r) = next.reason {
+            if super::education::at_school(world, id) && next.purpose == Some(TripPurpose::ToHome) {
+                sec.line("Why", "Going home from school", Tone::Normal);
+            } else if let Some(r) = next.reason {
                 sec.line("Why", r.text(), Tone::Normal);
             } else if let Some(pp) = next.purpose {
                 sec.line("Why", purpose_title(pp), Tone::Normal);
@@ -306,6 +320,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         ),
         None if c.retired => "Retired".into(),
         None if c.homemaker => "Looks after the home".into(),
+        None if let Some(h) = super::education::pupil_headline(world, id) => h,
         None if c.student() => "Student".into(),
         None if c.job_seeker() => "Looking for work".into(),
         None => capitalise(stage_word(c.stage)),
@@ -400,7 +415,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
                 format!(
                     "{}/day · {}{}",
                     format::money(j.wage as i64),
-                    tier_word(j.tier),
+                    tier_needs(j.tier),
                     if j.part_time { ", part time" } else { "" }
                 ),
                 Tone::Normal,
@@ -424,6 +439,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
             Tone::Muted,
         ),
     }
+    super::education::school_lines(world, id, &mut sec);
     if c.last_commute_s > 0.0 && c.job.is_some() {
         sec.line(
             "Last commute",
@@ -443,6 +459,7 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         }
         if let Some(mc) = world.citizens.get(m) {
             let what = match (&mc.location, mc.activity) {
+                _ if let Some(w) = super::education::pupil_state(world, m) => w.to_string(),
                 (citysim_sim::citizens::Location::Travelling(_), _) => {
                     trip_reason(world, m).map_or("on the way".into(), |r| format!("on the way {}", reason_word(r)))
                 }
@@ -519,6 +536,7 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let headline = match spec.provides {
         _ if let Some(sv) = station => station_headline(world, id, sv),
         _ if is_refuse(v.placed.facility) => refuse_headline(world, id, &v),
+        _ if is_school(v.placed.facility) => school_headline(world, id),
         _ if v.placed.facility.is_parking() => format!("{} of {} spaces taken", v.spaces.0, v.spaces.1),
         _ if spec.store > 0.0 => format!("Holds {:.0} of {:.0} m³", v.stored, spec.store),
         Some((s, _)) => format!(
@@ -539,9 +557,12 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         ..Default::default()
     };
     let refuse = is_refuse(v.placed.facility);
+    let school = v.placed.facility.school_level();
     let mut sec = Section::new("Overview");
     if let Some(sv) = station {
         station_overview(world, id, &v, sv, &mut sec);
+    } else if school.is_some() {
+        school_overview(world, id, &v, &mut sec);
     } else if refuse && v.placed.facility != citysim_sim::Facility::Incinerator {
         refuse_overview(world, id, &v, &mut sec);
     } else if let Some((sv, _)) = spec.provides {
@@ -598,6 +619,8 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         s.sections.push(station_runs(world, id, sv));
     } else if v.placed.facility.is_depot() {
         s.sections.push(depot_rounds(world, id));
+    } else if school.is_some() {
+        s.sections.push(school_pupils(world, id));
     }
     let mut fund = Section::new("Budget");
     let f = v.placed.funding as f32;
@@ -617,6 +640,8 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         s.sections.push(station_town(world, sv));
     } else if refuse {
         s.sections.push(refuse_town(world));
+    } else if let Some(level) = school {
+        s.sections.push(school_town(world, level));
     } else if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
         let n = services::totals(world, sv);
         let mut net = Section::new(format!("{} in the town", sv.name()));
@@ -709,6 +734,11 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     if let Some(l) = refuse_line(world, id) {
         sec.items.push(Item::Line(l));
     }
+    if b.has_homes()
+        && let Some(l) = home_school_line(world, id)
+    {
+        sec.items.push(Item::Line(l));
+    }
     if b.has_homes() {
         let home = inspect::residents(world, id)
             .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))
@@ -776,6 +806,7 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
                 let Some(c) = world.citizens.get(m) else { continue };
                 let here = c.location.building() == Some(id);
                 let what = match &c.location {
+                    _ if let Some(w) = super::education::pupil_state(world, m) => format!("out · {w}"),
                     citysim_sim::citizens::Location::Travelling(_) => {
                         trip_reason(world, m).map_or("out".into(), |r| format!("out, {}", reason_word(r)))
                     }

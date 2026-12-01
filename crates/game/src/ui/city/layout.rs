@@ -73,6 +73,7 @@ pub(super) fn spawn_window(
                             people_page(pages, fonts);
                             safety_page(pages, fonts);
                             waste_page(pages, fonts);
+                            education_page(pages, fonts);
                             budget_page(pages, fonts);
                         });
                     });
@@ -198,6 +199,7 @@ pub(super) fn page_icon(p: CityPage) -> char {
         CityPage::People => icon::USERS,
         CityPage::Safety => icon::SIREN,
         CityPage::Waste => icon::TRASH,
+        CityPage::Education => icon::SCHOOL,
         CityPage::Budget => icon::WALLET,
     }
 }
@@ -206,7 +208,7 @@ pub(super) fn page_key(p: CityPage) -> Option<&'static str> {
     match p {
         CityPage::Stats => None,
         CityPage::People => Some("P"),
-        CityPage::Safety | CityPage::Waste => None,
+        CityPage::Safety | CityPage::Waste | CityPage::Education => None,
         CityPage::Budget => Some("U"),
     }
 }
@@ -217,6 +219,7 @@ pub(super) fn page_desc(p: CityPage) -> &'static str {
         CityPage::People => "Ages, households, work, happiness and its reasons, trips.",
         CityPage::Safety => "Fire, police and health: calls, response times, cover, damage and patients.",
         CityPage::Waste => "Refuse: what the town puts out, the rounds that collect it, where it goes, the tips.",
+        CityPage::Education => "Schools: places and pupils, the children without a place, what the adults finished.",
         CityPage::Budget => "Income and costs by line and by day, the tax rate.",
     }
 }
@@ -604,16 +607,58 @@ pub(super) fn waste_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 ..default()
             }))
             .with_children(|r| {
-                r.spawn((caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED), WasteNote(true)));
+                r.spawn((
+                    caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED),
+                    PageNote(CityPage::Waste, true),
+                ));
                 r.spawn((
                     label(fonts, "", t::FONT_BODY, t::W_MEDIUM, t::SLOT_INK),
-                    WasteNote(false),
+                    PageNote(CityPage::Waste, false),
                 ));
             });
         });
         group(pg, fonts, "Today and yesterday", |g| {
             g.spawn((
                 CitySheetBody(CityPage::Waste),
+                layout(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(26),
+                    row_gap: px(16),
+                    width: percent(100),
+                    align_items: AlignItems::FlexStart,
+                    ..default()
+                }),
+            ));
+        });
+    });
+}
+
+/// Education: pupils, places, who goes without, attendance and the jobs that ask for more as tiles, what needs the
+/// player in a line, then the schools, the children and young people, and the adults (`people::education_sheet`,
+/// drawn by `panel/` like the refuse page's).
+pub(super) fn education_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    page(p, CityPage::Education, |pg| {
+        group(pg, fonts, "Now", |g| {
+            tiles(g, fonts, CityPage::Education, EDUCATION_TILES);
+            g.spawn(layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                ..default()
+            }))
+            .with_children(|r| {
+                r.spawn((
+                    caps(fonts, "", t::FONT_CAP, t::TEXT_MUTED),
+                    PageNote(CityPage::Education, true),
+                ));
+                r.spawn((
+                    label(fonts, "", t::FONT_BODY, t::W_MEDIUM, t::SLOT_INK),
+                    PageNote(CityPage::Education, false),
+                ));
+            });
+        });
+        group(pg, fonts, "Today and yesterday", |g| {
+            g.spawn((
+                CitySheetBody(CityPage::Education),
                 layout(Node {
                     flex_wrap: FlexWrap::Wrap,
                     column_gap: px(26),

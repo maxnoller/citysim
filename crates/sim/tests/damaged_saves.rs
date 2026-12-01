@@ -171,6 +171,16 @@ fn rich_town_with(block: u32) -> World {
                 "a line over {stops:?}"
             );
         }
+        if block >= 24 {
+            let f = services::Facility::PrimarySchool;
+            let (cell, facing) = services::snap(w, f, c(30, 141).center(), 0).expect("a road side");
+            w.apply(Command::Place {
+                facility: f,
+                cell,
+                facing,
+            })
+            .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        }
         if block >= 22 {
             // (A depot unlocks with the town's size: as if it had grown.)
             w.stats.population = 1_000;
@@ -266,6 +276,10 @@ fn rich_town_with(block: u32) -> World {
         ws.taken.insert(lf, 3.0);
         ws.grid.insert((7, 16), 0.8);
         assert!(!ws.rounds.is_empty(), "a round");
+    }
+    if block >= 24 {
+        // Every record block 24 carries: pupils (the nights gave them places).
+        assert!(!w.services.schools.pupils.is_empty(), "pupils");
     }
     w
 }
@@ -589,8 +603,8 @@ fn a_strip_without_a_column_is_refused() {
         match World::load(&bad.save()) {
             Err(LoadError::Corrupt(c)) => {
                 assert_eq!(c.kind, save::Damage::Zoning, "{c}");
-                // (A save of the standard map writes block 22.)
-                assert_eq!(c.part, save::SavePart::Extension(22), "{c}");
+                // (A save writes block 24.)
+                assert_eq!(c.part, save::SavePart::Extension(24), "{c}");
             }
             other => panic!("{frames} frames: {:?}", other.map(|_| ())),
         }
@@ -631,8 +645,10 @@ fn a_larger_map_loads_and_its_size_is_checked() {
     assert_eq!(back.map, map);
     assert_eq!(back, w);
     assert_eq!(back.save(), bytes);
-    // The map size is the block's last field: written as something no build
+    // The map size is block 23's last field: written as something no build
     // makes, the save is refused.
+    let bytes = save::save_with_extension(&w, 7, 23);
+    assert_eq!(World::load(&bytes).expect("block 23 loads").map, map);
     let end = bytes.len();
     for bad in [[0x80u8, 0x02], [0x01, 0x00]] {
         let mut b = bytes.clone();

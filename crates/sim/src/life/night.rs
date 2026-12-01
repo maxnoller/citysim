@@ -164,6 +164,11 @@ pub(crate) fn age_household(world: &mut World, hid: HouseholdId) {
             world.citizens[o].log(day, LifeEvent::Bereaved(m));
         }
     }
+    // School places: a child of school age gets one, a pupil who aged out
+    // leaves with what they finished (`services::education`).
+    for m in world.households[hid].citizens.clone() {
+        crate::services::education::review(world, m);
+    }
     if world.households[hid].citizens.is_empty() {
         dissolve(world, hid);
     } else {

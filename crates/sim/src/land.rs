@@ -12,7 +12,7 @@
 //!   ([`surroundings`], [`health`]);
 //! * the words for it ([`reasons`], read by `inspect::land`).
 //!
-//! The hooks for what is not built yet ([`Hooks`]: city services, schools,
+//! The hooks for city services, schools and what is not built yet ([`Hooks`]:
 //! public transport) are read here and nowhere else.
 
 use crate::fields::Layer;
@@ -42,8 +42,9 @@ pub struct LandParts {
 
 /// What raises land value from services within reach (0..1 each). `services`
 /// is the power and water coverage (buildings near served with both, the
-/// fields' `Served` layer); schools and public transport will fill theirs
-/// in [`Hooks::at`]. The value formula weighs them
+/// fields' `Served` layer); `schools` the catchments of primary and
+/// secondary schools (`services::cover::schools_at`); public transport will
+/// fill its own in [`Hooks::at`]. The value formula weighs them
 /// (`balance::VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Hooks {
@@ -60,8 +61,8 @@ pub struct Hooks {
 impl Hooks {
     /// Coverage at a position by what the fields do not hold: public
     /// transport (`transit::coverage`, from the stops and how often a vehicle
-    /// calls); schools: nothing provides any yet. (The utilities' coverage is
-    /// the fields' `Served` layer.)
+    /// calls). (The utilities' coverage is the fields' `Served` layer, the
+    /// schools' `services::cover::schools_at`.)
     pub fn at(cover: &crate::transit::Cover, pos: [f32; 2]) -> Hooks {
         Hooks {
             transit: cover.at(pos),
@@ -147,6 +148,7 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
             services: f.at(Layer::Served, pos),
             crime: crate::services::crime_at(world, pos),
             waste: crate::services::waste::waste_at(world, pos),
+            schools: crate::services::cover::schools_at(world, pos),
             ..Hooks::at(&crate::transit::cover(world), pos)
         },
     }

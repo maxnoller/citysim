@@ -194,6 +194,13 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
         } else {
             world.transit.commuters.remove(id);
         }
+    } else if j.purpose == TripPurpose::ToWork
+        && c.job.is_none()
+        && crate::services::education::school_of(world, id) == Some(to)
+    {
+        // A pupil's trip to school: they plan the next by it, as a worker.
+        let took = now.saturating_sub(j.departed_tick).min(u32::MAX as u64) as u32;
+        world.citizens[id].commute_ticks = took.max(1);
     }
     let c = &world.citizens[id];
     let commute = matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome) && c.job.is_some();
@@ -235,6 +242,14 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
             h.shopper = None;
         }
         people::set_place(world, id, Activity::Home, Location::In(home), now);
+        return;
+    }
+    // A pupil at school: there until lessons end (`services::education`).
+    if j.purpose == TripPurpose::ToWork
+        && world.citizens[id].workplace() != Some(to)
+        && let Some(until) = crate::services::education::arrived(world, id, to)
+    {
+        people::set_place(world, id, Activity::Working, Location::In(to), until);
         return;
     }
     let c = &world.citizens[id];

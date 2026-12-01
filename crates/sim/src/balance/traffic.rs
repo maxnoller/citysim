@@ -63,6 +63,10 @@ pub const JUNCTION_SPEED: f32 = 9.0;
 /// behind the line, metres (its centre half a body length further back:
 /// `drive::stop_back_m`), so turning cars pass clear of its nose.
 pub const STOP_LINE_M: f32 = 0.5;
+/// A long vehicle entering a ring from an inner lane waits while a vehicle
+/// in a lane to its right stands within this of the line (its body swings
+/// over that lane as it turns in).
+pub const RING_LONG_SWEEP_M: f32 = 12.0;
 /// Per-driver speed variation: each car drives at `1 ± this` of the
 /// allowed speed (from its seed).
 pub const DRIVER_SPEED_VARIATION: f32 = 0.08;

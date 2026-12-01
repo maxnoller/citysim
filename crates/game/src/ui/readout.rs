@@ -633,7 +633,10 @@ pub fn place(plan: &ToolPlan, world: &World) -> Option<Readout> {
         };
         lines.push(Line::new(s.name(), what, Tone::Good));
     }
-    for (label, what) in super::waste::place_lines(spec) {
+    for (label, what) in super::waste::place_lines(spec)
+        .into_iter()
+        .chain(super::education::place_lines(spec))
+    {
         lines.push(Line::new(label, what, Tone::Good));
     }
     for &(s, amount) in spec.needs {
@@ -673,6 +676,7 @@ pub fn amount_text(s: citysim_sim::Service, amount: f32) -> String {
             format!("{amount:.0} vehicles")
         }
         citysim_sim::Service::Waste => format!("{amount:.0} lorries"),
+        citysim_sim::Service::Education => format!("{amount:.0} places"),
     }
 }
 

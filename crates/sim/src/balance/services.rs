@@ -43,8 +43,8 @@ pub const POWER_KW_PER_INDUSTRY_JOB: f32 = 1.0;
 pub const POWER_PER_LEVEL: f32 = 0.15;
 /// Share of the old per-resident services figure that the services the
 /// player now runs stood for (power 20 %, water and sewage 15 %, fire 10 %,
-/// police 8 %, health 7 %, refuse 12 %), taken off it.
-pub const SERVICES_RUN_BY_PLAYER: f32 = 0.72;
+/// police 8 %, health 7 %, refuse 12 %, schools 20 %), taken off it.
+pub const SERVICES_RUN_BY_PLAYER: f32 = 0.92;
 
 /// Water a building draws, m³/h: per resident at home (about 190 litres a
 /// day), per job place of a shop floor, offices and works (before the time

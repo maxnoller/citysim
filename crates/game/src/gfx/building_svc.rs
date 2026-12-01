@@ -2,7 +2,8 @@
 //! fields, the waterworks, sewage works and outfall, car parks and garages. Plain shapes in the town's palette:
 //! brick and render with red tiled roofs where a continental town would build them so (pumping stations, water
 //! towers, works buildings), steel and concrete where it would not (turbines, tanks, decks). The stations of fire,
-//! police and health are `building_civic`'s, the refuse service's buildings `building_waste`'s.
+//! police and health are `building_civic`'s, the refuse service's buildings `building_waste`'s, the schools
+//! `building_school`'s.
 //!
 //! The same frame and levels of detail as every building (`building_gen`): the lot centred on the origin, the front
 //! towards `+z`; the whole lot is the model's (no yard behind). Every level draws the same random numbers.
@@ -48,6 +49,9 @@ pub(super) fn model(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, facility: 
         Facility::TramDepot => tram_depot(m, rng, lot),
         Facility::WasteDepot | Facility::Landfill | Facility::RecyclingYard | Facility::Incinerator => {
             super::building_waste::model(m, rng, lot, facility, drive, door)
+        }
+        Facility::PrimarySchool | Facility::SecondarySchool | Facility::College => {
+            super::building_school::model(m, rng, lot, facility, drive, door)
         }
         // (Models of their own: `building_civic`.)
         _ => super::building_civic::model(m, rng, lot, facility, drive, door),

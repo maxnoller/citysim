@@ -164,9 +164,9 @@ pub(super) const TRAY_PAD: [f32; 2] = [50.0, 34.0];
 pub(super) const ITEM_W: [f32; 2] = [116.0, 90.0];
 
 /// Width of a map's item on the maps page: wide, compact; the height of its picture; maps in a row.
-pub(super) const MAP_ITEM_W: [f32; 2] = [88.0, 76.0];
+pub(super) const MAP_ITEM_W: [f32; 2] = [88.0, 66.0];
 pub(super) const MAP_PIC_H: f32 = 40.0;
-pub(super) const MAP_COLUMNS: usize = 6;
+pub(super) const MAP_COLUMNS: usize = 7;
 /// The gap between the maps' items.
 pub(super) const MAP_GAP: f32 = 6.0;
 
@@ -178,9 +178,10 @@ pub(super) struct TrayMapItem;
 #[derive(Component)]
 pub(super) struct TrayMapGrid;
 
-/// The width of the maps' grid: wide, compact.
+/// The width of the maps' grid: wide, compact (a pixel to spare, so rounding at any interface scale never wraps a
+/// row early).
 pub(super) fn map_grid_w(k: usize) -> f32 {
-    MAP_COLUMNS as f32 * MAP_ITEM_W[k] + (MAP_COLUMNS - 1) as f32 * MAP_GAP
+    MAP_COLUMNS as f32 * MAP_ITEM_W[k] + (MAP_COLUMNS - 1) as f32 * MAP_GAP + 1.0
 }
 
 /// A picture item (its width follows the compact drawer).
@@ -398,7 +399,7 @@ pub(super) fn item(
     id
 }
 
-/// A map's item on the maps page: a small picture and its name, in a grid of `MAP_COLUMNS` (twelve maps fit beside
+/// A map's item on the maps page: a small picture and its name, in a grid of `MAP_COLUMNS` (thirteen maps fit beside
 /// the legend and the figures).
 pub(super) fn map_item(
     p: &mut ChildSpawnerCommands,
@@ -618,6 +619,13 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode, w: f32, h
                 Color::srgb(r, g, bl)
             };
             (c(crate::shared::WasteBand::Fresh), c(crate::shared::WasteBand::Overdue))
+        }
+        OverlayMode::Service(citysim_sim::Service::Education) => {
+            let c = |b: crate::shared::SchoolBand| {
+                let [r, g, bl] = b.srgb();
+                Color::srgb(r, g, bl)
+            };
+            (c(crate::shared::SchoolBand::Place), c(crate::shared::SchoolBand::Full))
         }
         OverlayMode::Service(s) => (t::service_color(s), t::alpha(t::service_color(s), 0.55)),
         _ => (t::PIC_ASPHALT, t::PIC_ASPHALT),

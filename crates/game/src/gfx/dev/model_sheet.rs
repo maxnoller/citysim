@@ -71,6 +71,15 @@ const WASTE_BUILDINGS: [citysim_sim::Facility; 4] = [
     citysim_sim::Facility::Landfill,
 ];
 
+/// Where the schools stand (fronts towards `+z`; the middle and distant models 60 and 120 m further south, three more
+/// seeds near from 180 m south, 50 m apart). No named view: `CITYSIM_GFX_POSE`, e.g. `1520,1240,0.3,0.45,110`.
+const SCHOOLS: Vec2 = Vec2::new(1460.0, 1220.0);
+const SCHOOL_BUILDINGS: [citysim_sim::Facility; 3] = [
+    citysim_sim::Facility::PrimarySchool,
+    citysim_sim::Facility::SecondarySchool,
+    citysim_sim::Facility::College,
+];
+
 fn at(p: Vec2) -> Transform {
     Transform::from_xyz(p.x, 0.0, p.y)
 }
@@ -220,6 +229,26 @@ fn spawn_sheet(
         }
     }
     put(crate::gfx::refuse::sheet_piles(), at(WASTE + Vec2::new(0.0, -30.0)), 0);
+    // The schools (`SCHOOLS`), levels of detail one behind the other.
+    for (i, f) in SCHOOL_BUILDINGS.into_iter().enumerate() {
+        let [w, d] = f.spec().size;
+        let key = ModelKey {
+            facility: Some(f),
+            ..ModelKey::of(Zone::Commercial, (w, d), 1, 0)
+        };
+        for lod in 0..sheet::LODS {
+            if let Some(m) = building_gen::generate_lod(key, lod) {
+                put(m, at(SCHOOLS + Vec2::new(i as f32 * 60.0, lod as f32 * 60.0)), 0);
+            }
+        }
+        // Three more seeds (near) south of them.
+        for v in 1..4u8 {
+            let key = ModelKey { variant: v, ..key };
+            if let Some(m) = building_gen::generate_lod(key, 0) {
+                put(m, at(SCHOOLS + Vec2::new(i as f32 * 60.0, 130.0 + v as f32 * 50.0)), 0);
+            }
+        }
+    }
     for (k, (w, level)) in [(8.0, 1u8), (12.0, 2), (16.0, 3)].into_iter().enumerate() {
         let m = crate::gfx::emergency::ruin(Vec2::new(w, 8.0), level, k as u32 * 77 + 5);
         put(m, at(CIVIC + Vec2::new(250.0 + k as f32 * 40.0, 0.0)), 0);

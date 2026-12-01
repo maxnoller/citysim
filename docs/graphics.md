@@ -8,7 +8,9 @@ poses) in [`dev-tools.md`](dev-tools.md). Dev tooling that drives gfx internals 
 three levels of detail, ruins and a flame at `model_sheet::CIVIC` (no named view: `CITYSIM_GFX_POSE=1450,870,0.25,0.38,60`
 for the fire stations, `1560,868,0.3,0.4,55` police and clinics, `1620,860,0.35,0.55,75` the hospital), and the
 refuse service's buildings at `model_sheet::WASTE` with a landfill's mound at three fills and bins and piles at every
-stage before them (`1560,1060,0.3,0.5,120`).
+stage before them (`1560,1060,0.3,0.5,120`), and the schools at `model_sheet::SCHOOLS`, their three levels of detail one
+behind the other and three more seeds near south of them (`1520,1240,0.3,0.45,110`; the primary school close up
+`1460,1220,0.35,0.35,48`).
 `CITYSIM_GFX_CIVIC=1` (or `=x,z`) puts the services in a demo town for stills: a ruin and a damaged building, the
 stations, a fire being fought, a fire the engines drive to, a break-in, an illness, logged as `civic showcase:` lines
 for `CITYSIM_GFX_POSE`; `CITYSIM_GFX_CIVIC_MAP=fire|police|health|waste` holds that map on, `CITYSIM_GFX_CIVIC_DARK=1`
@@ -17,7 +19,12 @@ the same for refuse: the town's refuse left five days (bags at the fronts), a de
 with refuse in its bunker (smoking: not on Low) and a half-full landfill near the spot, run until a lorry stands
 emptying bins (held there a few minutes), logged as `waste showcase:` lines (the lorry, a street of piles far from the
 depots). Give the stills `CITYSIM_SHOT_DELAY=25` or so: the bins' sweep is spread over frames and the debug build
-renders slowly.
+renders slowly. `CITYSIM_GFX_SCHOOL=1` (or `=x,z`) does it for the schools: a primary school, a secondary school and a
+college near the spot (the town's bins emptied first, so no piles stand in the pictures), the town run through a night
+to the next school day and kept, paused, at the minute between 7:20 and 7:50 with the most children walking near the
+primary school, logged as `school showcase:` lines (each school's lot, front, places taken and a pose looking at it;
+the children on foot to the primary school, nearest first); `CITYSIM_GFX_CIVIC_MAP=education` holds the education map
+on.
 
 ## Organisation
 
@@ -38,12 +45,15 @@ in `GameSet::Tools`, and the pose samples of what moves in `FixedUpdate` after `
 - `land/`: where the drawn roads are, and land fitted clear of them.
 - `zones`, `lots`, `yards`, `greens`, `trees`: zone overlay, lot markers, yards, small parks, trees.
 - `buildings`, `building_gen`, `building_res`, `building_com`, `building_town`, `building_facade`, `building_house`,
-  `building_slab`, `building_work`, `building_ind`, `building_svc`, `building_civic`, `building_waste`, `lot_props`,
+  `building_slab`, `building_work`, `building_ind`, `building_svc`, `building_civic`, `building_waste`,
+  `building_school`, `lot_props`,
   `props`, `smoke`: buildings, sites, their models (`building_svc`: the buildings the player places, keyed by
   `ModelKey::facility`, drawn over their whole lot, no yard, no construction site; `building_civic`: its fire, police
-  and health stations; `building_waste`: the refuse service's depot, landfill, recycling yard and incinerator),
+  and health stations; `building_waste`: the refuse service's depot, landfill, recycling yard and incinerator;
+  `building_school`: the primary school, the secondary school and the college),
   small props, chimney smoke and the smoke of fires. `glyphs` (a 5 x 7 lettering face drawn as
-  runs of quads) and `names` (invented shop, office, works and haulier names) give signs and plates real words.
+  runs of quads) and `names` (invented shop, office, works, haulier and school names) give signs and plates real
+  words.
 - `vehicles`, `vehicle_gen` (cars, the panel van, number plates), `lorry_gen` (removal vans, rigid and articulated
   lorries), `service_gen` (the fire engine, the police car, the ambulance, the refuse lorry), `people`, `person_gen`,
   `motion`: cars, vans, lorries, the services' vehicles and people on foot.
@@ -69,7 +79,9 @@ z-fight. Tests live in files of their own:
 - `lod_tests.rs`: near and middle building models cross-fade in a shared band.
 - in their modules: `building_civic::tests` (every station on its lot, its door near the sim's, each level of detail
   lighter), `building_waste::tests` (the same for the refuse buildings, the incinerator's chimney smoking; the
-  landfill's mound inside its cell, rising with the fill), `service_gen::tests` (each service vehicle at its class's
+  landfill's mound inside its cell, rising with the fill), `building_school::tests` (every school on its lot at every
+  level of detail and in 12 seeds, one door near the sim's on its front half, each level lighter),
+  `service_gen::tests` (each service vehicle at its class's
   size, its lights at every level), `emergency::tests` (ruins on their lot), `refuse::tests` (piles start after the
   overdue days and grow to the cap; bins and bags stand on the pavement before their lot).
 - `edge_tests.rs`: houses stay inside their lots (every seed, level, lot size, level of detail); the edge of town's
@@ -256,6 +268,38 @@ z-fight. Tests live in files of their own:
     night), the flue gas treatment and two silos, a 46 m chimney (`building_waste::CHIMNEY_H`, a steel band and
     platform, red lamps) with a smoke emitter, the duct into it, three storeys of offices at the door (ribbon windows,
     a glass entrance under a canopy on columns, a lit green sign panel), a lawn.
+- **Schools** (`building_school`, from `building_svc::model`; a made-up country German in its bones, names from
+  `names::school_name`: "GRUNDSCHULE AM TOR", "BRANDT-GYMNASIUM", "HOCHSCHULE LINDNER"; every lot used to its edges,
+  roofs kept a metre in so their eaves stay on the lot; only the main entrance is recorded as a door):
+  - primary school (`PrimarySchool`, 24 x 24 m): a school house of about 1900 across the front, 16 m by 9.5, in ochre,
+    cream or sand render or red brick (`OLD_RENDERS`, `OLD_BRICKS`), on a 1.1 m stone plinth with cellar windows, two
+    storeys of 3.9 m: tall six-pane windows in a regular grid in stone surrounds (keystones below, hoods above; real
+    openings near, `building_facade::window`), string courses, quoins, a cornice; the centre bay standing forward at
+    the door with steps, pilasters, the name cut in a stone panel over the door, three windows above, its own steep
+    gable with a round window and the year (1884-1911) in it; a steep red tiled hipped roof with two chimneys and a
+    ridge turret (a slate-hung lantern with a clock on each side, an open belfry with its bell, a green copper cap,
+    a gilt finial). The street side: a low wall with iron railings, stone gate piers at the path and at the passage on
+    the drive's side, the name on a blue enamel board at the gate, bicycles along the house in the passage, a plane
+    tree in the side garden. Behind, the asphalt schoolyard inside a green mesh fence: a plane tree (mottled trunk,
+    wide crown) with a ring of setts and benches, hopscotch (numbers near) and painted rings, a climbing frame with
+    a slide, and the gym hall (Turnhalle) of the same brick or render in a back corner, tall windows with round
+    lights over them, a gabled roof, a door under a small canopy;
+  - secondary school (`SecondarySchool`, 32 x 32 m): a block of the 1960s-70s across the front (three or four
+    storeys, render, ribbon windows over spandrel panels in the decade's orange, brown, olive or blue, a glazed
+    entrance under a deep canopy on posts, the name on the parapet, a stair tower with a slit of glass), the forecourt
+    on the drive's side with a bicycle shelter and a tree, hedges along the street, the board at the gate; behind,
+    worked out with the drive on the left and mirrored: a small pitch of artificial turf (lines, centre circle, goal
+    areas, two goals) and a two-lane sprint track beside it, the gym hall (render, a band of high windows, a coloured
+    band under its flat roof), the old school house of 1900 (the primary school's, two storeys, its ridge turret)
+    in the far corner, a plane tree with benches between the gym and the block, a mesh fence round it all;
+  - college (`College`, 40 x 32 m): a campus. The main hall to the street, either neoclassical (sandstone render,
+    a rusticated ground floor, pedimented windows, a portico of six columns on steps with the name cut in its
+    entablature and a pediment over it, a low hipped roof) or of the 1960s (white render, ribbon windows, a glazed
+    entrance hall of three storeys lit at night under a thin roof slab with the name on its edge); two three-storey
+    wings back from its ends (hipped roofs on the classic one, flat on the other); the quad between them, a mown
+    lawn with paths from its corners to a round bed, benches and four trees; the library closing it at the back (a
+    brick block of two tall storeys, slit windows between piers); a forecourt with a paved approach, lawns and trees,
+    a car park with marked bays at the drive, hedges, the name on a low stone slab at the gate, bicycles at a wing.
 - **Vehicles** (`vehicle_gen`, `lorry_gen`, `service_gen`): the types of a Western European street. Cars lofted from a side profile
   (`vehicle_gen::car_model`, `SHAPES`): the compact hatchback, the saloon, the five-door liftback, the compact
   crossover, the estate, the people carrier, and the panel van (high roof, short sloping bonnet, sliding side door;
@@ -458,6 +502,21 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   ui legend's colours); depots and tips in the service's colour with a white edge, a landfill filled from the back by
   `waste::fill_share` in a darker shade. Redrawn on a road or building change, when `waste.version` moves (at most
   once a second) and every 4 s anyway (piles grow with time).
+- `overlay`, education map (`OverlayMode::Service(Service::Education)`): the veil, every home a patch in its band
+  of `shared::school_band` (the worse of its primary and secondary reach, `education::reach`: green with a free place
+  within reach, amber within a catchment whose schools are full, red outside every catchment, grey with no school of
+  the level in town; the ui legend's colours), roads within a school's reach (`services::segment_response` within
+  `cover_s(Education)`, a primary school's catchment) in a light tint of the service's colour and grey beyond, every
+  school's lot in the service's colour with a white edge (amber once full), and 24 m over it (`GAUGE_Y`, above the
+  tallest school) a gauge: a ring on a dark rim that fills clockwise from the school's front by its places taken
+  (`education::taken` / `places`: a deep violet, amber once full, the rest white), so it reads from far off and
+  over the school's own walls and yards, which hide most of its lot. The bands come from a sweep over
+  the homes (`overlay::SchoolSweep`, `EDU_SWEEP_MS` = 0.5 ms a frame while the map is shown, a pass at most once a
+  second): a band asks every school for its reach, and on the European demo (1,538 homes) a pass costs 0.5-2 ms in
+  all, on `organic` (907 homes) 0.3-0.5 ms, so a city of 18,000 would take several milliseconds in one frame. The
+  map is redrawn when a pass changed a band, at a road or building change, and when a school's places taken change
+  (at most once a second); a redraw (roads, homes, schools) takes 1-5 ms in the debug build on those towns, as the
+  other services' maps do.
 - `overlay`, fire, police and health maps (`OverlayMode::Service` of an emergency service): the veil, roads in pieces
   of about 12 m coloured by the best station's estimated response (`services::segment_response` at the two ends,
   blended along), in the bands of `shared::cover_band` the ui legend names: green within `services::cover_s`, amber
@@ -766,5 +825,7 @@ gfx only draws what ui publishes.
   - a new world is meshed all at once (`FrameBudget::unlimited`).
 - The refuse bins' sweep (`refuse::SWEEP_MS`, 0.6 ms a frame) reads `waste::days_waiting` per building a chunk at a
   time and re-meshes only the chunks whose piles changed.
+- The education map's sweep (`overlay::EDU_SWEEP_MS`, 0.5 ms a frame) bands the homes (`shared::school_band`) a slice
+  at a time while the map is shown.
 - A loaded world's buildings spawn `FILL_PER_FRAME` (160) a frame, nearest the camera first, without grow animations
   or sites (all at once took 30-60 ms). Near models: at most 12 a frame. A road edit refits only nearby buildings.

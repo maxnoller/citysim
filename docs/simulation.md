@@ -447,7 +447,9 @@ half): always re-check ids held across frames.
   so a long vehicle's body keeps others off it all the way round. Entries from neighbouring lanes of one arm onto
   crossing ring lanes wait for each other's bodies (`Ring::arm_clear`); only an entry onto the inner ring lane also
   checks bodies against bodies on the outer lane it crosses, and a standing ring car short of a crossing does not
-  hold it.
+  hold it. A long vehicle entering from an inner lane swings over the lanes to its right as it turns in (ring entries
+  have no set-back lines): it waits while a vehicle in a lane to its right stands within `RING_LONG_SWEEP_M` (12 m)
+  of the line (`drive::entry`).
 - Lane by exit on two- and three-lane rings: the first exit, and any exit onto a road with one lane out, from the
   outer lane (on a grand ring the kerb lane's first exit is its slip lane); later exits from an avenue's inner lane
   use an inner ring lane (on three lanes the middle one for the second exit, the innermost for later ones; straight
@@ -908,7 +910,7 @@ special buildings need is here too: one catalogue, one placing rule, one model o
 for what going without does.
 
 - **The catalogue** (`services::CATALOGUE`, `Facility::spec() -> &Spec`; `Facility` variants are only appended): name,
-  blurb, `group` (`Group::{Power, Water, Parking}`, the drawer's pages), lot `size` in cells `[width along the front,
+  blurb, `group` (`Group::{Power, Water, Parking, Safety, Health, Waste, Education}`, the drawer's pages), lot `size` in cells `[width along the front,
   depth]`, where its `door` and its drive (`access`: the road connection) are along the front (0 left, 1 right, seen
   from the road), `price`, `upkeep` a day at full funding, `provides: Option<(Service, amount)>`, `needs: &[(Service,
   amount)]`, `store` (water towers), `fuel_per_unit` (dollars per unit-hour made), `pollution` (for the land-value
@@ -966,7 +968,7 @@ for what going without does.
     0.003, works 0.012, times `services::water_curve` (homes: a breakfast peak of 1.7 around 6:30, the evening 1.3,
     0.3 at night; workplaces as for power). A 10,000-resident town draws about 100 m³/h, 170 at breakfast.
   - `Reach::Road(m)` and `Reach::Area(m)`: `services::coverage_by_road(world, from, p, reach)` and
-    `coverage_by_area(providers, p, reach)`, for schools and parks to come (fire, police and health use
+    `coverage_by_area(providers, p, reach)`, for parks to come (fire, police, health, refuse depots and schools use
     `Reach::Response`: below).
   - `Reach::Spaces`: car parks and garages offer their spaces to everyone through `parking` (below).
   - Who needs what is `services::need(world, building, service, hour)`: placed buildings their `needs`; every other
@@ -990,7 +992,8 @@ for what going without does.
   `DIRTY_WATER_COMFORT` 0.4); the worst unmet share lowers demand (`demand_penalty`, `SHORTAGE_DEMAND_WEIGHT` 1.2); at
   midnight a day counts as short for a building that went without for `SHORT_DAY_SHARE` (25 %) of it, and households
   whose home was short `SHORT_LEAVE_DAYS` (2) days in a row move away with `SHORT_LEAVE_CHANCE` (0.3) a night.
-- **Read**: `world.services.lack(b) -> Lack` (`has(s)`, `dirty_water()`, `services()`), `supply_of(b) -> Supply {
+- **Read**: `world.services.lack(b) -> Lack` (a bit per networked service: `has(s)`, false for any other service;
+  `dirty_water()`, `services()`), `supply_of(b) -> Supply {
   lack, short_rounds, short_days }`, `services::facility_view(world, b) -> FacilityView { placed, spec, output: Output
   { available, used }, capacity, upkeep, stored, spaces, lack, connected }`, `totals(world, s) -> NetworkStat {
   supply, demand, served, consumers, short, import, export, stored, store, providers, connected, dirty }`,
@@ -1018,9 +1021,9 @@ for what going without does.
   | `Hospital` | 5 × 4 | $30,000 / $4,200 | 4 ambulances, 60 beds, care 1,000 m | 3,000 |
 
   Vehicles at funding: `round(vehicles × share)`, at least one. Their upkeep is a budget line each
-  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.72) is the share of
+  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.92) is the share of
   the old per-resident services figure the placed services now stand for (power 20 %, water and sewage 15 %, fire
-  10 %, police 8 %, health 7 %, refuse 12 %).
+  10 %, police 8 %, health 7 %, refuse 12 %, schools 20 %).
 - **Cover** (`Reach::Response(s)`, `cover`): a station's reach is the road travel time from its drive to every
   junction within `COVER_SEARCH_S` (600 s): each road at its limit times `SIREN_SPEED_FACTOR` (1.2), `COVER_NODE_S`
   (2.5 s) a junction. A response estimate is that time times the station's measured slowdown (`StationLog::slowdown`:
@@ -1100,10 +1103,73 @@ for what going without does.
   `WASTE_HOME_DAYS` loses `WASTE_COMFORT` (0.25) of its comfort. Nothing during the town's grace. A landfill fouls the
   ground (`GROUND_PER_LANDFILL`, more as it fills) and, like every waste facility, is a bad neighbour for land value
   (stations of fire, police and health are not).
+- **The street index** (which buildings each street's bins are emptied from: `waste::ensure_streets`, derived, never
+  saved) follows the change log: a road change finds every building's street again, a building change only the
+  buildings round its area (`waste::street_index_is_fresh` checks it against a fresh look, tests). It is a pure
+  function of the roads and buildings, so a loaded world finds what the running one has whenever it looks.
 - **Read**: `waste::rounds`, `round_of_vehicle`, `waste_view` (made a day, today's and yesterday's `WasteDay`,
   overdue share, lorries, landfill held and room), `lorries`, `fill_share`, `pile`, `days_waiting`, `rate`,
   `waste_at`; `world.services.waste.{filled, bunker, taken, version}`.
 - Saved in extension block 21 (`waste::WasteSave`). A save without it: its bins fill from its load.
+
+### Schools and education (`services::education`)
+
+- **Schools** (`Group::Education`, `Service::Education`; `Spec::places` at full funding, `Facility::school_level()`):
+
+  | Facility | Lot | Price / upkeep | Places, ages, staff | Unlock |
+  |---|---|---|---|---|
+  | `PrimarySchool` | 3 × 3 | $12,000 / $1,100 | 360, six to ten, 22 staff | 0 |
+  | `SecondarySchool` | 4 × 4 | $26,000 / $2,300 | 700, eleven to seventeen, 45 staff | 1,500 |
+  | `College` | 5 × 4 | $48,000 / $3,800 | 900, eighteen to twenty-one, 70 staff | 6,000 |
+
+  Places scale with funding (`education::places`); a lower funding takes no pupil out, it only stops new ones. Their
+  upkeep is the schools budget line (`civic[4]`).
+- **Calendar.** One in-game day is a year of a life (`SCHOOL_AGES` [[6, 10], [11, 17], [18, 21]]). A pupil finishes a
+  school after attending `SCHOOL_DAYS` ([3, 4, 3]) school days there and leaves with that level when too old for it
+  (`Citizen::education`: `Education::{None, Primary, Secondary, Higher}`, `name()`, `index()`). A college takes only
+  those who finished secondary school.
+- **Catchment.** A school is a station of the cover model (`cover`): its reach is the road time from its drive, worked
+  out when it is placed and again where a road edit touched it. Its catchment is the homes within
+  `SCHOOL_CATCHMENT_S` ([120, 220, 600] s: primary, secondary, college) by road, the measured slowdown included.
+- **Places** (at night, with the household's review, `life::night` → `education::review`): a child of school age
+  without a place gets one at the school of the right level with room nearest home by road among those whose
+  catchment takes the home; one without is counted (`SchoolDay::without_place`, primary and secondary). A pupil past
+  the school's ages leaves it, with the level if finished (`SchoolDay::finished`). A citizen who leaves town or dies
+  gives the place up.
+- **The school day.** Monday to Friday (`education::school_day(day)`; day 1 is a Monday, as the calendar shows).
+  Lessons begin at `SCHOOL_START_H` (8:00) plus up to `SCHOOL_START_SPREAD_H` (0.5 h) by habit; a pupil leaves home
+  their expected trip before that and `COMMUTE_LEAD_H` more (`day::expected_school_ticks`: the last trip to school,
+  kept in `Citizen::commute_ticks` for pupils without a job, × `COMMUTE_TIME_MARGIN`; before the first, the estimate
+  on foot where they would walk it, else by road or off screen; at most `SCHOOL_TRIP_MAX_H`, 4.5 h, since a school
+  minutes away on foot is hours of the game's clock away, as a commute is). Pupils walk alone (`day::mode`, the walking
+  rule up to `WALK_MAX_H`), else go off the map (`NoCar`: a lift or a school bus, for public transport to take over),
+  young adults by car if they have one. A pupil who has not set off by `SCHOOL_LATE_H` (9:30) stays home that day; the
+  ill stay home. At school they count as at work (`Activity::Working`) until `SCHOOL_END_H` (14:00, college an hour
+  later), then go home alone. A day counts as attended on arrival (`Pupil::attended`, `SchoolDay::attended`).
+- **Jobs ask for education** (`Education::for_tier`: basic work none, skilled work secondary school, professional work
+  a college; `life::jobs`): a job seeker takes only vacancies they are educated for, so an uneducated town cannot fill
+  its skilled and professional jobs (commuters from outside do). The college-educated leave basic work to others
+  while they have been out of work under `PICKY_DAYS` (2) and the town's unemployment is under
+  `PICKY_UNEMPLOYMENT` (4 %). A building levels up to work that asks for more only while at least a quarter of its
+  workers have that education (`effects::can_upgrade`).
+- **Newcomers** bring an education by their seed (no random draw): adults by `NEWCOMER_EDUCATION` ([0.04, 0.16, 0.45,
+  0.35]: none, primary, secondary, college), the young as far as their age took them; children born in town have
+  none until they finish a school.
+- **Land value**: within a primary or a secondary school's catchment the land gains (`land::Hooks::schools`, 0.5 for
+  each, weighted `VALUE_SCHOOLS`). It is read from a grid of 64 m cells (`cover::schools_at`, derived, never saved),
+  worked out again when a school or its reach changes, and only round a road edit's area otherwise.
+- **The scripted player** places schools where homes lie outside every catchment of a level or its schools are full
+  (`scenarios::keep_schools`, hourly from `keep_services`): a primary school from 400 residents, a secondary from
+  2,000, a college from 7,000, at most `1 + residents / [3,500, 8,000, 30,000]` of each.
+- **Read**: `education::places(world, b)`, `taken`, `catchment_s(facility)`, `in_catchment(world, level, home)`,
+  `reach(world, level, home) -> SchoolReach::{NoSchool, Beyond, Full, Free(school)}` (a pass over the town's schools:
+  the education map and the panels), `school_of(world, citizen)`, `at_school(world, citizen, b)`, `level_for_age`,
+  `school_day`, `school_view(world) -> SchoolView { today, yesterday, taken, places, schools (per level), adults (by
+  education), of_age, pupils (primary and secondary), students (college), open_for_want }` (a pass over the citizens:
+  a few times a second at most); `world.services.schools.{pupils, today, yesterday}` (`Pupil { school, level, attended,
+  last_day }`, `SchoolDay { attended, finished, without_place }`).
+- Saved in extension block 24 (`education::SchoolsSave`). A save without it: no pupils (children get places the next
+  night), and its people get the education newcomers bring (`education::educate_older_save`).
 
 ## Zoning (`zoning`)
 
@@ -1343,7 +1409,8 @@ for what going without does.
   edge; fouled by untreated sewage let in upstream, `land::foul_at` over `services::Services::river` against
   `RIVER_FOUL_M3H`, its bank loses `VALUE_FOUL` instead), shops, work and the town centre within reach, plus the hooks
   (`land::Hooks`: power and water coverage, the fields' `Served` layer: buildings served with both within
-  `REACH_SERVED_M`, half with one; schools and public transport in `Hooks::at`, nothing provides them yet; weighted
+  `REACH_SERVED_M`, half with one; schools: within a primary or secondary school's catchment, `cover::schools_at`;
+  public transport in `Hooks::at`, nothing provides it yet; weighted
   `VALUE_SERVICES`, `VALUE_SCHOOLS`, `VALUE_TRANSIT`), less noise (`NOISE_QUIET_DB` .. `NOISE_LOUD_DB`), air
   (`AIR_CLEAN` .. `AIR_BAD`), ground (`GROUND_OK` .. `GROUND_BAD`) and a works next door (industry, and placed plants,
   treatment works, outfalls and pumps, running or not).
@@ -1410,7 +1477,8 @@ for what going without does.
   `SHOP_START_H` 8-9.5; shifts of `SHIFT_H` 8.5 h (part-time 4), personal spread ±1.8 h, daily wobble ±0.4 h, two days
   off a week. The late shop shift (`LATE_SHIFT_SHARE` 0.35) starts `LATE_SHIFT_OFFSET_H` (4 h) later with a narrow
   spread; `NIGHT_SHIFT_SHARE` (0.08) of industry works nights. Workers leave home their last commute's door-to-door
-  time (`Citizen::commute_ticks`, × 1.1) plus a little before the shift.
+  time (`Citizen::commute_ticks`, × 1.1) plus a little before the shift. Pupils go to school on weekdays (Schools and
+  education, above).
 - Shopping between 08:00 and 19:30 (`SHOP_OPEN_H`, `SHOP_CLOSE_H`) when the household has under a day of goods; no
   setting off to arrive in the last quarter hour, a shop found shut sends the shopper home.
 - Leisure: nights out when the need is high, between 10:00 and 19:00 setting off (`LEISURE_CLOSE_H`), venues close at
@@ -1426,7 +1494,8 @@ for what going without does.
   `DOWNSTAIRS_S` (40 s). `People::modes_today` / `modes_yesterday` count citizens' trips by `TravelMode` (drivers, not
   their passengers; a household moving in once).
 - Without a free car an adult rides with a member going to a workplace nearby (`CARSHARE_WINDOW_H`,
-  `CARSHARE_RADIUS_M`) or travels off screen (`NoCar`); children travel only as passengers or walk with an adult.
+  `CARSHARE_RADIUS_M`) or travels off screen (`NoCar`); children travel only as passengers or walk with an adult,
+  but for the trips to and from school, which pupils make alone.
 - Goods: shops order a truck (`TRUCK_LOAD` 50) when stock falls below half; deliveries come from a nearby factory with
   workers or (`GOODS_IMPORT_SHARE` 0.1, and always without industry) through the highway; industry exports
   (`EXPORT_TRIPS_PER_INDUSTRIAL_JOB_PER_DAY`). Goods traffic peaks between the rush hours.
@@ -1539,8 +1608,8 @@ for what going without does.
   `SIGNAL_UPKEEP_PER_DAY` $80 per signalled junction, roundabout upkeep; the services still run for the city by the
   resident (police, fire, health, schools, waste): $3.6 per resident (`SERVICES_COST_PER_RESIDENT_PER_DAY`), plus up
   to $1.5 more per resident as the city grows (half of it at 12,000 residents), plus density by home level [0, 0.4,
-  1.0], all scaled by the service level and by `1 - SERVICES_RUN_BY_PLAYER` (0.35: the part power, water and sewage
-  stood for, which the player now runs); and the services the player runs, `lines: ServiceLines { upkeep: [power,
+  1.0], all scaled by the service level and by `1 - SERVICES_RUN_BY_PLAYER` (0.92: the part the services the player
+  now runs stood for, see "Fire, police and health"); and the services the player runs, `lines: ServiceLines { upkeep: [power,
   water, sewage, parking], fuel, import: [power, water, sewage], export }` (`costs()`, `of(service)`;
   `economy::service_lines(world)`): the placed buildings' upkeep at their funding, the fuel burnt and what the highway
   connection brought in today. `Budget::services` is all of them; power sold at the highway is income
@@ -1649,9 +1718,10 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 22 for the standard map and block 23
-  (`EXTENSION_VERSION`) for a larger one: 23 is 22 plus the map's size in cells; a save without it is of the standard
-  map. The load reads the size first (`save::map_of`), before anything is checked against the map. Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 24 (`EXTENSION_VERSION`): 23 is 22 plus the map's
+  size in cells (the builds before schools wrote it for larger maps only, block 22 for the standard one), 24 is 23
+  plus schools; a save without 23 or 24 is of the standard map. The load reads the size first (`save::map_of`), before
+  anything is checked against the map. Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1707,7 +1777,13 @@ for what going without does.
   22. Block 21 plus refuse (`services::waste::WasteSave`: when each street was emptied, the service's start, rounds
       under way, landfills' and bunkers' tonnes, today's intake per tip, the grid of overdue refuse, today's and
       yesterday's figures); checked by `save::check::waste`. A save without it: its bins fill from its load.
-- What loads: format 7 with any block 1-14 or 16-22 (a block older than 6 leaves walks timed off screen); before block
+  23. Block 22 plus the map's size in cells (`World::map`).
+  24. Block 23 plus schools (`services::education::SchoolsSave`: every pupil's school, level, days attended and last
+      day; today's and yesterday's figures; a list of citizens' education, empty as this build writes it, for a body
+      written as an older build would). Citizens' education is in the body. Checked by `save::check::schools`
+      (`Damage::Services`: more pupils than citizens, a pupil of no level or from a future day, an education out of
+      range). A save without it: no pupils, its people get the education newcomers bring.
+- What loads: format 7 with any block 1-14 or 16-24 (a block older than 6 leaves walks timed off screen); before block
   18 the block grids are found again (`blocks::derive_faces`; a face whose blocks are on the plan from any of its
   streets is as laid; a format-7 save from before block grids gets its faces' blocks remade: zones move onto the new
   cells, buildings onto the new lots). Format 6 loads with the same body; its zoning is remade (`blocks::renew_all`:

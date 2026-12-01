@@ -28,6 +28,18 @@
 //! service's colour with a white edge, a landfill filled from the back by how full it is (`waste::fill_share`,
 //! darker). Redrawn at a road or building change, when `waste.version` moves (at most once a second) and every few
 //! seconds anyway.
+//!
+//! The education map (`OverlayMode::Service(Service::Education)`): every home a patch in the band of
+//! `shared::school_band` (the worse of its primary and secondary reach: green with a free place within reach, amber
+//! within a catchment whose schools are full, red outside every catchment, grey with no school of the level in town);
+//! roads within a school's reach (`services::segment_response` within `cover_s(Education)`, a primary school's
+//! catchment) tinted lightly in the service's colour, the rest grey; every school's lot in the service's colour with a
+//! white edge, and high over it a ring that fills round from its front by the places taken (`education::taken` /
+//! `places`: a deep shade, amber once full, the rest white), so it reads from far off and over the school's walls. The
+//! homes' bands come from a sweep over the homes, `EDU_SWEEP_MS` a frame while the map is shown, a pass at most every
+//! `EDU_PASS_S` (a band asks every school for its reach: the 1,500 homes of the European demo take 0.5-2 ms, a bigger
+//! town more). The map is redrawn when a pass changed a band, at a road or building change, and when a school's places
+//! taken or places change (at most once a second).
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -37,7 +49,8 @@ use super::mesh_util::MeshBuilder;
 use super::palette::{self, lin, mix};
 use super::road_geom::{self, LiveLayout};
 use crate::shared::{
-    CARE_SRGB, CONGESTION_BUSY, CONGESTION_JAM, CRIME_SRGB, GameSet, OverlayMode, SimWorld, cover_band, waste_band,
+    CARE_SRGB, CONGESTION_BUSY, CONGESTION_JAM, CRIME_SRGB, GameSet, OverlayMode, SchoolBand, SimWorld, cover_band,
+    school_band, waste_band,
 };
 
 const REFRESH_SECS: f32 = 0.25;
@@ -71,7 +84,7 @@ impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (follow_map, draw_traffic, draw_parking, draw_service).in_set(GameSet::Render),
+            (follow_map, draw_traffic, draw_parking, draw_service, draw_education).in_set(GameSet::Render),
         );
     }
 }
@@ -438,6 +451,7 @@ pub fn service_color(s: citysim_sim::Service) -> Color {
         citysim_sim::Service::Police => Color::srgb_u8(0x3f, 0x6f, 0xd8),
         citysim_sim::Service::Health => Color::srgb_u8(0x4c, 0xb8, 0x8a),
         citysim_sim::Service::Waste => Color::srgb_u8(0xb0, 0x8a, 0x4e),
+        citysim_sim::Service::Education => Color::srgb_u8(0xa8, 0x7f, 0xe0),
     }
 }
 
@@ -697,6 +711,12 @@ fn draw_service(
         *last = None;
         return;
     };
+    if s == citysim_sim::Service::Education {
+        // (`draw_education` draws it on the same entity.)
+        tint_vis.set_if_neq(Visibility::Hidden);
+        *last = None;
+        return;
+    }
     let w = &sim.world;
     let now = time.elapsed_secs();
     let key = (sim.generation, w.versions.roads, w.versions.buildings, Some(s));
@@ -745,6 +765,280 @@ fn draw_service(
                 .entity(e)
                 .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
         }
+    }
+}
+
+/// The education map's sweep over the homes: milliseconds a frame, and how often a pass starts (seconds).
+const EDU_SWEEP_MS: f64 = 0.5;
+const EDU_PASS_S: f32 = 1.0;
+
+/// The homes' bands on the education map, worked out a slice of homes a frame (see the module docs).
+#[derive(Default)]
+struct SchoolSweep {
+    generation: Option<u64>,
+    bands: std::collections::HashMap<citysim_sim::BuildingId, SchoolBand>,
+    /// Homes still to look at in this pass.
+    todo: Vec<citysim_sim::BuildingId>,
+    pass_started: f32,
+    /// A band changed in this pass.
+    changed: bool,
+    /// What this pass's work cost so far, milliseconds, and the homes it banded.
+    pass_ms: f64,
+    pass_homes: usize,
+}
+
+impl SchoolSweep {
+    /// Work for `budget`; true when a pass ended that changed a band (or the first pass ended).
+    fn run(
+        &mut self,
+        world: &citysim_sim::World,
+        generation: u64,
+        now: f32,
+        budget: super::budget::FrameBudget,
+    ) -> bool {
+        if self.generation != Some(generation) {
+            *self = SchoolSweep {
+                generation: Some(generation),
+                pass_started: f32::NEG_INFINITY,
+                changed: true,
+                ..default()
+            };
+        }
+        if self.todo.is_empty() {
+            if now - self.pass_started < EDU_PASS_S {
+                return false;
+            }
+            self.pass_started = now;
+            self.todo = world
+                .buildings
+                .iter()
+                .filter(|(_, b)| b.has_homes() && !b.is_placed())
+                .map(|(id, _)| id)
+                .collect();
+            // (Popped from the back: the first homes first.)
+            self.todo.reverse();
+            self.pass_ms = 0.0;
+            self.pass_homes = 0;
+            if self.todo.is_empty() {
+                let had = !self.bands.is_empty();
+                self.bands.clear();
+                return had;
+            }
+        }
+        let t0 = std::time::Instant::now();
+        while let Some(id) = self.todo.pop() {
+            if world.buildings.contains_key(id) {
+                let band = school_band(world, id);
+                if self.bands.insert(id, band) != Some(band) {
+                    self.changed = true;
+                }
+                self.pass_homes += 1;
+            }
+            if budget.spent() {
+                break;
+            }
+        }
+        self.pass_ms += t0.elapsed().as_secs_f64() * 1000.0;
+        if !self.todo.is_empty() {
+            return false;
+        }
+        debug!(
+            "education map: {} homes banded in {:.2} ms",
+            self.pass_homes, self.pass_ms
+        );
+        // Homes gone since.
+        let before = self.bands.len();
+        self.bands
+            .retain(|&id, _| world.buildings.get(id).is_some_and(|b| b.has_homes()));
+        std::mem::take(&mut self.changed) || self.bands.len() != before
+    }
+}
+
+/// The education map's places taken round a school's lot (a deep shade of the service's colour).
+const SCHOOL_TAKEN: Color = Color::srgb(0.30, 0.17, 0.55);
+
+/// Height of the education map's gauges over the schools (above the tallest school, its ridge turret's finial).
+const GAUGE_Y: f32 = 24.0;
+
+/// A gauge ring of outer radius `r1` round `c`, high over the ground: the first `share` of it from `front` round
+/// clockwise (seen from above) in `fill`, the rest white, on a dark rim.
+fn gauge(m: &mut MeshBuilder, c: Vec2, front: Vec2, r1: f32, share: f32, fill: Color) {
+    let n = 40;
+    let r0 = r1 - (r1 * 0.3).clamp(1.6, 2.6);
+    let a0 = front.y.atan2(front.x);
+    let at = |t: f32, r: f32, y: f32| {
+        // (The angle grows from +x towards +z: clockwise seen from above, north up.)
+        let a = a0 + t * std::f32::consts::TAU;
+        Vec3::new(c.x + r * a.cos(), y, c.y + r * a.sin())
+    };
+    let rim = lin(Color::srgb(0.16, 0.15, 0.2));
+    for k in 0..n {
+        let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+        m.quad_up(
+            [
+                at(t0, r0 - 0.35, GAUGE_Y - 0.05),
+                at(t1, r0 - 0.35, GAUGE_Y - 0.05),
+                at(t1, r1 + 0.35, GAUGE_Y - 0.05),
+                at(t0, r1 + 0.35, GAUGE_Y - 0.05),
+            ],
+            rim,
+        );
+        // The piece the share covers, then the rest.
+        let cut = ((share - t0) / (t1 - t0)).clamp(0.0, 1.0);
+        let tc = t0 + (t1 - t0) * cut;
+        for (u0, u1, col) in [(t0, tc, fill), (tc, t1, Color::WHITE)] {
+            if u1 - u0 > 1e-5 {
+                m.quad_up(
+                    [
+                        at(u0, r0, GAUGE_Y),
+                        at(u1, r0, GAUGE_Y),
+                        at(u1, r1, GAUGE_Y),
+                        at(u0, r1, GAUGE_Y),
+                    ],
+                    lin(col),
+                );
+            }
+        }
+    }
+}
+
+/// The schools' places taken and places, by school: what the map's fill shows.
+fn school_fills(world: &citysim_sim::World) -> Vec<(citysim_sim::BuildingId, u32, u32)> {
+    use citysim_sim::services::education;
+    world
+        .buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_some_and(|p| p.facility.school_level().is_some()))
+        .map(|(id, _)| (id, education::taken(world, id), education::places(world, id)))
+        .collect()
+}
+
+/// The education map's mesh (see the module docs).
+fn education_patches(
+    world: &citysim_sim::World,
+    layout: &LiveLayout,
+    bands: &std::collections::HashMap<citysim_sim::BuildingId, SchoolBand>,
+) -> MeshBuilder {
+    use citysim_sim::services::{self, education};
+    use citysim_sim::{BuildingId, Service};
+    let mut m = MeshBuilder::new();
+    let ok = service_color(Service::Education);
+    let grey = Color::srgb(0.55, 0.57, 0.6);
+    let reach = services::cover_s(Service::Education);
+    let schools = world
+        .buildings
+        .values()
+        .any(|b| b.placed.is_some_and(|p| p.facility.school_level().is_some()));
+    for g in layout.segs() {
+        let Some(id) = g.id else { continue };
+        let (t0, t1) = g.span();
+        if t1 - t0 < 0.1 {
+            continue;
+        }
+        let near = schools
+            && services::segment_response(world, Service::Education, id)
+                .iter()
+                .any(|r| r.is_some_and(|t| t <= reach));
+        let col = if near { mix(ok, Color::WHITE, 0.45) } else { grey };
+        let h = g.style.h * 0.35;
+        road_geom::strip(&mut m, &g.frame, t0, t1, -h, h, STRIP_Y, lin(col));
+    }
+    let inset = |b: &citysim_sim::Building, k: f32| {
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        q.map(|p| p + (c - p).normalize_or_zero() * k)
+    };
+    let up = |q: [Vec2; 4], y: f32| q.map(|v| Vec3::new(v.x, y, v.y));
+    let rgb = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
+    // Homes in their band (those the sweep has not reached yet are left out).
+    let mut ids: Vec<(&BuildingId, &SchoolBand)> = bands.iter().collect();
+    ids.sort_by_key(|x| *x.0);
+    for (&id, &band) in ids {
+        let Some(b) = world.buildings.get(id) else { continue };
+        m.quad_up(up(inset(b, 1.0), STRIP_Y + 0.02), lin(rgb(band.srgb())));
+    }
+    // The schools: the lot in the service's colour with a white edge (amber once full), and over it, above the
+    // roofs, a ring that fills round from the front by the places taken: it reads from far off and over the school's
+    // own walls and yards.
+    for (id, b) in world.buildings.iter() {
+        if !b.placed.is_some_and(|p| p.facility.school_level().is_some()) {
+            continue;
+        }
+        let (taken, places) = (education::taken(world, id), education::places(world, id));
+        let full = places > 0 && taken >= places;
+        let share = if places == 0 {
+            0.0
+        } else {
+            (taken as f32 / places as f32).clamp(0.0, 1.0)
+        };
+        let edge = if full {
+            rgb(SchoolBand::Full.srgb())
+        } else {
+            Color::WHITE
+        };
+        m.quad_up(up(inset(b, 0.5), STRIP_Y + 0.02), lin(edge));
+        m.quad_up(up(inset(b, 1.8), STRIP_Y + 0.04), lin(ok));
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        let front = ((q[0] + q[1]) * 0.5 - c).normalize_or(Vec2::Y);
+        let r1 = (q[0].distance(q[1]).min(q[1].distance(q[2])) * 0.3).clamp(5.0, 10.0);
+        gauge(&mut m, c, front, r1, share, if full { edge } else { SCHOOL_TAKEN });
+    }
+    m
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn draw_education(
+    mut commands: Commands,
+    mode: Res<OverlayMode>,
+    sim: Res<SimWorld>,
+    time: Res<Time<Real>>,
+    shared: Res<super::roads::SharedLayout>,
+    mut sweep: Local<SchoolSweep>,
+    mut last: Local<Option<((u64, u64, u64), Vec<(citysim_sim::BuildingId, u32, u32)>, f32)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut q: Query<Entity, With<ServicePatches>>,
+) {
+    if *mode != OverlayMode::Service(citysim_sim::Service::Education) {
+        *last = None;
+        return;
+    }
+    let _t = crate::gfx::dev::systimes::time("overlay::draw_education");
+    let Ok(entity) = q.single_mut() else { return };
+    let w = &sim.world;
+    let now = time.elapsed_secs();
+    let budget = super::budget::FrameBudget::start(EDU_SWEEP_MS);
+    let swept = sweep.run(w, sim.generation, now, budget);
+    let key = (sim.generation, w.versions.roads, w.versions.buildings);
+    let fills = school_fills(w);
+    let due = match &*last {
+        None => true,
+        // (Schools send no vehicles: their reach changes with the roads alone.)
+        Some((k, f, at)) => *k != key || swept || (*f != fills && now - at >= EMERGENCY_FOLLOW_S),
+    };
+    if !due {
+        return;
+    }
+    *last = Some((key, fills, now));
+    // (Drawn over the shared road layout once it follows these roads.)
+    if shared.key != Some(sim.key(w.versions.roads)) {
+        *last = None;
+        return;
+    }
+    let l = &shared.live;
+    let t0 = std::time::Instant::now();
+    let m = education_patches(w, l, &sweep.bands);
+    debug!(
+        "education map: drawn in {:.2} ms ({} homes)",
+        t0.elapsed().as_secs_f64() * 1000.0,
+        sweep.bands.len()
+    );
+    if m.is_empty() {
+        commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
+    } else {
+        commands
+            .entity(entity)
+            .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
     }
 }
 

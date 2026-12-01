@@ -207,9 +207,18 @@ fn a_town_saved_before_road_widths_loads_with_its_lots_and_widens_only_what_is_r
     assert!(w.services.waste.rounds.is_empty());
     w.services.waste = Default::default();
     w.services.waste.epoch = w.time.tick;
+    // (Nor schools: no pupils, and its people's education as newcomers'.)
+    w.services.schools = Default::default();
+    let before: Vec<Education> = w.citizens.values().map(|c| c.education).collect();
     let old = save::save_with_extension(&w, 7, 17);
     let mut l = World::load(&old).expect("loads");
     assert!(l.roads.segments.values().all(|s| s.legacy_reserve));
+    let after: Vec<Education> = l.citizens.values().map(|c| c.education).collect();
+    for (c, (a, b)) in w.citizens.values_mut().zip(before.iter().zip(&after)) {
+        // (Only the uneducated may gain one.)
+        assert!(b >= a);
+        c.education = *b;
+    }
     assert!(l == w, "{}", diff(&w, &l));
     for _ in 0..2 * HOUR {
         w.step();

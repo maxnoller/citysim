@@ -129,7 +129,7 @@ pub const VALUE_SHOPS: f32 = 0.18;
 pub const VALUE_WORK: f32 = 0.14;
 pub const VALUE_CENTRE: f32 = 0.16;
 /// What city services (power and water within reach), schools and public
-/// transport add (`land::Hooks`; schools and transit not built yet).
+/// transport add (`land::Hooks`; transit not built yet).
 pub const VALUE_SERVICES: f32 = 0.10;
 pub const VALUE_SCHOOLS: f32 = 0.06;
 pub const VALUE_TRANSIT: f32 = 0.08;

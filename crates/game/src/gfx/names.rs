@@ -176,6 +176,43 @@ pub fn haulier_name(seed: u32) -> String {
     }
 }
 
+/// What a school is named after: places and trees of the town (invented, no real school's name).
+const SCHOOL_PLACES: [&str; 12] = [
+    "AM LINDENHOF",
+    "AM TOR",
+    "AM RING",
+    "AN DER BRÜCKE",
+    "AM MARKT",
+    "AM HOLZTOR",
+    "AM WALL",
+    "AN DEN EICHEN",
+    "AM STADTPARK",
+    "AM KIRCHPLATZ",
+    "AM MÜHLBACH",
+    "AN DER WEIDE",
+];
+
+/// The name at a school's gate from its level (1 primary, 2 secondary, 3 college) and a seed: "GRUNDSCHULE AM
+/// TOR", "BRANDT-SCHULE", "GYMNASIUM AM RING", "HOCHSCHULE LINDNER".
+pub fn school_name(level: u8, seed: u32) -> String {
+    let h = hash(seed ^ 0x3c6e_f372);
+    let place = pick(&SCHOOL_PLACES, h >> 4);
+    let family = pick(&FAMILIES, h >> 12);
+    match (level, h % 4) {
+        (1, 0) => format!("{family}-SCHULE"),
+        (1, 1) => format!("SCHULE {place}"),
+        (1, _) => format!("GRUNDSCHULE {place}"),
+        (2, 0) => format!("{family}-GYMNASIUM"),
+        (2, 1) => format!("REALSCHULE {place}"),
+        (2, 2) => format!("GESAMTSCHULE {family}"),
+        (2, _) => format!("GYMNASIUM {place}"),
+        (_, 0) => format!("HOCHSCHULE {family}"),
+        (_, 1) => format!("AKADEMIE {place}"),
+        (_, 2) => format!("KOLLEG {place}"),
+        _ => format!("FACHHOCHSCHULE {family}"),
+    }
+}
+
 /// The name on a removal firm's van from a seed ("UMZÜGE LORENZ").
 pub fn removal_name(seed: u32) -> String {
     let h = hash(seed ^ 0x846c_a68b);
@@ -207,6 +244,10 @@ mod tests {
             assert!(ok(&works_name(seed)));
             assert!(ok(&haulier_name(seed)));
             assert!(ok(&removal_name(seed)));
+            for level in 1..=3 {
+                let n = school_name(level, seed);
+                assert!(ok(&n) && n.chars().count() <= 26, "{n}");
+            }
         }
     }
 

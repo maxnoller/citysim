@@ -753,6 +753,12 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "How long refuse has waited at every building, the depots and the tips, and how full the \
                      landfills are.",
                 ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Education),
+                    "Education",
+                    "Which homes have a school with room within reach, which are too far and where the schools are \
+                     full.",
+                ),
             ] {
                 let fire = mode == OverlayMode::Service(citysim_sim::Service::Fire);
                 map_item(
@@ -891,6 +897,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             }
             cover_legend(l, fonts);
             waste_legend(l, fonts);
+            school_legend(l, fonts);
             l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
             for (c, name, what) in [
                 (t::POSITIVE, "Served", "has what it needs"),
@@ -1188,6 +1195,71 @@ fn waste_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     ));
 }
 
+/// The education map's legend: what a home has of schools (the bands gfx paints the homes with,
+/// `shared::school_band`: the worse of primary and secondary), the schools with their ring of places taken and the
+/// roads they reach, and a line on the children without a place today.
+fn school_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    use crate::shared::SchoolBand;
+    let show = ShowWhen::SchoolMap;
+    let row = |l: &mut ChildSpawnerCommands, swatch: Color, square: bool, name: &str, what: &str| {
+        l.spawn((
+            layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(9),
+                ..default()
+            }),
+            show,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                layout(Node {
+                    width: px(if square { 12.0 } else { 26.0 }),
+                    height: px(if square { 12.0 } else { 7.0 }),
+                    margin: UiRect::horizontal(px(if square { 7.0 } else { 0.0 })),
+                    ..default()
+                }),
+                BackgroundColor(swatch),
+            ));
+            r.spawn((
+                label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                Node {
+                    width: px(78),
+                    ..default()
+                },
+            ));
+            r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+        });
+    };
+    l.spawn((
+        caps(fonts, "A school place for a home", t::FONT_CAP, t::TEXT_MUTED),
+        show,
+    ));
+    for band in SchoolBand::ALL {
+        let (name, what) = crate::ui::education::band_words(band);
+        let [r, g, b] = band.srgb();
+        row(l, Color::srgb(r, g, b), false, name, what);
+    }
+    l.spawn((caps(fonts, "Schools and their reach", t::FONT_CAP, t::TEXT_MUTED), show));
+    let c = t::service_color(citysim_sim::Service::Education);
+    row(l, c, true, "Schools", "the ring fills as places are taken");
+    row(
+        l,
+        t::alpha(c, 0.55),
+        false,
+        "Reach",
+        "roads within a primary school's catchment",
+    );
+    l.spawn((
+        paragraph(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
+        TrayLabel::SchoolNote,
+        show,
+        Node {
+            width: px(260),
+            ..default()
+        },
+    ));
+}
+
 /// The catalogue of buildings to place: a group switch (power, water and sewage, parking), the buildings of the
 /// group (a locked one hatched until the town is big enough), the rotate key, and the group's network at a glance.
 pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
@@ -1230,6 +1302,10 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             icon::TRASH,
                             "Refuse lorries on rounds from a depot, and where it goes: buried, burnt or sorted again.",
                         ),
+                        Group::Education => (
+                            icon::SCHOOL,
+                            "Primary and secondary schools and a college: places for the children and young people near them.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1256,8 +1332,9 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     } else {
                         format!("{} · {}/day", format::money(spec.price), format::money(spec.upkeep))
                     });
-                    if let Some(d) =
-                        crate::ui::civic::facility_detail(spec).or_else(|| crate::ui::waste::facility_detail(spec))
+                    if let Some(d) = crate::ui::civic::facility_detail(spec)
+                        .or_else(|| crate::ui::waste::facility_detail(spec))
+                        .or_else(|| crate::ui::education::facility_detail(spec))
                     {
                         tip = tip.detail(d);
                     }
@@ -1485,5 +1562,8 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Landfill => "Landfill",
         F::RecyclingYard => "Recycling",
         F::Incinerator => "Burner",
+        F::PrimarySchool => "Primary",
+        F::SecondarySchool => "Secondary",
+        F::College => "College",
     }
 }

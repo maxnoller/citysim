@@ -351,6 +351,9 @@ fn handle_actions(
                         OverlayMode::Service(citysim_sim::Service::Health) => {
                             OverlayMode::Service(citysim_sim::Service::Waste)
                         }
+                        OverlayMode::Service(citysim_sim::Service::Waste) => {
+                            OverlayMode::Service(citysim_sim::Service::Education)
+                        }
                         OverlayMode::Service(_) => OverlayMode::Transit,
                         OverlayMode::Transit => OverlayMode::None,
                     },

@@ -152,8 +152,10 @@ signalled junction (avenues and a street, so lamps, signals and road furniture s
 lot size in 8 seeds, once per level of detail, and the forms the zones' defaults do not show (houses, pairs, the
 slab block); every vehicle (near, mid and far, half of them braking); trees and bushes; props; building sites; the
 street furniture on a strip of pavement (the continental signs, a near-side signal, the lamps by road kind, bollards,
-cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross). Models skip
-`VisibilityRange`, so every level shows at any distance. The world is held paused so nothing moves between shots.
+cycle stands, a bench and bin, a tree in its grate, the bus stop, a square's fountain and market cross); the services'
+buildings the player places (the stations, the refuse service's buildings, the schools: no named views, the poses are
+in `docs/graphics.md`). Models skip `VisibilityRange`, so every level shows at any distance. The world is held
+paused so nothing moves between shots.
 
 Town streets west of the others (`sheet::TOWN_STREETS`) show the town fabric as it stands in a town: six streets, each
 two sides of joined buildings facing each other (town terraces L1-L3, block rows L1 and L3, town centre houses L1-L3,
@@ -189,7 +191,11 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   landfill placed near the middle if the town has none, the town stepped until a lorry drives its round, and for
   `waste-landfill`, `waste-page` and `waste-budget` until one has tipped its load: `waste-depot`, `waste-landfill`,
   `waste-map`, `waste-page`, `waste-lorry` (a lorry followed with its panel), `waste-home` (the building whose refuse
-  has waited longest), `waste-drawer` (the landfill's card and tooltip), `waste-budget`), `road-curve`,
+  has waited longest), `waste-drawer` (the landfill's card and tooltip), `waste-budget`), the `school-*` states (a
+  primary and a secondary school placed near the middle if the town has none, the town stepped until some pupils are
+  in the primary one: `school-panel`, `school-pupil` (the panel of a pupil there), `school-page`, `school-map` (the
+  education map, its legend and the card of the home with a child without a place nearest the middle),
+  `school-drawer` (the primary school's card and tooltip), `school-home` (that home's panel)), `road-curve`,
   `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `maps-air`, `maps-noise`, `maps-value`, `land-home` (the panel of the home on the worst land;
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
@@ -203,7 +209,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.
-- `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
+- `CITYSIM_SHOT_SIZE=WxH` sets the window size (default 1280x720; `1920x1080` for full-size pictures).
+  `CITYSIM_UI_SCALE=0..3` captures at another interface size. The folder must exist before the run.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
 - `CITYSIM_UI_TOUR=1`: instead of shots, a scripted walk through the tools for videos (a curved avenue drawn across
   open land, zoning beside it, a building selected).
@@ -309,6 +316,7 @@ about 0.3 s in release: record long flights in pieces of about 400 frames. Join 
 | `CITYSIM_RECORD_FPS` | frames per second of video | 30 |
 | `CITYSIM_RECORD_HOURS` | `a,b`: the drawn hour moves from a to b over the path | sim's |
 | `CITYSIM_RECORD_FOLLOW` | `t0,t1`: the focus follows a person walking (to work if any, nearest the focus) | off |
+| `CITYSIM_RECORD_FOLLOW_SIREN` | `t0,t1`: the focus follows a vehicle with its siren on (a fire engine if any, nearest the path's focus at `t0`), eased in and out over 1.5 s; where it stops, the focus stays | off |
 | `CITYSIM_RECORD_SPEED` | `1\|3\|6\|12`: sim speed | 1 |
 | `CITYSIM_RECORD_DT` | `8,25`: frame times in ms to cycle through instead of 1/fps | - |
 | `CITYSIM_RECORD_PAUSE` | `a,b`: paused from a to b seconds | - |
@@ -423,9 +431,11 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
 | `CITYSIM_GFX_PEOPLE_SHOWCASE=x,z` | every figure build standing and walking at a spot |
 | `CITYSIM_PEOPLE_TIMING=1` | people sync CPU time, logged every 5 s |
 | `CITYSIM_GFX_CIVIC=1\|x,z` | fire, police and health in a demo town for stills: stations, a fire fought and one the engines drive to, a ruin, a damaged building, a break-in, an illness (changes the world: dev only) |
-| `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health\|waste` | with it (or `CITYSIM_GFX_WASTE`), hold that service's map on |
+| `CITYSIM_GFX_CIVIC_ALARM=s[,x,z]` | with it, for a video of a call: instead of the two fires, one fire raised `s` s of game time after the scene is ready (in the building nearest `x,z`, else one near the spot), every other fire put out first; `civic alarm:` lines log the call and the engine's position every 2 s. With the recorder the fire comes `s - 3` s into the video at 30 fps (the 90 warm-up frames), and the same `s` gives the same call in every piece |
+| `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health\|waste\|education` | with it (or `CITYSIM_GFX_WASTE`, `CITYSIM_GFX_SCHOOL`), hold that service's map on |
 | `CITYSIM_GFX_CIVIC_DARK=1` | with it, the lamps west of the spot dark (the brown-out grid at night) |
 | `CITYSIM_GFX_WASTE=1\|x,z` | refuse in a demo town for stills: five days of refuse at the fronts, a depot, a recycling yard, a smoking incinerator and a half-full landfill near the spot, a lorry held at a stop (changes the world: dev only; `CITYSIM_SHOT_DELAY=25`) |
+| `CITYSIM_GFX_SCHOOL=1\|x,z` | schools in a demo town for stills: a primary school, a secondary school and a college near the spot, the town run to the next school day and paused at the minute between 7:30 and 8:45 (`CITYSIM_GFX_SCHOOL_HOURS=a,b`, game hours) with the most children walking near the primary school (the recorder runs on from there); `school showcase:` lines give each school's lot, places taken and a pose looking at its front (changes the world, empties the bins first: dev only) |
 
 `CITYSIM_GFX_TOOLDEMO` fills the ui-owned tool feedback with a fixed example round `CITYSIM_GFX_TOOLDEMO_AT=x,z`
 (default 900,1150, a spot of `shapes`), so its drawing can be checked without input: 1 a hovered junction and the

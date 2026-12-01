@@ -351,25 +351,33 @@ fn car_trips_under_way_survive_save_and_load_in_lockstep() {
         }
         l
     };
-    // (A moment with a trip in every leg: most cars stand at the door, in a
-    // garage or a courtyard, so walks to a car are fewer than they were.)
-    let mut l = legs(&w);
-    for _ in 0..2 * HOUR {
-        if l[0] > 0 && l[1] > 0 && l[2] > 0 {
+    // Saved at the first moment of each leg (a walk to the car, a drive
+    // to a space, a walk from it to the door), the loaded city steps as the
+    // running one. (Most cars stand at the door, in a garage or a courtyard:
+    // walks to and from a car are few, and seldom under way together.)
+    let mut covered = [false; 3];
+    for _ in 0..8 * HOUR {
+        let l = legs(&w);
+        if (0..3).any(|k| l[k] > 0 && !covered[k]) {
+            for k in 0..3 {
+                covered[k] |= l[k] > 0;
+            }
+            let mut a = w.clone();
+            let mut loaded = World::load(&a.save()).unwrap();
+            assert!(loaded == a, "loads as saved with legs {l:?}");
+            for _ in 0..HOUR / 2 {
+                a.step();
+                loaded.step();
+            }
+            assert!(loaded == a, "the loaded city went its own way (legs {l:?})");
+            parking::check(&loaded).unwrap();
+        }
+        if covered.iter().all(|&c| c) {
             break;
         }
         w.step();
-        l = legs(&w);
     }
-    assert!(l[0] > 0 && l[1] > 0 && l[2] > 0, "trips in every leg: {l:?}");
-    let mut loaded = World::load(&w.save()).unwrap();
-    assert!(loaded == w);
-    for _ in 0..HOUR / 2 {
-        w.step();
-        loaded.step();
-    }
-    assert!(loaded == w, "the loaded city went its own way");
-    parking::check(&loaded).unwrap();
+    assert!(covered.iter().all(|&c| c), "trips in every leg: {covered:?}");
     // The same town grown twice is the same.
     let twice = grid_town(28, 2 * DAY + 8 * HOUR);
     let mut a = twice.clone();

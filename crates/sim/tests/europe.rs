@@ -92,6 +92,8 @@ fn a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not() {
     // away), the avenue city's well under 2.
     assert!(a < 1.9, "{a}");
     // (Fire, police and health: some of the ill stay home, the town's own
-    // staff work near: a little less than 2.2.)
-    assert!(s > 1.9 && s > a * 1.5, "{s} against {a}");
+    // staff work near: a little less than 2.2. With buses and trams and
+    // pupils walking to school, both towns' roads carry fewer cars: about 1.7
+    // against 1.2.)
+    assert!(s > 1.6 && s > a * 1.35, "{s} against {a}");
 }

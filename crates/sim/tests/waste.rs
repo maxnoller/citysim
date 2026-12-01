@@ -43,12 +43,13 @@ fn refuse_piles_up_by_use_and_time() {
         .unwrap();
     let r = waste::rate(&w.buildings[home]);
     assert!(r > 0.0);
-    let p0 = waste::pile(&w, home);
+    let d0 = waste::days_waiting(&w, home);
     for _ in 0..(DAY / 2) {
         w.step();
     }
-    let p1 = waste::pile(&w, home);
-    assert!(p1 > p0, "{p0} -> {p1}");
+    let d1 = waste::days_waiting(&w, home);
+    assert!(d1 > d0, "{d0} -> {d1} days");
+    assert!(waste::pile(&w, home) > 0.0);
     assert!(waste::days_waiting(&w, home) <= balance::WASTE_PILE_CAP_DAYS);
 }
 
@@ -168,7 +169,7 @@ fn a_save_from_before_refuse_starts_its_bins_at_the_load() {
     for _ in 0..(2 * DAY) {
         w.step();
     }
-    let old = save::save_with_extension(&w, 7, 20);
+    let old = save::save_with_extension(&w, 7, 21);
     let l = World::load(&old).unwrap();
     assert_eq!(l.services.waste.epoch, l.time.tick);
     assert!(l.buildings.keys().all(|b| waste::days_waiting(&l, b) == 0.0));
@@ -212,4 +213,33 @@ fn an_incinerator_burns_what_it_is_brought_and_makes_power() {
             .values()
             .all(|r| stage_ok(r.stage) || r.load >= 0.0)
     );
+}
+
+#[test]
+fn the_street_index_follows_growth_and_road_edits() {
+    let mut w = town();
+    assert!(waste::street_index_is_fresh(&mut w));
+    let v0 = w.versions.buildings;
+    for k in 0..(DAY / 2) {
+        w.step();
+        if k % 997 == 0 {
+            assert!(waste::street_index_is_fresh(&mut w), "after step {k}");
+        }
+    }
+    assert!(w.versions.buildings > v0, "the town grew");
+    // A road taken away: its buildings find other streets, or none.
+    let (seg, len) = w
+        .roads
+        .segments
+        .iter()
+        .map(|(id, s)| (id, s.length))
+        .find(|x| x.1 > 30.0)
+        .expect("a road");
+    let _ = w.apply(Command::RemoveRoad {
+        segment: seg,
+        from_m: 0.0,
+        to_m: len,
+    });
+    w.step();
+    assert!(waste::street_index_is_fresh(&mut w));
 }

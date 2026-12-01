@@ -44,8 +44,10 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// (0xd0e9422e475f23cd: save blocks 20 public transport, 21 fire, police and health, 22
 /// refuse and the services the player runs at 72 % of the old figure, on
 /// the joined rules; services-5-waste alone on #138's rules sums to
-/// 0x43a307334feb2835, transit-2-tram alone to 0xef8b69d39ba656eb.)
-const PINNED_CHECKSUM: u64 = 0xd0e9422e475f23cd;
+/// 0x43a307334feb2835, transit-2-tram alone to 0xef8b69d39ba656eb.
+/// 0x6ce64fe847a7f2df: schools and education, save block 24, the services
+/// the player runs at 92 % of the old figure.)
+const PINNED_CHECKSUM: u64 = 0x6ce64fe847a7f2df;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and

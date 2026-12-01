@@ -59,8 +59,10 @@ impl LifeStage {
     }
 }
 
-/// Highest education reached. Not used yet: schools and education tiers
-/// come in stage 2 (every citizen is `None` for now).
+/// Highest education reached (`services::education`): finished at a
+/// primary school, a secondary school, a college. Newcomers bring theirs;
+/// children born in town get it at the town's schools. Jobs ask for it
+/// (`Education::for_tier`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 pub enum Education {
     #[default]
@@ -68,6 +70,39 @@ pub enum Education {
     Primary,
     Secondary,
     Higher,
+}
+
+impl Education {
+    pub const ALL: [Education; 4] = [
+        Education::None,
+        Education::Primary,
+        Education::Secondary,
+        Education::Higher,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// What a job of `tier` asks for: skilled work secondary school,
+    /// professional work a college.
+    pub fn for_tier(tier: JobTier) -> Education {
+        match tier {
+            JobTier::Basic => Education::None,
+            JobTier::Skilled => Education::Secondary,
+            JobTier::Professional => Education::Higher,
+        }
+    }
+
+    /// Lower-case name for the interface.
+    pub fn name(self) -> &'static str {
+        match self {
+            Education::None => "no schooling",
+            Education::Primary => "primary school",
+            Education::Secondary => "secondary school",
+            Education::Higher => "college",
+        }
+    }
 }
 
 /// What a citizen is doing right now.

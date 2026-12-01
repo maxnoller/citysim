@@ -28,7 +28,7 @@ pub(super) type BarQuery<'w, 's> =
 
 /// Rebuild a sheet's widgets when its shape changed; otherwise update its
 /// texts and bars in place (a few times a second).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn draw_sheets(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -40,10 +40,11 @@ pub(super) fn draw_sheets(
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut roots: Query<&mut PanelRoot>,
     bodies: Query<(Entity, &Body)>,
-    (city_body, civic, refuse): (
+    (city_body, civic, refuse, schools): (
         Query<(Entity, &crate::ui::city::CitySheetBody)>,
         Res<crate::ui::civic::CivicFigures>,
         Res<crate::ui::waste::WasteFigures>,
+        Res<crate::ui::education::EducationFigures>,
     ),
     mut texts: TextQuery,
     mut bars: BarQuery,
@@ -63,11 +64,18 @@ pub(super) fn draw_sheets(
         Some(CityPage::People) => Some(people::city_sheet(w)),
         Some(CityPage::Safety) => civic.view.as_ref().map(people::safety_sheet),
         Some(CityPage::Waste) => refuse.view.as_ref().map(|v| people::waste_sheet(w, v)),
+        Some(CityPage::Education) => schools
+            .view
+            .as_ref()
+            .map(|v| people::education_sheet(w, v, schools.lack.as_ref())),
         _ => None,
     };
-    let city_page = ui
-        .window
-        .filter(|p| matches!(p, CityPage::People | CityPage::Safety | CityPage::Waste));
+    let city_page = ui.window.filter(|p| {
+        matches!(
+            p,
+            CityPage::People | CityPage::Safety | CityPage::Waste | CityPage::Education
+        )
+    });
     if city_page != shown.city_page {
         // Another page: its body is drawn afresh.
         shown.city = None;

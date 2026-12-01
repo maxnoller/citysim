@@ -85,6 +85,23 @@ pub(super) fn subtitle(w: &World, page: CityPage) -> String {
                 crate::ui::waste::tonnes(wst.today.collected)
             )
         }
+        CityPage::Education => {
+            let s = &w.services.schools;
+            let schools = w
+                .buildings
+                .values()
+                .filter(|b| b.placed.is_some_and(|p| p.facility.school_level().is_some()))
+                .count();
+            let without = match s.today.without_place {
+                0 => String::new(),
+                n => format!(" · {n} without a place"),
+            };
+            format!(
+                "{name} · {} pupils in {schools} {}{without}",
+                format::group(s.pupils.len() as u64),
+                if schools == 1 { "school" } else { "schools" }
+            )
+        }
         CityPage::Budget if w.economy.history.is_empty() => format!(
             "{name} · {} in the bank · the first day is booked at midnight",
             format::money(w.economy.money)
@@ -351,6 +368,44 @@ pub(super) fn waste_note(w: &World, v: &citysim_sim::services::waste::WasteView)
     )
 }
 
+/// The education page's live figures: pupils, places taken, without a place today, at school today, finished
+/// yesterday, the skilled and professional jobs open.
+pub(super) fn education_tiles(
+    v: &citysim_sim::services::education::SchoolView,
+) -> [(&'static str, String, Color); EDUCATION_TILES] {
+    let g = |n: u32| format::group(n as u64);
+    let (taken, places) = (v.taken.iter().sum::<u32>(), v.places.iter().sum::<u32>());
+    let without = v.today.without_place;
+    [
+        ("Pupils", g(taken), t::TEXT),
+        (
+            "Places taken",
+            format!("{} of {}", g(taken), g(places)),
+            if places > 0 && taken >= places {
+                t::WARNING
+            } else {
+                t::TEXT
+            },
+        ),
+        (
+            "Without a place",
+            g(without),
+            if without > 0 { t::WARNING } else { t::TEXT },
+        ),
+        ("At school today", g(v.today.attended), t::TEXT),
+        (
+            "Finished yesterday",
+            g(v.yesterday.finished.iter().map(|&n| n as u32).sum()),
+            t::TEXT,
+        ),
+        (
+            "Skilled jobs open",
+            g(v.open_for_want),
+            if v.open_for_want > 0 { t::WARNING } else { t::TEXT },
+        ),
+    ]
+}
+
 /// Why people are out of work, with the free jobs and the land for work.
 pub(super) fn jobs_note(w: &World) -> (String, Color) {
     use citysim_sim::demand::JoblessReason as R;
@@ -390,11 +445,15 @@ pub(super) fn update_tiles(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     sim: Res<SimWorld>,
-    (civic, refuse): (Res<crate::ui::civic::CivicFigures>, Res<crate::ui::waste::WasteFigures>),
-    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>, Without<WasteNote>)>,
-    mut note: Query<(&mut Text, &mut TextColor), (With<JobsNote>, Without<SafetyNote>, Without<WasteNote>)>,
-    mut safety: Query<(&SafetyNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<WasteNote>)>,
-    mut waste_line: Query<(&WasteNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>)>,
+    (civic, refuse, schools): (
+        Res<crate::ui::civic::CivicFigures>,
+        Res<crate::ui::waste::WasteFigures>,
+        Res<crate::ui::education::EducationFigures>,
+    ),
+    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>, Without<PageNote>)>,
+    mut note: Query<(&mut Text, &mut TextColor), (With<JobsNote>, Without<SafetyNote>, Without<PageNote>)>,
+    mut safety: Query<(&SafetyNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<PageNote>)>,
+    mut page_line: Query<(&PageNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>)>,
     mut age: Local<f32>,
     mut smooth: Local<Smoothed>,
 ) {
@@ -435,10 +494,22 @@ pub(super) fn update_tiles(
     }
     let waste_view = refuse.view.as_ref().filter(|_| page == CityPage::Waste);
     let refuse_tiles = waste_view.map(waste_tiles);
-    if let Some(v) = waste_view {
-        let (cap, text, c) = waste_note(w, v);
-        for (which, mut shown, mut color) in &mut waste_line {
-            let (value, col) = if which.0 {
+    let school_view = schools.view.as_ref().filter(|_| page == CityPage::Education);
+    let school_tiles = school_view.map(education_tiles);
+    let line = match (waste_view, school_view) {
+        (Some(v), _) => Some(waste_note(w, v)),
+        (_, Some(v)) => {
+            let (cap, text, warn) = people::education_note(w, v, schools.lack.as_ref());
+            Some((cap, text, if warn { t::WARNING } else { t::SLOT_INK }))
+        }
+        _ => None,
+    };
+    if let Some((cap, text, c)) = line {
+        for (which, mut shown, mut color) in &mut page_line {
+            if which.0 != page {
+                continue;
+            }
+            let (value, col) = if which.1 {
                 (cap.to_uppercase(), t::TEXT_MUTED)
             } else {
                 (text.clone(), c)
@@ -455,6 +526,7 @@ pub(super) fn update_tiles(
             CityPage::People => ppl.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Safety => safe.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Waste => refuse_tiles.as_ref().and_then(|s| s.get(tile.1)),
+            CityPage::Education => school_tiles.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Budget => None,
         };
         let Some((c, v, col)) = row else { continue };

@@ -23,6 +23,7 @@ mod civic;
 mod context;
 mod controls;
 mod dev;
+mod education;
 mod fiscal;
 mod format;
 mod fsnap;
@@ -73,16 +74,19 @@ pub enum CityPage {
     Safety,
     /// Refuse: collected, buried, burnt, sorted, taken out of town.
     Waste,
+    /// Schools: places, pupils, who goes without, what the adults finished.
+    Education,
     Budget,
 }
 
 impl CityPage {
     /// In the order of the window's side list.
-    pub const ALL: [CityPage; 5] = [
+    pub const ALL: [CityPage; 6] = [
         CityPage::Stats,
         CityPage::People,
         CityPage::Safety,
         CityPage::Waste,
+        CityPage::Education,
         CityPage::Budget,
     ];
 
@@ -92,6 +96,7 @@ impl CityPage {
             CityPage::People => "People",
             CityPage::Safety => "Safety & health",
             CityPage::Waste => "Refuse",
+            CityPage::Education => "Education",
             CityPage::Budget => "Budget",
         }
     }
@@ -213,6 +218,7 @@ impl Plugin for UiPlugin {
                 fiscal::FiscalPlugin,
                 civic::CivicPlugin,
                 waste::WastePlugin,
+                education::EducationPlugin,
                 settings::SettingsPlugin,
                 loading::LoadingPlugin,
                 route::RoutePlugin,

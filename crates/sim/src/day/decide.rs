@@ -5,8 +5,8 @@ use super::*;
 /// Decisions away from home: the activity there is over.
 pub(super) fn away(world: &mut World, id: CitizenId, b: BuildingId) {
     let c = &world.citizens[id];
-    if c.stage == LifeStage::Child {
-        // Children never travel alone: wait for the household (or go home
+    if c.stage == LifeStage::Child && !crate::services::education::at_school(world, id, b) {
+        // Children never travel alone (but home from school): wait for the household (or go home
         // off screen if nobody who brought them is here any more).
         let hid = c.household;
         let carer = world.households[hid].citizens.iter().any(|&m| {
@@ -170,8 +170,17 @@ pub(super) fn at_home(world: &mut World, id: CitizenId) {
             return;
         }
     }
+    // School (`services::education`): off at the pupil's time on school days.
+    let school = crate::services::education::leave_tick(world, id);
+    if let Some(leave) = school
+        && leave <= now as i64
+        && let Some(b) = crate::services::education::school_of(world, id)
+    {
+        go(world, id, b, TripPurpose::ToWork, &[]);
+        return;
+    }
     let next = next_shift(world, id);
-    let free_until = next.map_or(i64::MAX, |n| n.1);
+    let free_until = next.map_or(i64::MAX, |n| n.1).min(school.unwrap_or(i64::MAX));
     let free_h = (free_until - now as i64) as f32 / balance::TICKS_PER_HOUR as f32;
     let c = &world.citizens[id];
     let (wake, bed) = wake_bed(world, id);

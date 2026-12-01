@@ -442,11 +442,14 @@ impl WalkRule {
 
 fn walk_rule(world: &World, id: CitizenId, purpose: TripPurpose) -> Option<WalkRule> {
     let c = &world.citizens[id];
-    if c.stage == LifeStage::Child {
+    let commute = matches!(purpose, TripPurpose::ToWork | TripPurpose::ToHome);
+    // Pupils walk to school and home alone (`services::education`), as far
+    // as any walk.
+    let pupil = commute && world.services.schools.pupils.contains_key(&id);
+    if c.stage == LifeStage::Child && !pupil {
         return None;
     }
     let senior = c.stage == LifeStage::Senior;
-    let commute = matches!(purpose, TripPurpose::ToWork | TripPurpose::ToHome);
     let draw = if commute {
         habit(c.seed, 0x3A1F)
     } else {
@@ -454,7 +457,9 @@ fn walk_rule(world: &World, id: CitizenId, purpose: TripPurpose) -> Option<WalkR
     };
     // Not further than they walk in `WALK_MAX_H` (lunch is not worth a long
     // walk).
-    let hours = if commute {
+    let hours = if pupil {
+        balance::WALK_MAX_H
+    } else if commute {
         balance::WALK_COMMUTE_MAX_H
     } else if purpose == TripPurpose::Leisure && midday_visit(world.time.hour()) {
         balance::LUNCH_WALK_MAX_TRIP_H

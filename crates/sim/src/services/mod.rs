@@ -39,6 +39,7 @@
 pub mod catalogue;
 pub mod civic;
 pub mod cover;
+pub mod education;
 mod effects;
 pub mod fleet;
 pub mod incidents;
@@ -104,8 +105,8 @@ impl Placed {
     }
 }
 
-/// The services a building goes without (a bit per [`Service`], and
-/// [`Lack::DIRTY_WATER`]).
+/// The networked services a building goes without (a bit per networked
+/// [`Service`], and [`Lack::DIRTY_WATER`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Lack(pub u8);
 
@@ -113,11 +114,17 @@ impl Lack {
     /// The water it gets is drawn downstream of untreated sewage.
     pub const DIRTY_WATER: u8 = 1 << 7;
 
+    /// Does it go without networked service `s`? (Never for a service that
+    /// is not networked: those have no bit.)
     pub fn has(self, s: Service) -> bool {
-        self.0 & (1 << s.index()) != 0
+        Service::NETWORKED.contains(&s) && self.0 & (1 << s.index()) != 0
     }
 
+    /// (Networked services only; others are ignored.)
     pub fn set(&mut self, s: Service, on: bool) {
+        if !Service::NETWORKED.contains(&s) {
+            return;
+        }
         if on {
             self.0 |= 1 << s.index();
         } else {
@@ -231,6 +238,8 @@ pub struct Services {
     /// Refuse: when streets were emptied, rounds, tips (`waste`; save block
     /// 21).
     pub waste: waste::Waste,
+    /// Schools: pupils and their places (`education`; save block 24).
+    pub schools: education::Schools,
 }
 
 impl PartialEq for Services {
@@ -245,6 +254,7 @@ impl PartialEq for Services {
             && self.river == o.river
             && self.civic == o.civic
             && self.waste == o.waste
+            && self.schools == o.schools
     }
 }
 
@@ -266,6 +276,7 @@ impl Services {
         self.output.remove(&b);
         self.civic.forget(b);
         self.waste.forget(b);
+        self.schools.forget(b);
     }
 
     /// `b`'s supply record.
@@ -288,6 +299,7 @@ pub(crate) fn tick(world: &mut World) {
 /// changed).
 pub(crate) fn ensure_cover(world: &mut World) {
     cover::ensure(world);
+    cover::ensure_school_grid(world);
 }
 
 /// Calls, runs and patients (every tick; acts every
@@ -304,6 +316,7 @@ pub(crate) fn day_ended(world: &mut World) {
     effects::night(world);
     civic::day_ended(world);
     waste::day_ended(world);
+    education::day_ended(world);
     let s = &mut world.services;
     s.today = Bill::default();
     s.rounds_today = 0;

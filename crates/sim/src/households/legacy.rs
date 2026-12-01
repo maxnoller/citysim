@@ -15,6 +15,7 @@ pub(crate) fn adopt(world: &mut World) {
         .collect();
     for id in orphans {
         if let Some(c) = world.citizens.remove(id) {
+            crate::services::education::gone(world, id);
             let n = &mut world.people.activity_counts[c.activity.index()];
             *n = n.saturating_sub(1);
             if c.in_workforce() {
