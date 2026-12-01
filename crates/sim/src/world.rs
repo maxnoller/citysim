@@ -172,6 +172,8 @@ impl World {
     /// graph (trips that cannot go on end), then the HUD figures.
     fn after_edit(&mut self) {
         let _p = crate::prof::span("edit.after");
+        // Cells may have come free (growth looks through its lists again).
+        self.cache.none_free = [None; 6];
         {
             let _p = crate::prof::span("edit.blocks");
             self.sync_blocks();

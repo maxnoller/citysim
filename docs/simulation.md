@@ -704,7 +704,7 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   customers).
 - **Garages** (#107): spaces out of sight that come with a building, `parking::garage_spaces(b)`
   (`GARAGE_PER_CELL` per built cell by level, less the spaces the building's model draws): rows and corners of a perimeter block [0, 0, 1.5] (underground), the
-  town centre [0, 0.5, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
+  town centre [0.5, 1, 1.5], shops and offices [0, 1, 2], works [0.5, 1, 1] (the staff car park), houses 1 (the
   garage or carport beside the house); terraces none (their cars stand at the kerb). They are lot spaces after those one can
   see (`SpotKey::Lot { building, k }`, `k` from `lot_spots(..).len()`; `parking::in_garage(world, space)`), stand at
   the building's door (a car there is reached at once) and are not drawn (`parking::parked` leaves them out).
@@ -1017,9 +1017,11 @@ for what going without does.
   GROWTH_PER_HOUR` ([60, 22, 22] an in-game hour at demand 1: as many residents and jobs an hour as when buildings held
   two to three times as many); each event builds on a free zoned cell with road access (of `GROWTH_CHOICES` (2) drawn
   at random, the second when its land is clearly (`GROWTH_CLEARLY_BETTER` 0.1) more desirable: `land::desirability`;
-  the next if no lot fits), or (`UPGRADE_SHARE` 0.2, or when no land is left) upgrades a full building (its uses
-  together at least 90 % full, an eighth of a day old, and its land allowing the next level: `land::level_allowed`) one
-  level,
+  the next if no lot fits; once a whole look through the candidates found no free cell, not again until a building
+  lets cells go or an edit), or (`UPGRADE_SHARE` 0.2, or when no land is left) upgrades a full building (its uses
+  together at least 90 % full, or a house with its household in it; an eighth of a day old; of the full ones, from
+  one drawn at random the first, in order round, whose services and land allow the next level:
+  `services::can_upgrade`, `land::level_allowed`) one level,
   each use growing to the new level's capacity and never shrinking; levels up to
   `MAX_LEVEL` [3, 3, 2]. Jobs per built cell `CAPACITY_PER_CELL`: shops and offices [2, 4, 8] (a shop floor of one or
   two storeys, offices of four), industry [3, 5, 5] by level (its residents row [2, 2, 5] is only the town-housing
@@ -1032,6 +1034,13 @@ for what going without does.
   560. Per hectare of zoned housing land (empty and leftover cells included) the avenue city holds about 300 (1,088
   before), and a town of 10,000 stands on 38 ha of housing lots (11 ha before). A building keeps the capacity it was
   built with: the homes of an older save keep their residents.
+- A house is one household's home (`Building::one_household`: everything on land zoned for houses, and terraced
+  houses in town housing): newcomers and people moving take only an empty one (`day::pick_home`), and the household
+  in it grows into its spare places (births). A house on land zoned for houses has room for at least
+  `HOUSE_MIN_RESIDENTS` (2). Residential demand counts an occupied house as full. Flats, rows and the town centre's
+  homes are shared out by the place. (With houses shared by the place, the free places of a full town were ones and
+  twos, so most newcomers came as singles, 1.5 a household with three in four residents at work; with a household
+  to each house, about 2.1 and two in three.)
 - Abandonment: a building cut off from the highway for one full in-game day (`ABANDON_UNREACHABLE_GRACE_TICKS`;
   checked every in-game hour at half past, `BuildingMeta::unreachable_since`, saved) or empty at `ABANDON_EMPTY_DAYS`
   (2) consecutive daily counts (at 00:30) is removed; the zoning stays. Reconnecting in time resets the clock.
@@ -1077,7 +1086,8 @@ for what going without does.
   place**: homes take the value itself, shops and offices the centre, shops and work near with pollution counting a
   third (`ENV_WEIGHT_BUSINESS`), the town centre both, industry cheap land away from the centre and pollution not at
   all) and how far a building may level up (`level_allowed`: `LEVEL_NEEDS` [0.2, 0.36] for levels 2 and 3; industry
-  free); newcomers pick among homes by room, then desirability (`NEWCOMER_VALUE_WEIGHT`); rents (`rent_factor`,
+  free); newcomers pick among homes by room, then desirability (`NEWCOMER_VALUE_WEIGHT`), a house they would leave
+  places empty in counting `NEWCOMER_SPARE_ROOM_WEIGHT` (0.2) worse a place; rents (`rent_factor`,
   `RENT_LAND`), business tax (`tax_factor`, `TAX_LAND`) and the property tax on homes; happiness with the
   surroundings (`land::surroundings`) and health (`land::health`, plus `land::health_care`: **the hook** for health
   services, nothing yet) and so moving out; deaths of old age.
@@ -1109,7 +1119,9 @@ for what going without does.
   a ledger. Arrival mix by type
   `ARRIVAL_WEIGHTS` [single 30, couple 24, family 38, seniors 8] before the city's pull; newcomers arrive between
   06:00 and 21:00 (`MOVE_IN_DAY_H`), at `MOVE_IN_NIGHT_SHARE` (0.2) of the mean rate at night, while attractiveness is
-  above `MOVE_IN_MIN_DEMAND`. They drive in from the highway (a car at the car share, else off screen).
+  above `MOVE_IN_MIN_DEMAND`. A household moves only into a home with room for all of it (one that finds only a
+  smaller one stays away; the next arrival is drawn afresh). They drive in from the highway (a car at the car share,
+  else off screen).
 
 ### The day (`day`)
 

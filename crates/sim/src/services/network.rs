@@ -45,6 +45,7 @@ pub(crate) struct Net {
     /// Component of each node, by slot.
     pub(crate) node_comp: Vec<u32>,
     entry_comp: u32,
+    /// Road connection of each building (by slot).
     pub(crate) links: BTreeMap<BuildingId, Link>,
     /// Per networked service: road distance of each node (by slot) from the
     /// nearest provider.
@@ -98,7 +99,7 @@ impl Net {
 
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
-        self.links.contains_key(&b)
+        self.links.get(&b).is_some()
     }
 }
 
@@ -646,7 +647,9 @@ pub(crate) fn round(world: &mut World) {
     let dt_h = super::ROUND_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
     let net = std::mem::take(&mut world.services.net);
     let mut lack: BTreeMap<BuildingId, Lack> = BTreeMap::new();
-    let mut got_water: BTreeMap<BuildingId, f32> = BTreeMap::new();
+    // Water each building got this round, by slot (the buildings do not
+    // change during a round).
+    let mut got_water: Vec<Option<f32>> = vec![None; world.buildings.slot_count()];
     let mut output: BTreeMap<BuildingId, Output> = BTreeMap::new();
     let mut networks = Vec::new();
     let mut river = Vec::new();
@@ -737,7 +740,7 @@ pub(crate) fn round(world: &mut World) {
                 let b = &world.buildings[id];
                 let want = match s {
                     Service::Sewage => {
-                        got_water.get(&id).copied().unwrap_or(0.0) * balance::SEWAGE_SHARE
+                        got_water[key_index(id)].unwrap_or(0.0) * balance::SEWAGE_SHARE
                             + effects::need(world, b, s, hour)
                     }
                     _ => effects::need(world, b, s, hour),
@@ -751,7 +754,7 @@ pub(crate) fn round(world: &mut World) {
                     left -= want;
                     stat.served += want;
                     if s == Service::Water {
-                        got_water.insert(id, want);
+                        got_water[key_index(id)] = Some(want);
                     }
                 } else {
                     // Once one goes without, everyone further does too.
@@ -830,7 +833,7 @@ pub(crate) fn round(world: &mut World) {
             if s == Service::Water && stat.served > 0.0 && dirty_used > 0.0 {
                 stat.dirty = dirty_used / stat.served.max(1e-3);
                 for o in order.iter().filter(|o| o.0 == comp) {
-                    if got_water.contains_key(&o.2) {
+                    if got_water[key_index(o.2)].is_some() {
                         lack.entry(o.2).or_default().0 |= Lack::DIRTY_WATER;
                     }
                 }
@@ -849,11 +852,13 @@ pub(crate) fn round(world: &mut World) {
     }
     // Every consumer's record: what it lacks, and for how many rounds today.
     let s = &mut world.services;
-    let mut consumers: Vec<BuildingId> = net.order.iter().flatten().map(|o| o.2).collect();
-    consumers.sort();
-    consumers.dedup();
-    s.supply.retain_keys(|k| consumers.binary_search(&k).is_ok());
-    for id in consumers {
+    let mut consumes = vec![false; world.buildings.slot_count()];
+    for o in net.order.iter().flatten() {
+        consumes[key_index(o.2)] = true;
+    }
+    let is_consumer = |id: BuildingId| world.buildings.contains_key(id) && consumes[key_index(id)];
+    s.supply.retain_keys(is_consumer);
+    for id in world.buildings.keys().filter(|&id| is_consumer(id)) {
         let l = lack.get(&id).copied().unwrap_or_default();
         let r = s.supply.entry(id);
         r.lack = l;

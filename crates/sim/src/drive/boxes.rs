@@ -80,8 +80,8 @@ fn leave_box(
     jm: &JunctionMove,
     m_length: f32,
     exit_start: f32,
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
     let half = v.class.dims()[0] * 0.5;
@@ -117,9 +117,9 @@ fn move_ring(
     ring: &crate::roundabout::Ring,
     ids: &[VehicleId],
     cars: &[(u32, f32, VehicleId)],
-    queues_rear_id: &[VehicleId],
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    queues_rear_id: &LaneTable<VehicleId>,
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
     let j = traffic.junction_states.get(node).expect("ring junction");
@@ -255,8 +255,8 @@ fn move_movement(
     vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
     on_movement: &[(u32, u16, f32, VehicleId)],
     in_box: &[(usize, usize, f32, VehicleClass)],
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
     // The car ahead on this movement: distance in, half its body.

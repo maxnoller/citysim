@@ -68,8 +68,13 @@ fn parse_list(s: &str) -> Vec<Still> {
                 Some((v, "air")) => (v, OverlayMode::Air),
                 Some((v, "noise")) => (v, OverlayMode::Noise),
                 Some((v, "value")) => (v, OverlayMode::LandValue),
+                Some((v, "power")) => (v, OverlayMode::Service(citysim_sim::Service::Power)),
+                Some((v, "water")) => (v, OverlayMode::Service(citysim_sim::Service::Water)),
                 Some((v, o)) => {
-                    error!("stills: unknown overlay {o:?} in {entry:?} (zones, traffic or parking)");
+                    error!(
+                        "stills: unknown overlay {o:?} in {entry:?} (zones, traffic, parking, air, noise, value, power \
+                         or water)"
+                    );
                     (v, OverlayMode::None)
                 }
                 None => (spec, OverlayMode::None),

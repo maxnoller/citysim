@@ -371,9 +371,12 @@ fn area_over(w: &World, home: BuildingId) -> [[f32; 2]; 4] {
     [[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]]
 }
 
-/// Can the road taken out with the area over `home` be built again? (A
-/// stub shorter than `MIN_SEGMENT_M` left inside the area cannot: a known
-/// limit of undo, not what these tests are about.)
+/// Can the road taken out with the area over `home` be built again, and its
+/// block laid out on the grid it had? (A stub shorter than `MIN_SEGMENT_M`
+/// left inside the area cannot; and a block laid out again on another grid
+/// once its road is back, as one grid per block (#137) may, leaves the old
+/// lots without a road in front: known limits of undo, not what these tests
+/// are about. The second is reported.)
 fn road_comes_back(w: &World, home: BuildingId) -> bool {
     let mut t = w.clone();
     let Ok(out) = t.apply(Command::BulldozeArea {
@@ -381,7 +384,21 @@ fn road_comes_back(w: &World, home: BuildingId) -> bool {
     }) else {
         return false;
     };
-    out.removed.iter().all(|c| c.length() >= balance::MIN_SEGMENT_M)
+    if !out.removed.iter().all(|c| c.length() >= balance::MIN_SEGMENT_M) {
+        return false;
+    }
+    let kind = w
+        .roads
+        .nearest_segment(w.buildings[home].center(), 40.0)
+        .map(|s| w.roads.segments[s.0].kind);
+    for c in &out.removed {
+        let Some(kind) = kind else { return false };
+        if t.apply(Command::BuildCurve { curve: *c, kind }).is_err() {
+            return false;
+        }
+    }
+    let at = w.buildings[home].center();
+    w.zoning.cell_at(at).map(|c| c.lattice) == t.zoning.cell_at(at).map(|c| c.lattice)
 }
 
 /// Bulldoze an area over `home` and a stretch of its road, build the road

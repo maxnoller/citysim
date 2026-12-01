@@ -217,6 +217,9 @@ fn nearer_other_road(world: &World, c: CellRef, f: Facing, depth: usize) -> bool
 
 /// Mark cells as held by a building (or freed, with `None`).
 pub(crate) fn claim(world: &mut World, cells: impl Iterator<Item = CellRef>, b: Option<BuildingId>) {
+    if b.is_none() {
+        world.cache.cells_freed += 1;
+    }
     for c in cells {
         let Some(l) = world.zoning.lattice_mut(c.lattice) else {
             continue;

@@ -135,6 +135,27 @@ pub(super) fn place_pos(world: &World, p: Place) -> Option<[f32; 2]> {
     }
 }
 
+/// [`resolve`], remembered for each place while the roads stay as they are
+/// (departures look up the same doors tick after tick).
+pub(crate) fn resolve_cached(world: &mut World, place: Place) -> Option<Access> {
+    let Place::At(p) = place else {
+        return resolve(world, place);
+    };
+    let v = world.versions.roads;
+    let memo = &mut world.cache.access_memo;
+    if memo.0 != v || memo.1.len() > balance::ACCESS_MEMO_MAX {
+        memo.0 = v;
+        memo.1.clear();
+    }
+    let key = (p[0].to_bits(), p[1].to_bits());
+    if let Some(&a) = memo.1.get(&key) {
+        return a;
+    }
+    let a = resolve(world, place);
+    world.cache.access_memo.1.insert(key, a);
+    a
+}
+
 pub(crate) fn resolve(world: &World, place: Place) -> Option<Access> {
     match place {
         Place::Entry => {
@@ -175,11 +196,12 @@ pub(super) fn replan_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let Some(s) = v.segment.filter(|&s| world.roads.segments.contains_key(s)) else {
             continue;
         };
-        let dest = resolve(world, to);
+        let dest = resolve_cached(world, to);
         let Some(dest) = dest else {
             remove_vehicle(world, id, TripEnd::Vanished, ended);
             continue;
         };
+        let Some(v) = world.vehicles.get(id) else { continue };
         let seg = &world.roads.segments[s];
         let here_from_a = if v.forward { v.progress } else { seg.length - v.progress };
         let (route, last) =

@@ -174,22 +174,24 @@ impl TripTimes {
             self.max_purpose = purpose;
             self.max_off_screen = off_screen;
         }
+        // (Saturating: a damaged save may hold any counts.)
         if ticks >= 4 * crate::balance::TICKS_PER_HOUR as u64 {
-            self.over_4h[(purpose as usize).min(6)][usize::from(off_screen)] += 1;
+            let n = &mut self.over_4h[(purpose as usize).min(6)][usize::from(off_screen)];
+            *n = n.saturating_add(1);
         }
         let h = ticks as f32 / crate::balance::TICKS_PER_HOUR as f32;
         let bin = Self::BINS_H.iter().position(|&b| h < b).unwrap_or(Self::BINS_H.len());
-        self.count[bin] += 1;
+        self.count[bin] = self.count[bin].saturating_add(1);
         if commute {
-            self.commutes[bin] += 1;
+            self.commutes[bin] = self.commutes[bin].saturating_add(1);
         }
         self.max_ticks = self.max_ticks.max(ticks);
-        self.total_ticks += ticks;
+        self.total_ticks = self.total_ticks.saturating_add(ticks);
     }
 
     /// Journeys in all.
     pub fn total(&self) -> u32 {
-        self.count.iter().sum()
+        self.count.iter().fold(0u32, |a, &n| a.saturating_add(n))
     }
 
     /// Share of journeys that took at least `h` hours (`h` one of

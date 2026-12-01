@@ -277,7 +277,15 @@ pub fn uses_for_form(z: Zone, form: Form, level: u8, area: u32, seed: u32) -> Us
         return uses_for(z, level, area, seed);
     }
     let l = (level.clamp(1, 3) - 1) as usize;
-    Uses::one(Use::Homes, homes_on(balance::HOMES_PER_CELL[form.index()][l], area))
+    let n = homes_on(balance::HOMES_PER_CELL[form.index()][l], area);
+    // A house on land zoned for houses has room for two, however small
+    // its footprint.
+    let n = if z == Zone::Houses {
+        n.max(balance::HOUSE_MIN_RESIDENTS)
+    } else {
+        n
+    };
+    Uses::one(Use::Homes, n)
 }
 
 /// Residents of homes at `per_cell` on `area` built cells: rounded to whole
@@ -311,11 +319,15 @@ fn spawn(world: &mut World, z: Zone) -> bool {
             }
         }
     }
-    let list = world.cache.candidates_built(z);
-    if found.is_empty()
-        && let Some(c) = (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z))
-    {
-        found.push(c);
+    // (Not again while no cell was let go since a look found none.)
+    let zi = zone_index(z);
+    let now = world.cache.cells_freed;
+    if found.is_empty() && world.cache.none_free[zi] != Some(now) {
+        let list = world.cache.candidates_built(z);
+        match (0..n).map(|k| list[(at + k) % n]).find(|&c| free_for(world, c, z)) {
+            Some(c) => found.push(c),
+            None => world.cache.none_free[zi] = Some(now),
+        }
     }
     // The clearly more desirable first (`balance::GROWTH_CLEARLY_BETTER`;
     // else in the order drawn); the next if no lot fits there.
@@ -326,7 +338,6 @@ fn spawn(world: &mut World, z: Zone) -> bool {
     if ranked.len() > 1 && ranked[1].0 > ranked[0].0 + balance::GROWTH_CLEARLY_BETTER {
         ranked.swap(0, 1);
     }
-    let zi = zone_index(z);
     let wide = world.rng.below(100) < balance::BIG_FOOTPRINT_PERCENT[zi];
     let Some((_, lot)) = ranked
         .iter()
@@ -370,40 +381,35 @@ fn spawn(world: &mut World, z: Zone) -> bool {
 fn upgrade(world: &mut World, z: Zone) -> bool {
     let zi = zone_index(z);
     let now = world.time.tick;
-    let eligible: Vec<BuildingId> = world
+    let full: Vec<BuildingId> = world
         .buildings
         .iter()
         .filter(|(_, b)| {
+            // (A house is full with its household in it.)
             b.zone == z
                 && b.level < balance::MAX_LEVEL[zi]
-                && b.uses.occupants() as f32
+                && (b.uses.occupants() as f32
                     >= b.uses.iter().map(|u| u.capacity).sum::<u32>() as f32 * balance::UPGRADE_MIN_FULL
+                    || (b.one_household() && b.residents() > 0))
                 && now.saturating_sub(b.created_tick) >= balance::UPGRADE_MIN_AGE_TICKS
         })
-        .filter(|&(id, _)| crate::services::can_upgrade(world, id))
         .map(|(id, _)| id)
         .collect();
-    if eligible.is_empty() {
+    if full.is_empty() {
         return false;
     }
-    // Those whose land lets them grow (`land::level_allowed`); of a few of
-    // them at random, the most desirable.
-    let eligible: Vec<(BuildingId, f32)> = eligible
-        .into_iter()
-        .map(|id| (id, crate::land::building_desirability(world, id)))
-        .filter(|&(id, d)| crate::land::level_allowed(z, world.buildings[id].level + 1, d))
-        .collect();
-    if eligible.is_empty() {
-        return false;
-    }
-    let mut best: Option<(f32, BuildingId)> = None;
-    for _ in 0..1usize.min(eligible.len()) {
-        let (id, d) = eligible[world.rng.below(eligible.len() as u32) as usize];
-        if best.is_none_or(|(b, _)| d > b) {
-            best = Some((d, id));
-        }
-    }
-    let Some((_, id)) = best else {
+    // From one of them at random, the first (in order, round) that its
+    // services and land let grow (`services::can_upgrade`,
+    // `land::level_allowed`): the land is weighed only for the ones looked at.
+    let start = world.rng.below(full.len() as u32) as usize;
+    let Some(id) = (0..full.len()).map(|k| full[(start + k) % full.len()]).find(|&id| {
+        crate::services::can_upgrade(world, id)
+            && crate::land::level_allowed(
+                z,
+                world.buildings[id].level + 1,
+                crate::land::building_desirability(world, id),
+            )
+    }) else {
         return false;
     };
     world.buildings[id].level += 1;
