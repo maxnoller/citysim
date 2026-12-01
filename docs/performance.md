@@ -38,6 +38,11 @@ the medians of 600-frame runs with the renderer limited to three threads and var
 The 27.5 MB and 450 mesh entities per 1,000 residents are the 550 MB and 9,000 of the 20,000 city; the budget's mesh
 assets count the merged chunks and every model's middle and distant meshes, which stay loaded.
 
+Held to it, the two changes that grew the frame would both have failed (`scripts/frame-budget.sh BASE HEAD`, this
+machine): the European densities (#124, d9b0542 against 9f99e63) on entities (2,186 per 1,000 residents),
+entities with a mesh (1,544) and mesh memory (31.4 MB); the town's look (#125, b4bc77f against d9b0542) on those
+and on the main thread (11.05 ms against a limit of 9.78).
+
 The script exits 1 when the head is over any of them. The main thread's figure is the average of the frames (its
 parts as the benchmark names them: `pre`, `input`, `tools`, `sim_cmds`, `render_set`, `post`) against the base run in
 the same session; on a shared machine run it twice. Change a budget here and in `frame-budget.py` together, with the
