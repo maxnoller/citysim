@@ -236,7 +236,7 @@ fn open_land(w: &World, half: f32) -> Option<[f32; 2]> {
         for a in 0..24 {
             let d = rotate([r, 0.0], a as f32 * 15.0);
             let p = [f[0] + d[0], f[1] + d[1]];
-            let edge = citysim_sim::MAP_SIZE_M - half - 20.0;
+            let edge = s.map.size_m() - half - 20.0;
             if p[0] < half + 20.0 || p[1] < half + 20.0 || p[0] > edge || p[1] > edge {
                 continue;
             }

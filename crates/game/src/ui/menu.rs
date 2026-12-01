@@ -1,4 +1,4 @@
-//! Pause menu (Escape): resume, save, load, settings, keys, quit, with
+//! Pause menu (Escape): resume, save, load, a new game, settings, keys, quit, with
 //! arrow-key focus and Enter. Plus the first-run plate docked to the left
 //! edge that ticks off the first three steps.
 
@@ -190,10 +190,11 @@ fn spawn_menu(
                     },
                     MenuSubtitle,
                 ));
-                let rows: [(UiAction, char, &str, Option<&str>, ButtonKind); 7] = [
+                let rows: [(UiAction, char, &str, Option<&str>, ButtonKind); 8] = [
                     (UiAction::CloseMenu, icon::PLAY, "Resume", Some("Esc"), ButtonKind::Row),
                     (UiAction::Save, icon::SAVE, "Save game", Some("F5"), ButtonKind::Row),
                     (UiAction::Load, icon::LOAD, "Load game", Some("F9"), ButtonKind::Row),
+                    (UiAction::NewGame, icon::PLUS, "New game", None, ButtonKind::Row),
                     (
                         UiAction::OpenSettings,
                         icon::SETTINGS,
@@ -209,7 +210,7 @@ fn spawn_menu(
                     if text.is_empty() {
                         continue;
                     }
-                    if i == 3 || i == 5 {
+                    if i == 4 || i == 6 {
                         c.spawn((
                             layout(Node {
                                 height: px(1),
@@ -255,7 +256,7 @@ fn update_menu(
     let Ok((mut node, mut bg)) = root.single_mut() else {
         return;
     };
-    let sub_open = state.settings_open || state.keys_open;
+    let sub_open = state.settings_open || state.keys_open || state.new_game_open;
     let d = if state.menu_open && !sub_open {
         Display::Flex
     } else {

@@ -67,6 +67,8 @@ pub(super) fn control_keys(
             out.write(UiAction::CloseSettings);
         } else if ui.menu_open && ui.keys_open {
             out.write(UiAction::Keys);
+        } else if ui.menu_open && ui.new_game_open {
+            out.write(UiAction::NewGame);
         } else if ui.menu_open {
             out.write(UiAction::CloseMenu);
         } else if ui.window.is_some() {
@@ -294,6 +296,7 @@ fn handle_actions(
                     ui.menu_open = false;
                     ui.settings_open = false;
                     ui.keys_open = false;
+                    ui.new_game_open = false;
                     clock.paused = ui.paused_before_menu;
                 }
             }
@@ -333,11 +336,19 @@ fn handle_actions(
             UiAction::OpenSettings => {
                 ui.settings_open = true;
                 ui.keys_open = false;
+                ui.new_game_open = false;
             }
+            UiAction::NewGame => {
+                ui.new_game_open = !ui.new_game_open;
+                ui.settings_open = false;
+                ui.keys_open = false;
+            }
+            UiAction::MapSize(i) => ui.new_map = i.min(citysim_sim::MapSize::CHOICES.len() - 1),
             UiAction::CloseSettings => ui.settings_open = false,
             UiAction::Keys => {
                 ui.keys_open = !ui.keys_open;
                 ui.settings_open = false;
+                ui.new_game_open = false;
             }
             UiAction::UiScale(i) => ui.ui_scale = i,
             UiAction::EdgeScroll(on) => display.edge_scroll = on,
@@ -360,7 +371,7 @@ fn handle_actions(
             | UiAction::JumpToDestination
             | UiAction::None => {}
             // Handled in save_load.rs.
-            UiAction::Save | UiAction::Load => {}
+            UiAction::Save | UiAction::Load | UiAction::StartNewGame => {}
         }
     }
 }

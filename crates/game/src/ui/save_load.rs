@@ -122,9 +122,24 @@ pub(super) fn save_load(
 ) {
     let mut save = keys.just_pressed(KeyCode::F5);
     let mut load = keys.just_pressed(KeyCode::F9);
+    let mut new_game = false;
     for a in actions.read() {
         save |= *a == UiAction::Save;
         load |= *a == UiAction::Load;
+        new_game |= *a == UiAction::StartNewGame;
+    }
+    if new_game {
+        // A new city on the chosen map (the seed after this one: another
+        // name), paused, with the getting-started plate, as at the start.
+        let cells = citysim_sim::MapSize::CHOICES[ui.new_map.min(citysim_sim::MapSize::CHOICES.len() - 1)];
+        let map = citysim_sim::MapSize::new(cells).unwrap_or(citysim_sim::MapSize::STANDARD);
+        let seed = sim.world.seed.wrapping_add(1);
+        sim.replace(citysim_sim::World::new_on(seed, map));
+        info!("new city on a map of {cells} cells");
+        ui.new_game_open = false;
+        ui.menu_open = false;
+        clock.paused = true;
+        ui.hint_visible = true;
     }
     if save {
         // Encoding needs the world (here, between frames); the file is written

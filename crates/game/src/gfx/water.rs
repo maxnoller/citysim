@@ -9,13 +9,12 @@
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use citysim_sim::MAP_SIZE_M;
 
 use super::mesh_util::{Glow, MeshBuilder, SOIL_EARTH};
 use super::noise::Stream;
 use super::palette::{self, lin, mix, shade};
 use super::road_geom::{self, NodeKind, lift};
-use super::scene::{OUTSIDE, WorldMaterials, grass_color};
+use super::scene::{OUTSIDE, WorldMaterials, grass_color, map_m};
 use crate::shared::{GameSet, SimWorld};
 
 /// Half the width of the water, metres.
@@ -35,7 +34,7 @@ const QUAY_REACH: f32 = 36.0;
 /// beyond the west edge along the map and bends away west beyond it.
 pub fn centre_x(z: f32) -> f32 {
     let top = -4.0 - 9.0 * (1.0 + (z / 260.0 + 0.7).sin()) - 4.0 * (1.0 + (z / 83.0).sin());
-    let off = (-250.0 - z).max(0.0) + (z - MAP_SIZE_M - 250.0).max(0.0);
+    let off = (-250.0 - z).max(0.0) + (z - map_m() - 250.0).max(0.0);
     (top - BANK - HALF - off * off / 1500.0).max(strip_west() + BANK + HALF + 8.0)
 }
 
@@ -54,7 +53,7 @@ pub fn near_river(p: Vec2, margin: f32) -> bool {
 
 /// The z of each row of the strip: dense along the map, wider apart towards the fog.
 fn rows() -> Vec<f32> {
-    let (lo, hi) = (-300.0f32, MAP_SIZE_M + 300.0);
+    let (lo, hi) = (-300.0f32, map_m() + 300.0);
     let mut v = Vec::new();
     let mut z = lo;
     while z < hi {
@@ -64,9 +63,9 @@ fn rows() -> Vec<f32> {
     v.push(hi);
     let mut d = 16.0;
     let (mut a, mut b) = (lo, hi);
-    while a > -OUTSIDE || b < MAP_SIZE_M + OUTSIDE {
+    while a > -OUTSIDE || b < map_m() + OUTSIDE {
         a = (a - d).max(-OUTSIDE);
-        b = (b + d).min(MAP_SIZE_M + OUTSIDE);
+        b = (b + d).min(map_m() + OUTSIDE);
         v.insert(0, a);
         v.push(b);
         d = (d * 1.25).min(400.0);
@@ -157,7 +156,7 @@ pub fn river_mesh() -> MeshBuilder {
 fn reeds_and_willows(m: &mut MeshBuilder) {
     let mut rng = Stream::new(0x5EED_4EED);
     let mut z = -200.0;
-    while z < MAP_SIZE_M + 200.0 {
+    while z < map_m() + 200.0 {
         for side in [-1.0f32, 1.0] {
             let c = centre_x(z);
             if rng.chance(0.55) {
@@ -363,7 +362,7 @@ pub fn quay_spans<'a>(
         let mut t = t0;
         while t <= t1 {
             let p = s.frame.at(t, 0.0);
-            if p.x < QUAY_REACH && (0.0..=MAP_SIZE_M).contains(&p.y) {
+            if p.x < QUAY_REACH && (0.0..=map_m()).contains(&p.y) {
                 spans.push((p.y - 14.0, p.y + 14.0));
             }
             t += 4.0;
@@ -410,6 +409,11 @@ struct WaterState {
     serial: Option<u64>,
 }
 
+/// The river's mesh (made again for a map of another size:
+/// `scene::follow_map_size`).
+#[derive(Component)]
+pub struct River;
+
 pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
@@ -422,6 +426,7 @@ impl Plugin for WaterPlugin {
 fn spawn_river(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<WorldMaterials>) {
     commands.spawn((
         Name::new("River"),
+        River,
         Mesh3d(meshes.add(river_mesh().build())),
         MeshMaterial3d(mats.ground.clone()),
         Transform::default(),
@@ -495,7 +500,7 @@ mod tests {
         let w = strip_west();
         assert!(super::super::scene::ground_axis().contains(&w));
         let mut z = -2000.0;
-        while z < MAP_SIZE_M + 2000.0 {
+        while z < map_m() + 2000.0 {
             let c = centre_x(z);
             assert!(c + HALF + BANK <= -3.9, "{z}: east bank top {}", c + HALF + BANK);
             assert!(c - HALF - BANK > w, "{z}: west bank past the strip");

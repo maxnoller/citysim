@@ -261,7 +261,7 @@ fn run_stills(
         return;
     };
     let pose = match still.view {
-        View::Preset(v) => super::autoshot::view_pose(v, st.demo),
+        View::Preset(v) => super::autoshot::view_pose(v, st.demo, citysim_sim::scenarios::layout_offset(&sim.world)),
         View::Pose([x, z, yaw, pitch, distance]) => CameraPose {
             focus: Vec3::new(x, 0.0, z),
             yaw,
@@ -275,9 +275,10 @@ fn run_stills(
                 if st.frames == 0 && st.since == 0.0 {
                     warn!("stills: no vehicle on a {kind} trip yet");
                 }
-                camera
-                    .0
-                    .unwrap_or_else(|| super::autoshot::view_pose(ShotView::Street, st.demo))
+                camera.0.unwrap_or_else(|| {
+                    let off = citysim_sim::scenarios::layout_offset(&sim.world);
+                    super::autoshot::view_pose(ShotView::Street, st.demo, off)
+                })
             }
         },
     };

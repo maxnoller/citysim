@@ -500,7 +500,9 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
 
 An orbit round a focus on the ground. WASD / arrows pan (faster zoomed out), Q / E rotate, the wheel zooms towards
 the point under the cursor, middle drag rotates and tilts. Input moves a target pose; the shown pose eases towards it.
-The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map. With
+The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map, and the farthest zoom
+grows with the map's size (`camera::max_distance`); a world of another size (a new game, a load) moves the camera to
+its highway. With
 `DisplaySettings::edge_scroll` the view pans while the cursor rests at a window edge. All input is ignored while
 `CameraInputBlocked`; `CameraOverride` shows an exact pose and beats following.
 
@@ -545,6 +547,11 @@ gfx only draws what ui publishes.
   ui republishes.
 
 ## Scene, quality and loading
+
+- The map's size is the world's (`World::map`): `scene::map_m` is the edge being drawn, set by
+  `scene::follow_map_size` when a world of another size arrives (the ground, its boundary and the river are made
+  again); the field maps' textures and quads (`fields::follow_map`), the countryside trees (keyed on the map) and the
+  overlays follow it.
 
 - `daynight` moves the sun (warm at dawn and dusk), lights the night with a cool moon, drives sky, fog, ambient and
   stars, and feeds the night inputs (lamps, headlights, share of lit windows).

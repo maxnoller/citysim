@@ -17,7 +17,7 @@
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use citysim_sim::{MAP_SIZE_M, RoadNetwork};
+use citysim_sim::RoadNetwork;
 
 use super::mesh_util::MeshBuilder;
 use super::palette::{self, lin, mix};
@@ -51,8 +51,42 @@ impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (draw_traffic, draw_parking, draw_service).in_set(GameSet::Render),
+            (follow_map, draw_traffic, draw_parking, draw_service).in_set(GameSet::Render),
         );
+    }
+}
+
+/// The veil over a map `s` metres a side (and 400 m round it).
+fn veil_mesh(s: f32) -> Mesh {
+    let m = 400.0;
+    let mut b = MeshBuilder::new();
+    b.quad_up(
+        [
+            Vec3::new(-m, 0.0, -m),
+            Vec3::new(s + m, 0.0, -m),
+            Vec3::new(s + m, 0.0, s + m),
+            Vec3::new(-m, 0.0, s + m),
+        ],
+        [1.0; 4],
+    );
+    b.build()
+}
+
+/// The veil follows the map's size (a world of another size arrived; it is
+/// made for the standard map at start).
+fn follow_map(
+    sim: Res<SimWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut veil: Query<&mut Mesh3d, With<Veil>>,
+    mut made_for: Local<Option<citysim_sim::MapSize>>,
+) {
+    let map = sim.world.map;
+    let was = made_for.replace(map).unwrap_or(citysim_sim::MapSize::STANDARD);
+    if was == map {
+        return;
+    }
+    for mut m in &mut veil {
+        m.0 = meshes.add(veil_mesh(map.size_m()));
     }
 }
 
@@ -63,21 +97,10 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
         unlit: true,
         ..default()
     });
-    let m = 400.0;
-    let mut b = MeshBuilder::new();
-    b.quad_up(
-        [
-            Vec3::new(-m, 0.0, -m),
-            Vec3::new(MAP_SIZE_M + m, 0.0, -m),
-            Vec3::new(MAP_SIZE_M + m, 0.0, MAP_SIZE_M + m),
-            Vec3::new(-m, 0.0, MAP_SIZE_M + m),
-        ],
-        [1.0; 4],
-    );
     commands.spawn((
         Name::new("Traffic veil"),
         Veil,
-        Mesh3d(meshes.add(b.build())),
+        Mesh3d(meshes.add(veil_mesh(citysim_sim::MapSize::STANDARD.size_m()))),
         MeshMaterial3d(veil_mat),
         Transform::from_xyz(0.0, 0.22, 0.0),
         Visibility::Hidden,

@@ -17,7 +17,7 @@ use std::hash::{Hash, Hasher};
 
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
-use citysim_sim::{CELL_SIZE, Cell, MAP_CELLS, MAP_SIZE_M, World};
+use citysim_sim::{CELL_SIZE, Cell, World};
 
 use super::budget::FrameBudget;
 use super::follow::{DirtyChunks, RebuildBudget, WorldChanges};
@@ -85,7 +85,7 @@ struct TreeChunks {
     chunks: HashMap<IVec2, (u64, [Entity; 2], usize, GraphicsQuality)>,
     /// Countryside chunks (by index) and the quality each was meshed for.
     outside: Vec<(Option<Entity>, GraphicsQuality)>,
-    outside_key: Option<(GraphicsQuality, Option<[u32; 2]>)>,
+    outside_key: Option<(GraphicsQuality, Option<[u32; 2]>, citysim_sim::MapSize)>,
     outside_entry: Option<[u32; 2]>,
     /// Chunk hashes and the taken land for a (keys, ghost) key, kept while
     /// a quality change is re-meshed over several frames.
@@ -501,7 +501,7 @@ fn rebuild_trees(
     }
     let (_, hashes, mut full) = state.land.take().expect("land");
     let dens = quality_settings(quality).tree_density;
-    let n = MAP_CELLS / CHUNK;
+    let n = sim.world.map.cells() / CHUNK;
     // Chunks whose land changed are re-meshed now; those that only show
     // another quality's density a few per frame.
     let mut changed = Vec::new();
@@ -671,12 +671,13 @@ fn rebuild_outside(
     let quality = drawn_quality(applied.as_deref(), *requested);
     let entry = highway_corridor(&sim.world);
     let entry_key = entry.map(|(p, _)| [p.x.to_bits(), p.y.to_bits()]);
-    let key = (quality, entry_key);
+    let key = (quality, entry_key, sim.world.map);
     if state.outside_key == Some(key) {
         return;
     }
+    let map_m = sim.world.map.size_m();
     let lo = -OUTSIDE_REACH;
-    let hi = MAP_SIZE_M + OUTSIDE_REACH;
+    let hi = map_m + OUTSIDE_REACH;
     let n = ((hi - lo) / OUT_CHUNK).ceil() as i32;
     // A new highway corridor (a new game, a load) re-meshes everything at
     // once; a quality change a few chunks per frame, in place.
@@ -714,10 +715,7 @@ fn rebuild_outside(
                     }
                     let centre = Vec2::new((cx as f32 + 0.5) * CELL_SIZE, (cy as f32 + 0.5) * CELL_SIZE);
                     // Outside the reach, or on the highway.
-                    let out = (-centre.x)
-                        .max(-centre.y)
-                        .max(centre.x - MAP_SIZE_M)
-                        .max(centre.y - MAP_SIZE_M);
+                    let out = (-centre.x).max(-centre.y).max(centre.x - map_m).max(centre.y - map_m);
                     if out > OUTSIDE_REACH || super::water::near_river(centre, 3.0) {
                         continue;
                     }

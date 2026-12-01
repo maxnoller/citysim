@@ -557,7 +557,7 @@ fn city_extent(sim: &SimWorld) -> (Vec2, f32) {
         hi = hi.max(Vec2::from(b.center()));
     }
     if lo.x > hi.x {
-        let c = Vec2::splat(citysim_sim::MAP_SIZE_M * 0.5);
+        let c = Vec2::splat(w.map.size_m() * 0.5);
         return (c, 300.0);
     }
     ((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(150.0))
@@ -1075,7 +1075,7 @@ fn run_script(
                     bench.zoom = None;
                 } else {
                     let focus = Vec2::new(pose.focus.x, pose.focus.z);
-                    bench.pose = Some(script::zoom_pose(t, focus, &pose));
+                    bench.pose = Some(script::zoom_pose(t, focus, &pose, crate::gfx::scene::map_m()));
                 }
             }
             let Some(&(when, name, act)) = script::acts(kind).get(bench.next_act) else {

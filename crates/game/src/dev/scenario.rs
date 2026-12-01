@@ -19,6 +19,11 @@
 //! * `jam`  — the deliberately bad `two_districts(grid = false)` layout
 //!   (every commuter through one junction) on its third day.
 //!
+//! `CITYSIM_DEMO_MAP=cells` builds the town on a larger map (512, 768,
+//! 1,024 or 1,536 cells a side: 4 to 12 km; the highway enters at the
+//! middle of its west edge and the town lies about it): the towns laid out
+//! by cells (`town`, `city`, `hierarchy`, `jam`, `works_*`); the others are
+//! drawn for the standard map and are built there.
 //! `CITYSIM_DEMO_POP=n` overrides the population target, `CITYSIM_DEMO_HOUR=h`
 //! the time of day the fast-forward stops at (default 08:00, morning rush).
 //! `CITYSIM_DEMO_SAVE=file` loads that save instead of building the town (the
@@ -95,12 +100,38 @@ fn run_to_hour(w: &mut World, hour: f32, mut each: impl FnMut(&mut World)) {
     }
 }
 
+/// The map a demo is built on: `CITYSIM_DEMO_MAP=cells` for the towns laid
+/// out by cells, the standard map otherwise.
+pub fn demo_map(kind: DemoKind) -> citysim_sim::MapSize {
+    let Some(cells) = env::<i32>("CITYSIM_DEMO_MAP") else {
+        return citysim_sim::MapSize::STANDARD;
+    };
+    let Some(map) = citysim_sim::MapSize::new(cells) else {
+        warn!("CITYSIM_DEMO_MAP={cells}: not a map size (256 to 1,536, a multiple of 64): the standard map");
+        return citysim_sim::MapSize::STANDARD;
+    };
+    let by_cells = matches!(
+        kind,
+        DemoKind::Town
+            | DemoKind::City
+            | DemoKind::Hierarchy
+            | DemoKind::Jam
+            | DemoKind::WorksUpwind
+            | DemoKind::WorksDownwind
+    );
+    if !by_cells && map != citysim_sim::MapSize::STANDARD {
+        warn!("CITYSIM_DEMO_MAP: the {kind:?} demo is drawn for the standard map and is built there");
+        return citysim_sim::MapSize::STANDARD;
+    }
+    map
+}
+
 /// Build and fast-forward the scenario world.
 pub fn build(kind: DemoKind, seed: u64) -> World {
     if kind == DemoKind::Models {
         return super::sheet::world(seed);
     }
-    let mut w = World::new(seed);
+    let mut w = World::new_on(seed, demo_map(kind));
     let hour = env::<f32>("CITYSIM_DEMO_HOUR").unwrap_or(8.0);
     let started = Instant::now();
     match kind {
@@ -191,16 +222,17 @@ pub fn build(kind: DemoKind, seed: u64) -> World {
 /// `CITYSIM_DEMO_AVENUES=1`: upgrade the main road (`y = 128`, east of the
 /// highway stub) to an avenue (paid for; dev aid for looking at avenues).
 fn upgrade_main_road(w: &mut World) {
+    let y = 128 + scenarios::layout_offset(w);
     let mut x = 12;
     let view = w.grid_view();
-    while view.is_road(Cell::new(x + 1, 128)) {
+    while view.is_road(Cell::new(x + 1, y)) {
         x += 1;
     }
     drop(view);
     w.economy.money += 1_000_000;
     let r = w.apply(citysim_sim::Command::BuildRoad {
-        from: Cell::new(12, 128),
-        to: Cell::new(x, 128),
+        from: Cell::new(12, y),
+        to: Cell::new(x, y),
         kind: citysim_sim::RoadKind::Avenue,
     });
     w.economy.money -= 1_000_000;
@@ -273,8 +305,16 @@ fn cached_build(kind: DemoKind, seed: u64) -> World {
     let Some(dir) = cache_dir() else {
         return build(kind, seed);
     };
+    // (The map in the name only when it is not the standard one: the caches
+    // of standard demos keep their names.)
+    let map = demo_map(kind);
+    let map_tag = if map == citysim_sim::MapSize::STANDARD {
+        String::new()
+    } else {
+        format!("-map{}", map.cells())
+    };
     let name = format!(
-        "{kind:?}-seed{seed}-pop{}-hour{}-avenues{}-sim{}.citysave",
+        "{kind:?}{map_tag}-seed{seed}-pop{}-hour{}-avenues{}-sim{}.citysave",
         std::env::var("CITYSIM_DEMO_POP").unwrap_or_default(),
         std::env::var("CITYSIM_DEMO_HOUR").unwrap_or_default(),
         std::env::var("CITYSIM_DEMO_AVENUES").unwrap_or_default(),

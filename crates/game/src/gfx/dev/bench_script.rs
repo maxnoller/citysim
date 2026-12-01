@@ -326,11 +326,11 @@ pub fn find_car(w: &World, centre: Vec2) -> Option<WorldTarget> {
 
 /// The fast zoom at `t` in 0..1: from street level over `focus` out to the
 /// whole map and back.
-pub fn zoom_pose(t: f32, focus: Vec2, start: &CameraPose) -> CameraPose {
+pub fn zoom_pose(t: f32, focus: Vec2, start: &CameraPose, map_m: f32) -> CameraPose {
     let k = 1.0 - (2.0 * t - 1.0).abs();
     let k = k * k * (3.0 - 2.0 * k);
     let near = 60.0f32;
-    let far = citysim_sim::MAP_SIZE_M * 1.1;
+    let far = map_m * 1.1;
     CameraPose {
         focus: Vec3::new(focus.x, 0.0, focus.y),
         yaw: start.yaw,
@@ -517,7 +517,7 @@ pub fn find_site(w: &World, centre: Vec2, nu: u32, nv: u32) -> Option<ToolSite> 
         lo = lo.min(Vec2::from(n.pos));
         hi = hi.max(Vec2::from(n.pos));
     }
-    let map = citysim_sim::MAP_SIZE_M;
+    let map = w.map.size_m();
     let (wu, wv) = (nu as f32 * GRID_BLOCK_M, nv as f32 * GRID_BLOCK_M);
     // (corner, u, v): the grid's first street runs along the city's edge.
     let mid = centre;

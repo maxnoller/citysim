@@ -62,12 +62,17 @@ struct Haze;
 #[derive(Component)]
 struct Stain;
 
+/// The height of one of the quads over the map (made again for a map of
+/// another size).
+#[derive(Component)]
+struct FieldQuad(f32);
+
 pub struct FieldsPlugin;
 
 impl Plugin for FieldsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup)
-            .add_systems(Update, paint.in_set(GameSet::Render));
+            .add_systems(Update, (follow_map, paint).chain().in_set(GameSet::Render));
     }
 }
 
@@ -105,8 +110,9 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    // (One pixel per field cell: as many as the map has 16 m.)
-    let n = (citysim_sim::MAP_SIZE_M / FIELD_M).ceil() as usize;
+    // (One pixel per field cell: as many as the map has 16 m; the standard
+    // map until a world of another size arrives, `follow_map`.)
+    let n = pixels(citysim_sim::MapSize::STANDARD.size_m());
     let size = n as f32 * FIELD_M;
     let painted = |images: &mut Assets<Image>| Painted {
         image: images.add(image(n)),
@@ -128,6 +134,7 @@ fn setup(
     commands.spawn((
         Name::new("Field map"),
         FieldMap,
+        FieldQuad(MAP_Y),
         Mesh3d(meshes.add(quad(size, MAP_Y))),
         MeshMaterial3d(map_mat),
         Transform::default(),
@@ -148,6 +155,7 @@ fn setup(
         commands.spawn((
             Name::new(format!("Haze {k}")),
             Haze,
+            FieldQuad(y),
             Mesh3d(meshes.add(quad(size, y))),
             MeshMaterial3d(haze_mat.clone()),
             Transform::default(),
@@ -167,6 +175,7 @@ fn setup(
     commands.spawn((
         Name::new("Spoilt ground"),
         Stain,
+        FieldQuad(STAIN_Y),
         Mesh3d(meshes.add(quad(size, STAIN_Y))),
         MeshMaterial3d(stain_mat),
         Transform::default(),
@@ -174,6 +183,37 @@ fn setup(
         NotShadowCaster,
     ));
     commands.insert_resource(tex);
+}
+
+/// Pixels a side of the field textures for a map `map_m` metres a side.
+fn pixels(map_m: f32) -> usize {
+    (map_m / FIELD_M).ceil() as usize
+}
+
+/// A world on a map of another size: textures of its size (under the same
+/// handles, so the materials follow) painted again from the first row, and
+/// the quads made again over it.
+fn follow_map(
+    sim: Res<SimWorld>,
+    mut tex: ResMut<FieldTextures>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut quads: Query<(&FieldQuad, &mut Mesh3d)>,
+) {
+    let n = pixels(sim.world.map.size_m());
+    if n == tex.n {
+        return;
+    }
+    let tex = &mut *tex;
+    tex.n = n;
+    for p in [&mut tex.map, &mut tex.haze, &mut tex.stain] {
+        let _ = images.insert(p.image.id(), image(n));
+        p.row = 0;
+        p.since = 0.0;
+    }
+    for (q, mut m) in &mut quads {
+        m.0 = meshes.add(quad(n as f32 * FIELD_M, q.0));
+    }
 }
 
 /// sRGB 0..1 to bytes.

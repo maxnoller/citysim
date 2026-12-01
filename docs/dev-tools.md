@@ -92,6 +92,10 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
   ring road with a street through it, curved cul-de-sacs, a five-arm junction, a street leaving the avenue at 30°
   and a T on the outside of a bend. The `CITYSIM_GFX_TOOLDEMO` samples are placed on it.
 - `CITYSIM_DEMO_HOUR=h`: the fast-forward stops at this hour (default 8, the morning rush).
+- `CITYSIM_DEMO_MAP=cells`: the town on a larger map (512, 768, 1,024 or 1,536 cells a side: 4 to 12 km; the
+  highway enters at the middle of its west edge and the town lies about it). Only the towns laid out by cells (`town`,
+  `city`, `hierarchy`, `jam`, `works_*`); the others are drawn for the standard map and are built there. Cached apart
+  (`-map<cells>` in the cache's name).
 - `CITYSIM_DEMO_SAVE=file`: that save is loaded instead of the town being built (a city grown elsewhere, such as the
   scale yardstick's `city-76272.citysave`); the demo's kind still places the camera and the benchmark's sites.
 - `CITYSIM_DEMO_AVENUES=1` (`town`, `city`, `hierarchy`): the main road (`y = 128`) is upgraded to an avenue.

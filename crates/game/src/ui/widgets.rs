@@ -55,6 +55,12 @@ pub enum UiAction {
     CloseMenu,
     Save,
     Load,
+    /// Open / close the new-game card (pause menu).
+    NewGame,
+    /// Choose the new game's map size (index into `MapSize::CHOICES`).
+    MapSize(usize),
+    /// Start a new city on the chosen map.
+    StartNewGame,
     Quality(GraphicsQuality),
     Quit,
     DismissHint,
@@ -740,6 +746,8 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         UiAction::RingBrush(s) => cx.opts.ring_brush == Some(s),
         UiAction::Follow => cx.state.following,
         UiAction::Keys => cx.state.keys_open,
+        UiAction::NewGame => cx.state.new_game_open,
+        UiAction::MapSize(i) => cx.state.new_map == i,
         UiAction::OpenSettings => cx.state.settings_open,
         _ => false,
     }
