@@ -47,6 +47,9 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
         Facility::WaterPump => outfalls.iter().all(|&o| y < o - 2.0 * crate::CELL_SIZE),
         _ => true,
     };
+    // A river site only from cells near enough the river for a lot snapped
+    // from them to stand by it (the others could only fail).
+    let river_reach = (f.spec().site == services::Site::River).then(|| services::RIVER_SITE_M + snap_reach(w, f));
     // Land set apart first: free land the player left unzoned (beside the
     // highway stub, along the avenues), town land only when none is left
     // within reach (counted as zoned: `PLACED_ON_TOWN_LAND`).
@@ -54,7 +57,11 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
         .zoning
         .cells()
         .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
-        .filter(|&(c, _)| w.zoning.cell_center(c).is_some_and(|p| river_ok(p[1])))
+        .filter(|&(c, _)| {
+            w.zoning
+                .cell_center(c)
+                .is_some_and(|p| river_ok(p[1]) && river_reach.is_none_or(|r| p[0] <= r))
+        })
         .filter_map(|(c, x)| {
             w.zoning.cell_center(c).map(|p| {
                 let town = if x.zone.is_some() { TOWN_LAND_PENALTY_M } else { 0.0 };
@@ -386,6 +393,21 @@ pub fn keep_waste(w: &mut World, reserve: i64) -> u32 {
 /// most.
 const WASTE_RESIDENTS_PER_DEPOT: usize = 6_000;
 
+/// How far from the pointer the middle of a lot `services::snap` gives for
+/// `f` can lie, once `lots::placed` has moved it clear of the roads: the
+/// snap's reach, and six moves of at most the deepest reserve (a road's or a
+/// roundabout's) each.
+fn snap_reach(w: &World, f: Facility) -> f32 {
+    let deepest = w
+        .roads
+        .segments
+        .values()
+        .map(|s| s.reserve().half())
+        .chain(crate::roundabout::reserves(w).into_iter().map(|r| r.2))
+        .fold(0.0f32, f32::max);
+    services::snap_reach(f) + 6.0 * (deepest + 0.02) + 1.0
+}
+
 /// How much further than on the standard map the player looks for land for
 /// its works: as much as the map is larger (1 on the standard map).
 fn reach_scale(w: &World) -> f32 {
@@ -632,6 +654,42 @@ pub fn supply_for_layout(w: &mut World) {
         }
         if !matches!(place_near_highway(w, Facility::GasPlant), Ok(true)) {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The river sites `place_toward` leaves out could only fail: every lot
+    /// `services::snap` gives from a cell has its middle (as laid out and
+    /// moved clear of the roads) within `snap_reach` of that cell.
+    #[test]
+    fn lots_snapped_from_a_cell_lie_within_the_snap_reach() {
+        let mut w = World::new(5);
+        crate::scenarios::prebuilt(&mut w, |w| {
+            crate::scenarios::european(w);
+        });
+        for f in [Facility::WaterPump, Facility::Outfall, Facility::TreatmentWorks] {
+            let reach = snap_reach(&w, f);
+            let mut n = 0;
+            for (c, x) in w.zoning.cells() {
+                if !x.free() || x.fronts == 0 {
+                    continue;
+                }
+                let p = w.zoning.cell_center(c).expect("a cell has a centre");
+                for turn in 0..2 {
+                    let Some((cell, facing)) = services::snap(&w, f, p, turn) else {
+                        continue;
+                    };
+                    let fp = services::layout(&w, f, cell, facing).expect("a snapped lot lays out");
+                    let d = crate::geom::dist(fp.center, p);
+                    assert!(d <= reach, "{f:?} from {c:?}: {d} m > {reach} m");
+                    n += 1;
+                }
+            }
+            assert!(n > 1000, "{n}");
         }
     }
 }

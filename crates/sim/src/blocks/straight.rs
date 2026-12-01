@@ -72,8 +72,7 @@ pub(super) fn drafts(curve: &Curve, depth: i32, r: crate::Reserve) -> Vec<Draft>
 
 /// A new lattice in the lowest free slot.
 pub(super) fn alloc(z: &mut Zoning, l: Lattice) -> LatticeId {
-    z.index.0.clear();
-    match z.lattices.iter().position(|x| x.is_none()) {
+    let id = match z.lattices.iter().position(|x| x.is_none()) {
         Some(k) => {
             z.lattices[k] = Some(l);
             LatticeId(k as u16)
@@ -82,7 +81,9 @@ pub(super) fn alloc(z: &mut Zoning, l: Lattice) -> LatticeId {
             z.lattices.push(Some(l));
             LatticeId((z.lattices.len() - 1) as u16)
         }
-    }
+    };
+    crate::spatial::lattice_added(z, id);
+    id
 }
 
 /// Index of the lattice a draft lives on (an existing one it coincides

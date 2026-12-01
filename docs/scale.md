@@ -126,8 +126,17 @@ drawing and the save:
   through the spatial indices, the service networks, and in graphics the road layout, chunk hashes, junction
   furniture, land fits and the greens' faces (`docs/performance.md`). On the yardstick's largest city (77,000
   residents since the European forms) one edit went from 37 ms to 4-5 ms of simulation time (apply plus the next
-  step's extra), a load from 3.9 s to 0.66 s. What still visits everything per edit is a light pass per node, car
-  and walker (well under 1 ms each).
+  step's extra), a load from 3.9 s to 0.66 s.
+- Since stage 3 (scale-6-lean) the grids of lots are local too: an edit redoes the roads of a grid only when one of
+  them leaves it (7 roads an edit instead of the 2,300 of a whole standard-map grid or 17,000 on the 8 km map), and
+  the blocks, grids and lattices near an edit are found through kept indices; growth's candidate lists follow the
+  cells that changed; only the junctions whose roads changed (and the rings) are built again, and only the queues
+  that hold cars are emptied; the scripted player looks for river sites only near the river. One edit (apply):
+  standard map 55 to 2.3 ms at 78,000, 8 km map 191 to 4 ms at 104,000 and 913 to 7 ms at 306,000. What still
+  visits everything per edit: a check of each segment and node slot's signature (`Derived::ensure_roads`, the
+  junctions' and zoning's record of what changed), the roads' blocks bookkeeping (`blocks::sync`'s comparison of
+  every road with what its blocks were made for), and a light look at every car (its route against the changed
+  pieces, by slot) and every walker (the box round the changed places first): under 1 ms each at 306,000.
 
 - The fields (air, noise, ground pollution, land value: `crates/sim/src/fields`) already live in the 512 m pieces of
   2.2: 32 x 32 cells of 16 m each, made only round what is built, a fixed slice of each piece's cells a tick. On a

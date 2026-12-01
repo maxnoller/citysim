@@ -27,6 +27,9 @@ pub struct Access {
 
 type RoadsKey = (u64, usize, usize);
 
+/// What a junction keeps of one of its segments: id, ends, kind, centre line.
+type SegmentSig = (SegmentId, NodeId, NodeId, crate::RoadKind, crate::Curve);
+
 /// An axis-aligned box `(lo, hi)`, metres.
 pub(crate) type Box2 = ([f32; 2], [f32; 2]);
 
@@ -48,6 +51,18 @@ impl RoadChange {
         self.boxes
             .iter()
             .any(|(blo, bhi)| lo[0] <= bhi[0] + m && hi[0] >= blo[0] - m && lo[1] <= bhi[1] + m && hi[1] >= blo[1] - m)
+    }
+}
+
+/// Cells whose zone or usability is about to change (call just before
+/// `zoning.zones_version` moves): growth's candidates look at these only,
+/// while they have heard of every change since they were made.
+pub(crate) fn note_zone_cells(world: &mut crate::World, cells: impl IntoIterator<Item = CellRef>) {
+    let v = world.zoning.zones_version;
+    let c = &mut world.cache;
+    if c.cand_sync == Some(v) {
+        c.cand_dirty.extend(cells);
+        c.cand_sync = Some(v + 1);
     }
 }
 
@@ -89,6 +104,21 @@ pub(crate) struct Derived {
     /// By segment slot: its kind.
     seg_kind: Vec<Option<crate::RoadKind>>,
     cand_key: Option<(u64, (u64, RoadsKey))>,
+    /// Cells whose zone or usability changed since the candidates were made
+    /// (`note_zone_cells`), while that record is in step: `cand_sync` is the
+    /// `zoning.zones_version` it accounts for (another version: a change it
+    /// did not hear of, and the lists are made afresh).
+    pub(crate) cand_dirty: Vec<CellRef>,
+    /// By segment slot: its id, ends, kind and centre line; by node slot:
+    /// its id and place (as `ensure_roads` last saw them).
+    seg_sig: Vec<Option<SegmentSig>>,
+    node_sig: Vec<Option<(NodeId, [f32; 2])>>,
+    /// Nodes whose junction may need building again since
+    /// `traffic::sync_junctions` last looked (`None`: unknown, every one).
+    pub(crate) junction_dirty: Option<Vec<NodeId>>,
+    /// The roads with blocks by where their blocks lie (`blocks::BlockIx`).
+    pub(crate) block_ix: crate::blocks::BlockIx,
+    pub(crate) cand_sync: Option<u64>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
     candidates: [Vec<CellRef>; 6],
@@ -282,8 +312,47 @@ impl Derived {
         if self.roads_key == Some(key) {
             return;
         }
+        let first = self.roads_key.is_none();
         self.roads_key = Some(key);
         let map = self.map;
+        // The nodes whose junction inputs may have changed: the ends (before
+        // and after) of every segment slot whose ends, kind or curve
+        // changed, and every node slot that changed (`None`: unknown, all).
+        if first {
+            self.junction_dirty = None;
+        }
+        {
+            let n = roads.segments.slot_count();
+            self.seg_sig.resize(n.max(self.seg_sig.len()), None);
+            for k in 0..self.seg_sig.len() {
+                let now = roads.segments.key_at(k).and_then(|s| {
+                    let seg = roads.segments.get(s)?;
+                    Some((s, seg.a, seg.b, seg.kind, seg.curve))
+                });
+                if self.seg_sig[k] != now {
+                    if let Some(d) = &mut self.junction_dirty {
+                        for x in [&self.seg_sig[k], &now].into_iter().flatten() {
+                            d.extend([x.1, x.2]);
+                        }
+                    }
+                    self.seg_sig[k] = now;
+                }
+            }
+            let n = roads.nodes.slot_count();
+            self.node_sig.resize(n.max(self.node_sig.len()), None);
+            for k in 0..self.node_sig.len() {
+                let now = roads
+                    .nodes
+                    .key_at(k)
+                    .and_then(|id| Some((id, roads.nodes.get(id)?.pos)));
+                if self.node_sig[k] != now {
+                    if let Some(d) = &mut self.junction_dirty {
+                        d.extend([&self.node_sig[k], &now].into_iter().flatten().map(|x| x.0));
+                    }
+                    self.node_sig[k] = now;
+                }
+            }
+        }
 
         // Connectivity from the entry (BFS over nodes).
         let was_connected = std::mem::take(&mut self.node_connected);
@@ -372,6 +441,33 @@ impl Derived {
         }
     }
 
+    /// The nodes at `p` (`geom::same_pos`), in order, through the cell
+    /// index (`None` near or off the map's edge: not indexed there).
+    /// Requires `ensure_roads`.
+    pub(crate) fn nodes_at(&self, roads: &RoadNetwork, p: [f32; 2]) -> Option<Vec<NodeId>> {
+        let c = Cell::from_pos(p);
+        // (A cell on the map: its neighbours' coordinates are in range.)
+        cell_index(self.map, c)?;
+        let mut out = Vec::new();
+        for y in c.y - 1..=c.y + 1 {
+            for x in c.x - 1..=c.x + 1 {
+                let cell = Cell::new(x, y);
+                cell_index(self.map, cell)?;
+                for &s in self.segments_in(cell) {
+                    let Some(seg) = roads.segments.get(s) else { continue };
+                    for n in [seg.a, seg.b] {
+                        if roads.nodes.get(n).is_some_and(|x| crate::geom::same_pos(x.pos, p)) {
+                            out.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
     /// Segments passing through cell `c`. Requires `ensure_roads`.
     pub fn segments_in(&self, c: Cell) -> &[SegmentId] {
         match cell_index(self.map, c) {
@@ -447,6 +543,7 @@ impl Derived {
     /// Forget the zoning lists (the blocks were made again without a road
     /// edit: an older save's zoning renewed on load).
     pub(crate) fn forget_zoning(&mut self) {
+        self.block_ix.forget();
         self.zoning_key = None;
         self.cand_key = None;
         self.none_free = [None; 6];
@@ -566,8 +663,38 @@ impl Derived {
     pub fn candidates(&mut self, zoning: &Zoning, z: Zone) -> &[CellRef] {
         let key = (zoning.zones_version, self.zoning_key.unwrap_or_default());
         if self.cand_key != Some(key) {
+            let _p = crate::prof::span("growth.candidates");
+            let local = self.cand_key.is_some() && self.cand_sync == Some(zoning.zones_version) && !self.conn.all_dirty;
             self.cand_key = Some(key);
             self.none_free = [None; 6];
+            let mut dirty = std::mem::take(&mut self.cand_dirty);
+            dirty.append(&mut self.conn.dirty);
+            self.conn.all_dirty = false;
+            self.cand_sync = Some(zoning.zones_version);
+            if local {
+                // Only the cells that changed: each in the list of its zone if
+                // it is a candidate now, out of every list if not (the lists
+                // stay in cell order, as made afresh).
+                dirty.sort_unstable();
+                dirty.dedup();
+                for c in dirty {
+                    let now = self.conn.front_zones(c).and_then(|zones| {
+                        let x = zoning.cell(c)?;
+                        let zone = x.zone.filter(|&z| x.usable() && zones & 1 << zone_index(z) != 0)?;
+                        Some(zone_index(zone))
+                    });
+                    for (zi, v) in self.candidates.iter_mut().enumerate() {
+                        match (v.binary_search(&c), now == Some(zi)) {
+                            (Ok(at), false) => {
+                                v.remove(at);
+                            }
+                            (Err(at), true) => v.insert(at, c),
+                            _ => {}
+                        }
+                    }
+                }
+                return &self.candidates[zone_index(z)];
+            }
             for v in &mut self.candidates {
                 v.clear();
             }
@@ -592,6 +719,22 @@ impl Derived {
             }
         }
         &self.candidates[zone_index(z)]
+    }
+
+    /// The candidate lists as kept against lists made afresh (tests).
+    pub(crate) fn check_candidates(&self, zoning: &Zoning) -> Result<(), String> {
+        let key = (zoning.zones_version, self.zoning_key.unwrap_or_default());
+        if self.cand_key != Some(key) {
+            return Ok(());
+        }
+        let mut fresh = self.clone();
+        fresh.cand_key = None;
+        for z in Zone::ALL {
+            if fresh.candidates(zoning, z) != self.candidates_built(z) {
+                return Err(format!("growth candidates of {z:?} differ from lists made afresh"));
+            }
+        }
+        Ok(())
     }
 
     /// The candidate list of zone `z` as last built by [`Self::candidates`].

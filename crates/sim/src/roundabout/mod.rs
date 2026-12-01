@@ -184,6 +184,9 @@ pub(crate) fn set(world: &mut World, n: NodeId, size: Option<RoundaboutSize>) {
     // Its roads are the same, but it must be built again (with or without
     // the ring): the incremental sync keys on roads alone.
     world.cache.junction_inputs.remove(n);
+    if let Some(d) = &mut world.cache.junction_dirty {
+        d.push(n);
+    }
     world.versions.roads += 1;
     world.traffic.control_version += 1;
     // Rebuild the junctions now (zoning and the drawn roads follow them).

@@ -458,6 +458,7 @@ mod junction_sync_tests {
         while a.stats.population < 4_000 && a.time.day < 12 {
             let v = a.versions.roads;
             b.cache.junction_inputs = Default::default();
+            b.cache.junction_dirty = None;
             pa.act(&mut a);
             pb.act(&mut b);
             if a.versions.roads != v {
@@ -466,6 +467,7 @@ mod junction_sync_tests {
             }
             a.step();
             b.cache.junction_inputs = Default::default();
+            b.cache.junction_dirty = None;
             b.step();
         }
         assert!(edits > 15, "{edits} road edits");
@@ -495,11 +497,13 @@ mod junction_sync_tests {
         while a.stats.population < 2_500 && a.time.day < 8 {
             let v = a.versions.roads;
             b.cache.junction_inputs = Default::default();
+            b.cache.junction_dirty = None;
             pa.act(&mut a);
             pb.act(&mut b);
             if a.time.tick % crate::balance::TICKS_PER_HOUR as u64 == 1 {
                 crate::scenarios::add_roundabouts_of(&mut a, &[R::Medium], &[R::Small, R::Mini], 0);
                 b.cache.junction_inputs = Default::default();
+                b.cache.junction_dirty = None;
                 crate::scenarios::add_roundabouts_of(&mut b, &[R::Medium], &[R::Small, R::Mini], 0);
             }
             if a.versions.roads != v {
@@ -508,6 +512,7 @@ mod junction_sync_tests {
             }
             a.step();
             b.cache.junction_inputs = Default::default();
+            b.cache.junction_dirty = None;
             b.step();
         }
         let rings: Vec<crate::NodeId> = crate::junction::junction_nodes(&a)
@@ -519,12 +524,14 @@ mod junction_sync_tests {
             b.economy.money += 1_000_000;
             let ra = a.apply(cmd.clone()).is_ok();
             b.cache.junction_inputs = Default::default();
+            b.cache.junction_dirty = None;
             let rb = b.apply(cmd).is_ok();
             assert_eq!(ra, rb, "{what}");
             same(a, b, what);
             for _ in 0..200 {
                 a.step();
                 b.cache.junction_inputs = Default::default();
+                b.cache.junction_dirty = None;
                 b.step();
             }
             same(a, b, what);
