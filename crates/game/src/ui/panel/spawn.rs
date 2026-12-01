@@ -789,8 +789,8 @@ pub(super) const CITY_COLUMNS: [&[usize]; 6] = [&[0], &[1, 6], &[2], &[3], &[4, 
 /// Width of a column of the city's people.
 pub(super) const CITY_COL: f32 = 236.0;
 
-/// The town's safety and health (fire, police, health) and its refuse (collection, where it went, the tips) side by
-/// side, a little wider (their lines are longer).
+/// The town's safety and health (fire, police, health), its refuse (collection, where it went, the tips) and its
+/// education (schools, children, adults) side by side, a little wider (their lines are longer).
 pub(super) const SAFETY_COLUMNS: [&[usize]; 3] = [&[0], &[1], &[2]];
 pub(super) const SAFETY_COL: f32 = 300.0;
 
@@ -805,7 +805,7 @@ pub(super) fn spawn_city_sheet(
     let of = Of(Root::City);
     let folds = Folds::default();
     let (columns, width): (&[&[usize]], f32) = match page {
-        Some(CityPage::Safety | CityPage::Waste) => (&SAFETY_COLUMNS, SAFETY_COL),
+        Some(CityPage::Safety | CityPage::Waste | CityPage::Education) => (&SAFETY_COLUMNS, SAFETY_COL),
         _ => (&CITY_COLUMNS, CITY_COL),
     };
     for group in columns {

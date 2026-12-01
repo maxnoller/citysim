@@ -23,11 +23,18 @@ Plain modules (no layout, no Bevy state; all but `planner` have unit tests):
 - `waste` (a small plugin: refuse. `WasteFigures` keeps `services::waste::waste_view`, which samples the buildings,
   refreshed twice a second only while the refuse page, the waste map or the waste drawer shows; the notices as
   toasts; the words for tonnes, waits, rounds and tips).
+- `education` (a small plugin: schools. `EducationFigures` keeps `services::education::school_view` (a pass over
+  the citizens) refreshed twice a second, and `Lack` (why the children without a place have none: one
+  `education::reach` per home and level) every 2 s, only while the education page, the education map or the
+  education drawer shows; the notice of children without a place as a toast; the words for levels, ages,
+  catchments, progress and the map's bands).
 - `people/` (people as data: `names.rs` names and portraits from seeds, `words.rs` life stages, activities, trip
   reasons, moods, clock times and durations, `build.rs` the sheets of a person, a place, a vehicle and the city,
   `civic.rs` those of a station, a service vehicle on a call and the town's safety and health, and the safety and
   sickness lines of a building and a person, `waste.rs` those of a depot, a landfill, a recycling yard, an
-  incinerator, a refuse lorry on its round and the town's refuse, and a building's refuse line).
+  incinerator, a refuse lorry on its round and the town's refuse, and a building's refuse line, `education.rs` those
+  of a school and the town's education, a person's schooling, a home's children without a place and the words of a
+  pupil's day).
 
 Systems and layout:
 - `tools/`: the tool state machine (below).
@@ -43,7 +50,8 @@ Systems and layout:
 `UiState` holds what only ui cares about:
 - `tray: Option<InfoTray>`: the open info drawer (only `Maps`; a tool's drawer replaces it). `maps_by_key`: the maps
   drawer came up for an overlay key (T / O), so turning the map off puts it away again.
-- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Safety`, `Waste`, `Budget`).
+- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Safety`, `Waste`, `Education`,
+  `Budget`).
 - `menu_open`, `paused_before_menu`, `settings_open`, `keys_open`, `hint_visible` (the first-run plate).
 - `last_zone`: the zone the Zones slot selects. `before_demolish`: the tool to go back to when the bulldozer goes off.
 - `ui_scale`: index into `settings::UI_SCALES` (85 / 100 / 115 / 130 %). `compact`: the bar's compact form.
@@ -212,7 +220,7 @@ What the tools do:
 - **Service notices**: a service running short, or back for everyone, is a toast (`fiscal::service_toasts`, checked
   at every sharing-out). The maps page has Power, Water and Sewage maps (O cycles them after parking) with their
   legend and figures (supply, demand, buildings going without, bought in or stored). The budget page's running costs
-  have Power, Water & sewage, Car parks, Fire stations, Police stations, Clinics & hospitals and Refuse lines
+  have Power, Water & sewage, Car parks, Fire stations, Police stations, Clinics & hospitals, Refuse and Schools lines
   (`ServiceLines::of`), and "Other services, per resident"; power sold is an income line.
 - **Fire, police and health** (`civic.rs`, `people/civic.rs`):
   - A station's panel (`station_overview`, `station_record`, `station_runs`, `station_town`): its vehicles out of
@@ -272,6 +280,42 @@ What the tools do:
     the landfills' fill (or what went out of town).
   - The budget page's running costs have a "Refuse: depots, tips" line (`ServiceLines::of(Waste)`: their upkeep and
     the cost of refuse taken out of town).
+- **Education** (`education.rs`, `people/education.rs`):
+  - A school's panel: its places taken of those at its funding (and at full funding when they differ, a bar), what
+    it teaches (level, ages, the school days to finish), its catchment ("homes within 2 min by road",
+    `education::catchment_s`), staff; a foldable "Pupils" section (`FoldKey::Pupils`): at school now of all, how
+    many came today, then up to eight pupils, each a link with their age, where they are (at school, on the way to
+    school, home from school, at home) and their home; funding; schooling in the town (schools of its level and
+    their places, children without a place today, at school today, finished the level yesterday). Its cursor card:
+    places taken (the bar), pupils at school now, ages and catchment, upkeep.
+  - A person's panel: the headline "At primary school" for a pupil; the Life section's "Education" (what they
+    finished, "none yet" for the young), for a pupil the school (a link, "there now" / "on the way" / "weekdays")
+    and a progress bar (attended of `balance::SCHOOL_DAYS`); for a child of school age without a place, why
+    (`education::reach`: no school of the level in town, none near, the schools near full, or a place free
+    near that they get at night). A pupil at school reads "At school until 14:00", on the way "Walking to school",
+    and the household lists, the trip bar, the route's "Why" and the walker's card say the same
+    (`people::trip_word`). A job's wage line says what a skilled or professional job needs ("skilled, needs
+    secondary school", `people::tier_needs`).
+  - A home's panel has a "School" line only while children there have no primary or secondary place ("2 children,
+    no place: no primary school near").
+  - The city window's "Education" page: pupils, places taken, without a place today, at school today, finished
+    yesterday and the skilled and professional jobs open as tiles; a line under them with what needs the player
+    (no school yet, "142 children have no school place: build a primary school near the Holm home" from what most of
+    them share, the jobs that need more schooling) or today; then the schools and their places by level, attendance
+    and who finished, the children and young people (of school age, with a place, without one today and why, the
+    home most of them live near as a link, college students), and the adults by what they finished (bars) with the
+    open skilled jobs (`people::education_sheet`). There is no history, so no charts.
+  - The maps page's "Education" item: the education map's legend (`shared::SchoolBand`, a home's worse of primary
+    and secondary: a place, full, too far, no school; the schools), a line on the children without a place today,
+    and its figures (without a place, pupils, places taken, schools). Under the map a home's cursor card leads with
+    its band. O cycles to it after Refuse. The services drawer's "Education" group shows places taken, the skilled
+    jobs open and the children without a place; its cards' tooltips the places, ages, catchment and staff, the
+    placing card the ages and catchment.
+  - Notices (`education::notice_toasts`, checked every 2 s): children without a school place
+    (`SchoolDay::without_place`), told once the night has given out the places, at most once a day, when there are
+    more than last told or three days after; the toast says why most of them have none and shows the home with the
+    most of them. A new world's state is not news.
+  - The budget page's running costs have a "Schools" line (`ServiceLines::of(Education)`).
 - **Air, noise and land value**: the maps page has Air, Noise and Land value maps (keys H, N, L; O cycles them after
   parking) with their legends from `shared::field_scale` (the air map's also says where the wind comes from) and
   figures (`citysim_sim::inspect::land_summary`: residents in dirty air, in noise, homes' land per m², declining
@@ -326,19 +370,19 @@ What the tools do:
   has a "Show" button and stays 6 s). `tooltip.rs` is one shared tooltip: name and key, a description, figures
   (`Tooltip::detail`), a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions, services and maps (`pages.rs`; the
-  bulldozer has none). The maps page lays its twelve maps out as small items in a grid of six a row
+  bulldozer has none). The maps page lays its thirteen maps out as small items in a grid of seven a row
   (`parts::map_item`), so the legend and the figures fit beside them. The services page has a group switch (power,
-  water and sewage, parking, fire and police, health, waste; `ToolOptions::service_group`), a card per building of
-  the group with its price (short: "$28k"; a lock and the residents it waits for until the town is big enough,
-  "6k res.", `TrayLock`), the Turn button, and the group's supply, demand and buildings going without (parking: car
-  parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and pedestrian
-  streets (key R cycles them while drawing). The zones page offers houses, town housing, town centre, shops and
-  offices, industry, squares and de-zone (key Z cycles them in that order); the zones map's legend counts the
+  water and sewage, parking, fire and police, health, waste, education; `ToolOptions::service_group`), a card per
+  building of the group with its price (short: "$28k"; a lock and the residents it waits for until the town is big
+  enough, "6k res.", `TrayLock`), the Turn button, and the group's supply, demand and buildings going without
+  (parking: car parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and
+  pedestrian streets (key R cycles them while drawing). The zones page offers houses, town housing, town centre, shops
+  and offices, industry, squares and de-zone (key Z cycles them in that order); the zones map's legend counts the
   buildings of each. The demand meters are R, C, I and T (town centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
-- `city/`, the city window: statistics, people, safety and health, refuse, and budget pages in one plate between the top
-  edge and the bar,
+- `city/`, the city window: statistics, people, safety and health, refuse, education and budget pages in one plate
+  between the top edge and the bar,
   centred, left of the side panel when that is open.
   - `layout.rs` builds it, `place.rs` positions it (`WindowArea`), `tiles.rs` holds the live figures and why people
     are jobless, `charts.rs` the history charts from `economy.history` and `people.history`. `budget.rs` fills the
@@ -375,7 +419,7 @@ What the tools do:
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, fire, police, health, refuse, off); traffic map on / off in every state; parking map on / off |
+| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, fire, police, health, refuse, education, off); traffic map on / off in every state; parking map on / off |
 | H, N, L | air map, noise map, land value map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |

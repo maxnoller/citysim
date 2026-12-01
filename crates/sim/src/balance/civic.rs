@@ -159,13 +159,18 @@ pub const SCHOOL_DAYS: [u16; 3] = [3, 4, 3];
 /// A school's catchment: the homes within this many seconds by road
 /// (primary, secondary; a college takes the whole town within its reach).
 pub const SCHOOL_CATCHMENT_S: [f32; 3] = [120.0, 220.0, 600.0];
-/// School hours (in-game hours): pupils leave home from `SCHOOL_LEAVE_H`
-/// (each a little later by their own habit, up to `SCHOOL_LEAVE_SPREAD_H`),
-/// lessons end at `SCHOOL_END_H` (college an hour later); a pupil not there
-/// by `SCHOOL_LATE_H` stays home that day. Weekdays only.
-pub const SCHOOL_LEAVE_H: f32 = 7.0;
-pub const SCHOOL_LEAVE_SPREAD_H: f32 = 0.6;
+/// School hours (in-game hours): lessons begin at `SCHOOL_START_H` (for
+/// each pupil up to `SCHOOL_START_SPREAD_H` later, by habit), and pupils
+/// leave home by their expected trip before that, as workers do; lessons end
+/// at `SCHOOL_END_H` (college an hour later); a pupil who has not set off by
+/// `SCHOOL_LATE_H` stays home that day. Monday to Friday.
+pub const SCHOOL_START_H: f32 = 8.0;
+pub const SCHOOL_START_SPREAD_H: f32 = 0.5;
 pub const SCHOOL_LATE_H: f32 = 9.5;
+/// The longest trip to school a pupil plans for, in-game hours (a school a
+/// few minutes away on foot is hours of the game's clock away, as a commute
+/// is).
+pub const SCHOOL_TRIP_MAX_H: f32 = 4.5;
 pub const SCHOOL_END_H: f32 = 14.0;
 /// Newcomers' education (adults): shares of none, primary, secondary,
 /// higher.

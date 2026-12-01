@@ -407,7 +407,7 @@ pub fn keep_schools(w: &mut World, reserve: i64) -> u32 {
             .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == f))
             .map(|(id, _)| id)
             .collect();
-        if have.len() >= 1 + pop as usize / SCHOOL_RESIDENTS[i] {
+        if have.len() > pop as usize / SCHOOL_RESIDENTS[i] {
             continue;
         }
         let full = !have.is_empty()

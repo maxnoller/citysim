@@ -1177,6 +1177,40 @@ fn steps() -> Vec<Step> {
             wait: 2.0,
             setup: |w| waste_shot(w, 7),
         },
+        // Education: a primary and a secondary school near the middle of the town (placed if it has none), stepped
+        // until pupils are in the primary one; its panel, a pupil's panel, the education page, the education map with
+        // its legend and a home's card under it, the drawer's primary school card, and the panel of a home with a
+        // child without a place.
+        Step {
+            name: "school-panel",
+            wait: 2.0,
+            setup: |w| education_shot(w, 0),
+        },
+        Step {
+            name: "school-pupil",
+            wait: 2.0,
+            setup: |w| education_shot(w, 1),
+        },
+        Step {
+            name: "school-page",
+            wait: 2.0,
+            setup: |w| education_shot(w, 2),
+        },
+        Step {
+            name: "school-map",
+            wait: 2.5,
+            setup: |w| education_shot(w, 3),
+        },
+        Step {
+            name: "school-drawer",
+            wait: 2.0,
+            setup: |w| education_shot(w, 4),
+        },
+        Step {
+            name: "school-home",
+            wait: 2.0,
+            setup: |w| education_shot(w, 5),
+        },
         Step {
             name: "carpark-before",
             wait: 2.0,
@@ -2898,6 +2932,134 @@ fn waste_shot(w: &mut World, which: u8) {
                 PointerTarget::Button(UiAction::Tool(ActiveTool::Place(Facility::Landfill)));
         }
         _ => w.resource_mut::<UiState>().window = Some(CityPage::Budget),
+    }
+}
+
+/// Education pictures (`which`): a primary and a secondary school near the middle of the town (each placed if it has
+/// none), the town stepped until some pupils are in the primary school; 0 its panel, 1 the panel of a pupil there, 2
+/// the education page, 3 the education map with its legend and the card of the home without a place nearest the
+/// middle, 4 the drawer's primary school card and its tooltip, 5 that home's panel.
+fn education_shot(w: &mut World, which: u8) {
+    use citysim_sim::citizens::Location;
+    use citysim_sim::{Education, Facility};
+    reset(w);
+    stash_world(w);
+    let f = town_focus(w);
+    let nearest = |s: &citysim_sim::World, fac: Facility| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == fac))
+            .map(|(id, b)| (dist(b.center(), f), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let primary = crate::ui::education::facility_of(Education::Primary);
+    let school = {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(2_000_000);
+        // (A secondary school too, so the map has more than grey to show.)
+        for fac in [primary, crate::ui::education::facility_of(Education::Secondary)] {
+            if nearest(world, fac).is_none() {
+                let placed = citysim_sim::scenarios::place_near(world, fac, f, 700.0);
+                if !matches!(placed, Ok(true)) {
+                    let _ = citysim_sim::scenarios::place_near_highway(world, fac);
+                }
+            }
+        }
+        let school = nearest(world, primary);
+        // Until a school day's morning after a night has given out the places: some pupils in the school.
+        let there = |world: &citysim_sim::World| {
+            school.map_or(0, |b| {
+                world
+                    .services
+                    .schools
+                    .pupils
+                    .iter()
+                    .filter(|(c, p)| {
+                        p.school == b && world.citizens.get(**c).is_some_and(|c| c.location == Location::In(b))
+                    })
+                    .count()
+            })
+        };
+        let mut extra = 0;
+        for i in 0..(citysim_sim::balance::TICKS_PER_DAY * 4) {
+            if extra > 0 || (i % 20 == 0 && there(world) >= 8) {
+                extra += 1;
+                if extra > 40 {
+                    break;
+                }
+            }
+            world.step();
+        }
+        school
+    };
+    match which {
+        0 => {
+            if let Some(b) = school {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 190.0);
+            }
+        }
+        1 => {
+            // The pupil there with the most school days behind them.
+            let s = sim(w);
+            let who = school.and_then(|b| {
+                s.services
+                    .schools
+                    .pupils
+                    .iter()
+                    .filter(|(c, p)| {
+                        p.school == b && s.citizens.get(**c).is_some_and(|c| c.location == Location::In(b))
+                    })
+                    .max_by_key(|(c, p)| (p.attended, std::cmp::Reverse(**c)))
+                    .map(|(c, _)| *c)
+            });
+            if let Some(c) = who {
+                w.write_message(UiAction::Person(c));
+            }
+            let p = building_pos(w, school).unwrap_or(f);
+            look(w, p, 190.0);
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        2 => w.resource_mut::<UiState>().window = Some(CityPage::Education),
+        3 | 5 => {
+            if which == 3 {
+                *w.resource_mut::<OverlayMode>() = OverlayMode::Service(citysim_sim::Service::Education);
+                w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            }
+            // The home with a child without a place nearest the middle (else the home nearest it), under the pointer.
+            let s = sim(w);
+            let lacking = |id: BuildingId| {
+                s.households.values().filter(|h| h.home == id).any(|h| {
+                    h.citizens
+                        .iter()
+                        .any(|&c| crate::ui::education::wants_place(s, c).is_some_and(|l| l != Education::Higher))
+                })
+            };
+            let home = s
+                .buildings
+                .iter()
+                .filter(|(_, b)| !b.is_placed() && b.residents() > 0)
+                .map(|(id, b)| (dist(b.center(), f) + if lacking(id) { 0.0 } else { 1e6 }, id))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|x| x.1);
+            let p = building_pos(w, home).unwrap_or(f);
+            if which == 3 {
+                look(w, p, 520.0);
+                point(w, Some(p));
+            } else if let Some(h) = home {
+                w.write_message(UiAction::Place(h));
+                look(w, p, 160.0);
+            }
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        _ => {
+            *w.resource_mut::<ActiveTool>() = ActiveTool::Place(primary);
+            w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = primary.spec().group;
+            w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::Tool(ActiveTool::Place(primary)));
+        }
     }
 }
 

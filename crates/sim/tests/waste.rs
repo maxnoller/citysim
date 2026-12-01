@@ -212,3 +212,32 @@ fn an_incinerator_burns_what_it_is_brought_and_makes_power() {
             .all(|r| stage_ok(r.stage) || r.load >= 0.0)
     );
 }
+
+#[test]
+fn the_street_index_follows_growth_and_road_edits() {
+    let mut w = town();
+    assert!(waste::street_index_is_fresh(&mut w));
+    let v0 = w.versions.buildings;
+    for k in 0..(DAY / 2) {
+        w.step();
+        if k % 997 == 0 {
+            assert!(waste::street_index_is_fresh(&mut w), "after step {k}");
+        }
+    }
+    assert!(w.versions.buildings > v0, "the town grew");
+    // A road taken away: its buildings find other streets, or none.
+    let (seg, len) = w
+        .roads
+        .segments
+        .iter()
+        .map(|(id, s)| (id, s.length))
+        .find(|x| x.1 > 30.0)
+        .expect("a road");
+    let _ = w.apply(Command::RemoveRoad {
+        segment: seg,
+        from_m: 0.0,
+        to_m: len,
+    });
+    w.step();
+    assert!(waste::street_index_is_fresh(&mut w));
+}

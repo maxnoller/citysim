@@ -1,4 +1,4 @@
-//! The city window: the pages of figures (statistics, people, budget) in
+//! The city window: the pages of figures (statistics, people, safety, refuse, education, budget) in
 //! one large plate between the top edge and the bar, centred (left of the
 //! side panel while that is open). A header with the page's name, a live
 //! line and the close button; a side list of the pages; the page itself
@@ -143,9 +143,10 @@ struct JobsNote;
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 struct SafetyNote(bool);
 
-/// The line under the refuse tiles: its caption (`true`) or its text: refuse taken out of town, else the tips.
+/// The line under the refuse or the education tiles: its caption (`true`) or its text (refuse taken out of town,
+/// else the tips; what the schools need, else today).
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-struct WasteNote(bool);
+struct PageNote(CityPage, bool);
 
 /// The page's scrolling body.
 #[derive(Component)]
@@ -182,6 +183,7 @@ const STATS_TILES: usize = 12;
 const PEOPLE_TILES: usize = 6;
 const SAFETY_TILES: usize = 7;
 const WASTE_TILES: usize = 6;
+const EDUCATION_TILES: usize = 6;
 
 // ---------------------------------------------------------------- systems
 

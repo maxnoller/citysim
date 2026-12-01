@@ -162,7 +162,7 @@ pub(super) fn update_tag(
     (modes, kind): (Res<ToolModes>, Res<RoadChoice>),
     state: Res<ToolState>,
     (preview, opts, over_ui, ui): (Res<ToolPreview>, Res<ToolOptions>, Res<PointerOverUi>, Res<UiState>),
-    (sim, ui_scale): (Res<SimWorld>, Res<UiScale>),
+    (sim, ui_scale, overlay): (Res<SimWorld>, Res<UiScale>, Res<crate::shared::OverlayMode>),
     window: Query<&Window, With<PrimaryWindow>>,
     mut root: Query<(&mut Node, &mut Visibility, &mut UiTransform), With<TagRoot>>,
     plate: Query<&ComputedNode, With<TagPlate>>,
@@ -186,7 +186,15 @@ pub(super) fn update_tag(
         && highlight.hovered.is_some()
         && highlight.selected == highlight.hovered;
     let hidden = ui.menu_open || over_ui.0 || on_selected;
-    let key = (*tool, *modes, *kind, highlight.hovered.clone(), hidden, sim.generation);
+    let key = (
+        *tool,
+        *modes,
+        *kind,
+        highlight.hovered.clone(),
+        hidden,
+        sim.generation,
+        *overlay,
+    );
     cache.age += time.delta_secs();
     if cache.key.as_ref() != Some(&key) || preview.is_changed() || state.is_changed() || cache.age >= CARD_REFRESH_S {
         cache.key = Some(key);
@@ -203,9 +211,18 @@ pub(super) fn update_tag(
                 &sim.world,
                 highlight.hovered.as_ref(),
             )
-            .map(|c| Tag {
-                demolish: *tool == ActiveTool::Bulldoze,
-                ..tag_of(&c)
+            .map(|mut c| {
+                // Under the education map, a home's card leads with its band.
+                if *tool == ActiveTool::Inspect
+                    && *overlay == crate::shared::OverlayMode::Service(citysim_sim::Service::Education)
+                    && let Some(row) = highlight.hovered.as_ref().and_then(|h| school_row(&sim.world, h))
+                {
+                    c.rows.insert(0, row);
+                }
+                Tag {
+                    demolish: *tool == ActiveTool::Bulldoze,
+                    ..tag_of(&c)
+                }
             })
         };
     }
@@ -327,7 +344,15 @@ pub(super) fn update_tag(
     }
 }
 
-pub(super) type CardKey = (ActiveTool, ToolModes, RoadChoice, Option<WorldTarget>, bool, u64);
+pub(super) type CardKey = (
+    ActiveTool,
+    ToolModes,
+    RoadChoice,
+    Option<WorldTarget>,
+    bool,
+    u64,
+    crate::shared::OverlayMode,
+);
 
 /// Last tag built by `update_tag` and what it was built from.
 #[derive(Default)]

@@ -433,9 +433,10 @@ impl CivicTotals {
         let wv = citysim_sim::services::waste::waste_view(w);
         let sv = citysim_sim::services::education::school_view(w);
         format!(
-            "schools: {} pupils of {} of age, places {:?}/{:?}, adults by education {:?}; waste: {:.0} t collected, {:.0} buried, {:.0} burnt, {:.0} recycled, {:.0} out of town; overdue {:.0} %, depots {}, landfill {:.0}/{:.0} t; civic: fire {} ({} in time, {} unanswered, {} damaged, {} burnt) {:.0} s; crime {} ({} in time) {:.0} s; medical {} ({} in time, {} deaths) {:.0} s; stations F{}+{} P{} C{} H{}; cover {:.0}/{:.0}/{:.0} %",
+            "schools: {} pupils of {} of age, {} students, places {:?}/{:?}, adults by education {:?}; waste: {:.0} t collected, {:.0} buried, {:.0} burnt, {:.0} recycled, {:.0} out of town; overdue {:.0} %, depots {}, landfill {:.0}/{:.0} t; civic: fire {} ({} in time, {} unanswered, {} damaged, {} burnt) {:.0} s; crime {} ({} in time) {:.0} s; medical {} ({} in time, {} deaths) {:.0} s; stations F{}+{} P{} C{} H{}; cover {:.0}/{:.0}/{:.0} %",
             sv.pupils,
             sv.of_age,
+            sv.students,
             sv.taken,
             sv.places,
             sv.adults,

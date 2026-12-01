@@ -14,11 +14,13 @@ use super::readout::{Line, Tone};
 
 mod build;
 mod civic;
+mod education;
 mod names;
 mod waste;
 mod words;
 pub use build::*;
 pub use civic::*;
+pub use education::*;
 pub use names::*;
 pub use waste::*;
 pub use words::*;
@@ -111,6 +113,8 @@ pub enum FoldKey {
     Safety,
     /// A station's vehicles out on calls.
     Runs,
+    /// A school's pupils.
+    Pupils,
 }
 
 impl FoldKey {
@@ -118,7 +122,13 @@ impl FoldKey {
     pub fn open_by_default(self) -> bool {
         matches!(
             self,
-            FoldKey::Life | FoldKey::Residents | FoldKey::Workers | FoldKey::Aboard | FoldKey::Land | FoldKey::Runs
+            FoldKey::Life
+                | FoldKey::Residents
+                | FoldKey::Workers
+                | FoldKey::Aboard
+                | FoldKey::Land
+                | FoldKey::Runs
+                | FoldKey::Pupils
         )
     }
 }

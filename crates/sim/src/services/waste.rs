@@ -111,10 +111,12 @@ pub struct Waste {
     pub yesterday: WasteDay,
     /// Bumped when piles were emptied or the grid changed (renderers).
     pub version: u64,
-    /// Not saved: the buildings on each street (`by_street`), and the
-    /// versions they were found for.
+    /// Not saved: the buildings on each street (in id order), the street of
+    /// each, and where the change log was when they were last brought up to
+    /// date (`ensure_streets`).
     by_seg: BTreeMap<SegmentId, Vec<BuildingId>>,
-    by_seg_key: (u64, u64),
+    seg_of: BTreeMap<BuildingId, SegmentId>,
+    by_seg_cursor: Option<crate::changes::ChangeCursor>,
 }
 
 impl PartialEq for Waste {
@@ -197,22 +199,105 @@ pub fn fill_share(world: &World, b: BuildingId) -> f32 {
 /// The buildings on each street, found again when the roads or buildings
 /// changed (never per tick).
 fn ensure_streets(world: &mut World) {
-    let key = (world.versions.roads, world.versions.buildings);
-    if world.services.waste.by_seg_key == key && !world.services.waste.by_seg.is_empty() {
-        return;
-    }
-    let mut by: BTreeMap<SegmentId, Vec<BuildingId>> = BTreeMap::new();
-    for (id, b) in world.buildings.iter() {
-        if b.placed.is_some() || b.uses.is_empty() {
-            continue;
+    use crate::changes::Dirty;
+    let mut cursor = world.services.waste.by_seg_cursor.unwrap_or_default();
+    let [roads, _, buildings] = world.changes_since(&mut cursor);
+    let built = world.services.waste.by_seg_cursor.is_some();
+    world.services.waste.by_seg_cursor = Some(cursor);
+    // (A pure function of the roads and the buildings, so a loaded world
+    // finds the same as the running one whenever it looks: a road change
+    // redoes it all, a building change the buildings round it.)
+    let areas = match (&roads, buildings) {
+        (Dirty::Clean, Dirty::Clean) if built => return,
+        (Dirty::Clean, Dirty::Areas(a)) if built => Some(a),
+        _ => None,
+    };
+    let eligible = |b: &Building| b.placed.is_none() && !b.uses.is_empty();
+    let Some(areas) = areas else {
+        let mut by: BTreeMap<SegmentId, Vec<BuildingId>> = BTreeMap::new();
+        let mut seg_of = BTreeMap::new();
+        for (id, b) in world.buildings.iter() {
+            if !eligible(b) {
+                continue;
+            }
+            if let Some(s) = street_of(world, id) {
+                by.entry(s).or_default().push(id);
+                seg_of.insert(id, s);
+            }
         }
-        if let Some(s) = street_of(world, id) {
-            by.entry(s).or_default().push(id);
+        for v in by.values_mut() {
+            v.sort_unstable();
+        }
+        let w = &mut world.services.waste;
+        w.by_seg = by;
+        w.seg_of = seg_of;
+        return;
+    };
+    // Buildings gone, and those near a change found again.
+    let pad = 2.0 * crate::CELL_SIZE;
+    let near = |p: [f32; 2]| {
+        areas
+            .iter()
+            .any(|a| p[0] >= a.0[0] - pad && p[0] <= a.1[0] + pad && p[1] >= a.0[1] - pad && p[1] <= a.1[1] + pad)
+    };
+    let mut again: Vec<(BuildingId, Option<SegmentId>)> = Vec::new();
+    for (&id, _) in world.services.waste.seg_of.iter() {
+        if !world.buildings.contains_key(id) {
+            again.push((id, None));
+        }
+    }
+    for (id, b) in world.buildings.iter() {
+        if near(b.center()) || near(super::drive_point(b)) {
+            let s = if eligible(b) { street_of(world, id) } else { None };
+            again.push((id, s));
         }
     }
     let w = &mut world.services.waste;
-    w.by_seg = by;
-    w.by_seg_key = key;
+    for (id, s) in again {
+        let was = w.seg_of.get(&id).copied();
+        if was == s {
+            continue;
+        }
+        if let Some(old) = was
+            && let Some(v) = w.by_seg.get_mut(&old)
+        {
+            v.retain(|&x| x != id);
+            if v.is_empty() {
+                w.by_seg.remove(&old);
+            }
+        }
+        match s {
+            Some(new) => {
+                let v = w.by_seg.entry(new).or_default();
+                let at = v.binary_search(&id).unwrap_or_else(|i| i);
+                v.insert(at, id);
+                w.seg_of.insert(id, new);
+            }
+            None => {
+                w.seg_of.remove(&id);
+            }
+        }
+    }
+}
+
+/// Is the street index (kept up to date by the change log) what a fresh
+/// look at every building finds? (Tests.)
+#[doc(hidden)]
+pub fn street_index_is_fresh(world: &mut World) -> bool {
+    ensure_streets(world);
+    let mut fresh: BTreeMap<SegmentId, Vec<BuildingId>> = BTreeMap::new();
+    for (id, b) in world.buildings.iter() {
+        if b.placed.is_none()
+            && !b.uses.is_empty()
+            && let Some(s) = street_of(world, id)
+        {
+            fresh.entry(s).or_default().push(id);
+        }
+    }
+    for v in fresh.values_mut() {
+        v.sort_unstable();
+    }
+    fresh == world.services.waste.by_seg
 }
 
 /// Tonnes waiting on street `s`.

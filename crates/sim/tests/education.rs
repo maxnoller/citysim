@@ -58,12 +58,12 @@ fn children_get_a_place_in_the_catchment_and_go_to_school() {
     }
     assert_eq!(education::taken(&w, school), pupils.len() as u32);
     // A school day: at school in the morning.
-    while w.time.day % 7 >= 5 || (w.time.tick_of_day as u64) != 6 * balance::TICKS_PER_HOUR as u64 {
+    while !education::school_day(w.time.day) || (w.time.tick_of_day as u64) != 3 * balance::TICKS_PER_HOUR as u64 {
         w.step();
     }
     let mut at_school = 0;
     let mut walked = false;
-    for _ in 0..(10 * balance::TICKS_PER_HOUR) {
+    for _ in 0..(12 * balance::TICKS_PER_HOUR) {
         w.step();
         for (c, _) in &pupils {
             if let Some(cz) = w.citizens.get(*c) {

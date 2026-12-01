@@ -104,8 +104,8 @@ impl Placed {
     }
 }
 
-/// The services a building goes without (a bit per [`Service`], and
-/// [`Lack::DIRTY_WATER`]).
+/// The networked services a building goes without (a bit per networked
+/// [`Service`], and [`Lack::DIRTY_WATER`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Lack(pub u8);
 
@@ -113,11 +113,17 @@ impl Lack {
     /// The water it gets is drawn downstream of untreated sewage.
     pub const DIRTY_WATER: u8 = 1 << 7;
 
+    /// Does it go without networked service `s`? (Never for a service that
+    /// is not networked: those have no bit.)
     pub fn has(self, s: Service) -> bool {
-        self.0 & (1 << s.index()) != 0
+        Service::NETWORKED.contains(&s) && self.0 & (1 << s.index()) != 0
     }
 
+    /// (Networked services only; others are ignored.)
     pub fn set(&mut self, s: Service, on: bool) {
+        if !Service::NETWORKED.contains(&s) {
+            return;
+        }
         if on {
             self.0 |= 1 << s.index();
         } else {

@@ -144,6 +144,8 @@ enum ShowWhen {
     CoverMap(Option<citysim_sim::Service>),
     /// The waste map.
     WasteMap,
+    /// The education map.
+    SchoolMap,
 }
 
 /// Disabled while a condition does not hold.
@@ -177,6 +179,8 @@ enum TrayLabel {
     CoverNote,
     /// The line under the waste map's legend: refuse taken out of town today, or how the map is worked out.
     WasteNote,
+    /// The line under the education map's legend: children without a place today, or how the map is worked out.
+    SchoolNote,
 }
 
 #[derive(Component, Clone, Copy)]

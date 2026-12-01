@@ -180,6 +180,25 @@ pub fn inspect_card(world: &World, target: &WorldTarget) -> Option<Card> {
     }
 }
 
+/// A home's band on the education map as a card row ("Schools · a school with room within reach"); `None` for
+/// anything but a building with homes.
+pub(super) fn school_row(world: &World, target: &WorldTarget) -> Option<Row> {
+    let WorldTarget::Building(id) = target else { return None };
+    let b = world.buildings.get(*id)?;
+    if b.is_placed() || !b.has_homes() {
+        return None;
+    }
+    let band = crate::shared::school_band(world, *id);
+    let (_, what) = crate::ui::education::band_words(band);
+    let tone = match band {
+        crate::shared::SchoolBand::Place => Tone::Good,
+        crate::shared::SchoolBand::Full => Tone::Warn,
+        crate::shared::SchoolBand::Beyond => Tone::Bad,
+        crate::shared::SchoolBand::NoSchool => Tone::Muted,
+    };
+    Some(Row::new("Schools", what, tone))
+}
+
 /// A person walking on the map: who, why, from where to where, how far.
 pub(super) fn walker_card(world: &World, id: citysim_sim::CitizenId) -> Option<Card> {
     let (_, w) = citysim_sim::walk::walker_of(world, id)?;
@@ -188,7 +207,7 @@ pub(super) fn walker_card(world: &World, id: citysim_sim::CitizenId) -> Option<C
     card.title = format!("{} · on foot", crate::ui::people::name(world, id));
     card.rows.push(Row::new(
         "Walking",
-        crate::ui::people::reason_word(t.reason).to_string(),
+        crate::ui::people::trip_word(world, id, &t).to_string(),
         Tone::Normal,
     ));
     if let Some(from) = w.from {
@@ -274,6 +293,40 @@ pub(super) fn building_card(world: &World, id: BuildingId, b: &Building) -> Opti
                 ));
             }
             card.hint = "Click: its panel and budget".into();
+            return Some(card);
+        }
+        if let Some(level) = v.placed.facility.school_level() {
+            use citysim_sim::services::education;
+            let (taken, places) = (education::taken(world, id), education::places(world, id));
+            card.bar = Some(((taken as f32 / places.max(1) as f32).clamp(0.0, 1.0), color));
+            card.rows
+                .push(Row::new("Places", format!("{taken} / {places} taken"), Tone::Normal));
+            card.rows.push(Row::new(
+                "Pupils",
+                format!("{} at school now", crate::ui::people::pupils_in(world, id)),
+                Tone::Normal,
+            ));
+            card.rows.push(Row::new(
+                "Ages",
+                format!(
+                    "{} · {}",
+                    crate::ui::education::ages_text(level),
+                    crate::ui::education::catchment_text(v.placed.facility)
+                ),
+                Tone::Muted,
+            ));
+            card.rows.push(Row::new(
+                "Upkeep",
+                format!("{}/day · {}% funded", format::money(v.upkeep), v.placed.funding),
+                Tone::Muted,
+            ));
+            for sv in v.lack.services() {
+                card.rows.push(Row::line(
+                    format!("No {}: it stands idle", sv.name().to_lowercase()),
+                    Tone::Bad,
+                ));
+            }
+            card.hint = "Click: its pupils and budget".into();
             return Some(card);
         }
         let (used, of) = if v.placed.facility.is_parking() {

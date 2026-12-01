@@ -72,7 +72,11 @@ pub(super) fn update_figures(
     opts: Res<ToolOptions>,
     sim: Res<SimWorld>,
     kind: Res<RoadChoice>,
-    (civic, refuse): (Res<crate::ui::civic::CivicFigures>, Res<crate::ui::waste::WasteFigures>),
+    (civic, refuse, schools): (
+        Res<crate::ui::civic::CivicFigures>,
+        Res<crate::ui::waste::WasteFigures>,
+        Res<crate::ui::education::EducationFigures>,
+    ),
     mut figs: Query<(&FigText, &mut Text, &mut TextColor), Without<TrayLabel>>,
     mut labels: Query<(&TrayLabel, &mut Text, &mut TextColor), Without<FigText>>,
 ) {
@@ -102,6 +106,7 @@ pub(super) fn update_figures(
             opts.service_group,
             civic.view.as_ref(),
             refuse.view.as_ref(),
+            schools.view.as_ref(),
         )
     });
     for (f, mut text, mut color) in &mut figs {
@@ -168,6 +173,7 @@ pub fn service_figures(
     g: citysim_sim::services::Group,
     civic: Option<&citysim_sim::services::CivicView>,
     refuse: Option<&citysim_sim::services::waste::WasteView>,
+    schools: Option<&citysim_sim::services::education::SchoolView>,
 ) -> [Figure; 3] {
     use citysim_sim::Service;
     use citysim_sim::services::Group;
@@ -254,6 +260,33 @@ pub fn service_figures(
                     ),
                     None => fig("Landfill full", none(), Tone::Muted),
                 },
+            ]
+        }
+        Group::Education => {
+            let g = |n: u32| format::group(n as u64);
+            let without = schools.map(|v| v.today.without_place);
+            [
+                fig(
+                    "Places taken",
+                    schools.map_or_else(none, |v| {
+                        format!("{} / {}", g(v.taken.iter().sum()), g(v.places.iter().sum()))
+                    }),
+                    Tone::Normal,
+                ),
+                fig(
+                    "Skilled jobs open",
+                    schools.map_or_else(none, |v| g(v.open_for_want)),
+                    Tone::Normal,
+                ),
+                fig(
+                    "Without a place",
+                    without.map_or_else(none, g),
+                    match without {
+                        Some(n) if n > 0 => Tone::Warn,
+                        Some(_) => Tone::Good,
+                        None => Tone::Muted,
+                    },
+                ),
             ]
         }
         Group::Parking => {
@@ -343,6 +376,33 @@ fn cover_figures(
 }
 
 /// The figures beside the waste map's legend.
+/// The figures beside the education map's legend.
+fn school_figures(v: Option<&citysim_sim::services::education::SchoolView>) -> [(&'static str, String); 4] {
+    let Some(v) = v else {
+        return [
+            ("Without a place", "\u{2014}".into()),
+            ("", String::new()),
+            ("", String::new()),
+            ("", String::new()),
+        ];
+    };
+    let g = |n: u32| format::group(n as u64);
+    let (taken, places) = (v.taken.iter().sum::<u32>(), v.places.iter().sum::<u32>());
+    [
+        ("Without a place", g(v.today.without_place)),
+        ("Pupils", g(taken)),
+        (
+            "Places taken",
+            if places == 0 {
+                "\u{2014}".into()
+            } else {
+                pct(taken as f32 / places as f32)
+            },
+        ),
+        ("Schools", g(v.schools.iter().sum())),
+    ]
+}
+
 fn waste_figures(v: Option<&citysim_sim::services::waste::WasteView>) -> [(&'static str, String); 4] {
     use crate::ui::waste::{per_day, tonnes};
     let Some(v) = v else {
@@ -408,9 +468,10 @@ pub(super) fn update_conditions(
             ShowWhen::NoJunctionHovered => !hovered_junction,
             ShowWhen::ServiceGroup(g) => opts.service_group == *g,
             ShowWhen::ServiceMap => {
-                matches!(*overlay, OverlayMode::Service(s) if !s.is_emergency() && s != citysim_sim::Service::Waste)
+                matches!(*overlay, OverlayMode::Service(s) if citysim_sim::Service::NETWORKED.contains(&s))
             }
             ShowWhen::WasteMap => *overlay == OverlayMode::Service(citysim_sim::Service::Waste),
+            ShowWhen::SchoolMap => *overlay == OverlayMode::Service(citysim_sim::Service::Education),
             ShowWhen::CoverMap(None) => matches!(*overlay, OverlayMode::Service(s) if s.is_emergency()),
             ShowWhen::CoverMap(Some(m)) => *overlay == OverlayMode::Service(*m),
         };
@@ -500,10 +561,11 @@ pub(super) fn update_maps(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     overlay: Res<OverlayMode>,
-    (sim, civic, refuse): (
+    (sim, civic, refuse, schools): (
         Res<SimWorld>,
         Res<crate::ui::civic::CivicFigures>,
         Res<crate::ui::waste::WasteFigures>,
+        Res<crate::ui::education::EducationFigures>,
     ),
     mut labels: Query<(&TrayLabel, &mut Text)>,
     mut last: Local<Option<MapsKey>>,
@@ -533,6 +595,9 @@ pub(super) fn update_maps(
             } else if *overlay == OverlayMode::Service(citysim_sim::Service::Waste) {
                 // (So do the town's refuse figures.)
                 refuse.version.wrapping_mul(0x85eb_ca6b)
+            } else if *overlay == OverlayMode::Service(citysim_sim::Service::Education) {
+                // (And its schooling.)
+                schools.version.wrapping_mul(0xc2b2_ae35)
             } else {
                 0
             },
@@ -602,6 +667,7 @@ pub(super) fn update_maps(
         }
         OverlayMode::Service(sv) if sv.is_emergency() => cover_figures(sv, civic.view.as_ref()),
         OverlayMode::Service(citysim_sim::Service::Waste) => waste_figures(refuse.view.as_ref()),
+        OverlayMode::Service(citysim_sim::Service::Education) => school_figures(schools.view.as_ref()),
         OverlayMode::Service(sv) => {
             let n = citysim_sim::services::totals(&sim.world, sv);
             [
@@ -662,6 +728,15 @@ pub(super) fn update_maps(
                     "Each building's refuse waits from the last time a lorry emptied its street.".into()
                 }
             }
+            TrayLabel::SchoolNote => match &schools.view {
+                Some(v) if v.today.without_place > 0 => format!(
+                    "{} today. A home shows the worse of its two schools.",
+                    crate::ui::education::without_text(v.today.without_place)
+                ),
+                _ => {
+                    "A home shows the worse of its primary and secondary school; a college takes the whole town.".into()
+                }
+            },
             TrayLabel::ZoneCount(z) => {
                 let n = match z {
                     Zone::Mixed => s.buildings_mixed,

@@ -415,7 +415,7 @@ pub(super) fn charts_of(page: CityPage) -> &'static [u32] {
     match page {
         CityPage::Stats => &[C_POPULATION, C_JOBS, C_MONEY, C_COMMUTE, C_TRAFFIC, C_BUILDINGS],
         CityPage::People => &[C_STAGES, C_HAPPY, C_HOUSEHOLDS, C_HOURS],
-        CityPage::Safety | CityPage::Waste => &[],
+        CityPage::Safety | CityPage::Waste | CityPage::Education => &[],
         CityPage::Budget => &[C_FLOWS, C_LOSS],
     }
 }

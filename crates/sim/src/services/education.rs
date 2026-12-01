@@ -16,12 +16,14 @@
 //! home. A pupil past the school's ages leaves it, with the level if
 //! finished.
 //!
-//! **The school day.** On weekdays a pupil at home leaves from
-//! `SCHOOL_LEAVE_H` (a little later by habit) for school, on foot where the
-//! walk is short (`day::mode`), else off the map (a school bus or a lift,
-//! for public transport to take over), young adults by car if they have one.
-//! There they count as at work until `SCHOOL_END_H`, then go home alone. A
-//! pupil not at school by `SCHOOL_LATE_H` stays home that day.
+//! **The school day.** Monday to Friday (`school_day`; day 1 is a Monday)
+//! lessons begin at `SCHOOL_START_H` (a little later by habit), and a pupil
+//! leaves home by the trip they expect before that, as a worker does
+//! (`day::expected_school_ticks`): on foot where the walk is short
+//! (`day::mode`), else off the map (a school bus or a lift, for public
+//! transport to take over), young adults by car if they have one. There they
+//! count as at work until `SCHOOL_END_H`, then go home alone. A pupil who has
+//! not set off by `SCHOOL_LATE_H` stays home that day.
 //!
 //! **Jobs ask for education** (`Education::for_tier`, `life::jobs`): skilled
 //! work secondary school, professional work a college; the college-educated
@@ -153,19 +155,26 @@ pub fn in_catchment(world: &World, level: Education, home: BuildingId) -> bool {
 
 /// The school of `level` with room nearest `home` within its catchment.
 fn school_for(world: &World, level: Education, home: BuildingId) -> Option<BuildingId> {
+    // (The schools with room first: without one, no road search.)
+    let open: Vec<(BuildingId, Facility)> = world
+        .services
+        .civic
+        .cover
+        .stations
+        .keys()
+        .filter_map(|&id| world.buildings.get(id).and_then(|b| b.placed).map(|p| (id, p.facility)))
+        .filter(|&(id, f)| f.school_level() == Some(level) && taken(world, id) < places(world, id))
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
     let to = cover::target_point(world, home)?;
     let mut best: Option<(f32, BuildingId)> = None;
-    for &id in world.services.civic.cover.stations.keys() {
-        let Some(p) = world.buildings.get(id).and_then(|b| b.placed) else {
-            continue;
-        };
-        if p.facility.school_level() != Some(level) || taken(world, id) >= places(world, id) {
-            continue;
-        }
+    for (id, f) in open {
         let Some(t) = cover::response_from(world, id, to) else {
             continue;
         };
-        if t <= catchment_s(p.facility) && best.is_none_or(|b| t < b.0) {
+        if t <= catchment_s(f) && best.is_none_or(|b| t < b.0) {
             best = Some((t, id));
         }
     }
@@ -216,6 +225,12 @@ pub(crate) fn review(world: &mut World, c: CitizenId) {
                 },
             );
             *s.taken.entry(school).or_insert(0) += 1;
+            // A new trip to school: estimated until the first.
+            if let Some(cz) = world.citizens.get_mut(c)
+                && cz.job.is_none()
+            {
+                cz.commute_ticks = 0;
+            }
         }
         None => {
             if level != Education::Higher {
@@ -266,26 +281,44 @@ pub(crate) fn gone(world: &mut World, c: CitizenId) {
     world.services.schools.leave(c);
 }
 
-/// Is today a school day?
-fn school_day(world: &World) -> bool {
-    world.time.day % 7 < 5
+/// Is day `d` a school day (Monday to Friday; day 1 is a Monday)?
+pub fn school_day(d: u32) -> bool {
+    d.saturating_sub(1) % balance::DAYS_PER_WEEK < 5
 }
 
-/// The tick pupil `c` leaves home for school today, if they still should
-/// (`None`: no school today, done, or too late).
+/// The tick lessons begin on day `d` for pupil `c` (each a little later or
+/// earlier by habit, as classes start at different times).
+fn lessons_begin(world: &World, c: CitizenId, d: u32) -> i64 {
+    let seed = world.citizens.get(c).map_or(0, |cz| cz.seed);
+    let habit = (crate::people::hash(seed as u64 ^ 0x5C4001) % 1000) as f32 / 1000.0;
+    let h = balance::SCHOOL_START_H + habit * balance::SCHOOL_START_SPREAD_H;
+    let midnight = world.time.tick as i64 - world.time.tick_of_day as i64
+        + (d as i64 - world.time.day as i64) * balance::TICKS_PER_DAY as i64;
+    midnight + (h * balance::TICKS_PER_HOUR as f32) as i64
+}
+
+/// The tick pupil `c` leaves home to be at school when lessons begin on day
+/// `d`: their expected trip and a little slack before.
+fn leave_on(world: &World, c: CitizenId, school: BuildingId, d: u32) -> i64 {
+    let trip = crate::day::expected_school_ticks(world, c, school) as i64;
+    let lead = (balance::COMMUTE_LEAD_H * balance::TICKS_PER_HOUR as f32) as i64;
+    lessons_begin(world, c, d) - trip - lead
+}
+
+/// The tick pupil `c` leaves home for school next: today's if they still
+/// should go today (`None` once done, ill, or past `SCHOOL_LATE_H`), else
+/// the next day's if that is a school day (so a pupil sleeps until then).
 pub(crate) fn leave_tick(world: &World, c: CitizenId) -> Option<i64> {
     let p = world.services.schools.pupils.get(&c)?;
-    if !school_day(world) || p.last_day == world.time.day || super::civic::is_sick(world, c) {
-        return None;
+    let today = world.time.day;
+    if school_day(today) && p.last_day != today && world.time.hour() < balance::SCHOOL_LATE_H {
+        if super::civic::is_sick(world, c) {
+            return None;
+        }
+        return Some(leave_on(world, c, p.school, today));
     }
-    let cz = world.citizens.get(c)?;
-    let habit = (crate::people::hash(cz.seed as u64 ^ 0x5C4001) % 1000) as f32 / 1000.0;
-    let h = balance::SCHOOL_LEAVE_H + habit * balance::SCHOOL_LEAVE_SPREAD_H;
-    if world.time.hour() >= balance::SCHOOL_LATE_H {
-        return None;
-    }
-    let midnight = world.time.tick as i64 - world.time.tick_of_day as i64;
-    Some(midnight + (h * balance::TICKS_PER_HOUR as f32) as i64)
+    let next = today + 1;
+    school_day(next).then(|| leave_on(world, c, p.school, next))
 }
 
 /// The school pupil `c` goes to.
@@ -365,9 +398,11 @@ pub struct SchoolView {
     pub schools: [u32; 3],
     /// Adults by education (`Education::ALL` order).
     pub adults: [u32; 4],
-    /// Children and young people of school age, and of them in a school.
+    /// Children and young people of primary and secondary school age, and
+    /// of them in a school; students at a college.
     pub of_age: u32,
     pub pupils: u32,
+    pub students: u32,
     /// Job places that ask for more education than the town's job seekers
     /// have, open now (skilled and professional vacancies).
     pub open_for_want: u32,
@@ -412,7 +447,8 @@ pub fn school_view(world: &World) -> SchoolView {
         schools,
         adults,
         of_age,
-        pupils: s.pupils.len() as u32,
+        pupils: s.pupils.values().filter(|p| p.level != Education::Higher).count() as u32,
+        students: s.pupils.values().filter(|p| p.level == Education::Higher).count() as u32,
         open_for_want: open,
     }
 }
