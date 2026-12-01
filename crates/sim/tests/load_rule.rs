@@ -135,10 +135,12 @@ fn edited_towns_load_as_they_were_saved() {
 /// seeds 4 and 10, a block grid a load laid out again (#118) or did not
 /// know (a grid whose roads had gone); 15, a car's stale destination node
 /// that made the loader refuse the town's own save; 57, a ring an edit next
-/// door would refuse now, dropped by the load.
+/// door would refuse now, dropped by the load; 41, a ring a new road took
+/// away whose junction kept the ring's arms and turns until a reload built
+/// it again.
 #[test]
 fn searches_that_found_a_fault_load_as_saved() {
-    par_map([(4, 19), (10, 8), (15, 2), (57, 40)], |(seed, actions)| {
+    par_map([(4, 19), (10, 8), (15, 2), (57, 40), (41, 50)], |(seed, actions)| {
         search(seed, actions)
     });
 }

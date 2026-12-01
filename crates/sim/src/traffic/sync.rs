@@ -393,8 +393,11 @@ pub(crate) fn sync_junctions(world: &mut World) {
         // get what a rebuild would give them (`rebuild_unchanged`). A
         // roundabout is always built again: whether it still fits depends
         // on its neighbours too (its geometry is reused when unchanged).
+        // (A junction whose ring this edit took away is built again: its
+        // state still has the ring's arms and turns.)
         if let Some(j) = states.get_mut(n)
             && j.ring.is_none()
+            && !decided.iter().any(|d| d.0 == n)
             && inputs.get(n).is_some_and(|i| i.matches(roads, n))
         {
             junction::rebuild_unchanged(j);
