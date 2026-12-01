@@ -265,7 +265,7 @@ pub struct Notice {
     pub at: [f32; 2],
 }
 
-/// All of it (`world.services.civic`; save block 20).
+/// All of it (`world.services.civic`; save block 21).
 #[derive(Debug, Clone, Default)]
 pub struct Civic {
     pub incidents: BTreeMap<u32, Incident>,
@@ -425,14 +425,16 @@ pub(crate) fn died(world: &mut World, c: CitizenId) {
     }
 }
 
-/// Cells per side of the crime grid (the map, and a cell beyond it).
-fn crime_side() -> i32 {
-    libm::ceilf(crate::MAP_SIZE_M / balance::CRIME_CELL_M) as i32 + 2
+/// Cells per side of the crime grid: the standard map and a cell beyond
+/// it, or as far as the crime goes on a larger one.
+fn crime_side(c: &Civic) -> i32 {
+    let least = libm::ceilf(crate::MAP_SIZE_M / balance::CRIME_CELL_M) as i32 + 2;
+    c.crime.keys().fold(least, |n, &(i, j)| n.max(i32::from(i.max(j)) + 3))
 }
 
 /// The crime grid again from the crime per cell.
 pub(crate) fn refresh_crime(c: &mut Civic) {
-    let n = crime_side();
+    let n = crime_side(c);
     c.crime_grid.clear();
     if c.crime.is_empty() {
         return;
@@ -461,7 +463,7 @@ pub fn crime_at(world: &World, pos: [f32; 2]) -> f32 {
     if g.is_empty() {
         return 0.0;
     }
-    let n = crime_side();
+    let n = g.len().isqrt() as i32;
     // (Far off the map, as on a damaged save: none.)
     let k = |v: f32| (libm::floorf(v / balance::CRIME_CELL_M) as i32).saturating_add(1);
     let (x, y) = (k(pos[0]), k(pos[1]));
@@ -736,7 +738,7 @@ pub fn is_station(f: Facility) -> bool {
     f.emergency().is_some()
 }
 
-/// Save block 20's part: everything above that is not derived.
+/// Save block 21's part: everything above that is not derived.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CivicSave {
     pub(crate) incidents: Vec<(u32, Incident)>,

@@ -63,7 +63,7 @@ pub(super) fn compute_hover(
         && let Some(hit) = ray.plane_intersection_point(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y))
     {
         let c = world_to_cell(hit);
-        cell = c.in_bounds().then_some(c);
+        cell = c.in_map(sim.world.map).then_some(c);
         ground = cell.map(|_| world_to_sim(hit));
     }
     hovered.set_if_neq(HoveredCell(cell));

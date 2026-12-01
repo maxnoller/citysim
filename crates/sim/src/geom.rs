@@ -4,6 +4,62 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CELL_SIZE, MAP_CELLS};
 
+/// The map's size: a square of `cells` x `cells` cells of [`CELL_SIZE`]
+/// metres, `(0, 0)` at the sim-space origin. A property of the world
+/// (`World::map`, saved in extension block 23; [`MapSize::STANDARD`] for
+/// every save before it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct MapSize {
+    cells: i32,
+}
+
+impl Default for MapSize {
+    fn default() -> Self {
+        MapSize::STANDARD
+    }
+}
+
+impl MapSize {
+    /// Today's map: 256 cells, 2,048 m a side.
+    pub const STANDARD: MapSize = MapSize { cells: MAP_CELLS };
+    /// The sizes a new game offers, cells a side (2, 4, 6, 8 and 12 km).
+    pub const CHOICES: [i32; 5] = [256, 512, 768, 1024, 1536];
+    /// The largest map, cells a side (12.3 km).
+    pub const MAX_CELLS: i32 = 1536;
+
+    /// A map of `cells` a side: a multiple of 64 (whole 512 m pieces) from
+    /// 256 to [`MapSize::MAX_CELLS`].
+    pub fn new(cells: i32) -> Option<MapSize> {
+        ((MAP_CELLS..=MapSize::MAX_CELLS).contains(&cells) && cells % 64 == 0).then_some(MapSize { cells })
+    }
+
+    /// Cells a side.
+    pub fn cells(self) -> i32 {
+        self.cells
+    }
+
+    /// Metres a side.
+    pub fn size_m(self) -> f32 {
+        self.cells as f32 * CELL_SIZE
+    }
+
+    /// Is cell `c` on the map?
+    pub fn contains(self, c: Cell) -> bool {
+        (0..self.cells).contains(&c.x) && (0..self.cells).contains(&c.y)
+    }
+
+    /// Is point `p` (sim metres) on the map?
+    pub fn contains_pos(self, p: [f32; 2]) -> bool {
+        let m = self.size_m();
+        (0.0..m).contains(&p[0]) && (0.0..m).contains(&p[1])
+    }
+
+    /// The cell where the highway enters: the middle of the west edge.
+    pub fn highway_entry_cell(self) -> Cell {
+        Cell::new(0, self.cells / 2)
+    }
+}
+
 /// A map cell. `(0, 0)` is the cell at the sim-space origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 pub struct Cell {
@@ -29,8 +85,9 @@ impl Cell {
         }
     }
 
-    pub fn in_bounds(self) -> bool {
-        (0..MAP_CELLS).contains(&self.x) && (0..MAP_CELLS).contains(&self.y)
+    /// On a map of this size.
+    pub fn in_map(self, map: MapSize) -> bool {
+        map.contains(self)
     }
 
     pub fn offset(self, dx: i32, dy: i32) -> Cell {
@@ -80,10 +137,11 @@ impl CellRect {
         self.min.x <= other.max.x && other.min.x <= self.max.x && self.min.y <= other.max.y && other.min.y <= self.max.y
     }
 
-    /// Intersection with the map, or `None` if entirely outside.
-    pub fn clamp_to_map(&self) -> Option<CellRect> {
+    /// Intersection with a map of this size, or `None` if entirely outside.
+    pub fn clamp_to(&self, map: MapSize) -> Option<CellRect> {
+        let n = map.cells();
         let min = Cell::new(self.min.x.max(0), self.min.y.max(0));
-        let max = Cell::new(self.max.x.min(MAP_CELLS - 1), self.max.y.min(MAP_CELLS - 1));
+        let max = Cell::new(self.max.x.min(n - 1), self.max.y.min(n - 1));
         (min.x <= max.x && min.y <= max.y).then_some(CellRect { min, max })
     }
 
@@ -101,8 +159,21 @@ impl CellRect {
     }
 }
 
-/// Tolerance for comparing positions in metres.
+/// Tolerance for comparing positions in metres (near the origin; see
+/// [`pos_eps`]).
 pub const POS_EPS: f32 = 1e-3;
+
+/// Tolerance for comparing positions near `p`: [`POS_EPS`], or three units
+/// in the last place of `p`'s larger coordinate where that is more. `f32`
+/// positions are 0.24 mm apart at 2 km and 0.98 mm at 8-12 km; the
+/// tolerance stays 1 mm up to 2,796 m (the whole standard map: nothing
+/// there compares otherwise) and grows to 4.4 mm at the far side of the
+/// largest map, so two positions a step or two apart still match there.
+/// (`examples/precision.rs` lays the same road work at 0.06 to 11.3 km.)
+pub fn pos_eps(p: [f32; 2]) -> f32 {
+    let m = p[0].abs().max(p[1].abs());
+    POS_EPS.max(3.0 * f32::EPSILON * m)
+}
 
 pub fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] - b[0], a[1] - b[1]]
@@ -122,23 +193,25 @@ pub fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 pub fn same_pos(a: [f32; 2], b: [f32; 2]) -> bool {
-    (a[0] - b[0]).abs() < POS_EPS && (a[1] - b[1]).abs() < POS_EPS
+    let eps = pos_eps(a).max(pos_eps(b));
+    (a[0] - b[0]).abs() < eps && (a[1] - b[1]).abs() < eps
 }
 
 /// Is `p` on the closed segment `a`-`b`?
 pub fn on_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> bool {
+    let eps = pos_eps(p).max(pos_eps(a)).max(pos_eps(b));
     let ab = sub(b, a);
     let ap = sub(p, a);
     let len2 = dot(ab, ab);
-    if len2 < POS_EPS * POS_EPS {
+    if len2 < eps * eps {
         return same_pos(p, a);
     }
     let len = len2.sqrt();
-    if (cross(ab, ap) / len).abs() > POS_EPS {
+    if (cross(ab, ap) / len).abs() > eps {
         return false;
     }
     let t = dot(ap, ab) / len;
-    t >= -POS_EPS && t <= len + POS_EPS
+    t >= -eps && t <= len + eps
 }
 
 pub fn add2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {

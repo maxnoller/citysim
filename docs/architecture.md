@@ -141,14 +141,24 @@ The other derived state follows lazily, keyed on the version counters:
 | zone blocks (`zoning.roads_version`) | `versions.roads` | `blocks::sync` (after every command, and at the start of a step) |
 | road index, cell sets, places, access fields (`world.cache`) | versions and lengths | `Derived::ensure_*` at use |
 | junction states (`traffic.junction_states`), per-node inputs (`cache.junction_inputs`) | `versions.roads`, per node | `traffic::sync_junctions`: only nodes whose inputs changed, every ring |
-| driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables` |
-| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: a full rebuild, then the walkers near what changed (`Walking::redo`) re-routed |
+| driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables`: the slots of roads and junctions the edits touched |
+| walking network (`walking.net`) | `versions.roads`, the cells of squares | `walk::ensure_net`: the parts of the roads and junctions the edits touched (the rest keep their slots; everything when there are squares), then the walkers near what changed (`Walking::redo`) re-routed |
+| kerb spaces, lot spaces, occupancy (`world.parking`) | roads and buildings versions | `parking::ensure`: the streets and junctions touched, the lots near them, the cars on spaces that went |
+| service networks (`services.net`) | roads and buildings versions | `services::network::ensure` (at each sharing-out): links near changed roads and buildings, distances, the consumers whose key moved |
+
+What an edit touched is said twice, both kept in `world.cache` and never saved: the change log
+(`World::changes_since`, boxes by kind, for renderers and the service networks; a note joins a recent one of its kind
+when both fit in 128 m) and the touch log (`changes::touched_since`, the segments and nodes of each road edit,
+filled when `traffic::sync_network` takes the edit's `RoadChange`). A reader that cannot be told (a load, a scratch
+copy for commands, a reader too far behind) makes its structure afresh. `World::check_derived` (tests) compares
+every structure kept this way with one made afresh.
 
 #### Saves
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((21, ExtensionV21)) optional; older readers ignore trailing bytes
+                                   | postcard((22, ExtensionV22)) optional; older readers ignore trailing bytes
+                                   | (postcard((23, ExtensionV23)) instead on a map larger than the standard one)
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
 ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
@@ -159,6 +169,7 @@ ExtensionV19 { v18: ExtensionV18 { .. }, roads that keep the old reserve }
 ExtensionV20 { v19: ExtensionV19 { .. }, transit, rides, transit budget lines }
 ExtensionV21 { v20: ExtensionV20 { .. }, civic (fire, police, health), civic budget lines }
 ExtensionV22 { v21: ExtensionV21 { .. }, waste (refuse) }
+ExtensionV23 { v22: ExtensionV22 { .. }, map_cells }   (written for larger maps only)
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
@@ -173,7 +184,22 @@ ExtensionV22 { v21: ExtensionV21 { .. }, waste (refuse) }
   block 20 public transport: stops, lines, line vehicles, riders, the rides' journeys, transit budget lines
   block 21 fire, police and health: calls, runs, patients, damage, ruins, crime, stations' records
   block 22 refuse: streets emptied, rounds, landfills, bunkers, the overdue grid
+  block 23 the map's size (larger maps only)
 ```
+
+#### The map's size
+
+`World::map` (`MapSize`, 256 to 1,536 cells a side) is set when a world is made (`World::new_on`) or loaded, and
+copied to where structures need it without the world (`World::set_map`: `RoadNetwork::map`, `Fields::map`,
+`Derived::map`; none is saved). What changed shape for it, once:
+- whole-map arrays became sized by the world's map (`Derived`'s access tiles, the walking network's and the kerb
+  index's 32 m buckets, `grid::GridView`, the fields' and the connected land's pieces): the same counts as before on
+  the standard map, so their clamping at the edges is unchanged;
+- the road cell index keeps only the cells that hold a road (a road edit moves only the changed segments);
+- `blocks::index`'s tiles and mask, and `spatial`'s indices, keep only the tiles with something in them (the
+  spatial indices clamp at the largest map: every query there is followed by an exact test);
+- the highway stub enters at the middle of the west edge; the scripted towns laid out by cells follow it
+  (`scenarios::layout_offset`), those drawn with curves stay on the standard map.
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
 - **Version 5** is refused.
@@ -474,8 +500,8 @@ Behaviour did not change. After every stage these were compared with recordings 
      `docs/simulation.md`.
 
 Still as described in section 2, for later rounds (`drive::step` has since been split into phases):
-- Every road edit rebuilds the walking network (only the cars and walkers near the edit find their way again since
-  the scale work; see `docs/performance.md`).
+- (Since done: road edits redo the walking network, parking, driving tables, zoning indices and service networks
+  only where they touched, #94; see `docs/performance.md`.)
 - Previews scan only what is near (spatial indices since the scale work).
 - (Since done: one destination sampler, one mode choice and one off-map arrival rule in `day/choose.rs`, #75.)
 - gfx's per-module caches have no single dependency graph.

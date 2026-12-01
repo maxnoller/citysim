@@ -278,8 +278,8 @@ pub(crate) fn place(world: &mut World, plot: &Plot) -> BuildingId {
         form: crate::Form::Detached,
         placed: Some(Placed::new(plot.facility)),
     };
-    world.cache.buildings_ix.clear();
     let id = world.buildings.insert(b);
+    world.cache.buildings_ix.touch(crate::idmap::key_index(id));
     world.growth.meta.insert(id, BuildingMeta::default());
     world.versions.buildings += 1;
     crate::changes::note(

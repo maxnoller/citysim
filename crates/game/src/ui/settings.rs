@@ -1,6 +1,7 @@
 //! Settings plate (from the pause menu): graphics quality, interface
 //! scale, edge scrolling, lot markers for zoned-but-empty land, the
-//! performance panel; and the key reference plate. Display settings gfx honours live in `shared::DisplaySettings`.
+//! performance panel; the key reference plate; and the new-game card (the
+//! map's size: 2 to 12 km, the standard 2 km first). Display settings gfx honours live in `shared::DisplaySettings`.
 //!
 //! The choices persist between sessions in `settings.cfg` in the folder `shared::SettingsFile` names (the platform
 //! config directory, or `CITYSIM_CONFIG_DIR`). Windowless and scripted development runs have none: they start from
@@ -23,8 +24,11 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (load_settings, spawn_settings))
-            .add_systems(Update, (show_settings, save_settings).in_set(GameSet::Render));
+        app.add_systems(Startup, (load_settings, spawn_settings, spawn_new_game))
+            .add_systems(
+                Update,
+                (show_settings, save_settings, update_new_game_note).in_set(GameSet::Render),
+            );
     }
 }
 
@@ -175,6 +179,31 @@ pub const UI_SCALES: [(f32, &str); 4] = [(0.85, "85%"), (1.0, "100%"), (1.15, "1
 enum Modal {
     Settings,
     Keys,
+    NewGame,
+}
+
+/// The line under the new game's map sizes: what the chosen one is.
+#[derive(Component)]
+struct NewGameNote;
+
+/// The map sizes a new game offers, as the card shows them.
+const MAP_LABELS: [&str; 5] = ["2 km", "4 km", "6 km", "8 km", "12 km"];
+
+/// What a map of `cells` a side is, for the new-game card.
+fn map_note(cells: i32) -> String {
+    let std = citysim_sim::MapSize::STANDARD.cells();
+    let km = cells as f32 * citysim_sim::CELL_SIZE / 1000.0;
+    if cells == std {
+        format!("{km:.1} x {km:.1} km · the standard map")
+    } else {
+        let k = (cells / std) * (cells / std);
+        let times = if cells % std == 0 {
+            format!("{k} times")
+        } else {
+            format!("{:.1} times", (cells as f32 / std as f32).powi(2))
+        };
+        format!("{km:.1} x {km:.1} km · {times} the land · a city of hundreds of thousands runs slowly for now")
+    }
 }
 
 #[derive(Component)]
@@ -464,6 +493,109 @@ fn spawn_settings(
     let _ = MenuIndex(0);
 }
 
+/// The new-game card (from the pause menu): the map's size, then start.
+fn spawn_new_game(
+    mut commands: Commands,
+    fonts: Res<UiFonts>,
+    mut cache: ResMut<PlateCache>,
+    mut mats: ResMut<Assets<PlateMaterial>>,
+) {
+    let fonts = fonts.into_inner();
+    let mat = cache.get(&mut mats, PlateStyle::PANEL);
+    commands
+        .spawn(modal_root(Modal::NewGame, "New game"))
+        .with_children(|root| {
+            root.spawn((
+                ModalCard,
+                plate_node(
+                    Node {
+                        width: px(460),
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::bottom(px(12)),
+                        ..default()
+                    },
+                    UiRect::all(px(t::LW)),
+                    [t::CUT, 0.0, t::CUT, 0.0],
+                ),
+                mat,
+                plate_shadow(),
+                UiTransform::default(),
+            ))
+            .with_children(|c| {
+                modal_header(c, fonts, "New game");
+                c.spawn(layout(Node {
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::new(px(26), px(26), px(18), px(4)),
+                    ..default()
+                }))
+                .with_children(|l| {
+                    let sizes: Vec<(UiAction, &'static str)> = MAP_LABELS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &n)| (UiAction::MapSize(i), n))
+                        .collect();
+                    setting(l, fonts, icon::MAP_PIN, "Map size", &sizes);
+                    l.spawn((
+                        label(
+                            fonts,
+                            map_note(citysim_sim::MapSize::STANDARD.cells()),
+                            t::FONT_BODY,
+                            t::W_MEDIUM,
+                            t::TEXT_MUTED,
+                        ),
+                        NewGameNote,
+                    ));
+                    l.spawn((
+                        caps(
+                            fonts,
+                            "The city of now is lost unless saved · F5",
+                            t::FONT_CAP,
+                            t::TEXT_FAINT,
+                        ),
+                        Node {
+                            margin: UiRect::new(px(0), px(0), px(10), px(6)),
+                            ..default()
+                        },
+                    ));
+                });
+                menu_row(
+                    c,
+                    fonts,
+                    UiAction::StartNewGame,
+                    icon::PLAY,
+                    "Start the new city",
+                    None,
+                    ButtonKind::Row,
+                    0,
+                );
+                menu_row(
+                    c,
+                    fonts,
+                    UiAction::NewGame,
+                    icon::CHEVRON_LEFT,
+                    "Back to the menu",
+                    Some("Esc"),
+                    ButtonKind::Row,
+                    1,
+                );
+            });
+        });
+}
+
+/// The note under the map sizes follows the choice.
+fn update_new_game_note(state: Res<UiState>, mut note: Query<&mut Text, With<NewGameNote>>) {
+    if !state.new_game_open {
+        return;
+    }
+    let cells = citysim_sim::MapSize::CHOICES[state.new_map.min(citysim_sim::MapSize::CHOICES.len() - 1)];
+    let want = map_note(cells);
+    for mut t in &mut note {
+        if t.0 != want {
+            t.0 = want.clone();
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn show_settings(
     time: Res<Time<Real>>,
@@ -478,6 +610,7 @@ fn show_settings(
             && match which {
                 Modal::Settings => state.settings_open,
                 Modal::Keys => state.keys_open,
+                Modal::NewGame => state.new_game_open,
             };
         let d = if open { Display::Flex } else { Display::None };
         if node.display != d {

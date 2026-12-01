@@ -942,7 +942,8 @@ fn a_ring_fits_where_two_roads_join_and_traffic_passes_it() {
 #[test]
 fn a_grand_ring_fits_where_the_highway_meets_the_first_road() {
     let mut w = new_world();
-    let end = World::highway_entry_cell()
+    let end = w
+        .highway_entry_cell()
         .offset(balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     w.apply(Command::BuildCurve {

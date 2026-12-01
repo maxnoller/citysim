@@ -85,7 +85,7 @@ pub fn town_centre(w: &World) -> [f32; 2] {
         n += jobs;
     }
     if n == 0.0 {
-        return [crate::MAP_SIZE_M * 0.5; 2];
+        return [w.map.size_m() * 0.5; 2];
     }
     [(sx / n) as f32, (sy / n) as f32]
 }

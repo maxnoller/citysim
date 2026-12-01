@@ -127,6 +127,11 @@ pub struct UiState {
     pub settings_open: bool,
     /// Key reference open (inside the pause menu).
     pub keys_open: bool,
+    /// New-game card open (inside the pause menu).
+    pub new_game_open: bool,
+    /// The map size the new-game card has chosen (index into
+    /// `citysim_sim::MapSize::CHOICES`; the standard map first).
+    pub new_map: usize,
     /// Index into `settings::UI_SCALES`.
     pub ui_scale: usize,
     /// The camera follows the person or car of the side panel.
@@ -167,6 +172,8 @@ impl Default for UiState {
             last_facility: citysim_sim::Facility::GasPlant,
             settings_open: false,
             keys_open: false,
+            new_game_open: false,
+            new_map: 0,
             ui_scale: 1,
             following: false,
             compact: false,

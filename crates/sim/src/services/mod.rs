@@ -61,6 +61,7 @@ pub use cover::{cover_s, covered, response_to, segment_response};
 pub(crate) use effects::{can_upgrade, home_comfort, open_for_customers};
 pub use effects::{day_curve, demand_penalty, need, sun, water_curve, wind};
 pub(crate) use fleet::{departed, departure_class, trip_ended};
+pub(crate) use network::check as check_networks;
 pub use place::{PlaceProblem, Plot, in_the_way, layout, plot, snap};
 pub(crate) use place::{place, plan_place};
 
@@ -225,7 +226,7 @@ pub struct Services {
     pub version: u64,
     pub(crate) net: network::Net,
     /// Fire, police and health: calls, runs, patients, damage, crime
-    /// (`civic`; save block 20).
+    /// (`civic`; save block 21).
     pub civic: Civic,
     /// Refuse: when streets were emptied, rounds, tips (`waste`; save block
     /// 21).

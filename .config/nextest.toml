@@ -11,7 +11,7 @@ slow-timeout = { period = "60s" }
 # Tests with a wall-clock limit run alone, so a busy machine (every other test
 # at once) does not make them fail.
 [[profile.default.overrides]]
-filter = "test(=bulldoze_preview_and_apply_scale_on_a_dense_map)"
+filter = "test(=bulldoze_preview_and_apply_scale_on_a_dense_map) | test(=big_edits_cost_a_few_steps_not_the_whole_map)"
 threads-required = "num-test-threads"
 
 [profile.quick]

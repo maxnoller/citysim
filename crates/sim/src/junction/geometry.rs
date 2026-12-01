@@ -527,6 +527,96 @@ pub(crate) struct Sweep {
     pub poses: Vec<(f32, [f32; 2], [f32; 2])>,
     pub min: [f32; 2],
     pub max: [f32; 2],
+    /// The poses in runs of [`CHUNK`]: the box round the centres of each,
+    /// so a search skips runs no body can reach (the answers are the same).
+    chunks: Vec<([f32; 2], [f32; 2])>,
+    /// The box round all the centres.
+    centres: ([f32; 2], [f32; 2]),
+    /// The body the poses are of, and per run of [`CHUNK`] poses a box
+    /// along the run round every body in it (`Obb`).
+    body: crate::drive::Body,
+    obbs: Vec<Obb>,
+}
+
+/// A box round the bodies of a run of poses, along the direction of its
+/// middle pose: `u`, its normal `n`, and the bodies' extent along each
+/// (`[min, max]` of the corners' projections).
+#[derive(Debug, Clone, Copy)]
+struct Obb {
+    u: [f32; 2],
+    n: [f32; 2],
+    along: [f32; 2],
+    across: [f32; 2],
+}
+
+/// How far apart a body and a run's box must be along an axis before the
+/// run is skipped: far beyond rounding, so every pair in it would test as
+/// apart too (two rectangles a gap `g` apart are at least `g / sqrt(2)`
+/// apart along one of their own sides' normals, which the pair test tries).
+const OBB_GAP_M: f32 = 0.05;
+
+impl Obb {
+    fn of(poses: &[(f32, [f32; 2], [f32; 2])], body: crate::drive::Body) -> Obb {
+        let mid = poses[poses.len() / 2].2;
+        let u = geom::unit_or(mid, [1.0, 0.0]);
+        let n = [-u[1], u[0]];
+        let mut along = [f32::INFINITY, f32::NEG_INFINITY];
+        let mut across = [f32::INFINITY, f32::NEG_INFINITY];
+        for &(_, c, d) in poses {
+            let r = [-d[1], d[0]];
+            for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                let p = [
+                    c[0] + d[0] * body.half_len * a + r[0] * body.half_w * b,
+                    c[1] + d[1] * body.half_len * a + r[1] * body.half_w * b,
+                ];
+                let (x, y) = (geom::dot(p, u), geom::dot(p, n));
+                along = [along[0].min(x), along[1].max(x)];
+                across = [across[0].min(y), across[1].max(y)];
+            }
+        }
+        Obb { u, n, along, across }
+    }
+
+    /// Is the box `(c, d, hl, hw)` clearly apart from this one?
+    fn apart(&self, c: [f32; 2], d: [f32; 2], hl: f32, hw: f32) -> bool {
+        let r = [-d[1], d[0]];
+        for axis in [d, r, self.u, self.n] {
+            let mid = geom::dot(c, axis);
+            let ext = hl * geom::dot(d, axis).abs() + hw * geom::dot(r, axis).abs();
+            let (pu, pn) = (geom::dot(self.u, axis), geom::dot(self.n, axis));
+            let xs = [self.along[0] * pu, self.along[1] * pu];
+            let ys = [self.across[0] * pn, self.across[1] * pn];
+            let lo = xs[0].min(xs[1]) + ys[0].min(ys[1]);
+            let hi = xs[0].max(xs[1]) + ys[0].max(ys[1]);
+            if mid - ext > hi + OBB_GAP_M || mid + ext < lo - OBB_GAP_M {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Poses per run of [`Sweep::chunks`].
+const CHUNK: usize = 8;
+
+/// Squared distance from `c` to the box `(lo, hi)` (0 inside).
+fn box_d2(c: [f32; 2], (lo, hi): ([f32; 2], [f32; 2])) -> f32 {
+    let dx = (lo[0] - c[0]).max(c[0] - hi[0]).max(0.0);
+    let dy = (lo[1] - c[1]).max(c[1] - hi[1]).max(0.0);
+    dx * dx + dy * dy
+}
+
+/// The box round some centres.
+fn centre_box(p: &[(f32, [f32; 2], [f32; 2])]) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [f32::INFINITY; 2];
+    let mut hi = [f32::NEG_INFINITY; 2];
+    for (_, c, _) in p {
+        for k in 0..2 {
+            lo[k] = lo[k].min(c[k]);
+            hi[k] = hi[k].max(c[k]);
+        }
+    }
+    (lo, hi)
 }
 
 /// Spacing of a [`Sweep`]'s poses, metres.
@@ -564,7 +654,76 @@ impl Sweep {
                 max[k] = max[k].max(c[k] + r);
             }
         }
-        Sweep { poses, min, max }
+        let chunks = poses.chunks(CHUNK).map(centre_box).collect();
+        let centres = centre_box(&poses);
+        let finite = poses
+            .iter()
+            .all(|(s, c, d)| s.is_finite() && c.iter().chain(d).all(|v| v.is_finite()));
+        let obbs = if finite {
+            poses.chunks(CHUNK).map(|p| Obb::of(p, body)).collect()
+        } else {
+            Vec::new()
+        };
+        Sweep {
+            poses,
+            min,
+            max,
+            chunks,
+            centres,
+            body,
+            obbs,
+        }
+    }
+
+    /// The last of this sweep's poses (index) for which `meets(k, j)` holds
+    /// for some pose `j` of `o` that is `behind` metres or more further
+    /// back along `o` than pose `k` here (infinite: any), where `meets` can
+    /// only hold for centres closer than the square root of `reach2`. Runs
+    /// of `o`'s poses no such centre reaches, or all too far along, are
+    /// skipped: the answer is that of trying every pair.
+    /// `me`: the body at this sweep's poses (a run of `o`'s whose box
+    /// is clearly apart from it is skipped, when `o`'s boxes are of the
+    /// body `meets` tries there: `them`).
+    fn last_where(
+        &self,
+        o: &Sweep,
+        behind: f32,
+        reach2: f32,
+        (me, them): (crate::drive::Body, crate::drive::Body),
+        meets: impl Fn((f32, [f32; 2], [f32; 2]), (f32, [f32; 2], [f32; 2])) -> bool,
+    ) -> Option<usize> {
+        let obbs = (o.body == them && o.obbs.len() == o.chunks.len()).then_some(&o.obbs);
+        // Skipped only clearly beyond the reach: rounding in the distance
+        // of a pair (computed as the pair test does) cannot bring it back.
+        let skip = reach2 * 1.001 + 1e-3;
+        (0..self.poses.len()).rev().find(|&k| {
+            let p = self.poses[k];
+            let (s, c, _) = p;
+            if box_d2(c, o.centres) > skip {
+                return false;
+            }
+            for (ci, &b) in o.chunks.iter().enumerate() {
+                let start = ci * CHUNK;
+                // Poses are in order along the way: this run and every
+                // later one start beyond `s - behind`.
+                if behind.is_finite() && o.poses[start].0 > s - behind {
+                    return false;
+                }
+                if box_d2(c, b) > skip {
+                    continue;
+                }
+                if let Some(obbs) = obbs
+                    && obbs[ci].apart(c, p.2, me.half_len, me.half_w)
+                {
+                    continue;
+                }
+                let end = (start + CHUNK).min(o.poses.len());
+                if o.poses[start..end].iter().any(|&q| meets(p, q)) {
+                    return true;
+                }
+            }
+            false
+        })
     }
 
     fn apart(&self, o: &Sweep) -> bool {
@@ -595,14 +754,11 @@ impl Sweep {
                 + (them.half_len * them.half_len + them.half_w * them.half_w).sqrt();
             r * r
         };
-        (0..self.poses.len()).rev().find(|&k| {
-            let (s, c, d) = self.poses[k];
-            o.poses.iter().any(|&(so, q, e)| {
-                let t = geom::sub(q, c);
-                (behind.is_infinite() || so <= s - behind)
-                    && geom::dot(t, t) < reach
-                    && geom::boxes_overlap((c, d, me.half_len, me.half_w), (q, e, them.half_len, them.half_w))
-            })
+        self.last_where(o, behind, reach, (me, them), |(s, c, d), (so, q, e)| {
+            let t = geom::sub(q, c);
+            (behind.is_infinite() || so <= s - behind)
+                && geom::dot(t, t) < reach
+                && geom::boxes_overlap((c, d, me.half_len, me.half_w), (q, e, them.half_len, them.half_w))
         })
     }
 
@@ -615,13 +771,39 @@ impl Sweep {
         }
         let (hl, hw) = (body.half_len, body.half_w);
         let reach = 4.0 * (hl * hl + hw * hw);
+        self.last_where(o, behind, reach, (body, body), |(s, c, d), (so, q, e)| {
+            let t = geom::sub(q, c);
+            (behind.is_infinite() || so <= s - behind)
+                && geom::dot(t, t) < reach
+                && geom::boxes_overlap((c, d, hl, hw), (q, e, hl, hw))
+        })
+    }
+
+    /// [`Sweep::last_meeting_with`] trying every pair of poses (the
+    /// reference the pruned search is checked against).
+    #[cfg(test)]
+    pub(crate) fn last_meeting_with_all(
+        &self,
+        me: crate::drive::Body,
+        o: &Sweep,
+        them: crate::drive::Body,
+        behind: f32,
+    ) -> Option<usize> {
+        if self.apart(o) {
+            return None;
+        }
+        let reach = {
+            let r = (me.half_len * me.half_len + me.half_w * me.half_w).sqrt()
+                + (them.half_len * them.half_len + them.half_w * them.half_w).sqrt();
+            r * r
+        };
         (0..self.poses.len()).rev().find(|&k| {
             let (s, c, d) = self.poses[k];
             o.poses.iter().any(|&(so, q, e)| {
                 let t = geom::sub(q, c);
                 (behind.is_infinite() || so <= s - behind)
                     && geom::dot(t, t) < reach
-                    && geom::boxes_overlap((c, d, hl, hw), (q, e, hl, hw))
+                    && geom::boxes_overlap((c, d, me.half_len, me.half_w), (q, e, them.half_len, them.half_w))
             })
         })
     }
@@ -652,7 +834,138 @@ pub(crate) fn table_body(tier: u8) -> crate::drive::Body {
 /// leaving it and one turning into it pass side by side on its 4 m as they
 /// do on the street itself: between those two the bodies are taken at their
 /// real size, without the table's margins.
+#[cfg(test)]
 pub(crate) fn build_tables(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u128>, Vec<f32>)> {
+    let mut out: Vec<Option<(Vec<u128>, Vec<f32>)>> = (0..9).map(|_| None).collect();
+    for ta in 0..3u8 {
+        for tb in ta..3u8 {
+            let (x, y) = tier_tables(movements, ways, ta, tb);
+            out[(tb * 3 + ta) as usize] = Some(y);
+            out[(ta * 3 + tb) as usize] = Some(x);
+        }
+    }
+    out.into_iter().map(|t| t.expect("every pair of tiers")).collect()
+}
+
+/// One table of [`build_tables`]: conflict bits and clear distances.
+pub(crate) type TierTable = (Vec<u128>, Vec<f32>);
+
+/// The tables of [`build_tables`] for vehicles of tiers `ta` and `tb`
+/// (`ta * 3 + tb`, then `tb * 3 + ta`: the same one twice when the tiers
+/// are equal), worked out alone: each is what the whole build gives it.
+pub(crate) fn tier_tables(movements: &[Movement], ways: &[bool], ta: u8, tb: u8) -> (TierTable, TierTable) {
+    let n = movements.len().min(128);
+    let bodies = [table_body(0), table_body(1), table_body(2)];
+    let tiers: Vec<usize> = if ta == tb {
+        vec![ta as usize]
+    } else {
+        vec![ta as usize, tb as usize]
+    };
+    let mut sweeps: [Vec<Sweep>; 3] = Default::default();
+    for &t in &tiers {
+        sweeps[t] = movements.iter().take(n).map(|m| Sweep::of(m, bodies[t])).collect();
+    }
+    // Bodies at their real size where cars pass in and out of a pedestrian
+    // street's way (`ways`).
+    let raw_bodies = [
+        crate::drive::Body::CAR_TABLE,
+        crate::drive::Body::VAN_TABLE,
+        crate::drive::Body::LONG_TABLE,
+    ];
+    let any_way = ways.iter().any(|&w| w);
+    let mut raw: [Vec<Sweep>; 3] = Default::default();
+    if any_way {
+        for &t in &tiers {
+            raw[t] = movements.iter().take(n).map(|m| Sweep::of(m, raw_bodies[t])).collect();
+        }
+    }
+    let way = |arm: u8| ways.get(arm as usize).copied().unwrap_or(false);
+    let fresh = || -> TierTable { (vec![0u128; n], vec![f32::INFINITY; n * n]) };
+    // Index 0: tiers (ta, tb); 1: (tb, ta).
+    let mut tables = [fresh(), fresh()];
+    let slot = |x: usize, y: usize| -> usize { if x == ta as usize && y == tb as usize { 0 } else { 1 } };
+    let pairs: Vec<(usize, usize)> = if ta == tb {
+        vec![(ta as usize, ta as usize)]
+    } else {
+        vec![(ta as usize, tb as usize), (tb as usize, ta as usize)]
+    };
+    for i in 0..n {
+        let a = &movements[i];
+        if a.turn == Turn::UTurn {
+            for t in tables.iter_mut() {
+                t.0[i] |= 1 << i;
+            }
+        }
+        for j in i + 1..n {
+            let b = &movements[j];
+            let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
+            let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
+            let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
+            // In and out of one pedestrian street's way.
+            let mouth = any_way
+                && !uturn
+                && ((a.to_arm == b.from_arm && way(a.to_arm)) || (a.from_arm == b.to_arm && way(a.from_arm)));
+            for &(ti, tj) in &pairs {
+                let (si, sj, bi, bj) = if mouth {
+                    (&raw[ti][i], &raw[tj][j], raw_bodies[ti], raw_bodies[tj])
+                } else {
+                    (&sweeps[ti][i], &sweeps[tj][j], bodies[ti], bodies[tj])
+                };
+                let (meet_ij, meet_ji, c) = meeting(si, bi, sj, bj, same_in, uturn, same_out, Sweep::last_meeting_with);
+                if !c {
+                    continue;
+                }
+                let (x, y) = (slot(ti, tj), slot(tj, ti));
+                tables[x].0[i] |= 1 << j;
+                tables[y].0[j] |= 1 << i;
+                if same_in && !uturn {
+                    tables[x].1[i * n + j] = 0.0;
+                    tables[y].1[j * n + i] = 0.0;
+                } else {
+                    tables[x].1[i * n + j] = clear_at(si, meet_ij, same_out);
+                    tables[y].1[j * n + i] = clear_at(sj, meet_ji, same_out);
+                }
+            }
+        }
+    }
+    let [x, y] = tables;
+    if ta == tb { (x.clone(), x) } else { (x, y) }
+}
+
+type MeetFn = fn(&Sweep, crate::drive::Body, &Sweep, crate::drive::Body, f32) -> Option<usize>;
+
+/// Where two movements' sweeps meet (see [`build_tables`]): the last pose
+/// of each that touches the other, and whether they conflict.
+#[allow(clippy::too_many_arguments)]
+fn meeting(
+    si: &Sweep,
+    bi: crate::drive::Body,
+    sj: &Sweep,
+    bj: crate::drive::Body,
+    same_in: bool,
+    uturn: bool,
+    same_out: bool,
+    meet: MeetFn,
+) -> (Option<usize>, Option<usize>, bool) {
+    if same_in && !uturn {
+        // One queue: they meet if a car following onto the other movement
+        // a body length behind could touch the one ahead.
+        let gap = bi.half_len + bj.half_len;
+        let ij = meet(si, bi, sj, bj, gap);
+        let ji = meet(sj, bj, si, bi, gap);
+        (ij, ji, ij.is_some() || ji.is_some())
+    } else {
+        let ij = meet(si, bi, sj, bj, f32::INFINITY);
+        let c = same_out || uturn || ij.is_some();
+        let ji = if c { meet(sj, bj, si, bi, f32::INFINITY) } else { None };
+        (ij, ji, c)
+    }
+}
+
+/// The tables as they were built before they were split by tiers, trying
+/// every pair of poses (the reference [`build_tables`] is checked against).
+#[cfg(test)]
+pub(crate) fn build_tables_all(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u128>, Vec<f32>)> {
     let n = movements.len().min(128);
     let bodies = [table_body(0), table_body(1), table_body(2)];
     let sweeps: Vec<[Sweep; 3]> = movements
@@ -695,24 +1008,8 @@ pub(crate) fn build_tables(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u1
                         Some(r) if mouth => (&r[i][ta], &r[j][tb], raw_bodies[ta], raw_bodies[tb]),
                         _ => (&sweeps[i][ta], &sweeps[j][tb], bodies[ta], bodies[tb]),
                     };
-                    let (meet_ij, meet_ji, c) = if same_in && !uturn {
-                        // One queue: they meet if a car following onto the
-                        // other movement a body length behind could touch
-                        // the one ahead.
-                        let gap = bi.half_len + bj.half_len;
-                        let ij = si.last_meeting_with(bi, sj, bj, gap);
-                        let ji = sj.last_meeting_with(bj, si, bi, gap);
-                        (ij, ji, ij.is_some() || ji.is_some())
-                    } else {
-                        let ij = si.last_meeting_with(bi, sj, bj, f32::INFINITY);
-                        let c = same_out || uturn || ij.is_some();
-                        let ji = if c {
-                            sj.last_meeting_with(bj, si, bi, f32::INFINITY)
-                        } else {
-                            None
-                        };
-                        (ij, ji, c)
-                    };
+                    let (meet_ij, meet_ji, c) =
+                        meeting(si, bi, sj, bj, same_in, uturn, same_out, Sweep::last_meeting_with_all);
                     if !c {
                         continue;
                     }
@@ -720,9 +1017,6 @@ pub(crate) fn build_tables(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u1
                     tables[x].0[i] |= 1 << j;
                     tables[y].0[j] |= 1 << i;
                     if same_in && !uturn {
-                        // One queue: the follower may enter behind it at once
-                        // and follows it inside the box until their ways part.
-                        let _ = (meet_ij, meet_ji);
                         tables[x].1[i * n + j] = 0.0;
                         tables[y].1[j * n + i] = 0.0;
                     } else {

@@ -8,6 +8,8 @@ use super::*;
 
 /// The size of the squares stops are kept in by area, metres.
 const BUCKET_M: f32 = 128.0;
+/// Squares a side on the standard map; the index reaches as far as its
+/// furthest stop on a larger one.
 const BUCKETS: usize = (crate::MAP_SIZE_M / BUCKET_M) as usize;
 /// No ride (in the tables).
 pub(crate) const NO: u16 = u16::MAX;
@@ -48,8 +50,9 @@ pub(crate) struct Index {
     /// Stops and lines on each segment slot: `(segment slot, stop)`, `(segment slot, line)`, sorted.
     pub seg_stops: Vec<(u32, StopId)>,
     pub seg_lines: Vec<(u32, LineId)>,
-    /// Stops in each square (dense indices).
+    /// Stops in each square (dense indices), `side` squares a side.
     pub buckets: Vec<Vec<u32>>,
+    pub side: usize,
 }
 
 #[derive(Debug, Default)]
@@ -63,11 +66,28 @@ pub(crate) struct Rides {
 #[derive(Debug, Default)]
 pub struct Cover {
     grid: Vec<f32>,
+    /// Squares a side.
+    n: usize,
 }
 
 /// The squares of [`Cover`], metres.
 const COVER_M: f32 = 32.0;
+/// Squares a side of [`Cover`] on the standard map (it reaches as far as
+/// its stops do on a larger one).
 const COVER_N: usize = (crate::MAP_SIZE_M / COVER_M) as usize;
+
+/// Squares a side a grid of `size` metres squares needs, at least `least`,
+/// to hold every one of `pts` (and `margin` metres beyond).
+fn side_for(pts: impl Iterator<Item = [f32; 2]>, size: f32, margin: f32, least: usize) -> usize {
+    pts.fold(least, |n, p| {
+        let far = (p[0].max(p[1]) + margin) / size;
+        if far.is_finite() && far > 0.0 {
+            n.max(far as usize + 1)
+        } else {
+            n
+        }
+    })
+}
 
 impl Cover {
     /// At a position (0 off the map, and with no lines).
@@ -76,10 +96,10 @@ impl Cover {
             return 0.0;
         }
         let (x, y) = ((p[0] / COVER_M) as usize, (p[1] / COVER_M) as usize);
-        if x >= COVER_N || y >= COVER_N {
+        if x >= self.n || y >= self.n {
             return 0.0;
         }
-        self.grid[y * COVER_N + x]
+        self.grid[y * self.n + x]
     }
 }
 
@@ -142,12 +162,13 @@ impl Cache {
     /// Stops within `r` metres of `p` with their distance, nearest first.
     pub(crate) fn stops_near(&self, t: &Transit, p: [f32; 2], r: f32) -> Vec<(u32, f32)> {
         let ix = self.index(t);
+        let n = ix.side;
         let mut out = Vec::new();
         let b = |v: f32| (v / BUCKET_M).floor() as i64;
         let (x0, x1, y0, y1) = (b(p[0] - r), b(p[0] + r), b(p[1] - r), b(p[1] + r));
-        for y in y0.max(0)..=y1.min(BUCKETS as i64 - 1) {
-            for x in x0.max(0)..=x1.min(BUCKETS as i64 - 1) {
-                for &k in &ix.buckets[y as usize * BUCKETS + x as usize] {
+        for y in y0.max(0)..=y1.min(n as i64 - 1) {
+            for x in x0.max(0)..=x1.min(n as i64 - 1) {
+                for &k in &ix.buckets[y as usize * n + x as usize] {
                     let s = &t.stops[ix.stops[k as usize]];
                     let d = crate::geom::dist(s.pos, p);
                     if d <= r {
@@ -162,8 +183,10 @@ impl Cache {
 }
 
 fn build_index(t: &Transit) -> Index {
+    let n = side_for(t.stops.values().map(|s| s.pos), BUCKET_M, 0.0, BUCKETS);
     let mut ix = Index {
-        buckets: vec![Vec::new(); BUCKETS * BUCKETS],
+        buckets: vec![Vec::new(); n * n],
+        side: n,
         ..Index::default()
     };
     ix.dense = vec![u32::MAX; t.stops.slot_count()];
@@ -172,8 +195,8 @@ fn build_index(t: &Transit) -> Index {
         ix.dense[crate::idmap::key_index(id)] = k;
         ix.stops.push(id);
         ix.seg_stops.push((crate::idmap::key_index(s.segment) as u32, id));
-        let b = |v: f32| ((v / BUCKET_M).floor().max(0.0) as usize).min(BUCKETS - 1);
-        ix.buckets[b(s.pos[1]) * BUCKETS + b(s.pos[0])].push(k);
+        let b = |v: f32| ((v / BUCKET_M).floor().max(0.0) as usize).min(n - 1);
+        ix.buckets[b(s.pos[1]) * n + b(s.pos[0])].push(k);
     }
     for (id, l) in t.lines.iter() {
         ix.lines.push(id);
@@ -292,25 +315,31 @@ fn build_cover(t: &Transit) -> Cover {
             *e = e.min(h);
         }
     }
-    let mut grid = vec![0.0f32; COVER_N * COVER_N];
     let r = balance::STOP_VALUE_M;
+    let n = side_for(
+        best_headway.keys().filter_map(|&s| t.stops.get(s)).map(|s| s.pos),
+        COVER_M,
+        r,
+        COVER_N,
+    );
+    let mut grid = vec![0.0f32; n * n];
     for (s, h) in best_headway {
         let Some(st) = t.stops.get(s) else { continue };
         let freq = (balance::GOOD_HEADWAY_S / h).min(1.0);
         let k = 0.4 + 0.6 * freq;
         let cell = |v: f32| (v / COVER_M).floor() as i64;
-        for y in cell(st.pos[1] - r).max(0)..=cell(st.pos[1] + r).min(COVER_N as i64 - 1) {
-            for x in cell(st.pos[0] - r).max(0)..=cell(st.pos[0] + r).min(COVER_N as i64 - 1) {
+        for y in cell(st.pos[1] - r).max(0)..=cell(st.pos[1] + r).min(n as i64 - 1) {
+            for x in cell(st.pos[0] - r).max(0)..=cell(st.pos[0] + r).min(n as i64 - 1) {
                 let c = [(x as f32 + 0.5) * COVER_M, (y as f32 + 0.5) * COVER_M];
                 let d = crate::geom::dist(c, st.pos);
                 if d >= r {
                     continue;
                 }
                 let v = (1.0 - d / r) * k;
-                let g = &mut grid[y as usize * COVER_N + x as usize];
+                let g = &mut grid[y as usize * n + x as usize];
                 *g = g.max(v);
             }
         }
     }
-    Cover { grid }
+    Cover { grid, n }
 }

@@ -12,7 +12,7 @@ use std::fmt;
 use crate::citizens::Location;
 use crate::geom;
 use crate::zoning::LatticeId;
-use crate::{MAP_SIZE_M, World, balance};
+use crate::{World, balance};
 
 /// Why a save is refused as damaged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,9 +115,10 @@ const BLOCK_COLUMNS: i32 = 2048;
 /// The most cells a lot may span either way.
 const LOT_CELLS: i32 = 16;
 
-fn near_map(p: [f32; 2]) -> bool {
+fn near_map(map: crate::MapSize, p: [f32; 2]) -> bool {
+    let m = map.size_m();
     p.iter()
-        .all(|x| x.is_finite() && (-MARGIN_M..=MAP_SIZE_M + MARGIN_M).contains(x))
+        .all(|x| x.is_finite() && (-MARGIN_M..=m + MARGIN_M).contains(x))
 }
 
 fn unit(d: [f32; 2]) -> bool {
@@ -137,7 +138,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
     let bad = |kind: Damage, detail: String| Err(Corruption::new(SavePart::Body, kind, detail));
     // Roads.
     for (n, node) in w.roads.nodes.iter() {
-        if !near_map(node.pos) {
+        if !near_map(w.map, node.pos) {
             return bad(Damage::Roads, format!("{n:?} lies off the map"));
         }
     }
@@ -156,7 +157,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
         if !seg.load.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return bad(Damage::Roads, format!("{s:?} has a bad load"));
         }
-        if !seg.curve.p.iter().all(|&p| near_map(p)) || seg.length > 4.0 * MAP_SIZE_M {
+        if !seg.curve.p.iter().all(|&p| near_map(w.map, p)) || seg.length > 4.0 * w.map.size_m() {
             return bad(Damage::Roads, format!("{s:?} has a curve off the map"));
         }
     }
@@ -172,7 +173,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
         return bad(Damage::Zoning, "too many lattices".into());
     }
     for (id, l) in z.lattices() {
-        if !near_map(l.origin) || !unit(l.u) {
+        if !near_map(w.map, l.origin) || !unit(l.u) {
             return bad(Damage::Zoning, format!("{id:?} has a bad origin or direction"));
         }
         if let Some((&(i, j), _)) = l.cells.iter().find(|((i, j), _)| !cell_ok(*i, *j)) {
@@ -218,7 +219,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
                 format!("{id:?} has a lot of {:?}..{:?}", fp.min, fp.max),
             );
         }
-        if !near_map(fp.center) || !fp.rotation.is_finite() {
+        if !near_map(w.map, fp.center) || !fp.rotation.is_finite() {
             return bad(Damage::Buildings, format!("{id:?} stands off the map"));
         }
         let max_level = balance::MAX_LEVEL[crate::derived::zone_index(b.zone)];
@@ -399,7 +400,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         let Some(seg) = on else {
             return bad(format!("{id:?} is on no road"));
         };
-        if !near_map(v.pos)
+        if !near_map(w.map, v.pos)
             || !v.heading.is_finite()
             || !(0.0..=60.0).contains(&v.speed)
             || !(-8.0..=8.0).contains(&v.lane_shift)
@@ -446,7 +447,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
                 !arm_ok(m.from_arm)
                     || !arm_ok(m.to_arm)
                     || !(0.0..=1000.0).contains(&m.length)
-                    || !m.curve.p.iter().all(|&p| near_map(p))
+                    || !m.curve.p.iter().all(|&p| near_map(w.map, p))
             })
             || j.arms
                 .iter()
@@ -469,7 +470,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
     }
     let place_ok = |p: &crate::traffic::Place| match p {
         crate::traffic::Place::Entry => true,
-        crate::traffic::Place::At(p) => near_map(*p),
+        crate::traffic::Place::At(p) => near_map(w.map, *p),
     };
     for (v, t) in w.traffic.trips.iter() {
         let access_ok = t.dest.is_none_or(|a| {
@@ -552,13 +553,13 @@ pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: Sa
         }
         // (A block grid's rows are stretched: its directions are not unit.)
         let direction = |d: [f32; 2]| d.iter().all(|x| x.is_finite()) && (0.01..100.0).contains(&geom::dot(d, d));
-        if st.frames.iter().any(|(p, d)| !near_map(*p) || !direction(*d)) {
+        if st.frames.iter().any(|(p, d)| !near_map(w.map, *p) || !direction(*d)) {
             return bad("a frame off the map or not a direction");
         }
         if st.frames.windows(2).any(|f| geom::dist(f[0].0, f[1].0) < 0.01) {
             return bad("a column of no width");
         }
-        if !near_map(st.lo) || !near_map(st.hi) {
+        if !near_map(w.map, st.lo) || !near_map(w.map, st.hi) {
             return bad("bounds off the map");
         }
     }
@@ -582,8 +583,8 @@ pub(crate) fn legacy_reserve(w: &World, ids: &[crate::SegmentId], part: SavePart
     Ok(())
 }
 
-pub(crate) fn fields(_w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
-    if let Some(why) = f.damage() {
+pub(crate) fn fields(w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
+    if let Some(why) = f.damage(w.map) {
         return Err(Corruption::new(part, Damage::Fields, why));
     }
     Ok(())
@@ -651,7 +652,7 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
     Ok(())
 }
 
-/// Fire, police and health of extension block 20: references to buildings
+/// Fire, police and health of extension block 21: references to buildings
 /// and citizens that exist (calls at buildings gone since are dropped by
 /// the step; runs' stations and targets are looked up), numbers in range,
 /// no more records than the town could hold.
@@ -778,9 +779,9 @@ pub(crate) fn walkers(
         if !(0.0..=10.0).contains(&wk.speed)
             || pts.len() < 2
             || pts.len() > 1 << 16
-            || pts.iter().any(|&p| !near_map(p))
-            || !near_map(wk.pos)
-            || !near_map(wk.leg_a)
+            || pts.iter().any(|&p| !near_map(w.map, p))
+            || !near_map(w.map, wk.pos)
+            || !near_map(w.map, wk.leg_a)
             || !unit_or_zero(wk.leg_d)
             || numbers.iter().any(|x| !x.is_finite())
         {
@@ -841,6 +842,7 @@ pub(crate) fn settled(w: &World) -> Result<(), Corruption> {
 /// The walkers' pending re-route areas of extension block 10: finite boxes
 /// near the map, no more of them than a long stretch of edits leaves.
 pub(crate) fn redo(
+    w: &World,
     redo: &Option<Vec<([f32; 2], [f32; 2])>>,
     walkers: &[(crate::CitizenId, crate::walk::Walker)],
     part: SavePart,
@@ -850,7 +852,10 @@ pub(crate) fn redo(
     if boxes.len() > 4096 + walkers.len() {
         return bad("too many");
     }
-    if boxes.iter().any(|(lo, hi)| !near_map(*lo) || !near_map(*hi)) {
+    if boxes
+        .iter()
+        .any(|(lo, hi)| !near_map(w.map, *lo) || !near_map(w.map, *hi))
+    {
         return bad("off the map");
     }
     Ok(())
@@ -868,7 +873,7 @@ pub(crate) fn transit(
     let bad = |d: String| Err(Corruption::new(part, Damage::Transit, d));
     let near = |p: [f32; 2]| {
         p.iter()
-            .all(|v| v.is_finite() && (-1000.0..=crate::MAP_SIZE_M + 1000.0).contains(v))
+            .all(|v| v.is_finite() && (-1000.0..=w.map.size_m() + 1000.0).contains(v))
     };
     if t.stops.len() > crate::balance::MAX_STOPS * 2 || t.lines.len() > 4096 {
         return bad(format!("{} stops, {} lines", t.stops.len(), t.lines.len()));

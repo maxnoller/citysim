@@ -298,6 +298,7 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
     let mut log = Vec::new();
     let trace = std::env::var("UNDO_TRACE").is_ok();
     let mut befores = Vec::new();
+    let mut problems = Vec::new();
     for _ in 0..actions {
         let w_before = trace.then(|| (w.clone(), log.len()));
         let rec = if mode == Mode::Scratch {
@@ -328,9 +329,12 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
             for _ in 0..r.below(600) {
                 w.step();
             }
+            // What is kept up to date where edits changed it is what making it again gives.
+            if let Err(e) = w.check_derived() {
+                problems.push(format!("derived state after {:?}: {e}", log.last()));
+            }
         }
     }
-    let mut problems = Vec::new();
     for rec in recs.into_iter().rev() {
         if let Err(e) = w.apply(Command::Undo(Box::new(rec))) {
             problems.push(format!("undo refused: {e}"));
@@ -345,6 +349,9 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
         if mode == Mode::Time {
             for _ in 0..r.below(200) {
                 w.step();
+            }
+            if let Err(e) = w.check_derived() {
+                problems.push(format!("derived state after an undo: {e}"));
             }
         }
     }

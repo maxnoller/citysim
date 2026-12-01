@@ -24,10 +24,15 @@ can measure CPU times of the game's own systems and the simulation, and the dete
 **Simulation**
 - A step's cost must not grow with things that did not change. Known exceptions are listed in
   [`architecture.md`](architecture.md), section 2, item 6, for whoever takes them on:
-  - every road edit rebuilds the walking network and the connected-cell sets (`Derived::ensure_zoning`), and
-    zoning's `blocks::resolve` still scans every block and building for its context;
+  - a road edit still visits every node once (`traffic::sync_junctions` resets every junction's queue, cheap per
+    node), every car's route (`traffic::sync_network`'s `concerns`) and every walker's legs (`walk::reroute`), each
+    well under 1 ms at 77,000 residents; everything else an edit changes is redone where it touched (the walking
+    network, kerb spaces and lots, driving tables, zoning's connected land and indices, `blocks::resolve`'s context,
+    the service networks: `changes::touched_since` and the change log), checked against a rebuild by
+    `World::check_derived` in the undo and fuzz tests; but an edit in a grid of lots redoes every road of that grid
+    (one grid can hold hundreds of blocks in a dense city: 0.2-1.4 s on the 8 km yardstick);
   - `parking::ensure` checks every building's lot whenever any building changed (every growth event of a growing
-    town);
+    town); the services' sharing-out (`services::round`, every `ROUND_TICKS`) visits every consumer;
   - `drive::step` visits every node for signals.
 - Per-building work is redone only for what changed: growth's look for a free cell (not again until a cell is let
   go), the services' consumer order (the touched buildings re-sorted in), the stats' building sums (by the buildings
@@ -41,7 +46,9 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   `FIELD_CYCLE_TICKS` (the buildings' sweep) and the cars every 20 ticks: about 9 µs at 20,000 residents and 25 µs
   at 180,000. Land far from the town has no piece and costs nothing; nothing in them walks the whole road network.
 - Measure with the scale yardstick (`--example scale`, `docs/dev-tools.md`): it reports a tick, an edit, a preview
-  and a load phase by phase at 20,000 to 183,000 residents (356,000 before the European building forms). Compare two
+  and a load phase by phase at 20,000 to about 77,000 residents (the 2 km map holds no more at today's densities;
+  356,000 before the European building forms). One road edit there costs 4-5 ms (apply plus the next step's extra;
+  37 ms before the local edits of #94), a load 0.66 s (3.9 s). Compare two
   builds by instructions per step on the same save (`--example step_cost`): wall time on a shared machine swings by
   10 % and more, instruction counts by well under 1 %, and its state hash shows the behaviour stayed the same.
 - A change that only makes the step faster leaves the pinned checksum, the scenario CSVs and the saves exactly as
@@ -68,9 +75,11 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   - **What an edit changed** is redone from the simulation's change log, only where it changed
     (`gfx/follow.rs`, `docs/graphics.md`), within one shared `follow::RebuildBudget` of `follow::REBUILD_MS` (3 ms)
     a frame for buildings, roads, yards, trees and land fits together. A newly loaded world is meshed all at once,
-    behind the loading card. Still whole-network on every road edit: the road layout and its chunk hashes, the greens'
-    face walk, the junction furniture, the land shapes (`LandShapes::new`); a single chunk (256 m of yards or trees)
-    can take longer than the budget on its own.
+    behind the loading card. The road layout, its chunk hashes, the junction furniture, the greens' face walk (16
+    roads at a time, `greens::WALK_MS` a frame), the land fits, zones and lots follow only what changed; buildings take
+    their frame's chunks one by one while the share lasts (at most 16 new models a frame). A single chunk of
+    buildings, trees, yards or roads can still take 3-7 ms on its own in a dense city (measured at 77,000 residents:
+    `CITYSIM_BENCH_SCRIPT=edits`).
   - **Chunk re-meshing after a quality switch** (roads, trees, the trees outside the map) shares one
     `scene::QUALITY_REMESH_MS` (2 ms) a frame between them (`gfx/budget.rs`, `SharedRemesh`), at least a chunk each.
   - **The city window's pages** are laid out once at start-up, their figures' glyphs drawn ahead (`city::warm_pages`):

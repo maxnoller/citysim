@@ -37,13 +37,20 @@ modules are directories with submodules, re-exported at the old paths.
 
 ## Map, coordinates and time
 
-- The map is `MAP_CELLS` (256) cells square of `CELL_SIZE` (8 m), `MAP_SIZE_M` = 2,048 m. Cell `(x, y)` has its centre
-  at `((x + 0.5) * 8, (y + 0.5) * 8)` m. Sim `(x, y)` is Bevy `(x, 0, y)`.
+- The map is `World::map` (`MapSize`) cells square of `CELL_SIZE` (8 m): the standard map `MapSize::STANDARD` is
+  `MAP_CELLS` (256) cells, `MAP_SIZE_M` = 2,048 m; a new world may be larger (`World::new_on(seed, map)`, a multiple of
+  64 cells from 256 to `MapSize::MAX_CELLS` 1,536, `MapSize::CHOICES` 2 to 12 km). Every index, check and bound
+  follows the world's size (`MapSize::contains`, `Cell::in_map`, `CellRect::clamp_to`); `MAP_CELLS` and `MAP_SIZE_M`
+  mean the standard map only. Cell `(x, y)` has its centre at `((x + 0.5) * 8, (y + 0.5) * 8)` m. Sim `(x, y)` is
+  Bevy `(x, 0, y)`.
+- Positions are `f32` metres everywhere. "The same position" and "on a segment" (`geom::same_pos`, `on_segment`)
+  allow `geom::pos_eps`: 1 mm (`POS_EPS`) up to 2.8 km from the origin, three units in the last place beyond (4.4 mm at
+  12.3 km). `examples/precision.rs` lays the same road work at 0.06 to 11.3 km on the largest map and finds the same
+  graph everywhere.
 - Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
   are `atan2(dy, dx)` in sim axes.
-- A new world has a highway stub entering at the middle of the west edge, cells `(0, 128)..=(11, 128)`
-  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt; the highway can
-  be built on from it (#115).
+- A new world has a highway stub entering at the middle of the west edge (`World::highway_entry_cell`), cells
+  `(0, 128)..=(11, 128)` on the standard map (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt; the highway can be built on from it (#115).
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
@@ -477,7 +484,7 @@ half): always re-check ids held across frames.
 - Trips: `world.traffic.trips.get(id) -> Trip { purpose, from, to, dest, requested_tick, started_tick, citizen,
   owner, from_building, to_building, party, cargo, .. }`. `TripPurpose::{ToWork, ToHome, MoveIn, MoveOut, Shopping,
   Goods, Leisure, Service}`; `Goods` is a truck; `Service` a city service's vehicle on a run (outside `ALL` / `COUNT`,
-  the people's purposes the statistics count; saves write it as `MoveOut` and block 20 gives it back). `party` counts people aboard who are no longer citizens (a household leaving
+  the people's purposes the statistics count; saves write it as `MoveOut` and block 21 gives it back). `party` counts people aboard who are no longer citizens (a household leaving
   drives out); citizens aboard: `inspect::occupants`. `Place::{Entry, At(pos)}`.
 - Vehicle classes (`traffic::VehicleClass`, `Vehicle::class`, chosen at departure by `traffic::class_for`): a driver
   takes the household car they hold (`parking::car_of`; its class by the car's looks seed, `traffic::private_car`:
@@ -627,9 +634,11 @@ half): always re-check ids held across frames.
   step leads just inside it, and between every two entries on different stretches of pavement a straight path where
   it stays on the square or on open land beside it (no road, no building, no other zone); from the far pavement of a
   pedestrian street in front, a path straight across onto it (no kerb). Pavement edges are split where the paths join
-  them (`EdgeKind::Square`, no crossing cost). The network is made again when the cells of squares change
-  (`WalkNet::squares`, compared once `zoning.zones_version` or the blocks change); walkers under way keep their ways,
-  walks set out from then on use the new paths.
+  them (`EdgeKind::Square`, no crossing cost); the paths and the split pieces are ordered after every road's and
+  junction's parts. The network is made again when the cells of squares change (`WalkNet::squares`, compared once
+  `zoning.zones_version` or the blocks change); walkers under way keep their ways, walks set out from then on use the
+  new paths. A network with squares (before the edit or after) is always made afresh on a road edit, never in parts:
+  the paths split pavements of many roads.
 - Junction zebras: only on arms whose stop line stands at least `ZEBRA_WIDTH_M + 1` (2.75 m) from the node, not across
   the highway, not overlapping another arm's; centre line at `walk::zebra_line(setback)` = setback −
   `ZEBRA_INSET_M` (0.4) − half of `ZEBRA_WIDTH_M` (1.75). Mid-block zebras on stretches of at least `MIDBLOCK_MIN_M`
@@ -1057,7 +1066,7 @@ for what going without does.
   cover shares of a sample), `beds`, `vehicles_of`, `vehicles_out`, `damaged`, `crime_at`, `care_at`, `is_sick`,
   `world.services.civic.{incidents, runs, stations, sick, damaged, ruins, crime, notices, version}` (`notices`: what
   the interface tells, not saved). `services::incidents::raise` raises a call by hand (tests and dev demos only).
-- Saved in extension block 20 (`civic::CivicSave`).
+- Saved in extension block 21 (`civic::CivicSave`).
 
 ### Refuse (`services::waste`)
 
@@ -1635,7 +1644,9 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 22 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 22 for the standard map and block 23
+  (`EXTENSION_VERSION`) for a larger one: 23 is 22 plus the map's size in cells; a save without it is of the standard
+  map. The load reads the size first (`save::map_of`), before anything is checked against the map. Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;

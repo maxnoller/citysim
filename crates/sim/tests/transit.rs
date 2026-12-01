@@ -358,3 +358,41 @@ fn a_rider_aboard_keeps_a_valid_leg_when_their_stop_leaves_the_line() {
     let back = World::load(&w.save()).expect("its own save loads");
     assert!(back.transit == w.transit);
 }
+
+/// On a map larger than the standard one the town lies beyond the standard
+/// map's edge (the highway enters at the middle of the west edge): its
+/// lines' stops still give cover and find riders, and a save of it loads as
+/// it was (the stops, the cover and the save's checks reach as far as the
+/// map does).
+#[test]
+fn lines_run_beyond_the_standard_map_on_a_larger_one() {
+    let map = MapSize::new(768).unwrap();
+    let mut w = World::new_on(5, map);
+    let mut p = scenarios::GridPlayer::hierarchy();
+    while w.stats.population < 1500 && w.time.day < 20 {
+        p.act(&mut w);
+        w.step();
+    }
+    assert!(with_lines(&mut w) > 0, "lines drawn");
+    let beyond = |q: [f32; 2]| q[0].max(q[1]) > MAP_SIZE_M + 1000.0;
+    assert!(
+        w.transit.stops.values().any(|s| beyond(s.pos)),
+        "stops beyond the standard map"
+    );
+    let start = w.time.tick;
+    while w.time.tick < start + balance::TICKS_PER_DAY as u64 {
+        w.step();
+    }
+    assert!(
+        w.transit
+            .stops
+            .values()
+            .any(|s| beyond(s.pos) && transit::coverage(&w, s.pos) > 0.0),
+        "cover beyond the standard map"
+    );
+    assert!(w.transit.yesterday.boardings + w.transit.today.boardings > 0, "riders");
+    let bytes = w.save();
+    let back = World::load(&bytes).expect("the larger town with lines loads");
+    assert_eq!(back.map, map);
+    assert!(back == w);
+}

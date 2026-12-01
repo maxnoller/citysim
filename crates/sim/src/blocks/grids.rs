@@ -6,11 +6,11 @@ use super::*;
 /// The lattice of one band of a block's grid: the existing one with
 /// exactly this strip, else a new one.
 pub(super) fn face_lattice(z: &mut Zoning, st: &Strip) -> LatticeId {
-    if let Some(&id) = z
-        .face_lattices
-        .iter()
-        .find(|&&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(st))
-    {
+    if let Some(&id) = z.face_lattices.iter().find(|&&id| {
+        z.lattice(id)
+            .and_then(|l| l.strip.as_ref())
+            .is_some_and(|x| x.same_as(st))
+    }) {
         return id;
     }
     let id = alloc(z, Lattice::bent(st.clone()));
@@ -27,10 +27,11 @@ pub(super) fn link_bands(z: &mut Zoning, plan: &Plan) {
         .bands
         .iter()
         .map(|st| {
-            z.face_lattices
-                .iter()
-                .copied()
-                .find(|&id| z.lattice(id).and_then(|l| l.strip.as_ref()) == Some(st))
+            z.face_lattices.iter().copied().find(|&id| {
+                z.lattice(id)
+                    .and_then(|l| l.strip.as_ref())
+                    .is_some_and(|x| x.same_as(st))
+            })
         })
         .collect();
     let Some(ids) = ids else { return };
@@ -263,16 +264,35 @@ pub(super) fn close_over_faces(
     around.sort();
     around.dedup();
     let mut starts: Vec<Half> = around.iter().flat_map(|&s| [(s, true), (s, false)]).collect();
+    // The blocks of each grid, by index (made once, when a grid is met).
+    let mut of_grid: Option<std::collections::BTreeMap<LatticeId, Vec<usize>>> = None;
     while let Some(s) = todo.pop() {
         // Grids this segment's blocks are on now: all their roads redo.
         let lats: BTreeSet<LatticeId> = z
-            .blocks_of(s)
+            .blocks_of_sorted(s)
+            .iter()
             .filter(|b| z.face_lattices.contains(&b.lattice))
             .map(|b| b.lattice)
             .collect();
         if !lats.is_empty() {
-            for b in &z.blocks {
-                if lats.contains(&b.lattice) && changed.insert(b.segment) {
+            let of_grid = of_grid.get_or_insert_with(|| {
+                let mut m: std::collections::BTreeMap<LatticeId, Vec<usize>> = Default::default();
+                for (i, b) in z.blocks.iter().enumerate() {
+                    if z.face_lattices.contains(&b.lattice) {
+                        m.entry(b.lattice).or_default().push(i);
+                    }
+                }
+                m
+            });
+            // (In the blocks' order, as a scan of them all would meet them.)
+            let mut idx: Vec<usize> = lats
+                .iter()
+                .flat_map(|l| of_grid.get(l).into_iter().flatten().copied())
+                .collect();
+            idx.sort_unstable();
+            for i in idx {
+                let b = &z.blocks[i];
+                if changed.insert(b.segment) {
                     todo.push(b.segment);
                 }
             }
