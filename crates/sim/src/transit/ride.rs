@@ -437,7 +437,7 @@ pub(crate) fn forget(world: &mut World, id: CitizenId) {
     world.transit.riders.remove(id);
 }
 
-/// Line `line` is gone: everyone waiting for it or aboard its vehicles goes on without it.
+/// Line `line` is gone: everyone with a leg on it (walking to its stop, waiting, aboard) goes on without it.
 pub(crate) fn line_gone(world: &mut World, line: LineId) {
     let who: Vec<CitizenId> = world
         .transit
@@ -446,13 +446,9 @@ pub(crate) fn line_gone(world: &mut World, line: LineId) {
         .filter(|(_, r)| r.legs.iter().any(|l| l.line == line))
         .map(|(c, _)| c)
         .collect();
+    // (Those still walking to the stop too: a leg on a line that is not there is no ride, and the save refuses it.)
     for c in who {
-        let stage = world.transit.riders.get(c).map(|r| r.stage);
-        match stage {
-            // Still walking to the stop: they find out there.
-            Some(RideStage::ToStop) => {}
-            _ => give_up(world, c),
-        }
+        give_up(world, c);
     }
 }
 
