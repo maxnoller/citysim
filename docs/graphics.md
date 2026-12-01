@@ -237,12 +237,12 @@ z-fight. Tests live in files of their own:
   away is not animated. Merged building meshes are redone from the change log's chunks (and power changes) in the
   shared rebuild budget, from the distant models' geometry kept on the CPU (`BuildingModels`); parked cars' chunks
   within `parked::MERGE_MS` a frame, and only within `parked::MAKE_M` of the camera (beyond the cut-off nothing is
-  drawn; a far chunk is redone when the camera comes near). Coming into the band, at most `FILL_PER_FRAME` buildings and 400 parked cars become entities a frame,
+  drawn; a far chunk is redone when the camera comes near). Coming into the band, at most 60 buildings and 400 parked cars become entities a frame,
   nearest first. Without a camera (tests) every chunk is drawn as entities.
 - **Model meshes are let go when unused** (`buildings::evict_models`, every 2 s): the middle and distant meshes of
   models no building drawn as an entity has had for `KEEP_S` (60 s; their geometry stays on the CPU and is uploaded
-  again), and the near meshes of models no building within the near reach plus 150 m has had as long, keeping at
-  most `NEAR_KEPT` (300), the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
+  again), and the near meshes of models no building within the near reach plus 60 m has had as long, keeping at
+  most `NEAR_KEPT` (300) of those not near now, the most recently used (they are made again, `NEAR_PER_FRAME` a frame). Before, every model
   ever made stayed on the GPU; letting go at once made a camera panning to and fro upload the same meshes again and
   again.
 - Vehicles: near model up to 90 / 60 / 0 m by quality (8 m hysteresis), far beyond 340 m (back at 310 m).

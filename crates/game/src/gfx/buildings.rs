@@ -229,9 +229,12 @@ impl BuildingModels {
                 }
             }
         }
-        if kept.len() > NEAR_KEPT {
+        // (Those near the camera now are never let go, however many.)
+        kept.retain(|(seen, _)| *seen < now);
+        let room = NEAR_KEPT.saturating_sub(near_used.len());
+        if kept.len() > room {
             kept.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, k) in &kept[NEAR_KEPT..] {
+            for (_, k) in &kept[room..] {
                 if let Some(m) = self.meshes.get_mut(k) {
                     m.near = None;
                 }
@@ -472,7 +475,7 @@ fn swap_near(
 const EVICT_EVERY_S: f32 = 2.0;
 /// Near models are kept for buildings this much beyond the distance where
 /// they are put in (a camera moving to and fro does not make them again).
-const NEAR_KEEP_M: f32 = 150.0;
+const NEAR_KEEP_M: f32 = 60.0;
 
 /// Every `EVICT_EVERY_S`, let go of the meshes of models nothing near the
 /// camera uses (`BuildingModels::evict`): the middle and distant meshes of
@@ -1321,7 +1324,9 @@ fn advance_sites(
 }
 
 /// Buildings spawned per frame for chunks coming into the camera's band.
-const BAND_SPAWN_PER_FRAME: usize = FILL_PER_FRAME;
+/// (A fast camera brings a few chunks a frame; more at once flooded the
+/// frame's visibility and transform work.)
+const BAND_SPAWN_PER_FRAME: usize = 60;
 
 /// What a chunk's merged mesh holds: its finished buildings' models,
 /// places and power (in a fixed order).
