@@ -196,7 +196,7 @@ fn grow(max_pop: u32) {
         let services_every = if w.map == MapSize::STANDARD { 1 } else { 6 } * balance::TICKS_PER_HOUR;
         if tick_of_day.is_multiple_of(services_every) {
             w.economy.money = w.economy.money.max(10_000_000);
-            scenarios::keep_services(&mut w, 0);
+            p.keep_services(&mut w, 0);
         }
         if tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) && !hold {
             let free = free_cells(&w);
@@ -211,7 +211,7 @@ fn grow(max_pop: u32) {
             // Power, water and sewers as the player keeps them (a building
             // without them never levels up).
             w.economy.money = w.economy.money.max(10_000_000);
-            scenarios::keep_services(&mut w, 0);
+            p.keep_services(&mut w, 0);
         }
         if !hold {
             w.demand = Demand {
