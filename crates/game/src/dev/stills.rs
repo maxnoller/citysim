@@ -68,8 +68,14 @@ fn parse_list(s: &str) -> Vec<Still> {
                 Some((v, "air")) => (v, OverlayMode::Air),
                 Some((v, "noise")) => (v, OverlayMode::Noise),
                 Some((v, "value")) => (v, OverlayMode::LandValue),
+                Some((v, "power")) => (v, OverlayMode::Service(citysim_sim::Service::Power)),
+                Some((v, "water")) => (v, OverlayMode::Service(citysim_sim::Service::Water)),
+                Some((v, "transit")) => (v, OverlayMode::Transit),
                 Some((v, o)) => {
-                    error!("stills: unknown overlay {o:?} in {entry:?} (zones, traffic or parking)");
+                    error!(
+                        "stills: unknown overlay {o:?} in {entry:?} (zones, traffic, parking, air, noise, value, power, \
+                         water or transit)"
+                    );
                     (v, OverlayMode::None)
                 }
                 None => (spec, OverlayMode::None),
@@ -194,6 +200,129 @@ fn trip_pose(world: &citysim_sim::World, kind: &str) -> Option<CameraPose> {
             continue;
         }
         best = Some((score, v.pos, v.heading));
+    }
+    if kind == "stop" {
+        // The stop with most people waiting, from across the road.
+        let (_, st) = world.transit.stops.iter().max_by_key(|(_, s)| s.queue.len())?;
+        let seg = world.roads.segments.get(st.segment)?;
+        let d = seg.pose(st.from_a, 0.0).dir;
+        let side = st.queue.first().map_or(1.0, |w| if w.forward { 1.0 } else { -1.0 });
+        let p = [st.pos[0] - d[1] * side * 5.0, st.pos[1] + d[0] * side * 5.0];
+        return Some(CameraPose {
+            focus: Vec3::new(p[0], 1.0, p[1]),
+            yaw: (d[0] * side).atan2(-d[1] * side) + 0.5,
+            pitch: 0.3,
+            distance: 18.0,
+        });
+    }
+    if kind == "tram" || kind == "tramstrip" || kind == "tramstreet" || kind == "tramsignal" {
+        // A tram: at a stop (`tram`), running on a reserved strip (`tramstrip`) or on track in the street
+        // (`tramstreet`), or near a signalled junction it is about to cross (`tramsignal`); from ahead and above.
+        use citysim_sim::transit::{BusState, TrackKind};
+        let mut pick: Option<(f32, [f32; 2], f32)> = None;
+        for (v, b) in world.transit.buses.iter() {
+            let Some(veh) = world.vehicles.get(v).filter(|x| x.class.is_tram()) else {
+                continue;
+            };
+            let Some(s) = veh.segment else { continue };
+            let track = citysim_sim::transit::track_on(world, s);
+            let Some(seg) = world.roads.segments.get(s) else {
+                continue;
+            };
+            let ahead = if veh.forward { seg.b } else { seg.a };
+            let to_end = seg.length - veh.progress;
+            let signal = world
+                .traffic
+                .junction_states
+                .get(ahead)
+                .is_some_and(|j| j.control == citysim_sim::JunctionControl::Signal);
+            let score = match kind {
+                "tram" if b.state == BusState::AtStop => 10.0 + b.aboard.len() as f32,
+                "tramstrip" if track == Some(TrackKind::Reserved) && veh.speed > 3.0 => veh.speed,
+                "tramstreet" if track == Some(TrackKind::Street) && seg.kind != citysim_sim::RoadKind::Avenue => {
+                    10.0 + veh.speed
+                }
+                "tramsignal" if signal && to_end < 60.0 && to_end > 15.0 => 100.0 - to_end,
+                _ => continue,
+            };
+            if pick.is_none_or(|p| score > p.0) {
+                pick = Some((score, veh.pos, veh.heading));
+            }
+        }
+        let (_, p, h) = pick?;
+        let (fwd, right) = ([h.cos(), h.sin()], [-h.sin(), h.cos()]);
+        let o = [fwd[0] * 0.9 - right[0] * 0.45, fwd[1] * 0.9 - right[1] * 0.45];
+        let (focus_ahead, dist, pitch) = match kind {
+            "tramsignal" => (22.0, 46.0, 0.55),
+            // At a stop: from higher up, the platform and the people on it.
+            "tram" => (0.0, 30.0, 0.8),
+            // In a street between buildings: from above, so the roofs stay out of the way.
+            "tramstreet" => (0.0, 34.0, 0.95),
+            _ => (4.0, 38.0, 0.45),
+        };
+        return Some(CameraPose {
+            focus: Vec3::new(p[0] + fwd[0] * focus_ahead, 1.5, p[1] + fwd[1] * focus_ahead),
+            yaw: o[0].atan2(o[1]),
+            pitch,
+            distance: dist,
+        });
+    }
+    if kind == "bus" || kind == "bay" || kind == "lane" {
+        // A line's bus at a stop where people wait on its side (or in a bay), from the pavement behind them.
+        let mut pick: Option<(usize, [f32; 2], f32)> = None;
+        for (v, b) in world.transit.buses.iter() {
+            if b.state != citysim_sim::transit::BusState::AtStop || kind == "bay" && !b.in_bay {
+                continue;
+            }
+            let Some(veh) = world.vehicles.get(v) else { continue };
+            // In its lane on a street with a car waiting behind it.
+            if kind == "lane" {
+                let one_lane = veh
+                    .segment
+                    .and_then(|s| world.roads.segments.get(s))
+                    .is_some_and(|s| s.lane_count() == 1);
+                let held = world.vehicles.values().any(|o| {
+                    o.segment == veh.segment
+                        && o.forward == veh.forward
+                        && o.lane == 0
+                        && o.speed < 0.5
+                        && o.progress < veh.progress
+                        && veh.progress - o.progress < 20.0
+                });
+                if b.in_bay || !one_lane || !held {
+                    continue;
+                }
+            }
+            let Some(call) = world
+                .transit
+                .lines
+                .get(b.line)
+                .and_then(|l| l.plan.calls.get(b.call as usize))
+            else {
+                continue;
+            };
+            let stop = world.transit.stops.get(call.stop);
+            // A stop with a shelter (not a narrow street's), people waiting on the bus's side.
+            let sheltered = stop
+                .and_then(|s| world.roads.segments.get(s.segment))
+                .is_some_and(|g| g.kind != citysim_sim::RoadKind::Narrow);
+            let waiting = stop.map_or(0, |s| s.queue.iter().filter(|w| w.forward == call.forward).count()) * 4
+                + b.aboard.len() / 8
+                + if sheltered { 20 } else { 0 };
+            if pick.is_none_or(|p| waiting > p.0) {
+                pick = Some((waiting, veh.pos, veh.heading));
+            }
+        }
+        let (_, p, h) = pick?;
+        let (fwd, right) = ([h.cos(), h.sin()], [-h.sin(), h.cos()]);
+        // From ahead of it and across the road: the bus's front and doors, the people at the kerb beyond.
+        let o = [fwd[0] * 0.95 - right[0] * 0.3, fwd[1] * 0.95 - right[1] * 0.3];
+        return Some(CameraPose {
+            focus: Vec3::new(p[0] + right[0] * 2.5, 1.2, p[1] + right[1] * 2.5),
+            yaw: o[0].atan2(o[1]),
+            pitch: 0.5,
+            distance: 26.0,
+        });
     }
     if kind == "walker" {
         // Someone on foot with a way still to go, looked at from close by.

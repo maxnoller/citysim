@@ -66,6 +66,9 @@ pub enum EdgeKind {
     Corner,
     /// Across the road (index into `crossings`).
     Crossing(u32),
+    /// Across a square, onto it from a pavement, or across a pedestrian
+    /// street onto it (`walk::squares`).
+    Square,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +85,8 @@ pub struct Edge {
 #[derive(Debug, Clone, Default)]
 pub struct WalkNet {
     pub roads_version: u64,
+    /// The cells of squares it was made for (`walk::squares`).
+    pub squares: std::sync::Arc<Vec<crate::zoning::CellRef>>,
     pub points: Vec<[f32; 2]>,
     pub edges: Vec<Edge>,
     pub crossings: Vec<Crossing>,
@@ -382,6 +387,7 @@ pub fn pavement_m(kind: RoadKind) -> f32 {
         RoadKind::Highway => 0.0,
         RoadKind::Narrow => balance::NARROW_PAVEMENT_M,
         RoadKind::Pedestrian => balance::PEDESTRIAN_PAVEMENT_M,
+        RoadKind::Ramp => 0.0,
     }
 }
 
@@ -437,7 +443,7 @@ pub fn midblock_positions(world: &World, s: SegmentId) -> Vec<f32> {
 }
 
 /// Build the network for the current roads.
-pub fn build(world: &World) -> WalkNet {
+pub fn build(world: &World, squares: &[crate::zoning::CellRef]) -> WalkNet {
     let roads = &world.roads;
     let mut net = WalkNet {
         roads_version: world.versions.roads,
@@ -700,7 +706,13 @@ pub fn build(world: &World) -> WalkNet {
             net.seg_mid[key_index(c.key.segment)].push((c.from_a, i as u32));
         }
     }
-    // Adjacency (CSR) and the pavement buckets.
+    // The pavement buckets (squares find their pavements by them), the
+    // paths across squares, then the adjacency (CSR) and the buckets again
+    // where pavements were split.
+    index_pavements(&mut net);
+    if !squares.is_empty() && super::squares::square_walks(world, &mut net, squares) {
+        index_pavements(&mut net);
+    }
     let np = net.points.len();
     let mut count = vec![0u32; np + 1];
     for e in &net.edges {
@@ -721,6 +733,11 @@ pub fn build(world: &World) -> WalkNet {
     }
     net.adj_start = start;
     net.adj = adj;
+    net
+}
+
+/// The pavement edges by bucket (`WalkNet::snap`).
+fn index_pavements(net: &mut WalkNet) {
     net.grid = vec![Vec::new(); (BUCKETS * BUCKETS) as usize];
     for (ei, e) in net.edges.iter().enumerate() {
         if e.kind != EdgeKind::Pavement {
@@ -738,7 +755,6 @@ pub fn build(world: &World) -> WalkNet {
             }
         }
     }
-    net
 }
 
 /// A roundabout's walks: the pavement round the outside of the ring (from

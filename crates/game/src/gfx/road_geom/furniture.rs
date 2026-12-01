@@ -79,20 +79,11 @@ pub fn road_detail(m: &mut MeshBuilder, small: &mut MeshBuilder, s: &SegLayout, 
     }
     // Signs are drawn at every quality: parking by each run of kerb bays.
     parking_signs(small, s);
-    let stop = bus_stop(s);
-    if let Some(b) = &stop {
-        bus_shelter(m, s, b);
-    }
+    // (Bus stops are the lines' own, drawn with them: `gfx/transit.rs`.)
     if furniture <= 0.0 {
         return;
     }
-    let mut lamps: Vec<Vec2> = lamp_spots(s).into_iter().map(|(b, _)| b).collect();
-    if let Some(b) = &stop {
-        lamps.extend([
-            f.at(b.t - 2.0, b.side * off_side(s)),
-            f.at(b.t + 2.0, b.side * off_side(s)),
-        ]);
-    }
+    let lamps: Vec<Vec2> = lamp_spots(s).into_iter().map(|(b, _)| b).collect();
     let clear = |p: Vec2| lamps.iter().all(|l| l.distance(p) > 2.5) && clear_of(s, p, 2.6);
     let off = h + st.walk * 0.55;
     // Street trees along avenue sidewalks.
@@ -652,12 +643,6 @@ pub fn lamp_style(kind: RoadKind) -> LampStyle {
     }
 }
 
-/// Offset of a pavement's furniture line from the centre line (a bus stop's sign, parking signs stand nearer
-/// the kerb).
-fn off_side(s: &SegLayout) -> f32 {
-    s.style.h + s.style.walk * 0.55
-}
-
 /// Furniture of a pedestrian street (`furniture` 0..1 thins it out): along both paved sides benches facing the
 /// way, litter bins, cycle stands and small trees in grates, clear of the lanterns and the shops' doors.
 fn paved_detail(m: &mut MeshBuilder, small: &mut MeshBuilder, s: &SegLayout, furniture: f32) {
@@ -714,37 +699,6 @@ fn parking_signs(m: &mut MeshBuilder, s: &SegLayout) {
     }
 }
 
-/// A bus stop on a street or an avenue: metres along and the side.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BusStop {
-    pub t: f32,
-    pub side: f32,
-}
-
-/// The bus stop of a segment, if it has one: about one street or avenue of 50 m or more in four (by the segment's own seed,
-/// so it stays), half way along on a side picked by the seed, clear of driveways. Kept for public transport to
-/// come; for now a shelter and the stop's sign.
-pub fn bus_stop(s: &SegLayout) -> Option<BusStop> {
-    if !matches!(s.kind, RoadKind::Street | RoadKind::Avenue) || s.id.is_none() {
-        return None;
-    }
-    let (t0, t1) = s.span();
-    if t1 - t0 < 50.0 {
-        return None;
-    }
-    let h = crate::gfx::noise::hash2(seg_seed(s) as i32, 17, 0xB05);
-    if !h.is_multiple_of(4) {
-        return None;
-    }
-    let side = if h & 16 == 0 { 1.0 } else { -1.0 };
-    let mid = (t0 + t1) * 0.5;
-    [0.0f32, 6.0, -6.0, 12.0, -12.0]
-        .into_iter()
-        .map(|k| mid + k)
-        .find(|&t| clear_of(s, s.frame.at(t, side * off_side(s)), 3.5))
-        .map(|t| BusStop { t, side })
-}
-
 /// A glass bus shelter whose back wall stands at `back` along `d`, its open front looking along `face`: four
 /// posts, a roof, the glass back, a side pane with a lit poster and a bench.
 pub fn shelter(m: &mut MeshBuilder, back: Vec2, d: Vec2, face: Vec2) {
@@ -788,20 +742,4 @@ pub fn shelter(m: &mut MeshBuilder, back: Vec2, d: Vec2, face: Vec2) {
         wood,
         wood,
     );
-}
-
-/// A glass bus shelter at the back of the pavement with a bench in it, and the stop's sign at the kerb.
-fn bus_shelter(m: &mut MeshBuilder, s: &SegLayout, b: &BusStop) {
-    let f = &s.frame;
-    let st = s.style;
-    let (_, d) = f.pose(b.t);
-    let bays = &s.bays[usize::from(b.side > 0.0)];
-    let out = citysim_sim::parking::bay_out(bays, b.t);
-    // Its open front looks at the road.
-    let face = -perp(d) * b.side;
-    let back = f.at(b.t, b.side * (st.h + out + st.walk - 0.12));
-    shelter(m, back, d, face);
-    // The stop's sign at the kerb, beyond the shelter, read along the road.
-    let sign = f.at(b.t + 2.4 * b.side, b.side * (st.h + out + 0.4));
-    super::signs::on_pole(m, lift(sign, WALK_Y), -d * b.side, super::signs::bus_stop);
 }

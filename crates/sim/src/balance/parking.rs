@@ -35,7 +35,7 @@ pub const COURTYARD_ROWS: f32 = 1.0;
 /// reached at the building's door.
 pub const GARAGE_PER_CELL: [[f32; 3]; 5] = [
     [0.0, 0.0, 1.5],
-    [0.0, 0.5, 1.5],
+    [0.5, 1.0, 1.5],
     [0.0, 1.0, 2.0],
     [0.5, 1.0, 1.0],
     [1.0, 1.0, 1.0],
@@ -80,7 +80,7 @@ pub const CAR_WALK_SHARE_LARGE: f32 = 0.3;
 /// Cars are looked after (new households' cars parked, cars of households
 /// gone taken away, cars left out of sight brought back to a free space near
 /// home) every this many ticks.
-pub const CAR_SWEEP_TICKS: u64 = 400;
+pub const CAR_SWEEP_TICKS: u64 = 1_600;
 /// ... a part of the households at a time (by slot), so no one step looks
 /// after all of them.
 pub const CAR_SWEEP_PARTS: usize = 16;

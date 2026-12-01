@@ -44,6 +44,7 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use citysim_sim::Place;
 
 use super::building_gen::Lod;
+use super::bus_gen;
 use super::city_material::TAG_BRAKE;
 use super::lorry_gen;
 use super::mesh_util::add_gpu;
@@ -96,6 +97,11 @@ pub(super) enum VModel {
     /// An articulated lorry (trailer, livery), at the bus's length when
     /// `long`.
     Lorry { kind: u8, livery: u8, long: bool },
+    /// A line's bus (`bus_gen`): articulated or not, the line number it
+    /// shows (only the near model draws it).
+    Bus { artic: bool, number: u16 },
+    /// A line's tram (`tram_gen`), the line number it shows.
+    Tram { number: u16 },
 }
 
 impl VModel {
@@ -107,6 +113,9 @@ impl VModel {
             VModel::Delivery { .. } => (lorry_gen::TRUCK_LEN, lorry_gen::TRUCK_WIDTH),
             VModel::Lorry { long: false, .. } => (lorry_gen::LORRY_LEN, lorry_gen::LORRY_WIDTH),
             VModel::Lorry { long: true, .. } => (lorry_gen::BUS_LEN, lorry_gen::BUS_WIDTH),
+            VModel::Bus { artic: false, .. } => bus_gen::BUS_SIZE,
+            VModel::Bus { artic: true, .. } => bus_gen::ARTIC_SIZE,
+            VModel::Tram { .. } => super::tram_gen::TRAM_SIZE,
         }
     }
 
@@ -116,6 +125,8 @@ impl VModel {
         match self {
             VModel::Car { shape, paint, .. } => VModel::Car { shape, paint, plate: 0 },
             VModel::Van { livery, .. } => VModel::Van { livery, firm: 0 },
+            VModel::Bus { artic, .. } => VModel::Bus { artic, number: 0 },
+            VModel::Tram { .. } => VModel::Tram { number: 0 },
             m => m,
         }
     }
@@ -140,6 +151,8 @@ impl VModel {
                 let (len, w) = self.size();
                 lorry_gen::articulated(len, w, a, b, c, kind as u32, lod)
             }
+            VModel::Bus { artic, number } => bus_gen::bus_model(artic, number, lod),
+            VModel::Tram { number } => super::tram_gen::tram_model(number, lod),
         }
     }
 
@@ -185,7 +198,14 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
     let h = hash(v.seed ^ 0x2C1B_3C6D);
     let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
     match v.class {
-        C::LongLorry | C::Bus => {
+        C::Tram => VModel::Tram {
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
+        C::Bus | C::ArticBus => VModel::Bus {
+            artic: v.class == C::ArticBus,
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
+        C::LongLorry => {
             // Exports leave in anything; imports come curtained, boxed or in
             // a container.
             let export = trip.is_some_and(|t| t.to == Place::Entry);
@@ -197,7 +217,7 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             VModel::Lorry {
                 kind: kind as u8,
                 livery: ((h / 8) as usize % lorry_gen::LORRY_LIVERIES.len()) as u8,
-                long: v.class == C::Bus,
+                long: false,
             }
         }
         C::Lorry => VModel::Delivery {
@@ -332,7 +352,7 @@ fn braking(v: &Vehicle) -> bool {
 impl VehicleVisual {
     fn new(world: &World, id: VehicleId, v: &Vehicle) -> Self {
         let model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         VehicleVisual {
             poses: [now; 3],
             shown: now,
@@ -359,7 +379,7 @@ impl VehicleVisual {
             return;
         }
         self.model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         self.speed = v.speed;
         if self.poses[2].0.distance(now.0) > TELEPORT_M {
             self.poses = [now; 3];
@@ -483,8 +503,8 @@ pub(super) struct VehicleEntities(pub HashMap<VehicleId, Entity>);
 
 /// Centre and heading of a vehicle's body: the simulation's body pose
 /// (`drive::body_pose`), the one rule for where a body is.
-fn place(world: &World, v: &Vehicle) -> (Vec2, f32) {
-    let (p, d) = citysim_sim::drive::body_pose(world, v);
+fn place(world: &World, id: VehicleId, v: &Vehicle) -> (Vec2, f32) {
+    let (p, d) = citysim_sim::drive::body_pose(world, id, v);
     (Vec2::from(p), d[1].atan2(d[0]))
 }
 
@@ -775,7 +795,7 @@ mod tests {
         v.progress = 10.0;
         let (pa, pb) = w.roads.segment_ends(s);
         let dir = (Vec2::from(pb) - Vec2::from(pa)).normalize();
-        let (p, h) = place(&w, &v);
+        let (p, h) = place(&w, VehicleId::default(), &v);
         let on_line = Vec2::from(pa) + dir * 8.0;
         let side = p - on_line;
         assert!(side.dot(Vec2::new(-dir.y, dir.x)) > 1.0, "{side}");
@@ -797,7 +817,7 @@ mod tests {
                 .iter()
                 .map(|(id, v)| {
                     let (l, w) = model_for(world, id, v).size();
-                    let (p, h) = place(world, v);
+                    let (p, h) = place(world, id, v);
                     (id, (p, h, l * 0.5, w * 0.5))
                 })
                 .collect();

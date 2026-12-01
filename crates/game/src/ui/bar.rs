@@ -405,14 +405,6 @@ const SLOTS: [&[SlotDef]; 3] = [
             "Services",
             "Power stations, water and sewage works, car parks: place them beside a road and keep them funded.",
         ),
-        (
-            UiAction::RoadMode(RoadMode::Junction),
-            icon::WAYPOINTS,
-            "Junctions",
-            "J",
-            "Junctions",
-            "Traffic lights or priority signs: see a junction's phases and queues, click to change it.",
-        ),
     ],
     &[
         (

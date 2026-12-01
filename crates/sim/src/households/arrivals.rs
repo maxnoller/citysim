@@ -136,7 +136,7 @@ pub(crate) fn arrivals(world: &mut World) {
         world.growth.move_in_acc -= 1.0;
         let w = arrival_weights(world);
         let kind = HouseholdKind::ALL[pick(world, &w)];
-        let mut ages = arrival_ages(world, kind, u32::MAX);
+        let ages = arrival_ages(world, kind, u32::MAX);
         // A home it fits in (the one with the least missing room of a few,
         // the better land breaking ties: `land::desirability`).
         let n = ages.len() as u32;
@@ -144,13 +144,30 @@ pub(crate) fn arrivals(world: &mut World) {
         let home = crate::day::pick_home(world, 1, None, 0.0, |w, _, b| {
             let r = room(b);
             let worse = 1.0 - crate::land::desirability_at(w, b.zone, crate::land::spot_of(b));
-            (r > 0).then(|| n.saturating_sub(r) as f32 + balance::NEWCOMER_VALUE_WEIGHT * worse)
+            // A house is for a household that fills it: a small one would rather
+            // a flat.
+            let spare = if b.one_household() {
+                r.saturating_sub(n) as f32
+            } else {
+                0.0
+            };
+            (r > 0).then(|| {
+                n.saturating_sub(r) as f32
+                    + balance::NEWCOMER_VALUE_WEIGHT * worse
+                    + balance::NEWCOMER_SPARE_ROOM_WEIGHT * spare
+            })
         });
         let Some(home) = home else {
             world.growth.move_in_acc = 0.0;
             break;
         };
-        ages.truncate(room(&world.buildings[home]) as usize);
+        // A household moves only into a home with room for all of it: one
+        // that finds only a smaller one stays away (the next arrival is
+        // drawn afresh). Cutting it down to the room would turn the
+        // families meant for small homes into single workers.
+        if room(&world.buildings[home]) < n {
+            continue;
+        }
         arrive(world, home, &ages);
     }
 }

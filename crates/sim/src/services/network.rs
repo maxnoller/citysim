@@ -45,7 +45,8 @@ pub(crate) struct Net {
     /// Component of each node, by slot.
     pub(crate) node_comp: Vec<u32>,
     entry_comp: u32,
-    pub(crate) links: BTreeMap<BuildingId, Link>,
+    /// Road connection of each building (by slot).
+    pub(crate) links: crate::side::SideTable<BuildingId, Link>,
     /// Per networked service: road distance of each node (by slot) from the
     /// nearest provider.
     pub(crate) dist: [Vec<f32>; 3],
@@ -59,7 +60,7 @@ impl Net {
     /// Is `b`'s road connection on a network that has a provider of `s` (or
     /// the highway connection)?
     pub(crate) fn reaches(&self, b: BuildingId, s: Service) -> bool {
-        let Some(l) = self.links.get(&b) else {
+        let Some(l) = self.links.get(b) else {
             return false;
         };
         let k = s.index();
@@ -74,7 +75,7 @@ impl Net {
 
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
-        self.links.contains_key(&b)
+        self.links.get(b).is_some()
     }
 }
 
@@ -208,16 +209,19 @@ pub(crate) fn ensure(world: &mut World) {
             .entry
             .and_then(|e| net.node_comp.get(key_index(e)).copied())
             .unwrap_or(NONE);
-        net.links.clear();
+        net.links = Default::default();
     }
-    // Road connections of new buildings; gone ones dropped.
-    net.links.retain(|&b, _| world.buildings.contains_key(b));
+    // Road connections of new buildings; gone ones dropped. (Those it
+    // touches take their place in the consumer order again below.)
+    let mut touched: Vec<BuildingId> = Vec::new();
+    net.links.retain_keys(|b| world.buildings.contains_key(b));
     for (id, b) in world.buildings.iter() {
         let p = super::drive_point(b);
-        if net.links.get(&id).is_some_and(|l| l.at == p) {
+        if net.links.get(id).is_some_and(|l| l.at == p) {
             continue;
         }
-        net.links.remove(&id);
+        touched.push(id);
+        net.links.remove(id);
         if let Some(a) = world.cache.access_near(&world.roads, p)
             && let Some(seg) = world.roads.segments.get(a.segment)
         {
@@ -234,14 +238,15 @@ pub(crate) fn ensure(world: &mut World) {
         }
     }
     let placed = placed_list(world);
-    if roads_changed || placed != net.placed {
+    let distances_changed = roads_changed || placed != net.placed;
+    if distances_changed {
         for s in Service::NETWORKED {
             let k = s.index();
             let mut sources: Vec<(NodeId, f32)> = Vec::new();
             net.providers[k].clear();
             for &(id, f) in &placed {
                 if f.spec().provides.is_some_and(|p| p.0 == s)
-                    && let Some(l) = net.links.get(&id)
+                    && let Some(l) = net.links.get(id)
                 {
                     net.providers[k].push((id, l.comp));
                     sources.extend(ends(world, l.segment, l.from_a).into_iter().flatten());
@@ -256,28 +261,45 @@ pub(crate) fn ensure(world: &mut World) {
         }
         net.placed = placed;
     }
-    // Consumers, nearest first on each network.
+    // Consumers, nearest first on each network: sorted afresh when the
+    // distances changed, else the gone and the touched taken out and the
+    // touched put back in their places (the same order either way).
+    let whole = distances_changed || net.order.iter().all(Vec::is_empty) || touched.len() * 8 > world.buildings.len();
+    touched.sort();
     for s in Service::NETWORKED {
         let k = s.index();
-        let mut order = Vec::new();
-        for (id, b) in world.buildings.iter() {
+        let entry = |id: BuildingId| -> Option<(u32, f32, BuildingId)> {
+            let b = world.buildings.get(id)?;
             if !effects::consumes(b, s) {
-                continue;
+                return None;
             }
-            let (comp, d) = match net.links.get(&id) {
+            Some(match net.links.get(id) {
                 Some(l) => {
                     let d = ends(world, l.segment, l.from_a)
                         .into_iter()
                         .flatten()
                         .map(|(n, m)| net.dist[k].get(key_index(n)).copied().unwrap_or(f32::INFINITY) + m)
                         .fold(f32::INFINITY, f32::min);
-                    (l.comp, d)
+                    (l.comp, d, id)
                 }
-                None => (NONE, f32::INFINITY),
-            };
-            order.push((comp, d, id));
+                None => (NONE, f32::INFINITY, id),
+            })
+        };
+        let cmp = |a: &(u32, f32, BuildingId), b: &(u32, f32, BuildingId)| {
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))
+        };
+        if whole {
+            let mut order: Vec<_> = world.buildings.keys().filter_map(entry).collect();
+            order.sort_by(cmp);
+            net.order[k] = order;
+            continue;
         }
-        order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut order = std::mem::take(&mut net.order[k]);
+        order.retain(|o| world.buildings.contains_key(o.2) && touched.binary_search(&o.2).is_err());
+        for e in touched.iter().filter_map(|&id| entry(id)) {
+            let at = order.partition_point(|o| cmp(o, &e) == std::cmp::Ordering::Less);
+            order.insert(at, e);
+        }
         net.order[k] = order;
     }
     net.built = true;
@@ -306,7 +328,9 @@ pub(crate) fn round(world: &mut World) {
     let dt_h = super::ROUND_TICKS as f32 / balance::TICKS_PER_HOUR as f32;
     let net = std::mem::take(&mut world.services.net);
     let mut lack: BTreeMap<BuildingId, Lack> = BTreeMap::new();
-    let mut got_water: BTreeMap<BuildingId, f32> = BTreeMap::new();
+    // Water each building got this round, by slot (the buildings do not
+    // change during a round).
+    let mut got_water: Vec<Option<f32>> = vec![None; world.buildings.slot_count()];
     let mut output: BTreeMap<BuildingId, Output> = BTreeMap::new();
     let mut networks = Vec::new();
     let mut river = Vec::new();
@@ -397,7 +421,7 @@ pub(crate) fn round(world: &mut World) {
                 let b = &world.buildings[id];
                 let want = match s {
                     Service::Sewage => {
-                        got_water.get(&id).copied().unwrap_or(0.0) * balance::SEWAGE_SHARE
+                        got_water[key_index(id)].unwrap_or(0.0) * balance::SEWAGE_SHARE
                             + effects::need(world, b, s, hour)
                     }
                     _ => effects::need(world, b, s, hour),
@@ -411,7 +435,7 @@ pub(crate) fn round(world: &mut World) {
                     left -= want;
                     stat.served += want;
                     if s == Service::Water {
-                        got_water.insert(id, want);
+                        got_water[key_index(id)] = Some(want);
                     }
                 } else {
                     // Once one goes without, everyone further does too.
@@ -490,7 +514,7 @@ pub(crate) fn round(world: &mut World) {
             if s == Service::Water && stat.served > 0.0 && dirty_used > 0.0 {
                 stat.dirty = dirty_used / stat.served.max(1e-3);
                 for o in order.iter().filter(|o| o.0 == comp) {
-                    if got_water.contains_key(&o.2) {
+                    if got_water[key_index(o.2)].is_some() {
                         lack.entry(o.2).or_default().0 |= Lack::DIRTY_WATER;
                     }
                 }
@@ -509,11 +533,13 @@ pub(crate) fn round(world: &mut World) {
     }
     // Every consumer's record: what it lacks, and for how many rounds today.
     let s = &mut world.services;
-    let mut consumers: Vec<BuildingId> = net.order.iter().flatten().map(|o| o.2).collect();
-    consumers.sort();
-    consumers.dedup();
-    s.supply.retain_keys(|k| consumers.binary_search(&k).is_ok());
-    for id in consumers {
+    let mut consumes = vec![false; world.buildings.slot_count()];
+    for o in net.order.iter().flatten() {
+        consumes[key_index(o.2)] = true;
+    }
+    let is_consumer = |id: BuildingId| world.buildings.contains_key(id) && consumes[key_index(id)];
+    s.supply.retain_keys(is_consumer);
+    for id in world.buildings.keys().filter(|&id| is_consumer(id)) {
         let l = lack.get(&id).copied().unwrap_or_default();
         let r = s.supply.entry(id);
         r.lack = l;

@@ -174,22 +174,24 @@ impl TripTimes {
             self.max_purpose = purpose;
             self.max_off_screen = off_screen;
         }
+        // (Saturating: a damaged save may hold any counts.)
         if ticks >= 4 * crate::balance::TICKS_PER_HOUR as u64 {
-            self.over_4h[(purpose as usize).min(6)][usize::from(off_screen)] += 1;
+            let n = &mut self.over_4h[(purpose as usize).min(6)][usize::from(off_screen)];
+            *n = n.saturating_add(1);
         }
         let h = ticks as f32 / crate::balance::TICKS_PER_HOUR as f32;
         let bin = Self::BINS_H.iter().position(|&b| h < b).unwrap_or(Self::BINS_H.len());
-        self.count[bin] += 1;
+        self.count[bin] = self.count[bin].saturating_add(1);
         if commute {
-            self.commutes[bin] += 1;
+            self.commutes[bin] = self.commutes[bin].saturating_add(1);
         }
         self.max_ticks = self.max_ticks.max(ticks);
-        self.total_ticks += ticks;
+        self.total_ticks = self.total_ticks.saturating_add(ticks);
     }
 
     /// Journeys in all.
     pub fn total(&self) -> u32 {
-        self.count.iter().sum()
+        self.count.iter().fold(0u32, |a, &n| a.saturating_add(n))
     }
 
     /// Share of journeys that took at least `h` hours (`h` one of
@@ -509,7 +511,10 @@ pub(crate) fn seek(world: &mut World, id: CitizenId) {
 /// Count a citizen's trip started now by how it is made (passengers are
 /// not counted: they ride in a trip counted for its driver).
 pub(crate) fn count_mode(world: &mut World, mode: TravelMode) {
-    world.people.modes_today[mode as usize] += 1;
+    // (Rides are counted by `transit`: `TransitDay::trips`.)
+    if let Some(n) = world.people.modes_today.get_mut(mode.index()) {
+        *n += 1;
+    }
 }
 
 pub(crate) fn count_trip(world: &mut World, purpose: TripPurpose) {
@@ -629,7 +634,9 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
                 if c.activity != Activity::Travelling {
                     return Err(format!("{id:?} on a trip but {:?}", c.activity));
                 }
-                if let Some(v) = j.vehicle {
+                if j.mode == TravelMode::Transit {
+                    // A ride: `transit::check` (its vehicle is a line's).
+                } else if let Some(v) = j.vehicle {
                     let driver = if j.mode == TravelMode::Passenger {
                         j.driver
                     } else {
@@ -645,7 +652,10 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
                     if crate::walk::walker_of(world, id).is_none() {
                         return Err(format!("{id:?} walks without a walker"));
                     }
-                } else if j.vehicle.is_none() && j.arrive_tick.is_none() && j.mode != TravelMode::Passenger {
+                } else if j.vehicle.is_none()
+                    && j.arrive_tick.is_none()
+                    && !matches!(j.mode, TravelMode::Passenger | TravelMode::Transit)
+                {
                     let waiting = world.traffic.pending.iter().any(|d| d.citizen == Some(id))
                         // Walking to or from their car.
                         || (crate::parking::on_foot(world, id) && world.walking.walkers.contains_key(&id));

@@ -107,7 +107,8 @@ pub(crate) fn pocket_lengths(
 pub fn turn_pocket(world: &World, s: SegmentId, forward: bool) -> Option<TurnPocket> {
     let seg = world.roads.segments.get(s)?;
     let lane = seg.kind.pocket_lane()?;
-    let len = pocket_lengths(&world.roads, &world.traffic.junction_states, s)[usize::from(!forward)];
+    let lens = pocket_lengths(&world.roads, &world.traffic.junction_states, s);
+    let len = crate::transit::island_pockets(world, s, lens)[usize::from(!forward)];
     if len <= 0.0 {
         return None;
     }

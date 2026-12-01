@@ -58,7 +58,8 @@ mod tables;
 mod waits;
 pub use body::*;
 use lanes::*;
-use queues::Queues;
+pub(crate) use queues::LaneTables;
+use queues::{LaneTable, Queues};
 pub use rules::*;
 use signals::*;
 pub use tables::*;
@@ -77,6 +78,8 @@ pub(super) struct Net<'a> {
     pub(super) pockets: &'a [[f32; 2]],
     /// Who is looking for a place to park (a kerb bay takes longer).
     pub(super) parking: &'a crate::parking::Parking,
+    /// Line vehicles: how long each stands at its stop.
+    pub(super) transit: &'a crate::transit::Transit,
     pub(super) now: u64,
 }
 
@@ -106,6 +109,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         cache,
         walking,
         parking,
+        transit,
         ..
     } = world;
     let setbacks = std::mem::take(&mut cache.setbacks);
@@ -116,11 +120,13 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         setbacks: &setbacks,
         pockets: &pockets,
         parking,
+        transit,
         now,
     };
     // 1. Who is where.
     let p = span("drive.queues");
-    let mut queues = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks);
+    let tables = std::mem::take(&mut cache.lane_tables);
+    let (mut queues, held_by_red) = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks, tables);
     drop(p);
     // 2. The front cars close to their stop lines.
     let p = span("drive.fronts");
@@ -132,7 +138,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
     drop(p);
     // 4. Who may enter which box.
     let p = span("drive.entry");
-    let held_by_red = entry::decide(&net, traffic, cache, vehicles, &mut fronts, &mut queues);
+    let held_by_red = entry::decide(&net, traffic, cache, vehicles, &mut fronts, &mut queues, held_by_red);
     drop(p);
     // 5. Cars inside boxes move (and leave them).
     let p = span("drive.boxes");
@@ -157,10 +163,21 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         .extend(queues.cars.iter().map(|c| (c.0 / (2 * LANE_SLOTS as u32), c.2)));
     cache.walk_boxed.clear();
     cache.walk_boxed.extend(queues.boxed.iter().map(|b| (b.0, b.3)));
+    cache.lane_tables = queues.into_tables(held_by_red);
     world.cache.setbacks = setbacks;
     world.cache.pockets = pockets;
+    // A line's vehicle at the end of its trip is at a stop (or done there, or
+    // home at the depot): the line goes on with it.
+    let mut at_stops: Vec<VehicleId> = Vec::new();
     for (id, f) in done {
-        traffic::remove_vehicle(world, id, f, ended);
+        if matches!(f, TripEnd::Arrived(_)) && world.transit.is_bus(id) {
+            at_stops.push(id);
+        } else {
+            traffic::remove_vehicle(world, id, f, ended);
+        }
+    }
+    for id in at_stops {
+        crate::transit::arrived(world, id);
     }
 }
 
@@ -179,16 +196,48 @@ fn remove_lost(world: &mut World, ended: &mut Vec<Ended>) {
 }
 
 /// Lateral offset of a vehicle from the centre line, metres to the right of
-/// travel, including an unfinished lane change.
+/// travel, including an unfinished lane change. On a road with one lane
+/// each way, a lane beyond it is the bay at a stop (`transit::BAY_LANE`).
 pub fn lane_offset(kind: crate::RoadKind, lane: u8, shift: f32) -> f32 {
-    let here = kind.lane_offset_m(lane);
+    let one = kind.lane_count() == 1;
+    let at = |l: u8| {
+        if one && l >= 1 {
+            bay_offset(kind)
+        } else {
+            kind.lane_offset_m(l)
+        }
+    };
+    let here = at(lane);
+    if one {
+        // Into the bay (from the lane to its left) or out of it.
+        return if shift > 0.0 && lane >= 1 {
+            here + shift * (at(0) - here)
+        } else if shift < 0.0 && lane == 0 {
+            here - shift * (bay_offset(kind) - here)
+        } else {
+            here
+        };
+    }
     if shift > 0.0 {
-        here + shift * (kind.lane_offset_m(lane.saturating_add(1)) - here)
+        here + shift * (at(lane.saturating_add(1)) - here)
     } else if shift < 0.0 {
-        here - shift * (kind.lane_offset_m(lane.saturating_sub(1)) - here)
+        here - shift * (at(lane.saturating_sub(1)) - here)
     } else {
         here
     }
+}
+
+/// The lane a tram runs in on a road of `kind` (`transit::track`): the inner
+/// lane where there are two each way (on a reserved strip, cars keep out of
+/// it), else the only one.
+pub fn tram_lane(kind: crate::RoadKind) -> u8 {
+    if kind.lane_count() >= 2 { 1 } else { 0 }
+}
+
+/// Where a vehicle stands in a bay at a stop: in the parking lane beside the
+/// carriageway, metres right of the centre line.
+pub fn bay_offset(kind: crate::RoadKind) -> f32 {
+    kind.half_width_m() + balance::KERB_BAY_W_M * 0.5 - 0.15
 }
 
 /// Exact drawing pose of a vehicle: position in its lane (or on its

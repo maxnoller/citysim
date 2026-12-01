@@ -35,7 +35,7 @@ pub(crate) fn build_route_delays(
     let mut out = vec![[0.0f32; 2]; roads.segments.slot_count()];
     for (s, seg) in roads.segments.iter() {
         let wait = |n: NodeId| {
-            let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3) else {
+            let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3 || j.ring.is_some()) else {
                 return 0.0;
             };
             let Some(arm) = j.arm_of(s) else { return 0.0 };
@@ -87,7 +87,10 @@ pub(crate) fn build_route_turns(
     let mut out = vec![Vec::new(); roads.nodes.slot_count()];
     for (n, node) in roads.nodes.iter() {
         let deg = node.segments.len();
-        let Some(j) = states.get(n).filter(|j| j.arms.len() >= 3 && j.arms.len() == deg) else {
+        let Some(j) = states
+            .get(n)
+            .filter(|j| (j.arms.len() >= 3 || j.ring.is_some()) && j.arms.len() == deg)
+        else {
             continue;
         };
         let any_major = j.arms.iter().any(|a| a.major);
@@ -175,7 +178,10 @@ pub(super) fn pocket_start(pockets: &[[f32; 2]], s: SegmentId, forward: bool, st
 /// Make sure the stop lines and routing delays match the junctions.
 #[inline(never)]
 pub(crate) fn ensure_tables(world: &mut World) {
-    if world.cache.setbacks_key != Some(world.traffic.junctions_version) {
+    // (Pockets also end short of a tram island on a strip: `transit::island_pockets`.)
+    let pockets_key = (world.traffic.junctions_version, world.transit.version);
+    if world.cache.setbacks_key != Some(world.traffic.junctions_version) || world.cache.pockets_key != Some(pockets_key)
+    {
         // Every junction's set-back stop lines (read before a junction's
         // entries are decided; after a load they are not built).
         for j in world.traffic.junction_states.values_mut() {
@@ -183,7 +189,14 @@ pub(crate) fn ensure_tables(world: &mut World) {
         }
         world.cache.setbacks = build_setbacks(&world.roads, &world.traffic.junction_states);
         world.cache.pockets = build_pockets(&world.roads, &world.traffic.junction_states);
+        if !world.transit.tracks.is_empty() {
+            for (s, _) in world.roads.segments.iter() {
+                let i = key_index(s);
+                world.cache.pockets[i] = crate::transit::island_pockets(world, s, world.cache.pockets[i]);
+            }
+        }
         world.cache.setbacks_key = Some(world.traffic.junctions_version);
+        world.cache.pockets_key = Some(pockets_key);
     }
     let key = (world.traffic.junctions_version, world.traffic.control_version);
     if world.cache.route_delay_key != Some(key) {

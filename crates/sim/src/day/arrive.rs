@@ -5,7 +5,7 @@ use super::*;
 
 /// A walker reached the door: they (and the children with them) arrive.
 pub(crate) fn walk_arrived(world: &mut World, id: CitizenId, party: &[CitizenId]) {
-    if car::walk_done(world, id, party) {
+    if crate::transit::walk_done(world, id) || car::walk_done(world, id, party) {
         return;
     }
     arrive(world, id);
@@ -68,7 +68,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::GaveUp(_) | TripEnd::Vanished => {
-            car::abandon(world, id);
+            car::abandon_off_map(world, id);
             // The car was taken off the road (stuck too long, or its road
             // was removed): its people make the rest of the way off screen,
             // from where the car was.
@@ -90,7 +90,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
             }
         }
         TripEnd::Cancelled => {
-            car::abandon(world, id);
+            car::abandon_off_map(world, id);
             // Could not start in time: off screen, counted as a hopeless
             // commute (the driveway or the network was jammed).
             record_commute(world, id, j.purpose, balance::MAX_DEPARTURE_WAIT_S, true);
@@ -148,6 +148,16 @@ pub(super) fn record_commute(world: &mut World, id: CitizenId, purpose: TripPurp
     people::refresh_household(world, hid);
 }
 
+/// A rider reaches the door after `s` seconds door to door (`transit`): their commute counts as any.
+pub(crate) fn transit_arrived(world: &mut World, id: CitizenId, s: f32) {
+    if let Some(c) = world.citizens.get(id)
+        && let Location::Travelling(j) = c.location
+    {
+        record_commute(world, id, j.purpose, s, false);
+    }
+    arrive(world, id);
+}
+
 /// The citizen reaches the end of their journey.
 pub(super) fn arrive(world: &mut World, id: CitizenId) {
     let now = world.time.tick;
@@ -175,6 +185,11 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
         // commute by it.
         let took = now.saturating_sub(j.departed_tick).min(u32::MAX as u64) as u32;
         world.citizens[id].commute_ticks = took.max(1);
+        if j.mode == TravelMode::Transit {
+            world.transit.commuters.insert(id, ());
+        } else {
+            world.transit.commuters.remove(id);
+        }
     }
     let c = &world.citizens[id];
     let commute = matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome) && c.job.is_some();
@@ -198,11 +213,14 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
     if matches!(j.purpose, TripPurpose::ToWork | TripPurpose::ToHome) && world.citizens[id].job.is_some() {
         // (Less the walks to and from a parked car.)
         let took = (now.saturating_sub(j.departed_tick) as f32 / TICKS_PER_SECOND as f32 - walk_s).max(0.0);
-        // Walkers lose no time to traffic.
-        let free = if j.mode == TravelMode::Walking {
-            took
-        } else {
-            estimate_s(pos_of(world, j.from), pos_of(world, Some(j.to)))
+        // Walkers lose no time to traffic; a ride, what its timetable promised.
+        let free = match j.mode {
+            TravelMode::Walking => took,
+            TravelMode::Transit => {
+                let due = j.due_tick.saturating_sub(j.departed_tick) as f32 / TICKS_PER_SECOND as f32;
+                took.min(due.max(estimate_s(pos_of(world, j.from), pos_of(world, Some(j.to)))))
+            }
+            _ => estimate_s(pos_of(world, j.from), pos_of(world, Some(j.to))),
         };
         crate::economy::record_commute_time(world, took, free);
     }

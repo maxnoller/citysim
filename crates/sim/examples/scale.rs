@@ -12,14 +12,15 @@
 //! hierarchy layout's blocks over the whole map (23 x 48 blocks of 10 x 5
 //! cells, every piece of land zoned), laid out nearest the highway first
 //! three blocks of a zone type at a time whenever that type has fewer than
-//! 300 free cells, and grown with demand held high and growth at four times
+//! 300 free cells, power, water and sewers kept as the scripted player keeps
+//! them (`scenarios::keep_services`), and grown with demand held high and growth at four times
 //! its normal pace (a benchmark shortcut written to public fields, as in
 //! `bench`). When the population passes 20,000, 50,000, 100,000, 150,000,
 //! ... nothing more is forced or built (the city stays near its size) and it
 //! writes two snapshots: the last tick before the next midnight
 //! (`city-<k>-night.citysave`) and the next 06:00 (`city-<k>.citysave`),
 //! into `target/scale` (`CITYSIM_SCALE_DIR`). It stops when every block is
-//! built and the population grew by less than 1 % in a day, at `max_pop`,
+//! built and the population grew by less than 1 % in three days, at `max_pop`,
 //! or after 80 days, writing a last pair of snapshots.
 //! `CITYSIM_SCALE_SECONDS=s` stops it at the first midnight after `s`
 //! seconds with a checkpoint (`grow.checkpoint`) the next `grow` carries on
@@ -126,7 +127,8 @@ struct Checkpoint {
     next: usize,
     pending: Option<u32>,
     night_saved: bool,
-    day_start_pop: u32,
+    /// The population at the last three midnights, oldest first.
+    day_pops: [u32; 3],
     done: bool,
 }
 
@@ -140,7 +142,7 @@ fn grow(max_pop: u32) {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(f64::INFINITY);
-    let (mut w, mut p, mut next, mut pending, mut night_saved, mut day_start_pop, mut done) =
+    let (mut w, mut p, mut next, mut pending, mut night_saved, mut day_pops, mut done) =
         match std::fs::read(&checkpoint)
             .ok()
             .and_then(|b| postcard::from_bytes::<Checkpoint>(&b).ok())
@@ -148,7 +150,7 @@ fn grow(max_pop: u32) {
             Some(c) => {
                 println!("carrying on from {checkpoint}");
                 let w = World::load(&c.world).expect("checkpoint loads");
-                (w, c.player, c.next, c.pending, c.night_saved, c.day_start_pop, c.done)
+                (w, c.player, c.next, c.pending, c.night_saved, c.day_pops, c.done)
             }
             None => {
                 let mut w = World::new(7);
@@ -156,7 +158,7 @@ fn grow(max_pop: u32) {
                 scenarios::prebuilt(&mut w, |w| {
                     p.build_ahead(w, [3, 3, 3]);
                 });
-                (w, p, 0usize, None, false, 0u32, false)
+                (w, p, 0usize, None, false, [0u32; 3], false)
             }
         };
     let t0 = Instant::now();
@@ -172,6 +174,10 @@ fn grow(max_pop: u32) {
                 w.economy.money = w.economy.money.max(10_000_000);
                 p.build_ahead(&mut w, want);
             }
+            // Power, water and sewers as the player keeps them (a building
+            // without them never levels up).
+            w.economy.money = w.economy.money.max(10_000_000);
+            scenarios::keep_services(&mut w, 0);
         }
         if !hold {
             w.demand = Demand {
@@ -206,13 +212,14 @@ fn grow(max_pop: u32) {
                 t0.elapsed().as_secs_f64()
             );
             let all_built = left.iter().all(|&n| n == 0);
-            let stalled = all_built && (pop as f64) < day_start_pop as f64 * 1.01;
+            // (Over three days: an upgrade wave comes and goes.)
+            let stalled = all_built && day_pops[0] > 0 && (pop as f64) < day_pops[0] as f64 * 1.01;
             if !hold && (stalled || pop >= max_pop || w.time.day >= 80) {
                 pending = Some(pop);
                 night_saved = false;
                 done = true;
             }
-            day_start_pop = pop;
+            day_pops = [day_pops[1], day_pops[2], pop];
             if t0.elapsed().as_secs_f64() > limit {
                 let c = Checkpoint {
                     world: w.save(),
@@ -220,7 +227,7 @@ fn grow(max_pop: u32) {
                     next,
                     pending,
                     night_saved,
-                    day_start_pop,
+                    day_pops,
                     done,
                 };
                 std::fs::write(&checkpoint, postcard::to_stdvec(&c).expect("checkpoint encodes"))

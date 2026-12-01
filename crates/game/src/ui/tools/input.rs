@@ -41,7 +41,7 @@ pub fn next_mode(tool: ActiveTool, modes: ToolModes) -> ToolModes {
                 BulldozeMode::Area => BulldozeMode::Road,
             }
         }
-        ActiveTool::Inspect | ActiveTool::Place(_) => {}
+        ActiveTool::Inspect | ActiveTool::Place(_) | ActiveTool::Line | ActiveTool::Track => {}
     }
     m
 }
@@ -62,6 +62,8 @@ pub fn road_kind(kind: RoadChoice) -> RoadKind {
         RoadChoice::Avenue => RoadKind::Avenue,
         RoadChoice::Narrow => RoadKind::Narrow,
         RoadChoice::Pedestrian => RoadKind::Pedestrian,
+        RoadChoice::Highway => RoadKind::Highway,
+        RoadChoice::Ramp => RoadKind::Ramp,
     }
 }
 
@@ -96,7 +98,7 @@ pub(super) fn tool_keys(
                     RoadChoice::Narrow => RoadChoice::Street,
                     RoadChoice::Street => RoadChoice::Avenue,
                     RoadChoice::Avenue => RoadChoice::Pedestrian,
-                    RoadChoice::Pedestrian => RoadChoice::Narrow,
+                    RoadChoice::Pedestrian | RoadChoice::Highway | RoadChoice::Ramp => RoadChoice::Narrow,
                 });
             } else if *tool == ActiveTool::Road {
                 modes.road = RoadMode::Straight;

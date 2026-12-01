@@ -134,3 +134,68 @@ fn squares_stay_open_draw_custom_and_saves_keep_the_new_kinds() {
     assert!(loaded.roads.segments.values().any(|s| s.kind == RoadKind::Narrow));
     assert!(loaded.zoning.cells().any(|(_, x)| x.zone == Some(Zone::Square)));
 }
+
+/// At midday a pedestrian street is people (#114): a car drives along it
+/// only to or from its household's home there, or moving in or out;
+/// deliveries come in the morning window (`balance::DELIVERY_WINDOW_H`);
+/// everyone else parks on the street at its end and walks.
+#[test]
+fn at_midday_only_residents_drive_on_a_pedestrian_street() {
+    let mut w = world();
+    // A pedestrian street long enough that its middle is beyond a walk
+    // from any kerb space: without the rule its shops' visitors drive in.
+    street(&mut w, (11, 128), (40, 128), RoadKind::Street);
+    street(&mut w, (40, 128), (90, 128), RoadKind::Pedestrian);
+    street(&mut w, (90, 128), (120, 128), RoadKind::Street);
+    street(&mut w, (40, 128), (40, 108), RoadKind::Narrow);
+    street(&mut w, (40, 108), (90, 108), RoadKind::Narrow);
+    street(&mut w, (90, 108), (90, 128), RoadKind::Narrow);
+    zone(&mut w, (12, 129), (38, 132), Zone::Residential);
+    zone(&mut w, (92, 129), (118, 132), Zone::Residential);
+    zone(&mut w, (41, 109), (89, 111), Zone::Residential);
+    zone(&mut w, (41, 129), (89, 130), Zone::Mixed);
+    zone(&mut w, (41, 126), (89, 127), Zone::Mixed);
+    for _ in 0..2 * DAY {
+        w.step();
+    }
+    let ped = |w: &World, s: SegmentId| w.roads.segments.get(s).is_some_and(|x| x.kind.pedestrian());
+    let on_it = |w: &World, b: Option<BuildingId>| {
+        b.and_then(|b| w.buildings.get(b)).is_some_and(|b| {
+            let p = b.center();
+            (41.0 * 8.0..90.0 * 8.0).contains(&p[0]) && (125.0 * 8.0..131.0 * 8.0).contains(&p[1])
+        })
+    };
+    let (mut residents, mut parked_outside) = (0, 0);
+    let minute = balance::TICKS_PER_HOUR as u64 / 60;
+    while w.time.tick < 3 * DAY {
+        w.step();
+        let h = w.time.hour();
+        if !(12.0..17.0).contains(&h) || !w.time.tick.is_multiple_of(minute) {
+            continue;
+        }
+        for (id, v) in w.vehicles.iter() {
+            let Some(t) = w.traffic.trips.get(id) else { continue };
+            // Visitors' trips to its shops end beside it.
+            if on_it(&w, t.to_building)
+                && t.purpose != TripPurpose::Goods
+                && t.dest.is_some_and(|d| !ped(&w, d.segment))
+            {
+                parked_outside += 1;
+            }
+            if !v.segment.is_some_and(|s| ped(&w, s)) {
+                continue;
+            }
+            let home = v.household.and_then(|h| w.households.get(h)).map(|h| h.home);
+            let resident = home.is_some() && (home == t.from_building || home == t.to_building);
+            assert!(
+                resident || matches!(t.purpose, TripPurpose::MoveIn | TripPurpose::MoveOut),
+                "at {h:.2} a {:?} car on the pedestrian street",
+                t.purpose
+            );
+            residents += 1;
+        }
+    }
+    w.check_invariants().unwrap();
+    assert!(parked_outside > 0, "no visitor came by car");
+    eprintln!("{residents} resident car-minutes, {parked_outside} visitor car-minutes parked outside");
+}

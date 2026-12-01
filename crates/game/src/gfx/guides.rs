@@ -654,7 +654,20 @@ fn draw_highlight(
                     disc(&mut m, Vec2::from(*p), w * 0.5, y, soft);
                 }
             }
-            WorldTarget::Vehicle(_) | WorldTarget::Walker(_) => {}
+            WorldTarget::Vehicle(_) | WorldTarget::Walker(_) | WorldTarget::Line(_) => {}
+            WorldTarget::Stop(s) => {
+                if let Some(st) = world.transit.stops.get(*s) {
+                    ring(
+                        &mut m,
+                        Vec2::from(st.pos),
+                        9.0,
+                        if selected { 0.55 } else { 0.4 },
+                        y,
+                        col,
+                        28,
+                    );
+                }
+            }
             WorldTarget::Junction { node, pos } => {
                 let r = junction::junction(world, *node)
                     .map_or(8.0, |j| j.arms.iter().map(|a| a.setback).fold(6.0, f32::max) + 3.0);

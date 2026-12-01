@@ -120,9 +120,59 @@ pub(crate) fn on_a_plaza(world: &World, b: &Building) -> bool {
             .is_some_and(|s| s.kind.pedestrian())
 }
 
+/// [`on_a_plaza`] for every shop floor, kept while the zones and the roads
+/// stay as they are and the building does (`Derived::plazas`: shoppers and
+/// people going out weigh a few shops each, tick after tick).
+fn ensure_plazas(world: &mut World) {
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    world.cache.ensure_places(&world.buildings, world.versions.buildings);
+    let key = (world.zoning.zones_version, world.versions.roads);
+    let bv = world.versions.buildings;
+    let mut c = std::mem::take(&mut world.cache.plazas);
+    if c.key == Some((key, bv)) {
+        world.cache.plazas = c;
+        return;
+    }
+    if c.key.is_none_or(|k| k.0 != key) {
+        c.table = Default::default();
+    }
+    c.table.retain_keys(|b| world.buildings.contains_key(b));
+    for &id in &world.cache.shops {
+        let Some(b) = world.buildings.get(id) else { continue };
+        let sig = plaza_sig(b);
+        if c.table.get(id).is_none_or(|e| e.0 != sig) {
+            c.table.insert(id, (sig, on_a_plaza(world, b)));
+        }
+    }
+    c.key = Some((key, bv));
+    world.cache.plazas = c;
+}
+
+/// What [`on_a_plaza`] reads of the building itself.
+fn plaza_sig(b: &Building) -> [u32; 5] {
+    let c = b.center();
+    let (w, d) = b.size();
+    [
+        c[0].to_bits(),
+        c[1].to_bits(),
+        b.rotation().to_bits(),
+        w as u32,
+        d as u32,
+    ]
+}
+
+/// [`on_a_plaza`], from `Derived::plazas` when it is there ([`ensure_plazas`]).
+fn plaza_of(world: &World, id: BuildingId, b: &Building) -> bool {
+    match world.cache.plazas.table.get(id) {
+        Some(e) if e.0 == plaza_sig(b) => e.1,
+        _ => on_a_plaza(world, b),
+    }
+}
+
 /// Nearest of a few open shops with goods, preferring one that has all
 /// that is wanted (and one on a square or a pedestrian street).
 pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<BuildingId> {
+    ensure_plazas(world);
     destination(world, Pool::Shops, balance::SHOP_SAMPLES, None, f32::MIN, |w, b, bb| {
         let p = w.people.places.get(b)?;
         if p.staff_present == 0 || p.stock < 1.0 {
@@ -133,7 +183,7 @@ pub(crate) fn pick_shop(world: &mut World, from: [f32; 2], want: f32) -> Option<
         } else {
             0.0
         };
-        let plaza = if on_a_plaza(w, bb) { balance::PLAZA_SHOP_M } else { 0.0 };
+        let plaza = if plaza_of(w, b, bb) { balance::PLAZA_SHOP_M } else { 0.0 };
         Some(geom::dist(from, rect_center(bb.footprint)) + short - plaza)
     })
 }
@@ -151,6 +201,7 @@ pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId
     } else {
         balance::LEISURE_DIST_SCALE_M
     };
+    ensure_plazas(world);
     destination(
         world,
         Pool::Shops,
@@ -162,7 +213,7 @@ pub(crate) fn pick_venue(world: &mut World, from: [f32; 2]) -> Option<BuildingId
                 return None;
             }
             let d = geom::dist(from, rect_center(bb.footprint));
-            let plaza = if on_a_plaza(w, bb) {
+            let plaza = if plaza_of(w, b, bb) {
                 balance::PLAZA_VENUE_FACTOR
             } else {
                 1.0
@@ -205,7 +256,8 @@ pub(crate) fn pick_supplier(world: &mut World, to: [f32; 2]) -> Option<BuildingI
 }
 
 /// A home with room for `n` more, by `cost` (lower is better; `None`
-/// refuses it), excluding `exclude`.
+/// refuses it), excluding `exclude`. A house (`Building::one_household`)
+/// is free only when nobody lives in it.
 pub(crate) fn pick_home(
     world: &mut World,
     n: u32,
@@ -220,7 +272,8 @@ pub(crate) fn pick_home(
         exclude,
         enough,
         |w, b, bb| {
-            if !bb.room_for(n) {
+            // A house is one household's: only an empty one is free.
+            if !bb.room_for(n) || (bb.one_household() && bb.residents() > 0) {
                 return None;
             }
             cost(w, b, bb)
@@ -248,6 +301,8 @@ pub(crate) struct Choice {
     /// The way along the pavements, when walked.
     pub walk: Option<crate::walk::Route>,
     pub free_s: f32,
+    /// The ride, by public transport.
+    pub ride: Option<Box<crate::transit::Offer>>,
 }
 
 /// One rule for how a citizen travels.
@@ -262,6 +317,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
             mode: TravelMode::Walking,
             walk: None,
             free_s: balance::DOWNSTAIRS_S,
+            ride: None,
         };
     }
     // On foot when the way is short enough; a worker's lunch may be walked
@@ -289,10 +345,33 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
             mode: TravelMode::Walking,
             free_s: r.len / pace,
             walk: Some(r),
+            ride: None,
         };
     }
-    // Public transport would be chosen here, between walking and the car.
     let (fp, tp) = (pos_of(world, a.from), pos_of(world, Some(a.to)));
+    // A ride, between walking and the car: alone (children travel with an
+    // adult by car or on foot), from a building.
+    if !world.transit.lines.is_empty()
+        && a.passengers.is_empty()
+        && a.from.is_some()
+        && world.citizens[a.id].stage != LifeStage::Child
+    {
+        let pace = crate::walk::pace(world, a.id);
+        let o = crate::transit::offer(world, fp, tp, pace);
+        if o.is_some() {
+            world.transit.today.offered += 1;
+        }
+        if let Some(o) = o
+            && crate::transit::takes(world, a.id, a.purpose, may_drive, &o, fp, tp, a.to)
+        {
+            return Choice {
+                mode: TravelMode::Transit,
+                walk: None,
+                free_s: o.time_s,
+                ride: Some(Box::new(o)),
+            };
+        }
+    }
     let mode = if may_drive {
         TravelMode::Driving
     } else {
@@ -302,6 +381,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
         mode,
         walk: None,
         free_s: free_s(mode, fp, tp, crate::walk::pace(world, a.id)),
+        ride: None,
     }
 }
 
@@ -310,7 +390,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
 pub(crate) fn free_s(mode: TravelMode, from: [f32; 2], to: [f32; 2], pace: f32) -> f32 {
     match mode {
         TravelMode::Walking => geom::dist(from, to) * balance::OFFSCREEN_ROUTE_FACTOR / pace,
-        TravelMode::NoCar => estimate_s(from, to) * balance::CARLESS_TIME_FACTOR,
+        TravelMode::NoCar | TravelMode::Transit => estimate_s(from, to) * balance::CARLESS_TIME_FACTOR,
         TravelMode::Driving | TravelMode::Passenger => estimate_s(from, to),
     }
 }
