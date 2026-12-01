@@ -10,6 +10,8 @@ use common::*;
 fn version_3_saves_load_and_second_row_buildings_are_merged() {
     // A format-3 town with a building in the second row behind a house.
     let mut w = World::new(6);
+    // (A world laid out as format-3 towns were: one row per road.)
+    w.use_old_reserves();
     build(&mut w, (11, 128), (30, 128), RoadKind::Street).unwrap();
     scenarios::zone(&mut w, (12, 126), (29, 127), Zone::Residential);
     for _ in 0..DAY / 2 {
@@ -175,4 +177,179 @@ fn a_bulldozed_towns_own_save_loads_as_it_was() {
     );
     let loaded = World::load(&w.save()).expect("the town's own save loads");
     assert!(loaded == w, "{}", diff(&w, &loaded));
+}
+
+/// A town saved before roads took their real width (#35) loads as it was:
+/// with no block 19 every road keeps the old reserve, so the same lots, zones
+/// and blocks; it steps exactly as the town would have; a road upgraded from
+/// then on takes the land its new kind needs, and only that road.
+#[test]
+fn a_town_saved_before_road_widths_loads_with_its_lots_and_widens_only_what_is_rebuilt() {
+    let mut w = World::new(5);
+    // The town as an older build laid it out: every road a row of cells wide.
+    w.use_old_reserves();
+    scenarios::prebuilt(&mut w, |w| {
+        let _ = scenarios::european(w);
+    });
+    while w.time.tick < DAY + 10 * HOUR {
+        w.step();
+    }
+    assert!(w.buildings.len() > 200, "{}", w.buildings.len());
+    // What an older build wrote: block 17, no road widths.
+    let old = save::save_with_extension(&w, 7, 17);
+    let mut l = World::load(&old).expect("loads");
+    assert!(l.roads.segments.values().all(|s| s.legacy_reserve));
+    assert!(l == w, "{}", diff(&w, &l));
+    for _ in 0..2 * HOUR {
+        w.step();
+        l.step();
+    }
+    assert!(l == w, "{}", diff(&w, &l));
+    // Its own save keeps the old reserves (block 19).
+    let again = World::load(&l.save()).expect("its own save loads");
+    assert!(again == l, "{}", diff(&l, &again));
+    // The straight street with the most homes along it becomes an avenue
+    // and takes the land of those within the avenue's reserve.
+    let (s, len) = l
+        .roads
+        .segments
+        .iter()
+        .filter(|(_, s)| s.kind == RoadKind::Street && s.curve.is_straight() && s.length > 40.0)
+        .max_by_key(|(_, s)| l.buildings_in_reserve(&s.curve, RoadKind::Avenue).len())
+        .map(|(s, seg)| (s, seg.length))
+        .unwrap();
+    let others: Vec<SegmentId> = l.roads.segments.keys().filter(|&x| x != s).collect();
+    let out = l
+        .apply(Command::Clearing(Box::new(Command::SetRoadKind {
+            segment: s,
+            from_m: 0.0,
+            to_m: len,
+            kind: RoadKind::Avenue,
+        })))
+        .expect("the upgrade clears its way");
+    assert!(!out.buildings.is_empty(), "the avenue takes the land it needs");
+    assert!(!l.roads.segments[s].legacy_reserve);
+    assert!(
+        others
+            .iter()
+            .filter_map(|&x| l.roads.segments.get(x))
+            .all(|x| x.legacy_reserve),
+        "the other roads keep theirs"
+    );
+    l.check_invariants().unwrap();
+}
+
+/// Zoned land by zone, square metres (the town centre and houses counted
+/// as housing: older formats knew only the three).
+fn zoned_land(w: &World) -> [f64; 3] {
+    let mut out = [0.0; 3];
+    for (c, x) in w.zoning.cells() {
+        let (Some(z), true) = (x.zone, x.covered) else { continue };
+        let k = match z {
+            Zone::Commercial => 1,
+            Zone::Industrial => 2,
+            Zone::Square => continue,
+            _ => 0,
+        };
+        let q = w.zoning.cell_corners(c).expect("a cell");
+        let a: f32 = (0..4)
+            .map(|k| q[k][0] * q[(k + 1) % 4][1] - q[(k + 1) % 4][0] * q[k][1])
+            .sum::<f32>()
+            .abs()
+            * 0.5;
+        out[k] += a as f64;
+    }
+    out
+}
+
+/// What a town is after loading a fixture and after two days of play.
+#[derive(Debug)]
+struct FixtureRun {
+    name: &'static str,
+    report: save::LoadReport,
+    /// Buildings in the file, after the load, after two days.
+    buildings: [usize; 3],
+    /// Buildings ever cut off from the highway in the two days.
+    cut_off: usize,
+}
+
+fn play_fixture(name: &'static str) -> FixtureRun {
+    let bytes = fixture(name);
+    let file = save::as_written(&bytes).expect("the file decodes");
+    let (mut w, report) = World::load_with_report(&bytes).unwrap_or_else(|e| panic!("{name} is refused: {e}"));
+    w.check_invariants().unwrap();
+    w.check_sim_invariants().unwrap();
+    // Every building is still there, but those the report names.
+    let after_load = w.buildings.len();
+    assert_eq!(
+        after_load + (report.buildings_merged + report.buildings_removed) as usize,
+        file.buildings.len(),
+        "{name}: {report:?}"
+    );
+    assert_eq!(report.buildings_kept, 0, "{name}: buildings no lot fitted: {report:?}");
+    // Zoned land kept: exactly where the zoning was not laid out again.
+    let (before, now) = (zoned_land(&file), zoned_land(&w));
+    for k in 0..3 {
+        let tolerance = if report.roads_rezoned > 0 {
+            0.025 * before[k]
+        } else {
+            0.5
+        };
+        assert!(
+            (now[k] - before[k]).abs() <= tolerance,
+            "{name}: zoned land {before:?} m² in the file, {now:?} after loading"
+        );
+    }
+    if report.roads_rezoned == 0 && report.format >= 6 {
+        let zones = |w: &World| -> Vec<(zoning::CellRef, Option<Zone>)> {
+            w.zoning.cells().map(|(c, x)| (c, x.zone)).collect()
+        };
+        assert!(zones(&file) == zones(&w), "{name}: the load changed the zoning");
+        assert!(
+            file.zoning.blocks == w.zoning.blocks,
+            "{name}: the load changed the zone blocks"
+        );
+    }
+    // Two days: nothing is ever cut off from the highway.
+    let mut cut = std::collections::BTreeSet::new();
+    for _ in 0..2 * DAY {
+        w.step();
+        if w.time.tick.is_multiple_of(60) {
+            cut.extend(
+                w.growth
+                    .meta
+                    .iter()
+                    .filter(|(_, m)| m.unreachable_since.is_some())
+                    .map(|(id, _)| id),
+            );
+        }
+    }
+    w.check_sim_invariants().unwrap();
+    FixtureRun {
+        name,
+        report,
+        buildings: [file.buildings.len(), after_load, w.buildings.len()],
+        cut_off: cut.len(),
+    }
+}
+
+/// Every fixture loads, keeps its buildings and zoned land (a format whose
+/// zoning is laid out again keeps the land within 2.5 % and every building,
+/// moved onto the new lots: #121), and plays two days without a building
+/// cut off from the highway. Their own saves follow the load rule
+/// (`load_rule.rs`).
+#[test]
+fn every_fixture_loads_whole_and_plays_two_days() {
+    for run in par_map(FIXTURES, play_fixture) {
+        eprintln!("{run:?}");
+        assert!(run.buildings[1] > 0, "{run:?}");
+        assert_eq!(run.cut_off, 0, "{}: buildings cut off: {run:?}", run.name);
+        if run.report.format == 6 || run.name == "hand_blocks_v7" {
+            assert!(
+                run.report.roads_rezoned > 0 && run.report.buildings_moved > 0,
+                "{run:?}"
+            );
+            assert!(run.report.summary().is_some());
+        }
+    }
 }

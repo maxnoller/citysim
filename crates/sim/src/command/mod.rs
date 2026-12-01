@@ -108,7 +108,7 @@ pub enum Command {
     },
     /// A road command (`BuildRoad`, `BuildCurve`, `SetRoadKind`) that clears
     /// its way: the buildings standing in the reserve the road needs
-    /// (`RoadKind::reserve_half_width_m`, measured as the refusal measures
+    /// (`RoadKind::reserve`, measured as the refusal measures
     /// it) that give way to roads (`Building::gives_way_to_roads`: every
     /// grown building) are taken down with it, as the bulldozer would
     /// (residents leave, staff lose the job, the lot's cells under the road

@@ -13,11 +13,13 @@
 //! The grid is stored as strips ([`Strip`]): one per band of rows between
 //! two kerbs that run along the face's first direction (one for a
 //! four-sided block, two for an L), each column boundary a straight line
-//! across the band. Strips travel in the save file already, so nothing new
-//! is stored: a face's grid is a pure function of its roads.
+//! across the band. Strips travel in the save file with the other
+//! lattices; which lattices are block grids, in extension block 18. A
+//! face's grid is a pure function of its roads, read from the face's key.
 //!
-//! Faces already on whole cells and right angles (the grid town) keep the
-//! shared straight lattices of `blocks`; so do faces with curved sides, and
+//! Faces on the cell lattice (the grid town: corners on cell centres, sides
+//! along the map's axes) keep the shared straight lattices of `blocks`; so
+//! do faces with curved sides, and
 //! faces whose sides do not fall into two directions (a triangle).
 
 use crate::curve::{line_meet, right_of, unit};
@@ -25,6 +27,8 @@ use crate::geom;
 use crate::roads::{NodeId, RoadNetwork, SegmentId};
 use crate::zoning::{Side, Strip};
 use crate::{CELL_SIZE, Facing, balance};
+
+mod perimeter;
 
 /// A segment travelled forwards (`a` to `b`, `true`) or backwards; its face
 /// is the land on the right of travel.
@@ -143,6 +147,9 @@ pub(crate) struct Plan {
     /// Blocks per segment side: segment, side, band, rectangle in the
     /// band's strip.
     pub blocks: Vec<(SegmentId, Side, usize, Rect)>,
+    /// The bands are one grid, each band's last row meeting the next one's
+    /// first (`BandLink`); a perimeter plan's bands, one per side, are not.
+    pub linked: bool,
 }
 
 fn point(p: [f32; 2], d: [f32; 2], t: f32) -> [f32; 2] {
@@ -209,10 +216,71 @@ fn lines_between(kerbs: &[Line], rail0: Line, rail1: Line) -> Option<(Vec<Line>,
     Some((lines, index))
 }
 
-/// The grid of a face and its roads' blocks, or `None` when the face keeps
-/// per-road lattices (see the module docs). `depth`: rows a block may
-/// reach from its road.
+/// The face's half-edges in walking order from its key: the same list
+/// wherever its walk began.
+fn from_key(face: &[Half]) -> Vec<Half> {
+    let k = face.iter().enumerate().min_by_key(|(_, h)| **h).map_or(0, |(k, _)| k);
+    face[k..].iter().chain(&face[..k]).copied().collect()
+}
+
+/// The lattices of a face and its roads' blocks: one grid for a face of
+/// straight sides in two directions, rows along every side for any other
+/// (`perimeter`), or `None` when the face keeps per-road lattices (see the
+/// module docs). `depth`: rows a block may reach from its road. A pure
+/// function of the face: its walk is read from the face's key, wherever it
+/// began (a square block's four equal sides would otherwise give it a grid
+/// that depends on which road was walked first: a running town and its
+/// reload would differ, #118). A face with a road of an older save's
+/// reserve (`RoadSegment::legacy_reserve`) is laid out as such a save laid
+/// it out: a grid or per-road lattices.
 pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Plan> {
+    let face = from_key(face);
+    let mut shared = false;
+    if let Some(p) = grid(roads, &face, depth, &mut shared, false) {
+        return Some(p);
+    }
+    if shared
+        || face
+            .iter()
+            .any(|h| roads.segments.get(h.0).is_none_or(|s| s.legacy_reserve))
+    {
+        return None;
+    }
+    perimeter::plan(roads, &face, depth)
+}
+
+/// Did an older build keep this face on per-road lattices that [`plan`]
+/// now grids? Older builds kept every face on whole cells at right angles
+/// on its roads' own straight lattices, which line up only on the cell
+/// lattice itself (#136): a town laid out so keeps such a face as laid.
+pub(crate) fn kept_by_old_rule(roads: &RoadNetwork, face: &[Half], depth: i32) -> bool {
+    let face = from_key(face);
+    grid(roads, &face, depth, &mut false, true).is_none() && grid(roads, &face, depth, &mut false, false).is_some()
+}
+
+/// The grids a face gets when its walk is read from each of its pieces
+/// (each different one once, the plan from its key first): an older
+/// build planned a face from wherever its walk began, so a saved town's
+/// face may be on any of them.
+pub(crate) fn plans_from_any_start(roads: &RoadNetwork, face: &[Half], depth: i32) -> Vec<Plan> {
+    let face = from_key(face);
+    let mut out: Vec<Plan> = Vec::new();
+    for k in 0..face.len() {
+        let walked: Vec<Half> = face[k..].iter().chain(&face[..k]).copied().collect();
+        if let Some(p) = grid(roads, &walked, depth, &mut false, false)
+            && !out.contains(&p)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The grid of a face of straight sides in two directions, as walked from
+/// its first piece (see [`plan`]); `shared` is set when the face keeps the
+/// shared straight lattices (`old`: as older builds decided it, see
+/// [`kept_by_old_rule`]).
+fn grid(roads: &RoadNetwork, face: &[Half], depth: i32, shared: &mut bool, old: bool) -> Option<Plan> {
     if face.len() < 4 {
         return None;
     }
@@ -271,8 +339,7 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
         }
         let reserve = halves
             .iter()
-            .filter_map(|h| roads.segments.get(h.0))
-            .map(|s| s.kind.reserve_half_width_m())
+            .filter_map(|h| Some(roads.segments.get(h.0)?.reserve().side(h.1)))
             .fold(0.0, f32::max);
         sides.push(FaceSide {
             halves,
@@ -344,14 +411,37 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
     }
     let ys: Vec<Line> = kerbs[0].iter().map(|k| k.1).collect();
     let xs: Vec<Line> = kerbs[1].iter().map(|k| k.1).collect();
-    // On whole cells at right angles already: the shared lattices do it.
+    // On the cell lattice already (every corner on a cell centre, the
+    // sides along the map's axes, so whole cells apart): the cell lattice
+    // the roads share does it. Elsewhere each road's own straight lattice
+    // starts from its own nodes, and a block on whole cells drawn by hand
+    // or turned would get two or three lattices on top of each other
+    // (#136): it gets its grid.
     let whole = |list: &[(f32, Line)]| {
         list.windows(2).all(|w| {
             let g = (w[1].0 - w[0].0) / CELL_SIZE;
             (g - libm::roundf(g)).abs() <= balance::LATTICE_OFFSET_TOL
         })
     };
-    if square && whole(&kerbs[0]) && whole(&kerbs[1]) {
+    // (And only where every kerb is half a cell from its centre line, as on
+    // the cell lattice: the straight lattices' rows and columns then meet
+    // the kerbs of the streets across them.)
+    let half_cell = sides.iter().all(|s| {
+        s.halves.iter().all(|h| {
+            roads
+                .segments
+                .get(h.0)
+                .is_some_and(|x| (x.reserve().side(h.1) - CELL_SIZE * 0.5).abs() < 1e-3)
+        })
+    });
+    let on_cells = (u[0].abs() > 1.0 - 1e-4 || u[1].abs() > 1.0 - 1e-4)
+        && pts.iter().all(|p| {
+            p.iter().all(|&x| {
+                (x / CELL_SIZE - 0.5 - libm::roundf(x / CELL_SIZE - 0.5)).abs() <= balance::LATTICE_OFFSET_TOL
+            })
+        });
+    if square && half_cell && whole(&kerbs[0]) && whole(&kerbs[1]) && (old || on_cells) {
+        *shared = true;
         return None;
     }
     // Column lines across the whole face, between its first and last
@@ -529,7 +619,12 @@ pub(crate) fn plan(roads: &RoadNetwork, face: &[Half], depth: i32) -> Option<Pla
             }
         }
     }
-    Some(Plan { bands, rows, blocks })
+    Some(Plan {
+        bands,
+        rows,
+        blocks,
+        linked: true,
+    })
 }
 
 // ------------------------------------------------------------- leftovers ----
@@ -668,7 +763,7 @@ pub fn leftover(world: &crate::World, face_key: (SegmentId, bool), signature: u6
     let mut reserve = 0.0f32;
     for &h in &face {
         if let Some(seg) = roads.segments.get(h.0) {
-            reserve = reserve.max(seg.kind.reserve_half_width_m());
+            reserve = reserve.max(seg.reserve().max());
         }
         for b in world.zoning.blocks_of(h.0).filter(|b| b.side == side_of(h)) {
             if let Some(l) = world.zoning.lattice(b.lattice) {
@@ -798,11 +893,23 @@ mod tests {
     #[test]
     fn a_grid_block_on_whole_cells_keeps_the_shared_lattice() {
         let mut w = World::new(1);
+        // Roads a row of cells wide (the reserve of older towns).
+        w.use_old_reserves();
         loop_of(
             &mut w,
             &[[404.0, 404.0], [484.0, 404.0], [484.0, 484.0], [404.0, 484.0]],
         );
         assert!(face_plans(&w).is_empty());
+        // Streets of their real width: 12 m wide, so the kerbs are not on
+        // the cell lattice and the block gets its grid (8 whole cells).
+        let mut w = World::new(1);
+        loop_of(
+            &mut w,
+            &[[404.0, 404.0], [480.0, 404.0], [480.0, 480.0], [404.0, 480.0]],
+        );
+        let plans = face_plans(&w);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].rows, vec![8]);
     }
 
     #[test]
@@ -825,10 +932,16 @@ mod tests {
     }
 
     #[test]
-    fn a_triangle_is_not_planned() {
+    fn a_triangle_is_laid_out_along_its_three_sides() {
         let mut w = World::new(1);
         loop_of(&mut w, &[[400.0, 400.0], [500.0, 400.0], [400.0, 500.0]]);
-        assert!(face_plans(&w).is_empty());
+        let plans = face_plans(&w);
+        assert_eq!(plans.len(), 1, "one face planned");
+        let p = &plans[0];
+        assert!(!p.linked);
+        assert_eq!(p.bands.len(), 3, "a band of rows along each side");
+        let sides: std::collections::BTreeSet<_> = p.blocks.iter().map(|b| (b.0, b.1)).collect();
+        assert_eq!(sides.len(), 3, "{:?}", p.blocks);
     }
 
     #[test]

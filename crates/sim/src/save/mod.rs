@@ -66,8 +66,12 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// version 14 plus the city services (placed buildings, who lacks what,
 /// water in towers, the day's bill). (15 is not written by this build.)
 /// 17: version 16 plus the fields (air, noise, ground, land value) and the
-/// happiness parts that come from them.
-pub const EXTENSION_VERSION: u32 = 17;
+/// happiness parts that come from them. 18: version 17 plus which lattices
+/// are block grids and how their bands join (a load used to find them
+/// again from the blocks, which a running town can differ from). 19:
+/// version 18 plus which roads keep the reserve of saves from before road
+/// widths (absent: all of them).
+pub const EXTENSION_VERSION: u32 = 19;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -769,6 +773,81 @@ impl ExtensionV17 {
     }
 }
 
+/// Extension block, version 18: version 17 plus the block grids
+/// (`Zoning::face_lattices`) and how their bands join
+/// (`Zoning::band_links`). Older saves find them again from the blocks
+/// (`blocks::derive_faces`), which is right for every grid that still has
+/// blocks; a running town also keeps the grid of a block whose roads have
+/// gone while buildings stand on it, for when the roads come back (#118).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV18 {
+    v17: ExtensionV17,
+    face_lattices: Vec<u16>,
+    band_links: Vec<(u16, crate::zoning::BandLink)>,
+}
+
+impl ExtensionV18 {
+    pub(crate) fn of(w: &World) -> ExtensionV18 {
+        ExtensionV18 {
+            v17: ExtensionV17::of(w),
+            face_lattices: w.zoning.face_lattices.iter().map(|l| l.0).collect(),
+            band_links: w.zoning.band_links.iter().map(|(l, b)| (l.0, *b)).collect(),
+        }
+    }
+
+    /// The block grids (the rest is block 17's).
+    fn restore_own(self, w: &mut World) {
+        use crate::zoning::LatticeId;
+        w.zoning.face_lattices = self.face_lattices.into_iter().map(LatticeId).collect();
+        w.zoning.band_links = self.band_links.into_iter().map(|(l, b)| (LatticeId(l), b)).collect();
+    }
+}
+
+/// Extension block, version 19: version 18 plus the roads laid out under
+/// the reserve of saves from before road widths
+/// (`RoadSegment::legacy_reserve`). A save without it is such a save: every
+/// road keeps that reserve, so the town loads with the lots it had.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV19 {
+    v18: ExtensionV18,
+    legacy_reserve: Vec<crate::SegmentId>,
+}
+
+impl ExtensionV19 {
+    pub(crate) fn of(w: &World) -> ExtensionV19 {
+        ExtensionV19 {
+            v18: ExtensionV18::of(w),
+            legacy_reserve: w
+                .roads
+                .segments
+                .iter()
+                .filter(|(_, s)| s.legacy_reserve)
+                .map(|(id, _)| id)
+                .collect(),
+        }
+    }
+
+    /// The roads' reserves (the rest is block 18's).
+    fn restore_own(self, w: &mut World) {
+        for seg in w.roads.segments.values_mut() {
+            seg.legacy_reserve = false;
+        }
+        for s in self.legacy_reserve {
+            if let Some(seg) = w.roads.segments.get_mut(s) {
+                seg.legacy_reserve = true;
+            }
+        }
+    }
+}
+
+/// Everything of a block of version 17 (returns the walkers' block).
+fn restore_v17(mut e: ExtensionV17, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
+    let v16 = std::mem::take(&mut e.v16);
+    let walking = restore_v16(v16, w, walk_redo);
+    e.restore_own(w);
+    walking
+}
+
 /// Everything of a block of version 16 (returns the walkers' block).
 fn restore_v16(e: ExtensionV16, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
     let ExtensionV16 {
@@ -883,7 +962,7 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(world))).expect("serialisable");
+    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(world))).expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -914,7 +993,9 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         13 => postcard::to_stdvec(&(13u32, ExtensionV13::of(w))).ok(),
         14 | 15 => postcard::to_stdvec(&(14u32, ExtensionV14::of(w))).ok(),
         16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV17::of(w))).ok(),
+        17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
+        18 => postcard::to_stdvec(&(18u32, ExtensionV18::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -929,7 +1010,203 @@ pub fn body_end(bytes: &[u8]) -> Option<usize> {
     Some(bytes.len() - tail.len())
 }
 
+/// The world as a save file holds it: the body decoded (formats 3 and 4
+/// through their frozen types) and nothing a load re-derives or checks,
+/// for tests that compare a town before and after loading.
+#[doc(hidden)]
+pub fn as_written(bytes: &[u8]) -> Result<World, LoadError> {
+    if bytes.len() < 8 || &bytes[..4] != MAGIC {
+        return Err(LoadError::BadMagic);
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+    let corrupt = |e: postcard::Error| Corruption::new(SavePart::Body, Damage::Unreadable, e.to_string());
+    Ok(match version {
+        3 => postcard::take_from_bytes::<v3::WorldV3>(&bytes[8..])
+            .map_err(corrupt)?
+            .0
+            .upgrade(),
+        4 => postcard::take_from_bytes::<v4::WorldV4>(&bytes[8..])
+            .map_err(corrupt)?
+            .0
+            .upgrade(),
+        6 | 7 => {
+            let (mut w, rest) = postcard::take_from_bytes::<World>(&bytes[8..]).map_err(corrupt)?;
+            // The bent lattices travel in the block (4 on).
+            for (id, st) in written_strips(rest).unwrap_or_default() {
+                if let Some(Some(l)) = w.zoning.lattices.get_mut(id as usize) {
+                    l.strip = Some(st);
+                }
+            }
+            w.zoning.index.0.clear();
+            w
+        }
+        v => return Err(LoadError::UnsupportedVersion(v)),
+    })
+}
+
+/// The strips an extension block holds (blocks 4 on).
+fn written_strips(rest: &[u8]) -> Option<Vec<(u16, crate::zoning::Strip)>> {
+    let (v, b): (u32, &[u8]) = postcard::take_from_bytes(rest).ok()?;
+    let e4 = match v {
+        4 => postcard::from_bytes::<ExtensionV4>(b).ok()?,
+        5 => postcard::from_bytes::<ExtensionV5>(b).ok()?.v4,
+        6 => postcard::from_bytes::<ExtensionV6>(b).ok()?.v5.v4,
+        7 => postcard::from_bytes::<ExtensionV7>(b).ok()?.v6.v5.v4,
+        8 => postcard::from_bytes::<ExtensionV8>(b).ok()?.v7.v6.v5.v4,
+        9 => postcard::from_bytes::<ExtensionV9>(b).ok()?.v8.v7.v6.v5.v4,
+        10 => postcard::from_bytes::<ExtensionV10>(b).ok()?.v9.v8.v7.v6.v5.v4,
+        11 => postcard::from_bytes::<ExtensionV11>(b).ok()?.v10.v9.v8.v7.v6.v5.v4,
+        12 => postcard::from_bytes::<ExtensionV12>(b).ok()?.v11.v10.v9.v8.v7.v6.v5.v4,
+        13 => {
+            postcard::from_bytes::<ExtensionV13>(b)
+                .ok()?
+                .v12
+                .v11
+                .v10
+                .v9
+                .v8
+                .v7
+                .v6
+                .v5
+                .v4
+        }
+        14 => {
+            postcard::from_bytes::<ExtensionV14>(b)
+                .ok()?
+                .v13
+                .v12
+                .v11
+                .v10
+                .v9
+                .v8
+                .v7
+                .v6
+                .v5
+                .v4
+        }
+        16 => {
+            postcard::from_bytes::<ExtensionV16>(b)
+                .ok()?
+                .v14
+                .v13
+                .v12
+                .v11
+                .v10
+                .v9
+                .v8
+                .v7
+                .v6
+                .v5
+                .v4
+        }
+        17 => {
+            postcard::from_bytes::<ExtensionV17>(b)
+                .ok()?
+                .v16
+                .v14
+                .v13
+                .v12
+                .v11
+                .v10
+                .v9
+                .v8
+                .v7
+                .v6
+                .v5
+                .v4
+        }
+        18 | 19 => {
+            let e = if v == 19 {
+                postcard::from_bytes::<ExtensionV19>(b).ok()?.v18
+            } else {
+                postcard::from_bytes::<ExtensionV18>(b).ok()?
+            };
+            e.v17.v16.v14.v13.v12.v11.v10.v9.v8.v7.v6.v5.v4
+        }
+        _ => return None,
+    };
+    Some(e4.strips)
+}
+
+/// What a load did to fit an older save to today's rules (all zero and
+/// `false` for a save of this build, which loads as it was saved).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadReport {
+    /// The file's format version and extension block (0: none).
+    pub format: u32,
+    pub block: u32,
+    /// Roads whose zoning blocks were laid out again (a format-6 save, or a
+    /// format-7 save from before block grids): zones moved onto the new
+    /// cells.
+    pub roads_rezoned: usize,
+    /// Buildings moved onto the lots of the new cells under their front.
+    pub buildings_moved: u32,
+    /// Buildings no new lot fitted: they stand where they stood.
+    pub buildings_kept: u32,
+    /// Format-3 buildings in a second row merged into the lot in front.
+    pub buildings_merged: u32,
+    /// Empty buildings of a newer build's catalogue (read through an older
+    /// block) taken down.
+    pub buildings_removed: u32,
+    /// Residents, money, goods and cars generated for households of a
+    /// format older than 5.
+    pub people_generated: bool,
+    /// Vehicles given the class their trip would choose (a block older than
+    /// 14).
+    pub classes_given: bool,
+    /// People on foot the file holds no walker for, their walk timed off
+    /// screen.
+    pub walks_timed: u32,
+}
+
+impl LoadReport {
+    /// Did the load change anything the file holds?
+    pub fn changed(&self) -> bool {
+        *self
+            != LoadReport {
+                format: self.format,
+                block: self.block,
+                ..LoadReport::default()
+            }
+    }
+
+    /// What was done, in a few words for the player (`None`: nothing).
+    pub fn summary(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if self.roads_rezoned > 0 {
+            let mut s = format!("zoning laid out again along {} roads", self.roads_rezoned);
+            if self.buildings_moved > 0 {
+                s += &format!(", {} buildings moved onto the new lots", self.buildings_moved);
+            }
+            parts.push(s);
+        }
+        if self.buildings_merged > 0 {
+            parts.push(format!(
+                "{} back-row buildings joined to the lot in front",
+                self.buildings_merged
+            ));
+        }
+        if self.buildings_removed > 0 {
+            parts.push(format!(
+                "{} empty buildings of a newer version taken down",
+                self.buildings_removed
+            ));
+        }
+        if self.people_generated {
+            parts.push("residents, money and cars filled in".into());
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(format!("Saved by an older version: {}.", parts.join("; ")))
+    }
+}
+
 pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
+    load_reporting(bytes).map(|(w, _)| w)
+}
+
+pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadError> {
     if bytes.len() < 8 || &bytes[..4] != MAGIC {
         return Err(LoadError::BadMagic);
     }
@@ -938,6 +1215,10 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         return Err(LoadError::UnsupportedVersion(version));
     }
     let _p = crate::prof::span("load");
+    let mut report = LoadReport {
+        format: version,
+        ..LoadReport::default()
+    };
     let corrupt = |e: postcard::Error| Corruption::new(SavePart::Body, Damage::Unreadable, e.to_string());
     let decode = crate::prof::span("load.decode");
     let (mut world, rest): (World, &[u8]) = match version {
@@ -952,6 +1233,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
     drop(decode);
+    // Every road keeps the reserve of saves from before road widths unless
+    // block 18 says otherwise.
+    for seg in world.roads.segments.values_mut() {
+        seg.legacy_reserve = true;
+    }
     {
         let _p = crate::prof::span("load.check");
         check::structure(&world, version)?;
@@ -963,9 +1249,11 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
     let mut walk_redo: Option<Vec<([f32; 2], [f32; 2])>> = None;
     let mut classes = false;
     let mut had_services = false;
+    let mut grids = false;
     if !rest.is_empty() {
         let (ext_version, rest): (u32, &[u8]) = postcard::take_from_bytes(rest)
             .map_err(|e| Corruption::new(SavePart::Extension(0), Damage::Unreadable, e.to_string()))?;
+        report.block = ext_version;
         // A newer block than this build knows: keep the defaults.
         let part = SavePart::Extension(ext_version);
         let bad = |e: postcard::Error| Corruption::new(part, Damage::Unreadable, e.to_string());
@@ -1043,24 +1331,43 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
                 had_services = true;
             }
             17 => {
-                let mut e = postcard::from_bytes::<ExtensionV17>(rest).map_err(bad)?;
-                let v16 = std::mem::take(&mut e.v16);
-                walking = Some(restore_v16(v16, &mut world, &mut walk_redo));
+                let e = postcard::from_bytes::<ExtensionV17>(rest).map_err(bad)?;
+                walking = Some(restore_v17(e, &mut world, &mut walk_redo));
+                classes = true;
+                had_services = true;
+            }
+            18 => {
+                let mut e = postcard::from_bytes::<ExtensionV18>(rest).map_err(bad)?;
+                let v17 = std::mem::take(&mut e.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
                 e.restore_own(&mut world);
                 classes = true;
                 had_services = true;
+                grids = true;
+            }
+            19 => {
+                let mut e = postcard::from_bytes::<ExtensionV19>(rest).map_err(bad)?;
+                let mut v18 = std::mem::take(&mut e.v18);
+                let v17 = std::mem::take(&mut v18.v17);
+                walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
+                v18.restore_own(&mut world);
+                e.restore_own(&mut world);
+                classes = true;
+                had_services = true;
+                grids = true;
             }
             _ => {}
         }
     }
     if !classes {
         restore_classes(&mut world);
+        report.classes_given = !world.vehicles.is_empty();
     }
     // A newer build's placed buildings read through an older block: empty
     // buildings no zone grows. The town is one without placed buildings.
     // (Formats 3 and 4: once their people are adopted, below.)
     if !had_services && version >= 5 {
-        remove_empty_buildings(&mut world);
+        report.buildings_removed += remove_empty_buildings(&mut world);
     }
     drop(ext);
     {
@@ -1069,37 +1376,47 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         world.roads.refresh_tables();
     }
     {
-        // Junctions saved before turn pockets: today's geometry.
+        // Junctions saved before turn pockets: today's geometry. Then every
+        // junction state made for these roads (formats 3 and 4 have none
+        // yet), whatever the file holds besides: the walking network would
+        // make them on its way, and a format-4 town without walkers, saved
+        // again, must load as it was.
         let _p = crate::prof::span("load.junctions");
         crate::traffic::upgrade_junction_geometry(&mut world);
+        crate::traffic::sync_junctions(&mut world);
     }
     {
         let _p = crate::prof::span("load.cache");
         world.cache.ensure_roads(&world.roads, world.versions.roads);
         world.cache.ensure_zoning(&world.zoning);
     }
-    // Block grids are not stored: found again, and made where a save from
-    // before them has per-road lattices.
+    // Block grids (block 18 on): as saved. Older saves: found again, and
+    // made where a save from before them has per-road lattices.
     let faces = crate::prof::span("load.faces");
-    if version >= 7 && crate::blocks::derive_faces(&mut world) > 0 {
-        world.cache.ensure_zoning(&world.zoning);
+    if version >= 7 && !grids {
+        let r = crate::blocks::derive_faces(&mut world);
+        if r.roads > 0 {
+            world.cache.ensure_zoning(&world.zoning);
+        }
+        (report.roads_rezoned, report.buildings_moved, report.buildings_kept) = (r.roads, r.moved, r.left);
     }
     drop(faces);
     if version == 6 {
         // Zoning blocks of the version-6 kind (two rows, straight blocks
         // along curves): made again the current way; zones move onto the
         // new cells and buildings onto the new lots where they fit.
-        crate::blocks::renew_all(&mut world);
+        let r = crate::blocks::renew_all(&mut world);
         world.cache.ensure_zoning(&world.zoning);
+        (report.roads_rezoned, report.buildings_moved, report.buildings_kept) = (r.roads, r.moved, r.left);
     }
     if version == 3 {
-        crate::lots::convert_legacy_lots(&mut world);
-        crate::traffic::sync_junctions(&mut world);
+        report.buildings_merged = crate::lots::convert_legacy_lots(&mut world);
     }
     if version < 5 {
         upgrade_people(&mut world);
+        report.people_generated = true;
         if !had_services {
-            remove_empty_buildings(&mut world);
+            report.buildings_removed += remove_empty_buildings(&mut world);
             crate::stats::update(&mut world);
         }
     }
@@ -1121,6 +1438,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         })
         .map(|(id, _)| id)
         .collect();
+    report.walks_timed += lost.len() as u32;
     for id in lost {
         crate::day::continue_off_screen(&mut world, id);
     }
@@ -1137,6 +1455,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         })
         .map(|(id, _)| id)
         .collect();
+    report.walks_timed += car_walks.len() as u32;
     for id in car_walks {
         world.walking.walkers.remove(&id);
         crate::day::continue_off_screen(&mut world, id);
@@ -1163,7 +1482,7 @@ pub(crate) fn load(bytes: &[u8]) -> Result<World, LoadError> {
         let _p = crate::prof::span("load.check_settled");
         check::settled(&world)?;
     }
-    Ok(world)
+    Ok((world, report))
 }
 
 /// Pending growth events of a zone kept in a block: a small count (a
@@ -1220,9 +1539,22 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16 | 17 => {
-            let e = if version == 17 {
-                let e = postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?;
+        16..=19 => {
+            let e = if version >= 17 {
+                let e = if version >= 18 {
+                    let e = if version == 19 {
+                        let e = postcard::from_bytes::<ExtensionV19>(bytes).map_err(read)?;
+                        check::legacy_reserve(w, &e.legacy_reserve, part)?;
+                        e.v18
+                    } else {
+                        postcard::from_bytes::<ExtensionV18>(bytes).map_err(read)?
+                    };
+                    let strips = &e.v17.v16.v14.v13.v12.v11.v10.v9.v8.v7.v6.v5.v4.strips;
+                    check::grids(w, strips, &e.face_lattices, &e.band_links, part)?;
+                    e.v17
+                } else {
+                    postcard::from_bytes::<ExtensionV17>(bytes).map_err(read)?
+                };
                 check::fields(w, &e.fields, part)?;
                 e.v16
             } else {
@@ -1264,7 +1596,7 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
 
 /// Buildings that hold nothing and are not placed (a placed building read
 /// through a block older than the services'): removed.
-fn remove_empty_buildings(world: &mut World) {
+fn remove_empty_buildings(world: &mut World) -> u32 {
     let empty: Vec<BuildingId> = world
         .buildings
         .iter()
@@ -1274,6 +1606,7 @@ fn remove_empty_buildings(world: &mut World) {
     if !empty.is_empty() {
         crate::growth::remove_buildings(world, &empty);
     }
+    empty.len() as u32
 }
 
 /// Older saves: give their households citizens, stock the shops, recompute
@@ -1503,9 +1836,92 @@ mod tests {
                 e.fields.side += 1;
             }
             let mut bytes = body_only(&w);
-            bytes.extend_from_slice(&postcard::to_stdvec(&(EXTENSION_VERSION, e)).unwrap());
+            bytes.extend_from_slice(&postcard::to_stdvec(&(17u32, e)).unwrap());
             match load(&bytes) {
                 Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Fields, "{c}"),
+                other => panic!("{:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    /// A square block drawn street by street (50 m, so on no whole cells:
+    /// one grid between its kerbs), in an order whose first street is not
+    /// the block's key, and a curve beside it.
+    fn square_block() -> World {
+        square_block_on(World::new(5))
+    }
+
+    /// [`square_block`] in a world laid out as saves before block 19 were
+    /// (roads a row of cells wide).
+    fn old_square_block() -> World {
+        let mut w = World::new(5);
+        w.use_old_reserves();
+        square_block_on(w)
+    }
+
+    fn square_block_on(mut w: World) -> World {
+        w.economy.money = i64::MAX / 4;
+        let mut street = |a: [f32; 2], b: [f32; 2]| {
+            w.apply(Command::BuildCurve {
+                curve: crate::Curve::straight(a, b),
+                kind: crate::RoadKind::Street,
+            })
+            .unwrap();
+        };
+        street([100.0, 1028.0], [130.0, 1028.0]);
+        let c = [[130.0, 1018.0], [180.0, 1018.0], [180.0, 1068.0], [130.0, 1068.0]];
+        for k in [0, 1, 3, 2] {
+            street(c[k], c[(k + 1) % 4]);
+        }
+        w.apply(Command::BuildCurve {
+            curve: crate::Curve::through_corner([180.0, 1040.0], [240.0, 1040.0], [240.0, 980.0]),
+            kind: crate::RoadKind::Street,
+        })
+        .unwrap();
+        w
+    }
+
+    /// Block 18 keeps which lattices are block grids, also one a load could
+    /// not find from the blocks (a grid whose roads have gone while
+    /// buildings stand on it, kept for when they come back), and refuses a
+    /// damaged list. A block-17 save finds them from the blocks.
+    #[test]
+    fn block_grids_round_trip_and_damaged_grids_are_refused() {
+        let w = square_block();
+        assert!(!w.zoning.face_lattices.is_empty(), "the square is a block grid");
+        assert!(load(&save(&w)).unwrap() == w);
+        let old = old_square_block();
+        assert!(load(&save_with_extension(&old, 7, 17)).unwrap() == old);
+        // A grid no block is on any more: kept by block 18 only.
+        let curve = w
+            .zoning
+            .lattices()
+            .find(|(id, l)| l.is_strip() && !w.zoning.face_lattices.contains(id))
+            .map(|(id, _)| id)
+            .expect("the curve's strip");
+        let mut kept = w.clone();
+        kept.zoning.face_lattices.insert(curve);
+        assert!(load(&save(&kept)).unwrap() == kept);
+        // Damaged: the world grid, a lattice that is not there, a band
+        // joined to no grid, a band of no rows.
+        let link = |rows, next| crate::zoning::BandLink { prev: None, next, rows };
+        let first = *w.zoning.face_lattices.first().unwrap();
+        for (faces, links) in [
+            (vec![0u16], vec![]),
+            (vec![first.0, 999], vec![]),
+            (
+                vec![first.0],
+                vec![(first.0, link(3, Some(crate::zoning::LatticeId(0))))],
+            ),
+            (vec![first.0], vec![(first.0, link(0, None))]),
+        ] {
+            let mut e = ExtensionV18::of(&w);
+            e.face_lattices = faces;
+            e.band_links = links;
+            let mut bytes = body_only(&w);
+            bytes.extend_from_slice(&postcard::to_stdvec(&(18u32, e)).unwrap());
+            match load(&bytes) {
+                Err(LoadError::Corrupt(c)) => assert_eq!(c.kind, Damage::Zoning, "{c}"),
                 other => panic!("{:?}", other.map(|_| ())),
             }
         }

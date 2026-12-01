@@ -54,10 +54,39 @@ pub struct FitCache {
     /// The fitted cells by the road-edge buckets (`RoadEdges`) near them:
     /// what a change of those buckets drops.
     pub(super) by_bucket: HashMap<IVec2, Vec<CellRef>>,
+    /// The cut cells by the buckets within a block's depth of them (where
+    /// rows meet, a cell's land follows the other road's rows that far
+    /// away): what a change of those buckets drops.
+    pub(super) shape_by_bucket: HashMap<IVec2, Vec<CellRef>>,
+    /// Each lattice's geometry when its cells were fitted: a lattice id
+    /// freed by a road edit can be handed to a new lattice anywhere on the
+    /// map, whose cells must not keep the old one's fits.
+    pub(super) lattices: HashMap<citysim_sim::LatticeId, u64>,
+}
+
+/// A hash of a lattice's geometry (origin, axis, strip frames).
+fn lattice_sig(l: &Lattice) -> u64 {
+    let mut h = DefaultHasher::new();
+    for x in [l.origin[0], l.origin[1], l.u[0], l.u[1]] {
+        x.to_bits().hash(&mut h);
+    }
+    if let Some(st) = &l.strip {
+        st.i0.hash(&mut h);
+        for (p, d) in &st.frames {
+            for x in [p[0], p[1], d[0], d[1]] {
+                x.to_bits().hash(&mut h);
+            }
+        }
+    }
+    h.finish()
 }
 
 /// How far from a cell road edges can change its fit, metres.
 const FIT_PAD_M: f32 = 12.0;
+
+/// How far from a cell a road edit can change its cut land (the rows of a
+/// block, six cells deep, and the kerb), metres.
+const SHAPE_PAD_M: f32 = 60.0;
 
 /// Time [`warm_fits`] may spend a frame, milliseconds.
 pub(super) const WARM_MS: f64 = 1.5;
@@ -77,13 +106,65 @@ impl FitCache {
                             self.quads.remove(&c);
                             self.shape_of.remove(&c);
                         }
+                        for c in self.shape_by_bucket.remove(b).unwrap_or_default() {
+                            self.shape_of.remove(&c);
+                        }
                     }
                 }
                 None => {
                     self.quads.clear();
                     self.shape_of.clear();
                     self.by_bucket.clear();
+                    self.shape_by_bucket.clear();
                 }
+            }
+            // Cells of lattices made again elsewhere (an id reused).
+            let now: HashMap<citysim_sim::LatticeId, u64> =
+                world.zoning.lattices().map(|(id, l)| (id, lattice_sig(l))).collect();
+            if now != self.lattices {
+                // Land near a lattice made, moved or gone is cut anew: the
+                // buckets round its cells (and round the cells it had).
+                let mut near: std::collections::HashSet<IVec2> = std::collections::HashSet::new();
+                let mut mark = |q: [Vec2; 4]| {
+                    let pad = Vec2::splat(SHAPE_PAD_M);
+                    let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - pad;
+                    let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + pad;
+                    let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
+                    for y in b0.y..=b1.y {
+                        for x in b0.x..=b1.x {
+                            near.insert(IVec2::new(x, y));
+                        }
+                    }
+                };
+                for (id, l) in world.zoning.lattices() {
+                    if self.lattices.get(&id) != now.get(&id) {
+                        for &(i, j) in l.cells.keys() {
+                            mark(l.cell_corners(i, j).map(Vec2::from));
+                        }
+                    }
+                }
+                for (c, q) in &self.quads {
+                    if self.lattices.get(&c.lattice) != now.get(&c.lattice)
+                        && let Some(q) = q
+                    {
+                        mark(*q);
+                    }
+                }
+                for b in near {
+                    for c in self.shape_by_bucket.remove(&b).unwrap_or_default() {
+                        self.shape_of.remove(&c);
+                    }
+                }
+                let same = |c: &CellRef| self.lattices.get(&c.lattice) == now.get(&c.lattice);
+                let gone: Vec<CellRef> = self.quads.keys().filter(|c| !same(c)).copied().collect();
+                for c in gone {
+                    self.quads.remove(&c);
+                }
+                let gone: Vec<CellRef> = self.shape_of.keys().filter(|c| !same(c)).copied().collect();
+                for c in gone {
+                    self.shape_of.remove(&c);
+                }
+                self.lattices = now;
             }
             self.shapes = None;
             self.pending = None;
@@ -123,6 +204,20 @@ impl FitCache {
     /// The cell's land where it differs from its quad (`zoning::cell_shape`).
     pub(super) fn shape(&mut self, world: &World, cell: CellRef) -> Option<Vec<Vec2>> {
         let ls = self.shapes.as_ref()?;
+        if !self.shape_of.contains_key(&cell)
+            && let Some(q) = world.zoning.cell_corners(cell)
+        {
+            let q = q.map(Vec2::from);
+            let pad = Vec2::splat(SHAPE_PAD_M);
+            let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - pad;
+            let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + pad;
+            let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
+            for y in b0.y..=b1.y {
+                for x in b0.x..=b1.x {
+                    self.shape_by_bucket.entry(IVec2::new(x, y)).or_default().push(cell);
+                }
+            }
+        }
         self.shape_of
             .entry(cell)
             .or_insert_with(|| ls.shape(world, cell).map(|p| p.into_iter().map(Vec2::from).collect()))
@@ -340,11 +435,15 @@ pub fn cells_by_chunk(
                 let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
                 let mid = (a + b) * 0.5;
                 let beyond = mid + (mid - ctr).normalize_or_zero() * 0.6;
+                // (The lowest of the cells there: the index is filled in
+                // hash-map order, and land of two lattices may overlap by
+                // rounding.)
                 let hit = index.get(&bucket(beyond)).and_then(|c| {
                     c.iter()
                         .map(|&(k2, n2)| &out[&k2][n2])
-                        .find(|o| o.cell != cell && in_poly(&o.poly, beyond))
+                        .filter(|o| o.cell != cell && in_poly(&o.poly, beyond))
                         .map(|o| o.cell)
+                        .min()
                 });
                 found.push(Some(hit));
             }

@@ -32,10 +32,16 @@ fn the_new_kinds_cost_and_drive_as_described() {
     assert!(RoadKind::Pedestrian.speed_limit() < RoadKind::Narrow.speed_limit());
     for k in [RoadKind::Narrow, RoadKind::Pedestrian] {
         assert!(RoadKind::BUILDABLE.contains(&k));
-        // The carriageway and the pavements fill the same reserve.
+        // The carriageway and the pavements fill the reserve on the side
+        // without kerb bays.
         let outer = k.half_width_m() + walk::pavement_m(k);
-        assert!((outer - k.reserve_half_width_m()).abs() < 0.01, "{k:?} {outer}");
+        assert!((outer - k.reserve().left).abs() < 0.01, "{k:?} {outer}");
     }
+    // Each kind keeps the land it really takes: narrow and pedestrian
+    // streets less than a street, an avenue more.
+    let w = |k: RoadKind| k.reserve().left + k.reserve().right;
+    assert!(w(RoadKind::Pedestrian) < w(RoadKind::Narrow) && w(RoadKind::Narrow) < w(RoadKind::Street));
+    assert!(w(RoadKind::Avenue) > w(RoadKind::Street) + 6.0);
     assert!(walk::pavement_m(RoadKind::Narrow) > walk::pavement_m(RoadKind::Street));
     assert!(RoadKind::Narrow.grows(Zone::Houses) && !RoadKind::Narrow.grows(Zone::Industrial));
     assert!(RoadKind::Pedestrian.grows(Zone::Mixed) && !RoadKind::Pedestrian.grows(Zone::Residential));

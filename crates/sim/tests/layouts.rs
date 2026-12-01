@@ -200,7 +200,8 @@ fn disconnected_islands() {
     assert!(
         w.buildings
             .values()
-            .all(|b| b.footprint.rect().min.x >= 30 && (100..=150).contains(&b.footprint.rect().min.y))
+            .all(|b| b.center()[0] >= 30.0 * CELL_SIZE
+                && (100.0 * CELL_SIZE..=151.0 * CELL_SIZE).contains(&b.center()[1]))
     );
     // Cut it again under traffic.
     bulldoze(&mut w, (20, 127), (21, 129));

@@ -129,6 +129,23 @@ impl World {
         world
     }
 
+    /// Lay this world's roads out as saves from before road widths did:
+    /// every road, and every road built from now on, keeps
+    /// [`crate::Reserve::LEGACY`] (half a cell each side, so a road on the
+    /// cell lattice takes exactly one row). For tests of the world-grid
+    /// rules and of the formats of older builds; not kept by a save.
+    #[doc(hidden)]
+    pub fn use_old_reserves(&mut self) {
+        self.roads.old_reserves = true;
+        for (s, seg) in self.roads.segments.iter_mut() {
+            seg.legacy_reserve = true;
+            if let Some(e) = self.zoning.built_for.get_mut(&s) {
+                e.1 = u64::MAX;
+            }
+        }
+        self.roads_edited();
+    }
+
     /// Call after changing `roads` directly (tools, tests): bumps the road
     /// version and regenerates the zone blocks (buildings a road now covers
     /// are removed).
@@ -348,8 +365,17 @@ impl World {
         save::save(self)
     }
 
+    /// The world a save holds. A save of this build loads as the world
+    /// that was saved (`load(save(w)) == w`); an older one is fitted to
+    /// today's rules ([`World::load_with_report`] says how).
     pub fn load(bytes: &[u8]) -> Result<World, save::LoadError> {
         save::load(bytes)
+    }
+
+    /// [`World::load`], and what the load did to fit an older save to
+    /// today's rules.
+    pub fn load_with_report(bytes: &[u8]) -> Result<(World, save::LoadReport), save::LoadError> {
+        save::load_reporting(bytes)
     }
 
     /// Check the simulation's own invariants (cheap enough for big worlds):

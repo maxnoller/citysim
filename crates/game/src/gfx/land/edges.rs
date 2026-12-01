@@ -11,12 +11,18 @@ pub const ROAD_CLEARANCE: f32 = 0.3;
 
 /// Drawn road edges: polylines (sim metres) and the distance that must
 /// stay clear of each (half the drawn road width incl. sidewalks, or 0 for
-/// a junction's pavement outline).
+/// a junction's pavement outline). Roads keep the land of their drawn width
+/// (`RoadKind::reserve`), so lots are fitted clear of the roads of older
+/// saves only, laid out a row of cells wide (`RoadSegment::legacy_reserve`).
 #[derive(Resource, Default)]
 pub struct RoadEdges {
     /// Roads key it was built for.
     pub key: Option<(u64, u64)>,
     pub(super) lines: Vec<(Vec<Vec2>, f32)>,
+    /// Whether lots are fitted clear of each line (`fit`): junction outlines
+    /// and the roads of older saves; every line keeps trees away
+    /// (`clearance`).
+    pub(super) fits: Vec<bool>,
     pub(super) buckets: HashMap<IVec2, Vec<u32>>,
     /// Per bucket, a hash of the lines in it.
     pub(super) hashes: HashMap<IVec2, u64>,
@@ -33,15 +39,23 @@ pub(super) fn bucket(p: Vec2) -> IVec2 {
 impl RoadEdges {
     pub fn new(world: &World) -> RoadEdges {
         let mut lines = Vec::new();
+        let mut fits = Vec::new();
         for (sid, seg) in world.roads.segments.iter() {
+            // A road keeps the land it is drawn on (its reserve is its real
+            // width): lots beside it need no fitting (`fits`). Only a road
+            // of an older save, laid out a row of cells wide, is drawn wider
+            // than its land. (Trees keep clear of every road.)
+            let fit = seg.legacy_reserve;
             let pts: Vec<Vec2> = seg.curve.flatten(0.25).into_iter().map(Vec2::from).collect();
             let outer = road_geom::style(seg.kind).outer();
             lines.push((pts, outer));
+            fits.push(fit);
             // Kerb bays: the pavement stands further out along them.
             let bays = citysim_sim::parking::kerb_bays(world, sid);
             for &(a, b) in bays[0].iter().chain(bays[1].iter().filter(|r| !bays[0].contains(r))) {
                 let pts: Vec<Vec2> = seg.curve.sub(a, b).flatten(0.25).into_iter().map(Vec2::from).collect();
                 lines.push((pts, outer + citysim_sim::balance::KERB_BAY_W_M));
+                fits.push(fit);
             }
         }
         for (n, node) in world.roads.nodes.iter() {
@@ -57,10 +71,12 @@ impl RoadEdges {
                     pts.push(first);
                 }
                 lines.push((pts, 0.0));
+                fits.push(true);
             } else if node.segments.len() == 1 {
                 // Dead-end cap: a point with the road's half width.
                 if let Some(s) = node.segments.first().and_then(|&s| world.roads.segments.get(s)) {
                     lines.push((vec![Vec2::from(node.pos)], road_geom::style(s.kind).outer()));
+                    fits.push(s.legacy_reserve);
                 }
             }
         }
@@ -78,9 +94,11 @@ impl RoadEdges {
         }
         let line_hash: Vec<u64> = lines
             .iter()
-            .map(|(pts, keep)| {
+            .zip(&fits)
+            .map(|((pts, keep), fit)| {
                 let mut h = DefaultHasher::new();
                 keep.to_bits().hash(&mut h);
+                fit.hash(&mut h);
                 for p in pts {
                     p.x.to_bits().hash(&mut h);
                     p.y.to_bits().hash(&mut h);
@@ -101,6 +119,7 @@ impl RoadEdges {
         RoadEdges {
             key: None,
             lines,
+            fits,
             buckets,
             hashes,
             changed: None,
@@ -169,6 +188,7 @@ impl RoadEdges {
         let r = Vec2::splat(lot.half.length() + 0.5);
         self.near(lot.c - r, lot.c + r)
             .into_iter()
+            .filter(|&i| self.fits.get(i as usize).copied().unwrap_or(true))
             .map(|i| {
                 let (pts, keep) = &self.lines[i as usize];
                 (pts.iter().map(|p| lot.local(*p)).collect(), *keep)

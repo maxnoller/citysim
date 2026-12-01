@@ -61,10 +61,15 @@ Where the code lives:
   `-P quick` leaves out the tests that take 10 s or more in a debug build (grown cities, long fuzz runs). Add a new
   slow test to the `quick` profile's filter. Tests with a wall-clock limit run alone. A test is reported as slow
   after 60 s but never killed. `cargo test` still runs everything, as CI does.
-- The long fuzz runs (`tests/fuzz.rs`: `fuzz_long`, `fuzz_determinism_long`, `fuzz_busy_cities_long`) are ignored
-  tests: `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz)'`
-  (≈1 min on 8 cores). Run them after a change to saves, parking, walking or the bulldozer. Their short version,
-  `fuzz_a_busy_city_with_reloads`, is in the ordinary suite.
+- The long searches are ignored tests, one per seed (`tests/fuzz.rs`: `fuzz_long_100`..`111`,
+  `fuzz_determinism_long_21`..`23`, `fuzz_busy_cities_long_200`..`215`; `tests/load_rule.rs`:
+  `edited_towns_load_as_they_were_saved_long`, `scripted_towns_load_as_they_were_saved`):
+  `cargo nextest run -p citysim_sim --cargo-profile release --run-ignored ignored-only -E 'binary(fuzz) |
+  binary(load_rule)'` (≈6 min on 4 cores, the load-rule search the longest; the fuzz alone ≈1.5 min). Run them after
+  a change to saves, zoning, parking, walking or the bulldozer. `.github/workflows/fuzz.yml` runs them every Monday and
+  on demand (Actions, "Long fuzz", "Run workflow"), apart from the pull-request CI. Their short versions
+  (`fuzz_a_busy_city_with_reloads`, `edited_towns_load_as_they_were_saved`) are in the ordinary suite.
+  `LOAD_RULE_SEED=n` replays one load-rule search, `LOAD_RULE_DUMP=dir` writes the last save it checked there.
 
 ## Demo towns: `CITYSIM_DEMO`
 
@@ -166,7 +171,11 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
   fill tool over a cut cell), `people-lunch` (a driver on a lunch trip, with `CITYSIM_DEMO_HOUR=12`), `people-to-car` (someone walking to their
   parked car), `people-parking` (a driver looking for parking, best on `european`), `1440p`,
-  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `zone-fill-new-world`
+  `road-chain-refused` (a chain through homes whose live piece is refused: nothing marked), `road-upgrade-homes`,
+  `road-upgrade-homes-done` (the straight street with the most homes an avenue would take down, being upgraded: the
+  marked homes; then the avenue built), `zone-grid-avenues`, `zone-grid-streets` (a 3 x 3 grid built on open land
+  and the zone tool over it; `CITYSIM_SHOT_GRID=spacing,degrees`, 100 and 45; `CITYSIM_SHOT_ZONE_FIRST=1` builds the
+  first road and zones beside it before the rest), `zone-fill-new-world`
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.
@@ -527,8 +536,13 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   `day out.mp4 [s]` (a town through a day; `CITYSIM_TOPDOWN_POP` 5,000, `CITYSIM_TOPDOWN_LAYOUT=hierarchy`,
   `CITYSIM_TOPDOWN_VIEW=width,x,y,scale`), `watch out [hierarchy|streets|single_artery] [pop] [x] [y] [every]`,
   `organic [days]`, `european out.png [days]` (zones shown, a fraction of a day for an hour; prints refused roads
-  and zoned cells), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
-  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `rush [s]`
+  and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
+  acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
+  lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
+  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
+  HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
+  file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`
   (evening rush; `CITYSIM_TOPDOWN_POP` 10,000, `CITYSIM_TOPDOWN_LAYOUT=streets`, `CITYSIM_TOPDOWN_RED`,
   `CITYSIM_TOPDOWN_VIEW`).
 - `clearprobe SAVE [N]` (debug build is fine): roads through grown buildings in a saved city and what each takes
