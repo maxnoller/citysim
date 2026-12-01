@@ -303,6 +303,30 @@ pub(crate) fn abandon(world: &mut World, id: CitizenId) {
     }
 }
 
+/// A car trip that goes on off the map (its departure cancelled while the car still stood on its space, the road
+/// taken away under it, or the walk to the car finished off screen): the trip is forgotten and the car leaves with
+/// them, out of sight until they arrive, as a trip off the map from the start takes it (#119). A car the driver has
+/// already parked at the end of the drive (walking from it to the door) stays where it stands.
+pub(crate) fn abandon_off_map(world: &mut World, id: CitizenId) {
+    let parked = world
+        .parking
+        .trips
+        .get(&id)
+        .filter(|t| t.leg != Leg::FromCar)
+        .map(|t| t.car)
+        .filter(|k| {
+            world
+                .parking
+                .cars
+                .get(k)
+                .is_some_and(|c| matches!(c.at, CarAt::Spot(_)))
+        });
+    abandon(world, id);
+    if let Some(k) = parked {
+        parking::put(world, k, CarAt::Away);
+    }
+}
+
 /// A driver arrived without a car trip drawn on the map (off the map, or after the car was taken off the road):
 /// their car is where they went.
 pub(super) fn arrived_offmap(world: &mut World, id: CitizenId, to: BuildingId) {

@@ -2596,6 +2596,7 @@ fn main() {
         "save" => save_view(&out, &args[2..]),
         "savewatch" => save_watch(&out, &args[2..]),
         "loadpanel" => load_panel(&out, &args[2..]),
+        "squarewalk" => square_walk(&out, &args[2..]),
         "rush" => rush(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         "rings" => rings_sheet(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(90)),
         _ => panic!("modes: signal, lots, video, day, watch, organic, curve, junctions, blocks, lattices, queue"),
@@ -2692,4 +2693,75 @@ fn load_panel(out: &str, args: &[String]) {
 /// The world as a save file holds it (nothing a load re-derives).
 fn written(bytes: &[u8]) -> World {
     citysim_sim::save::as_written(bytes).expect("decodes")
+}
+
+/// The walking network and the people on foot round a square:
+/// `squarewalk out.png european|grid HOUR X Y PX_PER_M [title]` (the town grown to `HOUR` of its second day; pavements
+/// grey, zebras white, paths across squares yellow, people on foot red, people out on a square blue).
+fn square_walk(out: &str, args: &[String]) {
+    let hour: f32 = args[1].parse().unwrap();
+    let (cx, cy, k): (f32, f32, f32) = (
+        args[2].parse().unwrap(),
+        args[3].parse().unwrap(),
+        args[4].parse().unwrap(),
+    );
+    let title = args.get(5).cloned().unwrap_or_default();
+    let mut w = World::new(9);
+    scenarios::prebuilt(&mut w, |w| {
+        if args[0] == "grid" {
+            scenarios::works_and_homes(w, true);
+        } else {
+            let _ = scenarios::european(w);
+        }
+    });
+    let until = balance::TICKS_PER_DAY as u64 + (hour * balance::TICKS_PER_HOUR as f32) as u64
+        - balance::START_TICK_OF_DAY as u64;
+    while w.time.tick < until {
+        w.step();
+    }
+    let (wpx, hpx) = (1200usize, 900usize);
+    let view = View::centred([cx, cy], wpx, hpx - 64, k);
+    let mut map = Canvas::new(wpx, hpx - 64, GRASS);
+    draw_world_opts(&mut map, &w, &view, true, false);
+    if let Some(net) = walk::network(&w) {
+        for e in &net.edges {
+            let col = match e.kind {
+                walk::EdgeKind::Square => [245, 205, 60],
+                walk::EdgeKind::Crossing(_) => [235, 235, 235],
+                _ => [150, 150, 150],
+            };
+            for s in e.pts.windows(2) {
+                line(&mut map, view.px(s[0]), view.px(s[1]), col);
+            }
+        }
+    }
+    for wk in w.walking.walkers.values() {
+        let p = view.px(wk.pos);
+        map.disc(p[0], p[1], 2.5, [235, 60, 50]);
+    }
+    let out_on = walk::people_on_squares(&w);
+    for o in &out_on {
+        if let Some(c) = w.zoning.cell_center(o.cell) {
+            let jitter = [
+                ((o.seed % 97) as f32 / 97.0 - 0.5) * 6.0,
+                ((o.seed / 97 % 89) as f32 / 89.0 - 0.5) * 6.0,
+            ];
+            let p = view.px([c[0] + jitter[0], c[1] + jitter[1]]);
+            map.disc(p[0], p[1], 2.5, [70, 140, 245]);
+        }
+    }
+    let mut cv = Canvas::new(wpx, hpx, GRASS);
+    cv.blit(&map, 0, 64);
+    header(
+        &mut cv,
+        &title,
+        &format!(
+            "DAY {} {:05.2}H  ON FOOT {}  OUT ON SQUARES {}",
+            w.time.day,
+            w.time.hour(),
+            w.walking.walkers.len(),
+            out_on.len()
+        ),
+    );
+    ffmpeg_png(&cv, out);
 }
