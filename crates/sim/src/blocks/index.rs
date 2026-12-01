@@ -90,13 +90,221 @@ impl Tiles {
     }
 }
 
+/// The roads that have blocks by the tiles their blocks' bounds touch,
+/// kept from one sync to the next for the roads it redid (`at`: the
+/// `zoning.roads_version` it is in step with; any other, and it is made
+/// again from every block): what lies near an edit without bounding every
+/// block (`Ctx::new`).
+#[derive(Clone, Default)]
+pub(crate) struct BlockIx {
+    at: Option<u64>,
+    n: usize,
+    boxes: BTreeMap<SegmentId, ([f32; 2], [f32; 2])>,
+    tiles: std::collections::HashMap<usize, Vec<SegmentId>>,
+    /// The roads with blocks on each lattice, and each road's lattices.
+    on: BTreeMap<LatticeId, BTreeSet<SegmentId>>,
+    lats_of: BTreeMap<SegmentId, Vec<LatticeId>>,
+    /// The face grids by strip (`GridIndex`).
+    grids: Option<GridIndex>,
+}
+
+impl BlockIx {
+    /// Forget it (blocks changed otherwise than by a sync).
+    pub(crate) fn forget(&mut self) {
+        self.at = None;
+    }
+
+    /// The face grids by strip, when in step.
+    pub(super) fn grids(&self) -> Option<&GridIndex> {
+        self.grids.as_ref()
+    }
+
+    /// The face grids by strip, to change in a sync (given back to
+    /// `update`).
+    pub(super) fn take_grids(&mut self) -> Option<GridIndex> {
+        self.grids.take()
+    }
+
+    /// Grids that are no face lattices any more (after `update`).
+    pub(super) fn grids_gone(&mut self, gone: &[LatticeId]) {
+        if let Some(g) = &mut self.grids {
+            for &id in gone {
+                g.remove(id);
+            }
+        }
+    }
+
+    /// The roads with blocks on lattice `l`, in order.
+    pub(super) fn segments_on(&self, l: LatticeId) -> impl Iterator<Item = SegmentId> + '_ {
+        self.on.get(&l).into_iter().flatten().copied()
+    }
+
+    fn put_road(&mut self, z: &Zoning, s: SegmentId) {
+        let blocks = z.blocks_of_sorted(s);
+        if blocks.is_empty() {
+            return;
+        }
+        let mut lats: Vec<LatticeId> = blocks.iter().map(|b| b.lattice).collect();
+        lats.sort_unstable();
+        lats.dedup();
+        for &l in &lats {
+            self.on.entry(l).or_default().insert(s);
+        }
+        self.lats_of.insert(s, lats);
+        if let Some(b) = Self::bounds_of_road(z, s) {
+            self.put(s, b);
+        }
+    }
+
+    fn take_road(&mut self, s: SegmentId) {
+        for l in self.lats_of.remove(&s).unwrap_or_default() {
+            if let Some(v) = self.on.get_mut(&l) {
+                v.remove(&s);
+                if v.is_empty() {
+                    self.on.remove(&l);
+                }
+            }
+        }
+        self.take(s);
+    }
+
+    fn put(&mut self, s: SegmentId, b: ([f32; 2], [f32; 2])) {
+        let (x0, y0, x1, y1) = tile_range(self.n, b.0, b.1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.tiles.entry(y * self.n + x).or_default().push(s);
+            }
+        }
+        self.boxes.insert(s, b);
+    }
+
+    fn take(&mut self, s: SegmentId) {
+        let Some(b) = self.boxes.remove(&s) else { return };
+        let (x0, y0, x1, y1) = tile_range(self.n, b.0, b.1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let k = y * self.n + x;
+                if let Some(v) = self.tiles.get_mut(&k) {
+                    v.retain(|&t| t != s);
+                    if v.is_empty() {
+                        self.tiles.remove(&k);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bounds of the blocks of `s` together (`None`: it has none).
+    fn bounds_of_road(z: &Zoning, s: SegmentId) -> Option<([f32; 2], [f32; 2])> {
+        z.blocks_of_sorted(s).iter().map(|b| block_bounds(z, b)).reduce(|a, b| {
+            (
+                [a.0[0].min(b.0[0]), a.0[1].min(b.0[1])],
+                [a.1[0].max(b.1[0]), a.1[1].max(b.1[1])],
+            )
+        })
+    }
+
+    /// In step with the blocks (made again from all of them if not).
+    pub(super) fn ensure(&mut self, z: &Zoning, map: crate::MapSize) {
+        self.ensure_at(z, map, z.roads_version);
+    }
+
+    /// In step with the blocks as they are, taken for `version` (a sync
+    /// that has moved the version on and not yet the blocks).
+    pub(super) fn ensure_at(&mut self, z: &Zoning, map: crate::MapSize, version: u64) {
+        if self.at == Some(version) && self.n == tiles_of(map) && self.grids.is_some() {
+            return;
+        }
+        *self = BlockIx {
+            at: Some(version),
+            n: tiles_of(map),
+            grids: Some(GridIndex::new(z)),
+            ..Default::default()
+        };
+        let mut segs: Vec<SegmentId> = z.blocks.iter().map(|b| b.segment).collect();
+        segs.dedup();
+        for s in segs {
+            self.put_road(z, s);
+        }
+    }
+
+    /// After a sync from version `from` that redid the blocks of `redone`
+    /// (only theirs changed), with the face grids as they are now.
+    pub(super) fn update(
+        &mut self,
+        z: &Zoning,
+        map: crate::MapSize,
+        from: u64,
+        redone: &BTreeSet<SegmentId>,
+        grids: Option<GridIndex>,
+    ) {
+        if self.at != Some(from) || self.n != tiles_of(map) || grids.is_none() {
+            *self = BlockIx::default();
+            return;
+        }
+        for &s in redone {
+            self.take_road(s);
+        }
+        for &s in redone {
+            self.put_road(z, s);
+        }
+        self.grids = grids;
+        self.at = Some(z.roads_version);
+    }
+
+    /// Is it as made afresh (tests)?
+    pub(crate) fn check(&self, z: &Zoning, map: crate::MapSize) -> Result<(), String> {
+        if self.at != Some(z.roads_version) {
+            return Ok(());
+        }
+        let mut fresh = BlockIx::default();
+        fresh.ensure(z, map);
+        let sorted = |t: &std::collections::HashMap<usize, Vec<SegmentId>>| {
+            let mut v: Vec<(usize, Vec<SegmentId>)> = t
+                .iter()
+                .map(|(&k, x)| {
+                    let mut x = x.clone();
+                    x.sort_unstable();
+                    (k, x)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let g = |x: &Option<GridIndex>| x.as_ref().map(|g| (g.0.clone(), g.1.clone()));
+        if self.boxes != fresh.boxes
+            || sorted(&self.tiles) != sorted(&fresh.tiles)
+            || self.on != fresh.on
+            || self.lats_of != fresh.lats_of
+            || g(&self.grids) != g(&fresh.grids)
+        {
+            return Err("the blocks' index differs from one made afresh".into());
+        }
+        Ok(())
+    }
+
+    /// The roads with blocks touching these tiles, in order.
+    pub(super) fn near(&self, tiles: &BTreeSet<usize>) -> Vec<SegmentId> {
+        let mut out: Vec<SegmentId> = tiles
+            .iter()
+            .filter_map(|k| self.tiles.get(k))
+            .flatten()
+            .copied()
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
 /// A road's centre line, reserve half width and bounds.
 pub(super) type RoadPoly = (Vec<[f32; 2]>, f32, [f32; 2], [f32; 2]);
 
 /// Spatial context for resolving cells.
 pub(super) struct Ctx {
     pub(super) blocks: Tiles,
-    pub(super) bbounds: Vec<([f32; 2], [f32; 2])>,
+    /// The bounds of the blocks near (those in `blocks`), by index.
+    pub(super) bbounds: BTreeMap<u32, ([f32; 2], [f32; 2])>,
     pub(super) roads: Tiles,
     /// Road polylines (centre line) and reserve, by index.
     pub(super) polys: Vec<RoadPoly>,
@@ -144,6 +352,25 @@ impl Mask {
     /// The tiles within `d` tiles of a marked one, as boxes a hair inside
     /// each tile.
     pub(super) fn grown(&self, d: i64) -> Vec<([f32; 2], [f32; 2])> {
+        self.grown_tiles(d)
+            .into_iter()
+            .map(|k| {
+                let (x, y) = ((k % self.n) as f32 - BORDER as f32, (k / self.n) as f32 - BORDER as f32);
+                (
+                    [x * TILE + 0.01, y * TILE + 0.01],
+                    [(x + 1.0) * TILE - 0.01, (y + 1.0) * TILE - 0.01],
+                )
+            })
+            .collect()
+    }
+
+    /// The tiles of the map's index.
+    pub(super) fn tiles_total(&self) -> usize {
+        self.n * self.n
+    }
+
+    /// The tiles within `d` tiles of a marked one.
+    pub(super) fn grown_tiles(&self, d: i64) -> std::collections::BTreeSet<usize> {
         let n = self.n as i64;
         let mut on = std::collections::BTreeSet::new();
         for &k in &self.on {
@@ -154,15 +381,7 @@ impl Mask {
                 }
             }
         }
-        on.into_iter()
-            .map(|k| {
-                let (x, y) = ((k % self.n) as f32 - BORDER as f32, (k / self.n) as f32 - BORDER as f32);
-                (
-                    [x * TILE + 0.01, y * TILE + 0.01],
-                    [(x + 1.0) * TILE - 0.01, (y + 1.0) * TILE - 0.01],
-                )
-            })
-            .collect()
+        on
     }
 
     /// Marked tiles as boxes.
@@ -181,13 +400,21 @@ impl Ctx {
         let m = 3.0 * CELL_SIZE;
         let _p = crate::prof::span("ctx.blocks");
         let mut blocks = Tiles::new(world.map);
-        let mut bbounds = Vec::with_capacity(z.blocks.len());
-        for (k, b) in z.blocks.iter().enumerate() {
-            let (lo, hi) = block_bounds(z, b);
-            if mask.touches(lo, hi, m) {
-                blocks.add(k as u32, lo, hi);
+        let mut bbounds = BTreeMap::new();
+        // The blocks of the roads the index lists near (within the margin of
+        // a marked tile), those that pass the test a scan of every block
+        // makes.
+        let near = world.cache.block_ix.near(&mask.grown_tiles((m / TILE).ceil() as i64));
+        for s in near {
+            let at = z.blocks.partition_point(|b| b.segment < s);
+            for (k, b) in z.blocks_of_sorted(s).iter().enumerate() {
+                let (lo, hi) = block_bounds(z, b);
+                if mask.touches(lo, hi, m) {
+                    let k = (at + k) as u32;
+                    blocks.add(k, lo, hi);
+                    bbounds.insert(k, (lo, hi));
+                }
             }
-            bbounds.push((lo, hi));
         }
         drop(_p);
         let _p = crate::prof::span("ctx.roads");

@@ -23,6 +23,7 @@ mod shape;
 mod straight;
 mod strip;
 pub(crate) use grids::*;
+pub(crate) use index::BlockIx;
 use index::*;
 pub(crate) use polys::*;
 pub(crate) use resolve::*;
@@ -100,7 +101,6 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         }
     }
     record_change(world, &changed);
-    let roads: &RoadNetwork = &world.roads;
     if changed.is_empty() {
         let to = world.zoning.roads_version;
         world.cache.block_log.push((from, to, Vec::new()));
@@ -113,16 +113,20 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     let edited: BTreeSet<SegmentId> = changed.clone();
     // Blocks of land enclosed by straight roads share one grid: their
     // roads are redone together.
+    // (The road cell index and the blocks' index, as the blocks are before
+    // the edit.)
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    world.cache.block_ix.ensure_at(&world.zoning, world.map, from);
+    let roads: &RoadNetwork = &world.roads;
     let fp = {
         let _p = crate::prof::span("blocks.faces");
-        close_over_faces(&world.zoning, roads, &mut changed, depth)
+        close_over_faces(&world.zoning, roads, &world.cache, &mut changed, depth)
     };
     let _place = crate::prof::span("blocks.place");
     // Old blocks and old road reserves go (kept aside: a road whose blocks
     // come out as they were changes no cell, and its land is not worked out
     // again).
     let z = &mut world.zoning;
-    let links_before = z.band_links.clone();
     let mut keep = Vec::with_capacity(z.blocks.len());
     let mut old: BTreeMap<SegmentId, Vec<Block>> = BTreeMap::new();
     for b in std::mem::take(&mut z.blocks) {
@@ -140,7 +144,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         }
     }
     let first_new = z.blocks.len();
-    let mut grid_ix = GridIndex::new(z);
+    // (The face grids are as before: none is made or dropped yet.)
+    let mut grid_ix = world.cache.block_ix.take_grids().expect("the blocks' index is in step");
     // New blocks: straight roads first (a curve continuing one lines its
     // first column up with the straight road's block).
     let mut order: Vec<SegmentId> = changed.iter().copied().collect();
@@ -210,9 +215,10 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         }
         z.built_for.insert(s, (seg.curve, seg.serial));
     }
+    let mut links_before = BTreeMap::new();
     for (_, plan) in fp.plans.values() {
         if let Some(plan) = plan {
-            link_bands(z, &grid_ix, plan);
+            link_bands(z, &grid_ix, plan, &mut links_before);
         }
     }
     // What changed: the edited roads, and every road whose blocks came out
@@ -244,14 +250,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     }
     let relinked: BTreeSet<LatticeId> = links_before
         .iter()
-        .filter(|(l, k)| z.band_links.get(l) != Some(k))
+        .filter(|(l, k)| z.band_links.get(l) != k.as_ref())
         .map(|(l, _)| *l)
-        .chain(
-            z.band_links
-                .iter()
-                .filter(|(l, k)| links_before.get(l) != Some(k))
-                .map(|(l, _)| *l),
-        )
         .collect();
     if !relinked.is_empty() {
         for b in &z.blocks {
@@ -268,6 +268,10 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     });
     let to = z.roads_version;
     world.cache.block_log.push((from, to, redone));
+    world
+        .cache
+        .block_ix
+        .update(&world.zoning, world.map, from, &changed, Some(grid_ix));
     let m = 2.0 * CELL_SIZE;
     let boxes: Vec<([f32; 2], [f32; 2])> = boxes
         .into_iter()
@@ -276,7 +280,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     drop(_place);
     let _p = crate::prof::span("blocks.resolve");
     let doomed = resolve(world, &boxes);
-    gc_lattices(&mut world.zoning);
+    let gone = gc_lattices(&mut world.zoning);
+    world.cache.block_ix.grids_gone(&gone);
     world.versions.grid += 1;
     crate::changes::note_all(world, crate::changes::Kind::Grid, &boxes);
     doomed

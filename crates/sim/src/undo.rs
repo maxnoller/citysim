@@ -698,6 +698,7 @@ fn hold_land(
     held: Vec<(CellRef, Option<ZoneCell>)>,
     quads: &[[[f32; 2]; 4]],
 ) {
+    world.zoning.index.0.clear();
     let recorded: std::collections::BTreeSet<CellRef> = z
         .lattices
         .iter()
@@ -737,6 +738,9 @@ fn hold_land(
 }
 
 fn put_back_zoning(world: &mut World, z: &ZoningChanges, keep: &std::collections::BTreeSet<CellRef>) {
+    // (Lattices and cells come back as they were: the lattices' index is
+    // made again.)
+    world.zoning.index.0.clear();
     let zo = &mut world.zoning;
     if zo.lattices.len() < z.lattice_count[0] {
         zo.lattices.resize_with(z.lattice_count[0], || None);

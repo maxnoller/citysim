@@ -225,7 +225,7 @@ pub(crate) fn claim(world: &mut World, cells: impl Iterator<Item = CellRef>, b: 
             continue;
         };
         if !l.cells.contains_key(&(c.i, c.j)) {
-            world.zoning.index.0.clear();
+            crate::spatial::cell_added(&world.zoning, c.lattice, c.i, c.j);
         }
         let Some(l) = world.zoning.lattice_mut(c.lattice) else {
             continue;

@@ -104,6 +104,8 @@ pub(crate) struct Derived {
     /// `zoning.zones_version` it accounts for (another version: a change it
     /// did not hear of, and the lists are made afresh).
     pub(crate) cand_dirty: Vec<CellRef>,
+    /// The roads with blocks by where their blocks lie (`blocks::BlockIx`).
+    pub(crate) block_ix: crate::blocks::BlockIx,
     pub(crate) cand_sync: Option<u64>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
@@ -371,6 +373,33 @@ impl Derived {
         }
     }
 
+    /// The nodes at `p` (`geom::same_pos`), in order, through the cell
+    /// index (`None` near or off the map's edge: not indexed there).
+    /// Requires `ensure_roads`.
+    pub(crate) fn nodes_at(&self, roads: &RoadNetwork, p: [f32; 2]) -> Option<Vec<NodeId>> {
+        let c = Cell::from_pos(p);
+        // (A cell on the map: its neighbours' coordinates are in range.)
+        cell_index(self.map, c)?;
+        let mut out = Vec::new();
+        for y in c.y - 1..=c.y + 1 {
+            for x in c.x - 1..=c.x + 1 {
+                let cell = Cell::new(x, y);
+                cell_index(self.map, cell)?;
+                for &s in self.segments_in(cell) {
+                    let Some(seg) = roads.segments.get(s) else { continue };
+                    for n in [seg.a, seg.b] {
+                        if roads.nodes.get(n).is_some_and(|x| crate::geom::same_pos(x.pos, p)) {
+                            out.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
     /// Segments passing through cell `c`. Requires `ensure_roads`.
     pub fn segments_in(&self, c: Cell) -> &[SegmentId] {
         match cell_index(self.map, c) {
@@ -446,6 +475,7 @@ impl Derived {
     /// Forget the zoning lists (the blocks were made again without a road
     /// edit: an older save's zoning renewed on load).
     pub(crate) fn forget_zoning(&mut self) {
+        self.block_ix.forget();
         self.zoning_key = None;
         self.cand_key = None;
         self.none_free = [None; 6];

@@ -72,7 +72,9 @@ pub(crate) fn refresh_boxes(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -
 }
 
 /// Drop lattices nothing refers to (no blocks, no cells, no buildings).
-pub(super) fn gc_lattices(z: &mut Zoning) {
+/// Returns the face grids that are no face lattices any more.
+pub(super) fn gc_lattices(z: &mut Zoning) -> Vec<LatticeId> {
+    let mut gone = Vec::new();
     let mut used = vec![false; z.lattices.len()];
     if let Some(u) = used.first_mut() {
         *u = true;
@@ -86,19 +88,27 @@ pub(super) fn gc_lattices(z: &mut Zoning) {
             && lat.cells.is_empty()
         {
             *l = None;
-            z.face_lattices.remove(&LatticeId(k as u16));
+            if z.face_lattices.remove(&LatticeId(k as u16)) {
+                gone.push(LatticeId(k as u16));
+            }
             z.band_links.remove(&LatticeId(k as u16));
         }
     }
     // A block grid no block is on any more (its cells kept their zones) is
     // a plain lattice, as a load finds it.
-    z.face_lattices
-        .retain(|id| used.get(id.0 as usize).copied().unwrap_or(false));
+    z.face_lattices.retain(|id| {
+        let keep = used.get(id.0 as usize).copied().unwrap_or(false);
+        if !keep {
+            gone.push(*id);
+        }
+        keep
+    });
     z.band_links
         .retain(|id, _| used.get(id.0 as usize).copied().unwrap_or(false));
     while z.lattices.len() > 1 && z.lattices.last().is_some_and(|l| l.is_none()) {
         z.lattices.pop();
     }
+    gone
 }
 
 /// Recompute the cells with centres in the boxes.
@@ -106,6 +116,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     let mask = Mask::new(world.map, boxes);
     // (The roads near are found through the road index.)
     world.cache.ensure_roads(&world.roads, world.versions.roads);
+    world.cache.block_ix.ensure(&world.zoning, world.map);
     let ctx = {
         let _p = crate::prof::span("resolve.ctx");
         Ctx::new(world, &mask)
@@ -116,11 +127,11 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     // a marked tile.
     let mut cand: Vec<CellRef> = Vec::new();
     let mut scratch: Vec<u32> = Vec::new();
-    for (k, b) in z.blocks.iter().enumerate() {
-        let (lo, hi) = ctx.bbounds[k];
+    for (&k, &(lo, hi)) in &ctx.bbounds {
         if !mask.touches(lo, hi, 0.0) {
             continue;
         }
+        let b = &z.blocks[k as usize];
         let l = z.lattice(b.lattice).expect("block lattice");
         for c in b.cells() {
             if mask.contains(l.cell_center(c.i, c.j)) {
@@ -128,8 +139,8 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             }
         }
     }
-    let lattices = z.lattices().count();
-    if mask.count * lattices > 4 * z.lattices().map(|(_, l)| l.cells.len()).sum::<usize>().max(1) / 64 {
+    // (Much of the map: every cell, else by tiles.)
+    if mask.count * 8 > mask.tiles_total() {
         for (c, _) in z.cells() {
             let l = z.lattice(c.lattice).expect("lattice");
             if mask.contains(l.cell_center(c.i, c.j)) {
@@ -137,16 +148,22 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             }
         }
     } else {
-        // Strips: few cells each, and no straight bounds to search by.
-        for (id, l) in z.lattices().filter(|(_, l)| l.is_strip()) {
-            for &(i, j) in l.cells.keys() {
-                if mask.contains(l.cell_center(i, j)) {
-                    cand.push(CellRef::new(id, i, j));
-                }
-            }
-        }
+        // The lattices that may have cells in a marked tile (the lattices'
+        // index, and the world grid): a strip's cells all (few, and no
+        // straight bounds to search by), a straight one's by its coordinates
+        // over the tile.
+        let index = crate::spatial::lattices(z);
+        let mut strips: BTreeSet<LatticeId> = BTreeSet::new();
+        let mut ids: Vec<u32> = Vec::new();
         for (lo, hi) in mask.tiles() {
-            for (id, l) in z.lattices().filter(|(_, l)| !l.is_strip()) {
+            index.query(lo, hi, &mut ids);
+            let near = std::iter::once(LatticeId::WORLD).chain(ids.iter().map(|&k| LatticeId(k as u16)));
+            for id in near {
+                let Some(l) = z.lattice(id) else { continue };
+                if l.is_strip() {
+                    strips.insert(id);
+                    continue;
+                }
                 let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
                 let loc: Vec<[f32; 2]> = corners.iter().map(|&p| l.local(p)).collect();
                 let (llo, lhi) = bounds_of(&loc);
@@ -158,6 +175,14 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                             cand.push(CellRef::new(id, i, j));
                         }
                     }
+                }
+            }
+        }
+        for id in strips {
+            let Some(l) = z.lattice(id) else { continue };
+            for &(i, j) in l.cells.keys() {
+                if mask.contains(l.cell_center(i, j)) {
+                    cand.push(CellRef::new(id, i, j));
                 }
             }
         }
@@ -245,7 +270,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                         if b.lattice == c.lattice || (0, b.priority.0, b.segment, b.priority.1) >= prio {
                             continue;
                         }
-                        let (blo, bhi) = ctx.bbounds[k as usize];
+                        let (blo, bhi) = ctx.bbounds[&k];
                         if blo[0] > hi[0] || bhi[0] < lo[0] || blo[1] > hi[1] || bhi[1] < lo[1] {
                             continue;
                         }
@@ -313,7 +338,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     // growth's candidates: `derived::note_zone_cells`.)
     let mut touched: Vec<CellRef> = results.iter().map(|r| r.0).collect();
     let zm = &mut world.zoning;
-    let mut fresh_cell = false;
+    let mut fresh: Vec<CellRef> = Vec::new();
     for (c, n) in results {
         let l = zm.lattice_mut(c.lattice).expect("lattice");
         let entry = l.cells.get(&(c.i, c.j)).copied();
@@ -334,7 +359,7 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
                 created.push(c);
             }
             if entry.is_none() {
-                fresh_cell = true;
+                fresh.push(c);
             }
             l.cells.insert((c.i, c.j), cell);
         } else if entry.is_some() {
@@ -342,8 +367,15 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             emptied.push(c);
         }
     }
-    if fresh_cell {
-        zm.index.0.clear();
+    // (Listed in the lattices' index, by lattice: the rows and columns
+    // they span.)
+    let mut spans: BTreeMap<LatticeId, (i32, i32, i32, i32)> = BTreeMap::new();
+    for c in fresh {
+        let e = spans.entry(c.lattice).or_insert((c.i, c.i, c.j, c.j));
+        *e = (e.0.min(c.i), e.1.max(c.i), e.2.min(c.j), e.3.max(c.j));
+    }
+    for (id, (i0, i1, j0, j1)) in spans {
+        crate::spatial::cells_added(zm, id, i0, i1, j0, j1);
     }
     // Land that became usable takes the zone of a cell of another lattice
     // at the same place that is not usable any more: an uncovered one (its
