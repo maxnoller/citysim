@@ -350,15 +350,62 @@ pub(crate) fn sync_junctions(world: &mut World) {
         return;
     }
     let _p = crate::prof::span("roads.junctions");
+    let before = world.traffic.junctions_version;
     world.traffic.junctions_version = world.versions.roads;
+    // (Which nodes changed: `ensure_roads` notes them.)
+    world.cache.ensure_roads(&world.roads, world.versions.roads);
+    // Only the junctions at nodes whose roads changed (`ensure_roads` notes
+    // them) and the roundabouts, when those are known and so is which
+    // junctions have queues (`update_loads`): every other one keeps what
+    // a rebuild would give it (`rebuild_unchanged`: its control as it is,
+    // its queues empty), which emptying the queued ones gives.
+    let dirty = world.cache.junction_dirty.replace(Vec::new());
+    let local: Option<Vec<NodeId>> = dirty.filter(|_| world.cache.queued_for == Some(before)).map(|mut d| {
+        d.extend(
+            world
+                .traffic
+                .junction_states
+                .iter()
+                .filter(|(_, j)| j.ring.is_some())
+                .map(|(n, _)| n),
+        );
+        d.sort_unstable();
+        d.dedup();
+        d
+    });
     let roads = &world.roads;
     let states = &mut world.traffic.junction_states;
     let inputs = &mut world.cache.junction_inputs;
+    if let Some(local) = &local {
+        let mut queued = std::mem::take(&mut world.cache.queued);
+        queued.retain(|n| local.binary_search(n).is_err());
+        for n in queued {
+            if let Some(j) = states.get_mut(n) {
+                j.queue.iter_mut().for_each(|q| *q = 0);
+            }
+        }
+    }
+    // The junctions looked at, in order.
+    let consider: Vec<NodeId> = match &local {
+        Some(l) => l
+            .iter()
+            .copied()
+            .filter(|&n| states.get(n).is_some() || roads.nodes.contains_key(n))
+            .collect(),
+        None => states
+            .iter()
+            .map(|(n, _)| n)
+            .chain(roads.nodes.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+    };
     // Roundabouts whose node went keep their land blocked until zoning
     // looks again.
     let mut gone: Vec<([f32; 2], f32)> = Vec::new();
-    for (n, j) in states.iter() {
-        if let Some(size) = j.ring
+    for &n in &consider {
+        if let Some(j) = states.get(n)
+            && let Some(size) = j.ring
             && !roads.nodes.contains_key(n)
             && let Some(g) = &j.ring_geom.0
         {
@@ -390,15 +437,24 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
     }
     // (Junctions whose node went: what follows the junctions forgets them.)
-    for (n, _) in states.iter() {
-        if !roads.nodes.contains_key(n) {
+    for &n in &consider {
+        if states.get(n).is_some() && !roads.nodes.contains_key(n) {
             world.cache.touched.pending_nodes.push(n);
         }
     }
-    states.retain_keys(|n| roads.nodes.contains_key(n));
-    inputs.retain_keys(|n| roads.nodes.contains_key(n));
+    if local.is_some() {
+        for &n in &consider {
+            if !roads.nodes.contains_key(n) {
+                states.remove(n);
+                inputs.remove(n);
+            }
+        }
+    } else {
+        states.retain_keys(|n| roads.nodes.contains_key(n));
+        inputs.retain_keys(|n| roads.nodes.contains_key(n));
+    }
     let mut rebuilt = Vec::new();
-    for n in roads.nodes.keys() {
+    for &n in consider.iter().filter(|&&n| roads.nodes.contains_key(n)) {
         // Only junctions whose own roads changed are built again; the rest
         // get what a rebuild would give them (`rebuild_unchanged`). A
         // roundabout is always built again: whether it still fits depends
@@ -440,6 +496,15 @@ pub(crate) fn sync_junctions(world: &mut World) {
         }
         states.insert(n, fresh);
         inputs.insert(n, junction::JunctionInputs::of(roads, n));
+    }
+    // (The queues left are those of the junctions looked at.)
+    if local.is_some() {
+        world.cache.queued = consider
+            .iter()
+            .copied()
+            .filter(|&n| states.get(n).is_some_and(|j| j.queue.iter().any(|&q| q > 0)))
+            .collect();
+        world.cache.queued_for = Some(world.traffic.junctions_version);
     }
     gone.extend(shrunk);
     world.cache.ring_resizes.extend(changes);

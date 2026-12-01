@@ -27,6 +27,9 @@ pub struct Access {
 
 type RoadsKey = (u64, usize, usize);
 
+/// What a junction keeps of one of its segments: id, ends, kind, centre line.
+type SegmentSig = (SegmentId, NodeId, NodeId, crate::RoadKind, crate::Curve);
+
 /// An axis-aligned box `(lo, hi)`, metres.
 pub(crate) type Box2 = ([f32; 2], [f32; 2]);
 
@@ -104,6 +107,13 @@ pub(crate) struct Derived {
     /// `zoning.zones_version` it accounts for (another version: a change it
     /// did not hear of, and the lists are made afresh).
     pub(crate) cand_dirty: Vec<CellRef>,
+    /// By segment slot: its id, ends, kind and centre line; by node slot:
+    /// its id and place (as `ensure_roads` last saw them).
+    seg_sig: Vec<Option<SegmentSig>>,
+    node_sig: Vec<Option<(NodeId, [f32; 2])>>,
+    /// Nodes whose junction may need building again since
+    /// `traffic::sync_junctions` last looked (`None`: unknown, every one).
+    pub(crate) junction_dirty: Option<Vec<NodeId>>,
     /// The roads with blocks by where their blocks lie (`blocks::BlockIx`).
     pub(crate) block_ix: crate::blocks::BlockIx,
     pub(crate) cand_sync: Option<u64>,
@@ -283,8 +293,47 @@ impl Derived {
         if self.roads_key == Some(key) {
             return;
         }
+        let first = self.roads_key.is_none();
         self.roads_key = Some(key);
         let map = self.map;
+        // The nodes whose junction inputs may have changed: the ends (before
+        // and after) of every segment slot whose ends, kind or curve
+        // changed, and every node slot that changed (`None`: unknown, all).
+        if first {
+            self.junction_dirty = None;
+        }
+        {
+            let n = roads.segments.slot_count();
+            self.seg_sig.resize(n.max(self.seg_sig.len()), None);
+            for k in 0..self.seg_sig.len() {
+                let now = roads.segments.key_at(k).and_then(|s| {
+                    let seg = roads.segments.get(s)?;
+                    Some((s, seg.a, seg.b, seg.kind, seg.curve))
+                });
+                if self.seg_sig[k] != now {
+                    if let Some(d) = &mut self.junction_dirty {
+                        for x in [&self.seg_sig[k], &now].into_iter().flatten() {
+                            d.extend([x.1, x.2]);
+                        }
+                    }
+                    self.seg_sig[k] = now;
+                }
+            }
+            let n = roads.nodes.slot_count();
+            self.node_sig.resize(n.max(self.node_sig.len()), None);
+            for k in 0..self.node_sig.len() {
+                let now = roads
+                    .nodes
+                    .key_at(k)
+                    .and_then(|id| Some((id, roads.nodes.get(id)?.pos)));
+                if self.node_sig[k] != now {
+                    if let Some(d) = &mut self.junction_dirty {
+                        d.extend([&self.node_sig[k], &now].into_iter().flatten().map(|x| x.0));
+                    }
+                    self.node_sig[k] = now;
+                }
+            }
+        }
 
         // Connectivity from the entry (BFS over nodes).
         let was_connected = std::mem::take(&mut self.node_connected);
