@@ -51,6 +51,18 @@ impl RoadChange {
     }
 }
 
+/// Cells whose zone or usability is about to change (call just before
+/// `zoning.zones_version` moves): growth's candidates look at these only,
+/// while they have heard of every change since they were made.
+pub(crate) fn note_zone_cells(world: &mut crate::World, cells: impl IntoIterator<Item = CellRef>) {
+    let v = world.zoning.zones_version;
+    let c = &mut world.cache;
+    if c.cand_sync == Some(v) {
+        c.cand_dirty.extend(cells);
+        c.cand_sync = Some(v + 1);
+    }
+}
+
 /// Points of green or public land for the fields (`fields::sources`).
 pub(crate) type Statics = std::sync::Arc<Vec<crate::fields::Static>>;
 
@@ -87,6 +99,12 @@ pub(crate) struct Derived {
     /// By segment slot: its kind.
     seg_kind: Vec<Option<crate::RoadKind>>,
     cand_key: Option<(u64, (u64, RoadsKey))>,
+    /// Cells whose zone or usability changed since the candidates were made
+    /// (`note_zone_cells`), while that record is in step: `cand_sync` is the
+    /// `zoning.zones_version` it accounts for (another version: a change it
+    /// did not hear of, and the lists are made afresh).
+    pub(crate) cand_dirty: Vec<CellRef>,
+    pub(crate) cand_sync: Option<u64>,
     /// Zoned front cells with road access to the entry, per zone (built or
     /// not: growth skips occupied ones when it picks).
     candidates: [Vec<CellRef>; 6],
@@ -547,8 +565,38 @@ impl Derived {
     pub fn candidates(&mut self, zoning: &Zoning, z: Zone) -> &[CellRef] {
         let key = (zoning.zones_version, self.zoning_key.unwrap_or_default());
         if self.cand_key != Some(key) {
+            let _p = crate::prof::span("growth.candidates");
+            let local = self.cand_key.is_some() && self.cand_sync == Some(zoning.zones_version) && !self.conn.all_dirty;
             self.cand_key = Some(key);
             self.none_free = [None; 6];
+            let mut dirty = std::mem::take(&mut self.cand_dirty);
+            dirty.append(&mut self.conn.dirty);
+            self.conn.all_dirty = false;
+            self.cand_sync = Some(zoning.zones_version);
+            if local {
+                // Only the cells that changed: each in the list of its zone if
+                // it is a candidate now, out of every list if not (the lists
+                // stay in cell order, as made afresh).
+                dirty.sort_unstable();
+                dirty.dedup();
+                for c in dirty {
+                    let now = self.conn.front_zones(c).and_then(|zones| {
+                        let x = zoning.cell(c)?;
+                        let zone = x.zone.filter(|&z| x.usable() && zones & 1 << zone_index(z) != 0)?;
+                        Some(zone_index(zone))
+                    });
+                    for (zi, v) in self.candidates.iter_mut().enumerate() {
+                        match (v.binary_search(&c), now == Some(zi)) {
+                            (Ok(at), false) => {
+                                v.remove(at);
+                            }
+                            (Err(at), true) => v.insert(at, c),
+                            _ => {}
+                        }
+                    }
+                }
+                return &self.candidates[zone_index(z)];
+            }
             for v in &mut self.candidates {
                 v.clear();
             }
@@ -573,6 +621,22 @@ impl Derived {
             }
         }
         &self.candidates[zone_index(z)]
+    }
+
+    /// The candidate lists as kept against lists made afresh (tests).
+    pub(crate) fn check_candidates(&self, zoning: &Zoning) -> Result<(), String> {
+        let key = (zoning.zones_version, self.zoning_key.unwrap_or_default());
+        if self.cand_key != Some(key) {
+            return Ok(());
+        }
+        let mut fresh = self.clone();
+        fresh.cand_key = None;
+        for z in Zone::ALL {
+            if fresh.candidates(zoning, z) != self.candidates_built(z) {
+                return Err(format!("growth candidates of {z:?} differ from lists made afresh"));
+            }
+        }
+        Ok(())
     }
 
     /// The candidate list of zone `z` as last built by [`Self::candidates`].

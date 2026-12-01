@@ -309,6 +309,9 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
     let mut doomed: Vec<BuildingId> = Vec::new();
     let mut created: Vec<CellRef> = Vec::new();
     let mut emptied: Vec<CellRef> = Vec::new();
+    // (The cells worked out again, and those that hand a zone over, for
+    // growth's candidates: `derived::note_zone_cells`.)
+    let mut touched: Vec<CellRef> = results.iter().map(|r| r.0).collect();
     let zm = &mut world.zoning;
     let mut fresh_cell = false;
     for (c, n) in results {
@@ -355,7 +358,9 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             continue;
         }
         let mut take: Option<(f32, CellRef, crate::Zone, bool)> = None;
-        for (id, l) in zm.lattices() {
+        // (The world grid, then the lattices that may have a cell here, by
+        // id: every lattice that has one is among them.)
+        for (id, l) in zm.lattices_at(p) {
             if id == c.lattice {
                 continue;
             }
@@ -379,11 +384,13 @@ pub(super) fn resolve(world: &mut World, boxes: &[([f32; 2], [f32; 2])]) -> Vec<
             if hand_over && let Some(l) = zm.lattice_mut(from.lattice) {
                 l.cells.remove(&(from.i, from.j));
             }
+            touched.push(from);
         }
     }
     let _ = emptied;
     // Zones or usability may have changed: growth's lists follow.
-    zm.zones_version += 1;
+    crate::derived::note_zone_cells(world, touched);
+    world.zoning.zones_version += 1;
     doomed.sort();
     doomed.dedup();
     doomed

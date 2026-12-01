@@ -37,6 +37,11 @@ type FrontCounts = [u16; 7];
 pub(crate) struct ConnectedLand {
     /// The map's size (pieces per side follow it).
     map: MapSize,
+    /// Front-row cells whose counts changed since growth's candidates last
+    /// looked (`Derived::candidates`); `all_dirty`: everything was counted
+    /// again.
+    pub(crate) dirty: Vec<CellRef>,
+    pub(crate) all_dirty: bool,
     /// Per piece: connected blocks over each world-lattice cell on the map.
     world: Vec<Option<Box<[u16]>>>,
     /// The other cells (other lattices, or off the map): connected blocks over each.
@@ -72,6 +77,7 @@ impl ConnectedLand {
     pub(crate) fn clear(&mut self, map: MapSize) {
         *self = ConnectedLand {
             map,
+            all_dirty: true,
             ..Default::default()
         };
     }
@@ -99,6 +105,7 @@ impl ConnectedLand {
                     }
                 }
                 if b.in_front_row(cell) {
+                    self.dirty.push(cell);
                     let key = (cell, b.front as u8);
                     let e = self.fronts.entry(key).or_insert([0; 7]);
                     e[0] = (e[0] as i32 + sign) as u16;
@@ -139,6 +146,16 @@ impl ConnectedLand {
 
     pub(crate) fn front(&self, c: CellRef, f: u8) -> Option<u8> {
         self.fronts.get(&(c, f)).map(mask)
+    }
+
+    /// The zones the roads in front of `c` let grow, over all its sides
+    /// (`None`: not in a connected block's front row).
+    pub(crate) fn front_zones(&self, c: CellRef) -> Option<u8> {
+        let mut out = None;
+        for (_, e) in self.fronts.range((c, 0)..=(c, u8::MAX)) {
+            out = Some(out.unwrap_or(0) | mask(e));
+        }
+        out
     }
 
     /// Front-row cells and sides in order, with the zones their roads let grow.
