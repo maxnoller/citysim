@@ -51,8 +51,10 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             // `tries` in the queue; blocked ones go to its back).
             marks.resize(world.roads.segments.slot_count(), false);
             marked.push(key_index(from.segment));
+            // (Where each really starts: a pedestrian street's end moved to
+            // the road beside it, `resolve_end`.)
             for d in world.traffic.pending.iter().take(tries) {
-                if let Some(a) = resolve(world, d.from) {
+                if let Some(a) = super::routing::resolve_end(world, d.from, d.purpose, d.household, d.from_building) {
                     marked.push(key_index(a.segment));
                 }
             }
