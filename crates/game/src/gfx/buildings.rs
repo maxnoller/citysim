@@ -473,7 +473,10 @@ fn evict_models(
     // looks at every building.)
     since.0 += time.delta_secs();
     since.1 += 1;
-    if since.0 < EVICT_EVERY_S || since.1 < 120 {
+    // (At once when the near models made pile up past the cap: at street
+    // level hundreds are made in a few seconds.)
+    let piled = models.meshes.values().filter(|m| m.near.is_some()).count() > NEAR_KEPT * 2;
+    if (since.0 < EVICT_EVERY_S || since.1 < 120) && !piled {
         return;
     }
     *since = (0.0, 0);
