@@ -865,9 +865,9 @@ for what going without does.
   | `Hospital` | 5 × 4 | $30,000 / $4,200 | 4 ambulances, 60 beds, care 1,000 m | 3,000 |
 
   Vehicles at funding: `round(vehicles × share)`, at least one. Their upkeep is a budget line each
-  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.60) is the share of
+  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.72) is the share of
   the old per-resident services figure the placed services now stand for (power 20 %, water and sewage 15 %, fire
-  10 %, police 8 %, health 7 %).
+  10 %, police 8 %, health 7 %, refuse 12 %).
 - **Cover** (`Reach::Response(s)`, `cover`): a station's reach is the road travel time from its drive to every
   junction within `COVER_SEARCH_S` (600 s): each road at its limit times `SIREN_SPEED_FACTOR` (1.2), `COVER_NODE_S`
   (2.5 s) a junction. A response estimate is that time times the station's measured slowdown (`StationLog::slowdown`:
@@ -914,6 +914,43 @@ for what going without does.
   `world.services.civic.{incidents, runs, stations, sick, damaged, ruins, crime, notices, version}` (`notices`: what
   the interface tells, not saved). `services::incidents::raise` raises a call by hand (tests and dev demos only).
 - Saved in extension block 20 (`civic::CivicSave`).
+
+### Refuse (`services::waste`)
+
+- **Facilities** (`Group::Waste`; `Spec::tip` tonnes a day taken in, `Spec::holds` tonnes held):
+
+  | Facility | Lot | Price / upkeep | What it does | Unlock |
+  |---|---|---|---|---|
+  | `WasteDepot` (refuse depot) | 3 × 3 | $7,000 / $900 | 4 refuse lorries | 600 |
+  | `Landfill` | 5 × 5 | $9,000 / $500 | takes 400 t a day, holds 2,500 t; fouls the ground, a bad neighbour | 0 |
+  | `RecyclingYard` | 3 × 3 | $10,000 / $700 | sorts up to 25 t a day off the burial (`RECYCLE_SHARE` 0.6 of each load) | 3,000 |
+  | `Incinerator` | 4 × 4 | $28,000 / $1,600 | burns 60 t a day, up to 4 MW while it burns, smoke 0.5 | 6,000 |
+
+  Every waste facility's upkeep, and what refuse taken out of town cost, is the refuse budget line (`civic[3]`).
+- **Piles, never swept**: a building puts out `waste::rate` tonnes a day (`WASTE_T_PER_RESIDENT_DAY` 0.0012 per
+  resident, per job place 0.002 shops, 0.0008 offices, 0.003 works, 0.0005 the city's staff; `WASTE_PER_LEVEL` 10 %
+  more a level). Its pile is that rate times the days since its street (the road segment of its front) was last
+  emptied (`waste.seg_last`), since it was built or since the service began (`waste.epoch`), at most
+  `WASTE_PILE_CAP_DAYS` (6): `waste::pile`, `days_waiting`. No pass over the buildings per tick.
+- **Rounds**: every `WASTE_CHECK_TICKS` (200) a depot with a free lorry looks at the streets its lorries reach within
+  `WASTE_ROUND_S` (240 s; its reach is worked out as the stations' are) and, when refuse waits there (at least
+  `WASTE_STOP_MIN_T` a street), sends a lorry (`VehicleClass::RefuseLorry`, real `TripPurpose::Service` legs) to up
+  to `WASTE_STOPS` (8) of the fullest, nearest next. At each stop the crew empties every street whose middle is within
+  `WASTE_STOP_AREA_M` (110 m) (`WASTE_STOP_S` 4 s, 0.3 s a building, at most 45 s); a lorry carries `LORRY_T` (10 t).
+  Full or done, it drives to the nearest incinerator with room in its day, else the nearest landfill not full, else
+  out to the highway, where a neighbour takes it at `WASTE_EXPORT_PRICE` ($45 a tonne); it unloads
+  (`WASTE_UNLOAD_S` 25 s; a recycling yard takes its share first) and drives home. A leg the road cannot carry is
+  made off the map in a minute. Incinerators burn a 24th of their day each hour.
+- **What uncollected refuse does** (from `WASTE_OVERDUE_DAYS`, 2 days): every hour, overdue tonnes are counted per
+  64 m cell (`waste.grid`, saved); `waste::waste_at` takes land value down by up to `VALUE_WASTE` (0.08) through
+  `land::Hooks::waste` and makes illness up to `WASTE_ILLNESS` (0.8) likelier; a home whose own refuse waits more than
+  `WASTE_HOME_DAYS` loses `WASTE_COMFORT` (0.25) of its comfort. Nothing during the town's grace. A landfill fouls the
+  ground (`GROUND_PER_LANDFILL`, more as it fills) and, like every waste facility, is a bad neighbour for land value
+  (stations of fire, police and health are not).
+- **Read**: `waste::rounds`, `round_of_vehicle`, `waste_view` (made a day, today's and yesterday's `WasteDay`,
+  overdue share, lorries, landfill held and room), `lorries`, `fill_share`, `pile`, `days_waiting`, `rate`,
+  `waste_at`; `world.services.waste.{filled, bunker, taken, version}`.
+- Saved in extension block 21 (`waste::WasteSave`). A save without it: its bins fill from its load.
 
 ## Zoning (`zoning`)
 
@@ -1437,7 +1474,7 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 20 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 21 (`EXTENSION_VERSION`). Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1483,7 +1520,10 @@ for what going without does.
       later services' budget lines (`ServiceLines::civic`) of yesterday and every booked day; checked by
       `save::check::civic`. A run's trips and departures get their purpose and their vehicles their class and lights
       back from it. A save without it: no stations, a grace period from the load.
-- What loads: format 7 with any block 1-14 or 16-20 (a block older than 6 leaves walks timed off screen); before block
+  21. Block 20 plus refuse (`services::waste::WasteSave`: when each street was emptied, the service's start, rounds
+      under way, landfills' and bunkers' tonnes, today's intake per tip, the grid of overdue refuse, today's and
+      yesterday's figures); checked by `save::check::waste`. A save without it: its bins fill from its load.
+- What loads: format 7 with any block 1-14 or 16-21 (a block older than 6 leaves walks timed off screen); before block
   18 the block grids are found again (`blocks::derive_faces`; a face whose blocks are on the plan from any of its
   streets is as laid; a format-7 save from before block grids gets its faces' blocks remade: zones move onto the new
   cells, buildings onto the new lots). Format 6 loads with the same body; its zoning is remade (`blocks::renew_all`:

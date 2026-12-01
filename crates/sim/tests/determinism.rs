@@ -44,8 +44,9 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// (0x7f9b58ef759e3df1: roads keep their real width and blocks that are no
 /// grid are built along every side, #35 and #21, with save block 19.
 /// 0x09164bdfdcaa4a4c: fire, police and health, save block 20.
-/// 0xd8403bfeeb174ae2: refuse, save block 21.)
-const PINNED_CHECKSUM: u64 = 0xd8403bfeeb174ae2;
+/// 0x43a307334feb2835: refuse, save block 21, and the services the player
+/// runs at 72 % of the old figure.)
+const PINNED_CHECKSUM: u64 = 0x43a307334feb2835;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and
