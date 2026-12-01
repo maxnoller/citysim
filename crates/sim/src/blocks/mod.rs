@@ -108,6 +108,9 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     }
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
     let mut boxes: Vec<([f32; 2], [f32; 2])> = Vec::new();
+    // The roads the edit itself changed (the closure below adds the roads of
+    // the grids around them, whose blocks mostly come out as they were).
+    let edited: BTreeSet<SegmentId> = changed.clone();
     // Blocks of land enclosed by straight roads share one grid: their
     // roads are redone together.
     let fp = {
@@ -115,29 +118,35 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
         close_over_faces(&world.zoning, roads, &mut changed, depth)
     };
     let _place = crate::prof::span("blocks.place");
-    // Old blocks and old road reserves go.
+    // Old blocks and old road reserves go (kept aside: a road whose blocks
+    // come out as they were changes no cell, and its land is not worked out
+    // again).
     let z = &mut world.zoning;
+    let links_before = z.band_links.clone();
     let mut keep = Vec::with_capacity(z.blocks.len());
+    let mut old: BTreeMap<SegmentId, Vec<Block>> = BTreeMap::new();
     for b in std::mem::take(&mut z.blocks) {
         if changed.contains(&b.segment) {
-            boxes.push(block_bounds(z, &b));
+            old.entry(b.segment).or_default().push(b);
         } else {
             keep.push(b);
         }
     }
     z.blocks = keep;
+    let mut old_curve: BTreeMap<SegmentId, Curve> = BTreeMap::new();
     for s in &changed {
         if let Some((c, _)) = z.built_for.remove(s) {
-            boxes.push(c.bounds());
+            old_curve.insert(*s, c);
         }
     }
+    let first_new = z.blocks.len();
+    let mut grid_ix = GridIndex::new(z);
     // New blocks: straight roads first (a curve continuing one lines its
     // first column up with the straight road's block).
     let mut order: Vec<SegmentId> = changed.iter().copied().collect();
     order.sort_by_key(|&s| (roads.segments.get(s).is_some_and(|x| !x.curve.is_straight()), s));
     for s in order {
         let Some(seg) = roads.segments.get(s) else { continue };
-        boxes.push(seg.curve.bounds());
         // Sides on a block's grid.
         let mut gridded = [false; 2];
         for (k, side) in [Side::Right, Side::Left].into_iter().enumerate() {
@@ -149,7 +158,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
                 if t != s || sd != side {
                     continue;
                 }
-                let lattice = face_lattice(z, &plan.bands[band]);
+                let lattice = face_lattice(z, &mut grid_ix, &plan.bands[band]);
                 let b = Block {
                     segment: s,
                     side,
@@ -159,7 +168,6 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
                     front,
                     priority: (seg.serial, n as u32),
                 };
-                boxes.push(block_bounds(z, &b));
                 z.blocks.push(b);
             }
         }
@@ -178,7 +186,6 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
                     front,
                     priority: (seg.serial, d.sub),
                 };
-                boxes.push(block_bounds(z, &b));
                 z.blocks.push(b);
             }
         } else {
@@ -197,7 +204,6 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
                         front,
                         priority: (seg.serial, k as u32),
                     };
-                    boxes.push(block_bounds(z, &b));
                     z.blocks.push(b);
                 }
             }
@@ -206,7 +212,52 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     }
     for (_, plan) in fp.plans.values() {
         if let Some(plan) = plan {
-            link_bands(z, plan);
+            link_bands(z, &grid_ix, plan);
+        }
+    }
+    // What changed: the edited roads, and every road whose blocks came out
+    // other than they were; with the land of grids whose bands now join
+    // otherwise.
+    let mut new_of: BTreeMap<SegmentId, Vec<Block>> = BTreeMap::new();
+    for b in &z.blocks[first_new..] {
+        new_of.entry(b.segment).or_default().push(b.clone());
+    }
+    for v in old.values_mut().chain(new_of.values_mut()) {
+        v.sort_by(|a, b| a.side.cmp(&b.side).then(a.priority.cmp(&b.priority)));
+    }
+    let mut redone: Vec<SegmentId> = Vec::new();
+    for &s in &changed {
+        let (was, now) = (old.get(&s), new_of.get(&s));
+        if !edited.contains(&s) && was == now {
+            continue;
+        }
+        redone.push(s);
+        for b in was.into_iter().flatten().chain(now.into_iter().flatten()) {
+            boxes.push(block_bounds(z, b));
+        }
+        if let Some(c) = old_curve.get(&s) {
+            boxes.push(c.bounds());
+        }
+        if let Some(seg) = roads.segments.get(s) {
+            boxes.push(seg.curve.bounds());
+        }
+    }
+    let relinked: BTreeSet<LatticeId> = links_before
+        .iter()
+        .filter(|(l, k)| z.band_links.get(l) != Some(k))
+        .map(|(l, _)| *l)
+        .chain(
+            z.band_links
+                .iter()
+                .filter(|(l, k)| links_before.get(l) != Some(k))
+                .map(|(l, _)| *l),
+        )
+        .collect();
+    if !relinked.is_empty() {
+        for b in &z.blocks {
+            if relinked.contains(&b.lattice) {
+                boxes.push(block_bounds(z, b));
+            }
         }
     }
     z.blocks.sort_by(|a, b| {
@@ -216,10 +267,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             .then(a.priority.cmp(&b.priority))
     });
     let to = z.roads_version;
-    world
-        .cache
-        .block_log
-        .push((from, to, changed.iter().copied().collect()));
+    world.cache.block_log.push((from, to, redone));
     let m = 2.0 * CELL_SIZE;
     let boxes: Vec<([f32; 2], [f32; 2])> = boxes
         .into_iter()
