@@ -56,9 +56,16 @@ fn lost_zones(before: &World, after: &World) -> Vec<([f32; 2], Zone)> {
     before
         .zoning
         .cells()
-        .filter_map(|(c, x)| Some((c, x.zone?)))
-        .filter(|&(c, z)| after.zoning.cell(c).is_none_or(|y| y.zone != Some(z)))
-        .filter_map(|(c, z)| Some((before.zoning.cell_center(c)?, z)))
+        .filter_map(|(c, x)| Some((before.zoning.cell_center(c)?, x.zone?)))
+        // (By where it was: the road's block may be laid out again on
+        // another grid.)
+        .filter(|&(p, z)| {
+            after
+                .zoning
+                .cell_at(p)
+                .and_then(|c| after.zoning.cell(c))
+                .is_none_or(|y| y.zone != Some(z))
+        })
         .collect()
 }
 
@@ -190,6 +197,10 @@ fn a_street_through_homes_takes_them_down_and_pays_for_it() {
 /// Take buildings down without the road (as the bulldozer would).
 fn growth_free(w: &mut World, ids: &[BuildingId]) {
     for &b in ids {
+        // (A neighbour's quad may have taken it already.)
+        if !w.buildings.contains_key(b) {
+            continue;
+        }
         let q = w.buildings[b].corners();
         let c = w.buildings[b].center();
         let quad = q.map(|p| [p[0] + (c[0] - p[0]) * 0.2, p[1] + (c[1] - p[1]) * 0.2]);
@@ -325,41 +336,83 @@ fn plain_road_commands_still_refuse_and_clearing_wraps_only_roads() {
 }
 
 #[test]
-fn an_upgrade_clears_nothing_and_refunds_once() {
-    // Every kind keeps the same 4 m reserve, so a wider kind never meets a
-    // building that the narrower one did not.
+fn an_upgrade_takes_the_land_it_needs_and_a_downgrade_gives_it_back() {
+    // An avenue is 18 m wide, a street 12 m: upgrading a street lined with
+    // homes takes down the ones in the avenue's reserve, as the preview
+    // says, and pays for them; the road part is refunded once.
     let mut w = town();
     let (s, len) = w
         .roads
         .segments
         .iter()
-        .find(|(_, s)| s.kind == RoadKind::Street && s.length > 30.0)
+        .filter(|(_, s)| s.kind == RoadKind::Street && s.length > 30.0 && s.kind != RoadKind::Highway)
+        .find(|(_, s)| {
+            let r = w.buildings_in_reserve(&s.curve, RoadKind::Avenue);
+            !r.is_empty() && r.iter().all(|&b| w.buildings[b].gives_way_to_roads())
+        })
         .map(|(s, seg)| (s, seg.length))
         .unwrap();
-    let cmd = Command::Clearing(Box::new(Command::SetRoadKind {
+    let curve = w.roads.segments[s].curve;
+    let plain = Command::SetRoadKind {
         segment: s,
         from_m: 0.0,
         to_m: len,
         kind: RoadKind::Avenue,
-    }));
+    };
+    assert!(
+        matches!(w.preview(&plain), Err(CommandError::BuildingInTheWay { .. })),
+        "without clearing the homes refuse it"
+    );
+    let cmd = Command::Clearing(Box::new(plain));
     let p = w.preview(&cmd).unwrap();
-    assert!(p.buildings.is_empty());
+    assert!(!p.buildings.is_empty());
+    assert!(p.demolition_cost > 0 && p.cost == p.road_cost + p.demolition_cost);
     let money = w.economy.money;
+    let before = ids(&w);
     let out = w.apply(cmd).unwrap();
     assert_eq!(out, p);
-    assert!(out.road_cost > 0 && out.road_cost == out.cost);
+    let gone: Vec<BuildingId> = before.difference(&ids(&w)).copied().collect();
+    assert_eq!(gone, p.buildings, "exactly the marked buildings go");
+    assert!(out.road_cost > 0);
+    assert!(w.buildings_in_reserve(&curve, RoadKind::Avenue).is_empty());
+    assert_eq!(w.roads.segments[s].reserve(), RoadKind::Avenue.reserve());
+    check_consistency(&w, false);
     let refund = Command::Refund {
         tick: w.time.tick,
         amount: out.road_cost,
     };
-    assert_eq!(w.preview(&refund).unwrap().cost, -p.cost);
+    assert_eq!(w.preview(&refund).unwrap().cost, -out.road_cost);
     let saved = w.save();
     w.apply(refund.clone()).unwrap();
-    assert_eq!(w.economy.money, money);
+    assert_eq!(w.economy.money, money - out.demolition_cost);
     assert_eq!(w.apply(refund.clone()), Err(CommandError::NoSuchReceipt), "only once");
     // Payments are not saved: a loaded game has nothing to refund.
     let mut l = World::load(&saved).unwrap();
     assert_eq!(l.apply(refund), Err(CommandError::NoSuchReceipt));
+    // Land beside the avenue: none of it within its reserve.
+    let near = |w: &World, r: f32| {
+        w.zoning
+            .cells()
+            .filter(|(_, x)| x.usable())
+            .filter(|&(c, _)| {
+                w.zoning.cell_center(c).is_some_and(|p| {
+                    curve.nearest(p).1 < r && curve.nearest(p).0 > 10.0 && curve.nearest(p).0 < len - 10.0
+                })
+            })
+            .count()
+    };
+    assert_eq!(near(&w, 9.5), 0);
+    // Back to a street: it gives the land back (usable cells again within
+    // what the avenue kept).
+    w.apply(Command::SetRoadKind {
+        segment: s,
+        from_m: 0.0,
+        to_m: len,
+        kind: RoadKind::Street,
+    })
+    .unwrap();
+    assert!(near(&w, 10.5) > 0, "the land beside the street is zoneable again");
+    check_consistency(&w, false);
 }
 
 #[test]

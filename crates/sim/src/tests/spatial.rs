@@ -74,7 +74,7 @@ fn zoning_lookups_and_buildings_near_roads_match_full_scans() {
                 a[1] + rng.next_f32() * 300.0 - 150.0,
             ];
             let curve = Curve::straight(a, b);
-            let reach = RoadKind::Street.reserve_half_width_m();
+            let reach = RoadKind::Street.reserve().half();
             let near = crate::build::buildings_near(&w, &curve, reach);
             let all: Vec<BuildingId> = w
                 .buildings

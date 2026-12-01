@@ -238,11 +238,28 @@ impl RoadKind {
         }
     }
 
-    /// Half the width zoning keeps clear of the centre line, metres (half a
-    /// cell for every kind, so a road on the cell lattice occupies exactly
-    /// one row of cells as it always has).
-    pub fn reserve_half_width_m(self) -> f32 {
-        crate::CELL_SIZE * 0.5
+    /// The land a road of this kind keeps clear of buildings and zoning
+    /// (its reserve): its real width, carriageway, kerb bays, pavements and
+    /// cycle tracks, on each side of the centre line. A street with bays
+    /// both sides 6 m each side (12 m), a narrow street 4 m on its left and
+    /// 6 m on its right where its one row of bays is (10 m), a pedestrian
+    /// street 4 m (8 m), an avenue 9.1 m (18.2 m), the highway 6.5 m.
+    /// Roads of saves from before road widths keep [`Reserve::LEGACY`]
+    /// (`RoadSegment::reserve`) until they are rebuilt or change kind.
+    pub fn reserve(self) -> Reserve {
+        let pave = crate::walk::pavement_m(self);
+        let h = self.half_width_m();
+        let bay = balance::KERB_BAY_W_M;
+        match self {
+            RoadKind::Street => Reserve::even(h + bay + pave),
+            RoadKind::Narrow => Reserve {
+                left: h + pave,
+                right: h + bay + pave,
+            },
+            RoadKind::Pedestrian => Reserve::even(h + pave),
+            RoadKind::Avenue => Reserve::even(h + pave + balance::AVENUE_CYCLE_M),
+            RoadKind::Highway => Reserve::even(h + balance::HIGHWAY_SHOULDER_M),
+        }
     }
 
     /// Road class for priority rules: higher wins (Street, Narrow and
@@ -252,6 +269,71 @@ impl RoadKind {
             RoadKind::Street | RoadKind::Narrow | RoadKind::Pedestrian => 0,
             RoadKind::Avenue => 1,
             RoadKind::Highway => 2,
+        }
+    }
+}
+
+/// The land a road keeps clear: kerb line to centre line on each side of
+/// travel `a -> b`, metres (`RoadKind::reserve`, `RoadSegment::reserve`).
+/// Zoning's first row starts at the kerb line; a building closer than
+/// that stands in the road's way.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Reserve {
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Reserve {
+    /// The reserve every road kept before roads took their real width
+    /// (half a cell each side): roads of older saves keep it until they are
+    /// rebuilt or change kind, so a loaded town keeps its lots.
+    pub const LEGACY: Reserve = Reserve { left: 4.0, right: 4.0 };
+
+    pub const fn even(half: f32) -> Reserve {
+        Reserve {
+            left: half,
+            right: half,
+        }
+    }
+
+    /// Kerb to centre line on the right of travel (`right`) or the left.
+    pub fn side(self, right: bool) -> f32 {
+        if right { self.right } else { self.left }
+    }
+
+    /// Half the reserve's width.
+    pub fn half(self) -> f32 {
+        (self.left + self.right) * 0.5
+    }
+
+    /// How far right of the centre line the middle of the reserve lies.
+    pub fn offset(self) -> f32 {
+        (self.right - self.left) * 0.5
+    }
+
+    /// The wider of the two sides.
+    pub fn max(self) -> f32 {
+        self.left.max(self.right)
+    }
+
+    /// Does this reserve reach beyond `o` on either side?
+    pub fn wider_than(self, o: Reserve) -> bool {
+        self.left > o.left + 0.01 || self.right > o.right + 0.01
+    }
+
+    /// The middle line of the reserve along a centre line `c` (`c` itself
+    /// for an even reserve; else `c` moved `offset` to its right): a road's
+    /// reserve is everything within `half` of it.
+    pub fn band(self, c: &Curve) -> Curve {
+        let o = self.offset();
+        if o.abs() < 1e-4 {
+            return *c;
+        }
+        let n0 = crate::curve::right_of(c.start_dir());
+        let n1 = crate::curve::right_of(c.end_dir());
+        let mv = |p: [f32; 2], n: [f32; 2]| [p[0] + n[0] * o, p[1] + n[1] * o];
+        Curve {
+            p: [mv(c.p[0], n0), mv(c.p[1], n0), mv(c.p[2], n1), mv(c.p[3], n1)],
         }
     }
 }
@@ -286,6 +368,12 @@ pub struct RoadSegment {
     /// Arc-length table of `curve` (derived, rebuilt on load).
     #[serde(skip)]
     pub(crate) arc: ArcTable,
+    /// Laid out under the reserve of saves from before road widths
+    /// ([`Reserve::LEGACY`]): every road of such a save, and the pieces a
+    /// split makes of it, until it is rebuilt or changes kind. Saved in
+    /// extension block 19 (absent: every road).
+    #[serde(skip)]
+    pub legacy_reserve: bool,
 }
 
 impl PartialEq for RoadSegment {
@@ -299,6 +387,7 @@ impl PartialEq for RoadSegment {
             && self.speed_limit == o.speed_limit
             && self.capacity == o.capacity
             && self.load == o.load
+            && self.legacy_reserve == o.legacy_reserve
     }
 }
 
@@ -333,15 +422,33 @@ impl RoadSegment {
             capacity: capacity_for(kind, length),
             load,
             arc,
+            legacy_reserve: false,
+        }
+    }
+
+    /// The land this road keeps clear (see [`RoadKind::reserve`]).
+    pub fn reserve(&self) -> Reserve {
+        if self.legacy_reserve {
+            Reserve::LEGACY
+        } else {
+            self.kind.reserve()
         }
     }
 
     /// Change the kind in place (upgrade / downgrade), keeping length and
-    /// load.
+    /// load. The road takes its new kind's reserve.
     pub fn set_kind(&mut self, kind: RoadKind) {
         self.kind = kind;
+        self.legacy_reserve = false;
         self.speed_limit = curve_speed_limit(kind, &self.curve);
         self.capacity = capacity_for(kind, self.length);
+    }
+
+    /// [`Self::set_kind`] in a network laying roads out with the old reserve
+    /// (`World::use_old_reserves`).
+    pub(crate) fn set_kind_in(&mut self, kind: RoadKind, old_reserves: bool) {
+        self.set_kind(kind);
+        self.legacy_reserve = old_reserves;
     }
 
     /// Replace the centre line (length, speed limit and capacity follow).
@@ -438,7 +545,7 @@ fn capacity_for(kind: RoadKind, length: f32) -> [f32; 2] {
     [c, c]
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RoadNetwork {
     pub nodes: IdMap<NodeId, RoadNode>,
     pub segments: IdMap<SegmentId, RoadSegment>,
@@ -446,11 +553,34 @@ pub struct RoadNetwork {
     pub entry: Option<NodeId>,
     /// Serial the next new segment gets.
     pub next_serial: u64,
+    /// New roads keep the reserve of older saves (`World::use_old_reserves`;
+    /// tests only, not saved, ignored by `==`).
+    #[serde(skip)]
+    pub(crate) old_reserves: bool,
+}
+
+impl PartialEq for RoadNetwork {
+    fn eq(&self, o: &Self) -> bool {
+        self.nodes == o.nodes
+            && self.segments == o.segments
+            && self.entry == o.entry
+            && self.next_serial == o.next_serial
+    }
 }
 
 impl RoadNetwork {
     pub fn new() -> RoadNetwork {
         RoadNetwork::default()
+    }
+
+    /// The reserve a road of `kind` built now keeps (`RoadKind::reserve`;
+    /// the old one in a world laid out as older saves were).
+    pub fn new_reserve(&self, kind: RoadKind) -> Reserve {
+        if self.old_reserves {
+            Reserve::LEGACY
+        } else {
+            kind.reserve()
+        }
     }
 
     pub fn node_pos(&self, n: NodeId) -> [f32; 2] {
@@ -550,9 +680,9 @@ impl RoadNetwork {
     fn add_curve_serial(&mut self, a: NodeId, b: NodeId, kind: RoadKind, curve: Curve, serial: u64) -> SegmentId {
         assert_ne!(a, b, "zero-length segment");
         let curve = curve.with_ends(self.nodes[a].pos, self.nodes[b].pos);
-        let s = self
-            .segments
-            .insert(RoadSegment::with_curve(a, b, kind, curve, serial, [0.0; 2]));
+        let mut seg = RoadSegment::with_curve(a, b, kind, curve, serial, [0.0; 2]);
+        seg.legacy_reserve = self.old_reserves;
+        let s = self.segments.insert(seg);
         self.nodes[a].segments.push(s);
         self.nodes[b].segments.push(s);
         s
@@ -624,6 +754,7 @@ impl RoadNetwork {
         self.nodes[mid].segments.push(s);
         let second = self.add_curve_serial(mid, seg.b, seg.kind, c2, seg.serial);
         self.segments[second].load = seg.load.map(|l| l * (1.0 - frac_a));
+        self.segments[second].legacy_reserve = seg.legacy_reserve;
         mid
     }
 
@@ -645,7 +776,7 @@ impl RoadNetwork {
             2 => {
                 let (s1, s2) = (node.segments[0], node.segments[1]);
                 let (seg1, seg2) = (&self.segments[s1], &self.segments[s2]);
-                if seg1.kind != seg2.kind {
+                if seg1.kind != seg2.kind || seg1.legacy_reserve != seg2.legacy_reserve {
                     return false;
                 }
                 let (end1, end2) = (seg1.other(n), seg2.other(n));

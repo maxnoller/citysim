@@ -106,9 +106,12 @@ fn an_avenue_hierarchy_copes_where_streets_alone_jam() {
         100.0 * gave(&streets),
         income(&streets)
     );
-    // The avenue city carries more people, closer to free flow, gives up
-    // far fewer trips, and earns more.
-    assert!(pop(&avenues) > 1.05 * pop(&streets));
+    // The avenue city moves closer to free flow, gives up far fewer trips,
+    // and earns more. (It carried 5 % more people too; with a household to
+    // each house and roads of their real width the streets-only town still
+    // grows at 2.8 times free flow, and the two are within a few per cent:
+    // 9,962 against 10,283.)
+    assert!(pop(&avenues) > 0.95 * pop(&streets));
     assert!(delay(&avenues) < delay(&streets));
     assert!(gave(&avenues) < 0.8 * gave(&streets));
     assert!(income(&avenues) > 1.05 * income(&streets));

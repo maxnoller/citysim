@@ -118,7 +118,7 @@ fn cut(w: &mut World) -> Vec<BuildingId> {
     let ids: Vec<BuildingId> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.footprint.rect().min.x >= 18)
+        .filter(|(_, b)| b.center()[0] >= 18.0 * CELL_SIZE)
         .map(|(id, _)| id)
         .collect();
     assert!(ids.len() > 20, "{}", ids.len());
@@ -193,7 +193,8 @@ fn buildings_cut_off_for_good_are_abandoned_after_the_grace_period() {
         );
         // The zoning stays; the buildings near the stub are untouched.
         assert!(!w.buildings.is_empty());
-        assert_eq!(w.grid_view().get(c(30, 127)).unwrap().zone, Some(Zone::Residential));
+        let at = zoning::cell_at(&w, c(30, 126).center()).expect("a cell beside the road");
+        assert_eq!(w.zoning.cell(at).unwrap().zone, Some(Zone::Residential));
     }
 }
 

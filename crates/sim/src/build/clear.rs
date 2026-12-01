@@ -64,7 +64,8 @@ impl World {
     /// way), in id order. Which of them give way:
     /// `Building::gives_way_to_roads`.
     pub fn buildings_in_reserve(&self, curve: &Curve, kind: RoadKind) -> Vec<BuildingId> {
-        buildings_near(self, curve, reserve_reach(kind))
+        let r = self.roads.new_reserve(kind);
+        buildings_near(self, &r.band(curve), reserve_reach(r))
             .into_iter()
             .map(|x| x.0)
             .collect()
@@ -85,8 +86,8 @@ pub(super) fn nearest_of(list: &[(BuildingId, f32, [f32; 2])]) -> Option<(Buildi
 
 /// How near a building may come to a road's centre line before it stands
 /// in the road's reserve.
-pub(super) fn reserve_reach(kind: RoadKind) -> f32 {
-    kind.reserve_half_width_m() - 0.05
+pub(super) fn reserve_reach(r: crate::Reserve) -> f32 {
+    r.half() - 0.05
 }
 
 /// Buildings in the reserve a road of `kind` needs along `c`: added to
@@ -95,11 +96,11 @@ pub(super) fn reserve_reach(kind: RoadKind) -> f32 {
 pub(crate) fn clear_way(
     world: &World,
     c: &Curve,
-    kind: RoadKind,
+    r: crate::Reserve,
     clear: bool,
     clears: &mut Vec<BuildingId>,
 ) -> Result<(), CommandError> {
-    let near = buildings_near(world, c, reserve_reach(kind));
+    let near = buildings_near(world, &r.band(c), reserve_reach(r));
     let stays: Vec<(BuildingId, f32, [f32; 2])> = near
         .iter()
         .copied()
@@ -144,12 +145,13 @@ pub(crate) fn reserve_intrusion(world: &World, poly: &[[f32; 2]; 4]) -> (f32, [f
         .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
     let mut worst = (f32::NEG_INFINITY, [0.0, 0.0]);
     for (_, seg) in world.roads.segments.iter() {
-        let reach = seg.kind.reserve_half_width_m();
+        let res = seg.reserve();
+        let reach = res.half();
         let (lo, hi) = seg.curve.bounds();
         if blo[0] > hi[0] + reach || bhi[0] < lo[0] - reach || blo[1] > hi[1] + reach || bhi[1] < lo[1] - reach {
             continue;
         }
-        let pts = seg.curve.flatten(0.05);
+        let pts = res.band(&seg.curve).flatten(0.05);
         for w in pts.windows(2) {
             let mut d = point_polygon_dist(w[0], poly);
             for k in 0..4 {
@@ -222,7 +224,9 @@ pub(crate) fn shortened(world: &World, id: BuildingId, curves: &[Curve], kind: R
     let b = world.buildings.get(id)?;
     let fp = b.footprint;
     let l = world.zoning.lattice(fp.lattice)?;
-    let reach = reserve_reach(kind);
+    let r = world.roads.new_reserve(kind);
+    let reach = reserve_reach(r);
+    let curves: Vec<Curve> = curves.iter().map(|c| r.band(c)).collect();
     let built = balance::BUILT_DEPTH as i32;
     for k in (built..fp.size[1] as i32).rev() {
         let (min, max) = front_rows(&fp, b.facing, k);

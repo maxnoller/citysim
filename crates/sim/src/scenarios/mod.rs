@@ -128,8 +128,15 @@ pub fn add_industry_land(w: &mut World) {
 /// middle north-south street, giving traffic alternatives to the one
 /// junction.
 pub fn add_connections(w: &mut World) {
-    road(w, (EAST_X, NORTH_RIBS[4]), (EAST_X, SOUTH_RIBS[4]));
-    road(w, (50, NORTH_RIBS[4]), (50, SOUTH_RIBS[4]));
+    // Through what grew beside the line (a street is wider than the row of
+    // cells the line was kept clear by).
+    for x in [EAST_X, 50] {
+        let _ = w.apply(Command::Clearing(Box::new(Command::BuildRoad {
+            from: Cell::new(x, NORTH_RIBS[4]),
+            to: Cell::new(x, SOUTH_RIBS[4]),
+            kind: RoadKind::Street,
+        })));
+    }
 }
 
 /// Rescue a streets-only grid city: upgrade the built streets on the lines
@@ -235,7 +242,7 @@ impl Layout {
 }
 
 /// Block rows of the progressive grid on each side of the trunk `y = 128`.
-pub const GRID_ROWS: i32 = 10;
+pub const GRID_ROWS: i32 = 12;
 /// The first `TOWN_ROWS` rows from the trunk are town blocks `TOWN_ROW_H`
 /// cells deep (centre line to centre line: 80 m x 64 m blocks, lots three or
 /// four rows deep, so a perimeter block has its courtyard); the rows beyond
@@ -361,8 +368,10 @@ impl GridPlayer {
         use Zone::{Commercial as C, Industrial as I, Residential as R};
         // The zone of each block row, from the trunk outwards: housing next
         // to a row of jobs everywhere.
-        const NORTH: [Zone; GRID_ROWS as usize] = [R, I, R, R, C, R, R, I, R, C];
-        const SOUTH: [Zone; GRID_ROWS as usize] = [R, C, R, I, I, R, I, C, R, I];
+        // (The two outermost rows, houses, came with roads of their real
+        // width (#138): the ten before them no longer hold 20,000.)
+        const NORTH: [Zone; GRID_ROWS as usize] = [R, I, R, R, C, R, R, I, R, C, R, R];
+        const SOUTH: [Zone; GRID_ROWS as usize] = [R, C, R, I, I, R, I, C, R, I, R, R];
         let mut lists: [Vec<(i64, Block)>; 6] = Default::default();
         for j in 0..GRID_COLS {
             for row in 0..GRID_ROWS {
