@@ -22,7 +22,7 @@ visibility ranges, extraction, batching), and the card's memory follows the mesh
 machine, software renderer included, so a change is held to them before the owner's card sees it.
 `scripts/frame-budget.sh [BASE [HEAD]]` builds both commits (each in a worktree of its own), runs the release game
 windowless on the avenue city of 20,000 residents (`hierarchy`, seed 3) on High with the simulation paused, a small
-image, 250 frames, and `scripts/frame-budget.py` prints the table from the benchmark's `budget` section
+image, 600 frames (a software renderer held to three threads and 256-texel shadow maps), and `scripts/frame-budget.py` prints the table from the benchmark's `budget` section
 (`CITYSIM_BENCH` writes it in every report):
 
 | figure, per 1,000 residents | budget | before #86 (7a66954) | `main` before this budget (b4bc77f) | with it |

@@ -33,13 +33,45 @@ def load(name):
         return json.load(f)
 
 
+def budget(name, j):
+    """The report's budget section, or the same figures from an older
+    report's counts and frame CSV (a commit from before the section; its
+    mesh memory then counts every GPU-only mesh ever built)."""
+    if j is None:
+        return None
+    if "budget" in j:
+        return j["budget"]
+    k = max(j.get("population", 0), 1) / 1000.0
+    main, parts = 0.0, {}
+    path = os.path.join(out, name + ".frames.csv")
+    if os.path.exists(path):
+        import csv
+
+        rows = list(csv.DictReader(open(path)))
+        n = max(len(rows), 1)
+        main = sum(float(r["main_ms"]) for r in rows) / n
+        for p in ("pre", "input", "tools", "sim_cmds", "render_set", "post"):
+            col = "main_" + p
+            if rows and col in rows[0]:
+                parts[p] = sum(float(r[col]) for r in rows) / n
+    return {
+        "residents": j.get("population", 0),
+        "entities_per_1k": j["entities"] / k,
+        "mesh_entities_per_1k": j["mesh_entities"] / k,
+        "mesh_assets_per_1k": j["mesh_assets"] / k,
+        "mesh_mb_per_1k": j["mesh_mb"] / k,
+        "main_ms": main,
+        "main_parts": parts,
+    }
+
+
 head = load("head")
 base = load("base")
-if head is None or "budget" not in head:
-    print(f"no report with a budget in {out}/head.json")
+hb = budget("head", head)
+bb = budget("base", base)
+if hb is None:
+    print(f"no report in {out}/head.json")
     sys.exit(1)
-hb = head["budget"]
-bb = base.get("budget") if base else None
 fail = False
 print(f"{'figure':<26} {'budget':>9} {'base':>9} {'head':>9}  result")
 for k, limit in BUDGET.items():

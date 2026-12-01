@@ -26,7 +26,7 @@ head=${2:-}
 work=${FRAME_BUDGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/citysim/frame-budget}
 out=${FRAME_BUDGET_OUT:-/tmp/citysim-budget-$(date +%Y%m%d-%H%M%S)}
 pop=${FRAME_BUDGET_POP:-20000}
-frames=${FRAME_BUDGET_FRAMES:-250}
+frames=${FRAME_BUDGET_FRAMES:-600}
 mkdir -p "$out" "$work"
 
 # The checkout to run commit $1 in ("" = this one), built.
@@ -55,7 +55,9 @@ run() {
     local tmp
     tmp=$(mktemp -d)
     echo "+ $name: $tree" >&2
-    (cd "$tree" && env CITYSIM_DEMO=hierarchy CITYSIM_SEED=3 CITYSIM_DEMO_POP="$pop" CITYSIM_GFX_QUALITY=high \
+    # (A software renderer is held to three threads and small shadow maps:
+    # the main thread's work does not change, its times steady.)
+    (cd "$tree" && env LP_NUM_THREADS="${LP_NUM_THREADS:-3}" CITYSIM_BENCH_SHADOW_MAP=256 CITYSIM_DEMO=hierarchy CITYSIM_SEED=3 CITYSIM_DEMO_POP="$pop" CITYSIM_GFX_QUALITY=high \
         CITYSIM_BENCH_SIZE=320x180 CITYSIM_BENCH_WARMUP=60 CITYSIM_BENCH_FRAMES="$frames" CITYSIM_BENCH_PAUSED=1 \
         CITYSIM_CONFIG_DIR="$tmp" CITYSIM_BENCH="$out/$name.json" target/release/citysim >"$out/$name.log" 2>&1) ||
         echo "  $name FAILED (see $out/$name.log)" >&2
