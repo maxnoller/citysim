@@ -338,7 +338,7 @@ fn a_home_on_a_bend_comes_back_after_its_road_is_rebuilt() {
 
 #[test]
 fn roads_and_buildings_of_an_area_come_back_together() {
-    let mut w = town();
+    let w = town();
     // The fullest home whose stretch of road can be built again.
     let mut homes: Vec<(usize, BuildingId)> = w
         .buildings

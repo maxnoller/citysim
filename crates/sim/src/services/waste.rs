@@ -241,7 +241,7 @@ fn ensure_streets(world: &mut World) {
             .any(|a| p[0] >= a.0[0] - pad && p[0] <= a.1[0] + pad && p[1] >= a.0[1] - pad && p[1] <= a.1[1] + pad)
     };
     let mut again: Vec<(BuildingId, Option<SegmentId>)> = Vec::new();
-    for (&id, _) in world.services.waste.seg_of.iter() {
+    for &id in world.services.waste.seg_of.keys() {
         if !world.buildings.contains_key(id) {
             again.push((id, None));
         }
