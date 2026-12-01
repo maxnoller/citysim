@@ -236,6 +236,16 @@ z-fight. Tests live in files of their own:
   within `parked::MERGE_MS` a frame, and only within `parked::MAKE_M` of the camera (beyond the cut-off nothing is
   drawn; a far chunk is redone when the camera comes near). Coming into the band, at most 60 buildings and 400 parked cars become entities a frame,
   nearest first. Without a camera (tests) every chunk is drawn as entities.
+- **What casts a shadow, at which distance.** Every cascade of the sun's shadow draws its casters again, so small
+  things do not cast:
+  - buildings (near, middle and distant models, merged chunks), road chunks (surfaces, kerbs, lamps, street trees,
+    bus shelters), junction furniture (signal poles, signs), yards (both levels: hedges, walls, sheds, trees), trees,
+    moving cars and people cast at every distance they are drawn;
+  - parked cars cast only as middle models (to 220-250 m); their distant models and merged chunks do not;
+  - small street furniture (benches, bins, bollards, cycle stands, columns, parking signs) does not cast (it is drawn
+    only within about 150-370 m anyway);
+  - haze, spoilt ground, field maps, zones, lamp light pools, signal lenses, smoke and highlights never cast.
+  Dormers and other small parts of a building cast with it: they are in its model's mesh.
 - **Near models are let go when unused** (`buildings::evict_models`, every 2 s): the near meshes of models no
   building within the near reach plus 60 m has had for `KEEP_S` (60 s, and at least 3,600 frames: a slow frame rate
   does not let them go sooner), keeping at most `NEAR_KEPT` (120) of those not near now, the most recently used (they

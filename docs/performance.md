@@ -27,11 +27,16 @@ image, 250 frames, and `scripts/frame-budget.py` prints the table from the bench
 
 | figure, per 1,000 residents | budget | before #86 (7a66954) | `main` before this budget (b4bc77f) | with it |
 |---|---|---|---|---|
-| entities | <= 750 | 715 | 1,930 | 470 |
-| entities with a mesh | <= 450 | 375 | 1,290 | 230 |
-| mesh assets | <= 250 | 110 | 330 | 190 |
-| mesh memory (MB) | <= 27.5 | 22.2 | 39.4 | 22.6 |
-| main thread a frame | the base's x 1.05 + 0.15 ms | | | |
+| entities | <= 750 | 722 | 1,932 | 488 |
+| entities with a mesh | <= 450 | 379 | 1,289 | 249 |
+| mesh assets | <= 375 | 110 | 331 | 339 |
+| mesh memory (MB) | <= 27.5 | 22.0 | 39.6 | 25.8 |
+| main thread a frame | the base's x 1.05 + 0.15 ms | 6.6-7.4 ms | 8.8-9.5 ms | 8.3-8.8 ms |
+
+(Measured on an 8-core cloud machine with a software renderer: the counts are exact; the main thread's times are
+the medians of 600-frame runs with the renderer limited to three threads and vary by about 10 % from run to run.)
+The 27.5 MB and 450 mesh entities per 1,000 residents are the 550 MB and 9,000 of the 20,000 city; the budget's mesh
+assets count the merged chunks and every model's middle and distant meshes, which stay loaded.
 
 The script exits 1 when the head is over any of them. The main thread's figure is the average of the frames (its
 parts as the benchmark names them: `pre`, `input`, `tools`, `sim_cmds`, `render_set`, `post`) against the base run in

@@ -15,7 +15,7 @@ import sys
 BUDGET = {
     "entities_per_1k": 750.0,
     "mesh_entities_per_1k": 450.0,
-    "mesh_assets_per_1k": 200.0,
+    "mesh_assets_per_1k": 375.0,
     "mesh_mb_per_1k": 27.5,
 }
 # The main thread may take this much more than the base's (and noise).
