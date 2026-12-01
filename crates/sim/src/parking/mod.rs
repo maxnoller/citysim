@@ -334,7 +334,7 @@ pub struct Parking {
     pub index: KerbIndex,
     /// Lot spaces by building, with what they were worked out from (derived), and the buildings by where their lot
     /// looks for its street.
-    lots: BTreeMap<BuildingId, LotEntry>,
+    lots: crate::side::SideTable<BuildingId, LotEntry>,
     lot_grid: LotGrid,
     /// Bumped whenever a car parks or leaves (renderers).
     pub version: u64,
@@ -607,7 +607,7 @@ fn update_local(world: &mut World) -> Option<Touched> {
 
 /// Forget the lot spaces worked out for building `b`.
 fn forget_lot(p: &mut Parking, b: BuildingId) {
-    if let Some(e) = p.lots.remove(&b) {
+    if let Some(e) = p.lots.remove(b) {
         let k = lot_bucket(e.front);
         if let Some(ids) = p.lot_grid.get_mut(&k) {
             ids.remove(&b);
@@ -620,7 +620,7 @@ fn forget_lot(p: &mut Parking, b: BuildingId) {
 
 /// Remember the lot spaces of building `b`.
 fn remember_lot(p: &mut Parking, b: BuildingId, e: LotEntry) -> Option<LotEntry> {
-    let old = p.lots.remove(&b);
+    let old = p.lots.remove(b);
     if let Some(o) = &old {
         let k = lot_bucket(o.front);
         if let Some(ids) = p.lot_grid.get_mut(&k) {
@@ -655,7 +655,7 @@ pub(crate) fn ensure(world: &mut World) {
             let _ = world.changes_since(&mut index.areas);
             world.parking.index = index;
             // Lot spaces follow the kerb bays in front of them.
-            world.parking.lots.clear();
+            world.parking.lots = Default::default();
             world.parking.lot_grid.clear();
             world.parking.buildings_checked = 0;
             if rebuilt {
@@ -697,8 +697,8 @@ pub(crate) fn ensure(world: &mut World) {
         let gone: Vec<BuildingId> = world
             .parking
             .lots
-            .keys()
-            .copied()
+            .iter()
+            .map(|(b, _)| b)
             .filter(|&b| !world.buildings.contains_key(b))
             .collect();
         for &b in &gone {
@@ -709,7 +709,7 @@ pub(crate) fn ensure(world: &mut World) {
         for id in ids {
             let b = &world.buildings[id];
             let sig = lot_sig(b);
-            if world.parking.lots.get(&id).is_some_and(|e| e.sig == sig) {
+            if world.parking.lots.get(id).is_some_and(|e| e.sig == sig) {
                 continue;
             }
             let e = LotEntry {
@@ -920,7 +920,7 @@ fn last_pos(world: &World, s: SpotKey) -> Option<[f32; 2]> {
 /// The spaces on building `b`'s lot: those its model draws (a driveway, marked bays), then a car park in the yard of
 /// a shop (up to `WORK_YARD_ROWS` rows) or a works (its first row). Car centre and heading.
 pub fn lot_spots(world: &World, b: BuildingId) -> Vec<([f32; 2], f32)> {
-    match world.parking.lots.get(&b) {
+    match world.parking.lots.get(b) {
         Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.clone(),
         _ => compute_lot_spots(world, b),
     }
@@ -960,7 +960,7 @@ pub fn garage_spaces(b: &crate::Building) -> usize {
 fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
     let n = visible_len(world, b);
     if k < n {
-        return match world.parking.lots.get(&b) {
+        return match world.parking.lots.get(b) {
             Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.get(k).copied(),
             _ => compute_lot_spots(world, b).get(k).copied(),
         };
@@ -976,7 +976,7 @@ fn lot_spot(world: &World, b: BuildingId, k: usize) -> Option<([f32; 2], f32)> {
 
 /// Spaces on building `b`'s lot one can see (drawn by its model or in its yard).
 fn visible_len(world: &World, b: BuildingId) -> usize {
-    match world.parking.lots.get(&b) {
+    match world.parking.lots.get(b) {
         Some(e) if world.buildings.get(b).is_some_and(|x| lot_sig(x) == e.sig) => e.spots.len(),
         _ => compute_lot_spots(world, b).len(),
     }
@@ -1862,7 +1862,7 @@ pub(crate) fn check_index(world: &World) -> Result<(), String> {
     if ix.grid.iter().map(|l| l.len()).sum::<usize>() != ix.by_key.len() {
         return Err("spaces listed in buckets and by key differ".into());
     }
-    for (&b, e) in &p.lots {
+    for (b, e) in p.lots.iter() {
         let Some(bb) = world.buildings.get(b) else {
             return Err(format!("lot spaces kept for {b:?}, which is gone"));
         };
@@ -1873,7 +1873,7 @@ pub(crate) fn check_index(world: &World) -> Result<(), String> {
             return Err(format!("lot of {b:?} not found by its front"));
         }
     }
-    if p.lot_grid.values().map(|ids| ids.len()).sum::<usize>() != p.lots.len() {
+    if p.lot_grid.values().map(|ids| ids.len()).sum::<usize>() != p.lots.iter().count() {
         return Err("lots by front and lot spaces differ".into());
     }
     if p.occ_ok {
