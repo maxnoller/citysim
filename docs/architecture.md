@@ -152,6 +152,7 @@ every structure kept this way with one made afresh.
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
                                    | postcard((19, ExtensionV19)) optional; older readers ignore trailing bytes
+                                   | (postcard((20, ExtensionV20)) instead on a map larger than the standard one)
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
 ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
@@ -159,6 +160,7 @@ ExtensionV16 { v14: ExtensionV14 { .. }, services, service lines }   (15 is not 
 ExtensionV17 { v16: ExtensionV16 { .. }, fields, happiness (surroundings, health), statistics' extra parts }
 ExtensionV18 { v17: ExtensionV17 { .. }, face_lattices, band_links }
 ExtensionV19 { v18: ExtensionV18 { .. }, roads that keep the old reserve }
+ExtensionV20 { v19: ExtensionV19 { .. }, map_cells }   (written for larger maps only)
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
@@ -170,7 +172,22 @@ ExtensionV19 { v18: ExtensionV18 { .. }, roads that keep the old reserve }
   block 17 the fields (air, noise, ground, land value), residents' surroundings and health
   block 18 which lattices are block grids and how their bands join
   block 19 the roads laid out under the reserve of saves from before road widths
+  block 20 the map's size (larger maps only)
 ```
+
+#### The map's size
+
+`World::map` (`MapSize`, 256 to 1,536 cells a side) is set when a world is made (`World::new_on`) or loaded, and
+copied to where structures need it without the world (`World::set_map`: `RoadNetwork::map`, `Fields::map`,
+`Derived::map`; none is saved). What changed shape for it, once:
+- whole-map arrays became sized by the world's map (`Derived`'s access tiles, the walking network's and the kerb
+  index's 32 m buckets, `grid::GridView`, the fields' and the connected land's pieces): the same counts as before on
+  the standard map, so their clamping at the edges is unchanged;
+- the road cell index keeps only the cells that hold a road (a road edit moves only the changed segments);
+- `blocks::index`'s tiles and mask, and `spatial`'s indices, keep only the tiles with something in them (the
+  spatial indices clamp at the largest map: every query there is followed by an exact test);
+- the highway stub enters at the middle of the west edge; the scripted towns laid out by cells follow it
+  (`scenarios::layout_offset`), those drawn with curves stay on the standard map.
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.
 - **Version 5** is refused.

@@ -77,14 +77,17 @@ decision (`europe-*` stages), the map size follows them.
 
 ### Terrain, cells, coordinates
 
-- **Cells**: 2.36 million world cells. Whole-map arrays exist today (`Derived::conn_world`, the road cell index's CSR
-  table over `MAP_CELLS²`, `grid::TILES`, `blocks::Mask`, `walk` buckets); at 1,536² they cost 2-10 MB each and,
-  where an edit rebuilds them (the road index's counting sort, `ensure_zoning`), 2-5 ms. They become per-piece (2.2).
+- **Cells**: 2.36 million world cells. Since stage 2 (#95) the map's size is the world's (`World::map`, saved in block
+  20); the road cell index and the block and spatial tiles keep only what holds something, the other whole-map arrays
+  are sized by the world's map and none is made again whole on an edit (`docs/architecture.md`, "The map's size").
 - **Coordinates**: sim metres in `f32`. The spacing of `f32` is 0.24 mm at 2 km, 0.49 mm at 6 km and 0.98 mm at 12 km,
-  while `geom::POS_EPS`, the tolerance of "same position" and "on a segment", is 1 mm. At 12 km two positions one step
-  apart are as far apart as the tolerance: node matching and splitting would fail at the far side of the map. Either
-  positions become piece-local (`i16` piece and `f32` within its 512 m: 0.03 mm spacing) or the tolerance grows to
-  5 mm with the map. The determinism rules are unaffected either way (`libm`, fixed order). The renderer works in
+  while `geom::POS_EPS`, the tolerance of "same position" and "on a segment", is 1 mm. Measured (`examples/precision`:
+  a street grid, curves crossing streets and each other, a T onto a curve's middle, part of a curve removed, a short
+  street split twice and 300 random curved streets, laid at 0.06, 1, 2, 4, 6, 8.3, 10.5 and 11.3 km on the largest
+  map): the same graph at every site with the 1 mm tolerance, so nothing failed. Built: positions stay `f32` with a
+  tolerance that scales (`geom::pos_eps`, three units in the last place, never below 1 mm: unchanged up to 2.8 km,
+  4.4 mm at 12.3 km) as a margin for what the measurement did not try; piece-local positions are not needed for
+  these maps. The determinism rules are unaffected (`libm`, fixed order). The renderer works in
   `f32` too (Bevy's `Transform`); at 12.5 km that is 1 mm, enough for drawing (jitter starts at tens of km).
 - **Terrain**: flat today, one river (`gfx/water.rs`). A larger map is the place for a heightfield per piece; it is
   not needed for the scale itself and is left out of the stages.

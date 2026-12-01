@@ -36,12 +36,20 @@ modules are directories with submodules, re-exported at the old paths.
 
 ## Map, coordinates and time
 
-- The map is `MAP_CELLS` (256) cells square of `CELL_SIZE` (8 m), `MAP_SIZE_M` = 2,048 m. Cell `(x, y)` has its centre
-  at `((x + 0.5) * 8, (y + 0.5) * 8)` m. Sim `(x, y)` is Bevy `(x, 0, y)`.
+- The map is `World::map` (`MapSize`) cells square of `CELL_SIZE` (8 m): the standard map `MapSize::STANDARD` is
+  `MAP_CELLS` (256) cells, `MAP_SIZE_M` = 2,048 m; a new world may be larger (`World::new_on(seed, map)`, a multiple of
+  64 cells from 256 to `MapSize::MAX_CELLS` 1,536, `MapSize::CHOICES` 2 to 12 km). Every index, check and bound
+  follows the world's size (`MapSize::contains`, `Cell::in_map`, `CellRect::clamp_to`); `MAP_CELLS` and `MAP_SIZE_M`
+  mean the standard map only. Cell `(x, y)` has its centre at `((x + 0.5) * 8, (y + 0.5) * 8)` m. Sim `(x, y)` is
+  Bevy `(x, 0, y)`.
+- Positions are `f32` metres everywhere. "The same position" and "on a segment" (`geom::same_pos`, `on_segment`)
+  allow `geom::pos_eps`: 1 mm (`POS_EPS`) up to 2.8 km from the origin, three units in the last place beyond (4.4 mm at
+  12.3 km). `examples/precision.rs` lays the same road work at 0.06 to 11.3 km on the largest map and finds the same
+  graph everywhere.
 - Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
   are `atan2(dy, dx)` in sim axes.
-- A new world has a highway stub entering at the middle of the west edge, cells `(0, 128)..=(11, 128)`
-  (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
+- A new world has a highway stub entering at the middle of the west edge (`World::highway_entry_cell`), cells
+  `(0, 128)..=(11, 128)` on the standard map (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
@@ -1363,7 +1371,10 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 19 (`EXTENSION_VERSION`). Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 19 for the standard map and block 20
+  (`EXTENSION_VERSION`) for a larger one: 20 is 19 plus the map's size in cells; a save without it is of the standard
+  map, so a save of the standard map stays byte for byte what it was and older builds load it whole. The load reads
+  the size first (`save::map_of`), before anything is checked against the map. Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
