@@ -71,7 +71,7 @@ pub fn vehicle_body(world: &World, id: VehicleId) -> Body {
 /// its rear to its front, both on its way; see the module docs). The one
 /// rule for where a body is: the overlap checks use it, and renderers draw
 /// the body there.
-pub fn body_pose(world: &World, v: &traffic::Vehicle) -> ([f32; 2], [f32; 2]) {
+pub fn body_pose(world: &World, id: VehicleId, v: &traffic::Vehicle) -> ([f32; 2], [f32; 2]) {
     let half = body_of(v.class).half_len;
     if let Some(jm) = &v.junction
         && let Some(m) = world
@@ -107,12 +107,42 @@ pub fn body_pose(world: &World, v: &traffic::Vehicle) -> ([f32; 2], [f32; 2]) {
         geom::add2(p.pos, geom::scale2(p.dir, x - inside))
     };
     let f = point(half, towards(v.lane_shift, spread));
-    let r = point(-half, towards(v.lane_shift, -spread));
+    let mut r = point(-half, towards(v.lane_shift, -spread));
+    // Just out of a box with its tail still in it: the tail is on the
+    // movement it left (#28), not straight back along the lane.
+    if v.lane_shift == 0.0
+        && let Some((m, start)) = left_movement(world, id, v)
+        && v.progress - half < start
+    {
+        r = m.point_ext(m.length - (start - (v.progress - half)));
+    }
     let fallback = seg.pose_dir(v.forward, v.progress.clamp(0.0, seg.length), 0.0).dir;
     (
         [(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5],
         geom::unit_or(geom::sub(f, r), fallback),
     )
+}
+
+/// The movement vehicle `v` last left a box by, if it led onto the lane it
+/// is on, and where that lane starts (the box's end on it).
+fn left_movement<'a>(
+    world: &'a World,
+    id: VehicleId,
+    v: &traffic::Vehicle,
+) -> Option<(&'a crate::junction::Movement, f32)> {
+    let (who, node, m) = world.cache.left_box.get(key_index(id)).copied().flatten()?;
+    let s = v.segment?;
+    let seg = world.roads.segments.get(s)?;
+    if who != id || node != if v.forward { seg.a } else { seg.b } {
+        return None;
+    }
+    let j = world.traffic.junction_states.get(node)?;
+    let a = j.arm_of(s)?;
+    let mv = j
+        .movements
+        .get(m as usize)
+        .filter(|mv| mv.to_arm as usize == a && mv.to_lane == v.lane)?;
+    Some((mv, j.arms[a].setback))
 }
 
 /// Below this speed a lane change's yaw stops growing, m/s.

@@ -254,7 +254,8 @@ fn a_ring_never_swallows_its_neighbour_and_refuses_with_a_reason() {
         matches!(sizes[R::Large as usize].1, Err(RingProblem::NeighbourTooClose { .. })),
         "{sizes:?}"
     );
-    // Two arms: no roundabout; and nothing to take away.
+    // Two arms (a bend): a ring fits (#135); with none there, nothing to
+    // take away.
     let mut w = new_world();
     w.apply(Command::BuildCurve {
         curve: Curve::straight([400.0, 400.0], [500.0, 400.0]),
@@ -267,13 +268,12 @@ fn a_ring_never_swallows_its_neighbour_and_refuses_with_a_reason() {
     })
     .unwrap();
     let bend = w.roads.node_at([500.0, 400.0]).unwrap();
-    assert_eq!(
+    assert!(
         w.preview(&Command::SetRoundabout {
             node: bend,
-            size: Some(R::Small)
+            size: Some(R::Mini)
         })
-        .unwrap_err(),
-        CommandError::Roundabout(RingProblem::TooFewArms)
+        .is_ok()
     );
     assert_eq!(
         w.preview(&Command::SetRoundabout { node: bend, size: None })
@@ -879,4 +879,94 @@ fn rings_built_under_traffic_leave_no_body_inside_another() {
             seed + 1
         );
     }
+}
+
+/// Where two roads join, a bend or straight on, a ring fits too (#135): a
+/// turning circle or traffic calming. Cars pass it both ways, round the
+/// island, and none gives up; a dead end still takes none.
+#[test]
+fn a_ring_fits_where_two_roads_join_and_traffic_passes_it() {
+    // Straight on where an avenue becomes a street; bends of streets.
+    for (bend, size, kinds) in [
+        (0.0f32, R::Medium, [RoadKind::Avenue, RoadKind::Street]),
+        (40.0, R::Small, [RoadKind::Street; 2]),
+        (25.0, R::Mini, [RoadKind::Street; 2]),
+    ] {
+        let mut w = new_world();
+        let hub = [900.0, 700.0];
+        let d = dir(bend);
+        let (a, b) = (at(hub, -220.0, 0.0), at(hub, d[0] * 220.0, d[1] * 220.0));
+        for (c, kind) in [Curve::straight(a, hub), Curve::straight(hub, b)]
+            .into_iter()
+            .zip(kinds)
+        {
+            w.apply(Command::BuildCurve { curve: c, kind }).expect("road");
+        }
+        let n = w.roads.node_at(hub).expect("the joint");
+        assert_eq!(w.roads.nodes[n].segments.len(), 2);
+        set(&mut w, n, size).unwrap_or_else(|e| panic!("{size:?} at a joint: {e}"));
+        assert_eq!(roundabout::roundabout(&w, n), Some(size));
+        let given_up = w.traffic.stuck_removed;
+        for t in 0..(5 * 60 * 20) {
+            if t % 80 == 0 && t < 3 * 60 * 20 {
+                let near_b = at(b, -d[0] * 10.0, -d[1] * 10.0);
+                traffic::debug_request(&mut w, at(a, 10.0, 0.0), near_b);
+                traffic::debug_request(&mut w, near_b, at(a, 10.0, 0.0));
+            }
+            w.step();
+        }
+        assert_eq!(w.traffic.stuck_removed, given_up, "{size:?}: cars gave up at the ring");
+        assert!(
+            w.vehicles.len() < 6,
+            "{size:?}: {} cars still on the way",
+            w.vehicles.len()
+        );
+    }
+    // A dead end: no ring.
+    let mut w = new_world();
+    let e = [900.0, 400.0];
+    w.apply(Command::BuildCurve {
+        curve: Curve::straight(e, at(e, 200.0, 0.0)),
+        kind: RoadKind::Street,
+    })
+    .unwrap();
+    let n = w.roads.node_at(e).unwrap();
+    assert_eq!(
+        set(&mut w, n, R::Small),
+        Err(CommandError::Roundabout(RingProblem::TooFewArms))
+    );
+}
+
+/// The highway's end, where a new game's first road leaves it, takes a
+/// grand roundabout (#135), and traffic from the highway runs through it.
+#[test]
+fn a_grand_ring_fits_where_the_highway_meets_the_first_road() {
+    let mut w = new_world();
+    let end = World::highway_entry_cell()
+        .offset(balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    w.apply(Command::BuildCurve {
+        curve: Curve::straight(end, at(end, 400.0, 0.0)),
+        kind: RoadKind::Avenue,
+    })
+    .expect("the first road");
+    let n = w.roads.node_at(end).expect("the highway's end");
+    assert_eq!(w.roads.nodes[n].segments.len(), 2);
+    assert_eq!(
+        set(&mut w, n, R::Large),
+        Err(CommandError::Roundabout(RingProblem::Highway)),
+        "only a grand ring where the highway meets the town"
+    );
+    set(&mut w, n, R::Grand).expect("a grand ring at the highway's end");
+    let entry = w.roads.nodes[w.roads.entry.unwrap()].pos;
+    let given_up = w.traffic.stuck_removed;
+    for t in 0..(5 * 60 * 20) {
+        if t % 60 == 0 && t < 3 * 60 * 20 {
+            traffic::debug_request(&mut w, at(entry, 4.0, 0.0), at(end, 390.0, 0.0));
+            traffic::debug_request(&mut w, at(end, 390.0, 0.0), at(entry, 4.0, 0.0));
+        }
+        w.step();
+    }
+    assert_eq!(w.traffic.stuck_removed, given_up, "cars gave up at the gateway ring");
+    assert!(w.vehicles.len() < 8, "{} cars still on the way", w.vehicles.len());
 }

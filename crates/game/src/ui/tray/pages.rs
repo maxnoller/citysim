@@ -1,10 +1,10 @@
-//! The pages of the drawer: roads, zones, junctions, services, maps.
+//! The pages of the drawer: roads (its junction mode a page of its own), zones, services, maps.
 
 use super::*;
 
 pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &MaterialNode<PlateMaterial>) {
     page(p, Page::Road, |pg| {
-        title_block(pg, fonts, "Roads", "5 types", true);
+        title_block(pg, fonts, "Roads", "6 types", true);
         pg.spawn(layout(Node {
             column_gap: px(8),
             ..default()
@@ -55,95 +55,39 @@ pub(super) fn road_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
                     |pc| road_pic(pc, lanes),
                 );
             }
-            // Not for building yet: left out of the compact drawer, which has no room for it.
-            let highway = item(
-                items,
-                fonts,
-                UiAction::None,
-                "Highway",
-                Tooltip::new(
-                    "Highway",
-                    "Three lanes each way. Only the highway into town exists; you can't build more yet.",
+            // The highway and its ramps (#115): left out of the compact drawer, which has no room for them.
+            let _ = hatch;
+            for (kind, lanes, desc) in [
+                (
+                    RoadChoice::Highway,
+                    6,
+                    "Two lanes each way at 100 km/h, no pavements: build it on from where it enters the map. Nothing \
+                     grows beside it but noise.",
                 ),
-                Some(hatch),
-                Text::new(""),
-                |pc| road_pic(pc, 6),
-            );
-            items.commands().entity(highway).insert(TrayWide);
+                (
+                    RoadChoice::Ramp,
+                    2,
+                    "Joins the highway along its length at a shallow angle: traffic leaves it from the kerb lane on \
+                     its right and joins it giving way. Spreads the town's traffic over several entries.",
+                ),
+            ] {
+                let name = crate::ui::context::road_kind_name(kind);
+                let e = item(
+                    items,
+                    fonts,
+                    UiAction::RoadKind(kind),
+                    name,
+                    Tooltip::new(name, desc).price(format!("{} per 8 m", format::money(road_price(kind)))),
+                    None,
+                    (figure(fonts, "", 15.0, t::POSITIVE), TrayLabel::RoadPrice(kind)),
+                    |pc| road_pic(pc, lanes),
+                );
+                items.commands().entity(e).insert(TrayWide);
+            }
         });
         tray_rule(pg);
         options(pg, |o| {
-            opt_row(o, fonts, "Shape", |r| {
-                spawn_segments(
-                    r,
-                    fonts,
-                    &[
-                        (
-                            UiAction::RoadMode(RoadMode::Straight),
-                            Some(icon::SLASH),
-                            "Straight",
-                            Some(
-                                Tooltip::new(
-                                    "Straight",
-                                    "Click (or drag) from point to point; pieces chain into one road. Enter or \
-                                     double-click builds.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Curve),
-                            Some(icon::SPLINE),
-                            "Curve",
-                            Some(
-                                Tooltip::new(
-                                    "Curve",
-                                    "Three clicks: the start, the corner where the two directions meet, the end.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Continuous),
-                            Some(icon::ROUTE),
-                            "Chain",
-                            Some(
-                                Tooltip::new(
-                                    "Continuous",
-                                    "Click along the way: every piece leaves the last one smoothly.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Grid),
-                            Some(icon::GRID),
-                            "Grid",
-                            Some(
-                                Tooltip::new(
-                                    "Street grid",
-                                    "Three clicks: a corner, the width, the length. Any angle, blocks of the \
-                                     chosen size.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                        (
-                            UiAction::RoadMode(RoadMode::Upgrade),
-                            Some(icon::UPGRADE),
-                            "Upgrade",
-                            Some(
-                                Tooltip::new(
-                                    "Change road type",
-                                    "Click a road for the stretch between junctions, or drag along it, to make it \
-                                     the chosen type.",
-                                )
-                                .key("Tab"),
-                            ),
-                        ),
-                    ],
-                );
-            });
+            shape_row(o, fonts);
             opt_row(o, fonts, "Snap", |r| {
                 r.spawn(layout(Node::default())).with_children(|g| {
                     for (i, (rule, text, title, desc)) in [
@@ -436,12 +380,104 @@ pub(super) fn zone_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts, hatch: &M
     });
 }
 
+/// The road tool's modes: the shapes a road is drawn in, changing a road's
+/// type, and junctions (control and roundabouts) (#135: one Roads tab).
+fn shape_row(o: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    opt_row(o, fonts, "Shape", |r| {
+        spawn_segments(
+            r,
+            fonts,
+            &[
+                (
+                    UiAction::RoadMode(RoadMode::Straight),
+                    Some(icon::SLASH),
+                    "Straight",
+                    Some(
+                        Tooltip::new(
+                            "Straight",
+                            "Click (or drag) from point to point; pieces chain into one road. Enter or \
+                             double-click builds.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Curve),
+                    Some(icon::SPLINE),
+                    "Curve",
+                    Some(
+                        Tooltip::new(
+                            "Curve",
+                            "Three clicks: the start, the corner where the two directions meet, the end.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Continuous),
+                    Some(icon::ROUTE),
+                    "Chain",
+                    Some(
+                        Tooltip::new(
+                            "Continuous",
+                            "Click along the way: every piece leaves the last one smoothly.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Grid),
+                    Some(icon::GRID),
+                    "Grid",
+                    Some(
+                        Tooltip::new(
+                            "Street grid",
+                            "Three clicks: a corner, the width, the length. Any angle, blocks of the \
+                             chosen size.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Upgrade),
+                    Some(icon::UPGRADE),
+                    "Upgrade",
+                    Some(
+                        Tooltip::new(
+                            "Change road type",
+                            "Click a road for the stretch between junctions, or drag along it, to make it \
+                             the chosen type.",
+                        )
+                        .key("Tab"),
+                    ),
+                ),
+                (
+                    UiAction::RoadMode(RoadMode::Junction),
+                    Some(icon::WAYPOINTS),
+                    "Junctions",
+                    Some(
+                        Tooltip::new(
+                            "Junctions and roundabouts",
+                            "Point at a junction, or where two roads join, to see it; click to set its control or \
+                             build a roundabout.",
+                        )
+                        .key("J"),
+                    ),
+                ),
+            ],
+        );
+    });
+}
+
+/// The Roads tab in its junction mode: the modes, how a junction is
+/// controlled, the roundabout sizes and the junction under the cursor.
 pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     page(p, Page::Junction, |pg| {
-        title_block(pg, fonts, "Junctions", "Lights, signs & roundabouts", false);
+        title_block(pg, fonts, "Roads", "Junctions & roundabouts", false);
         tray_rule(pg);
         options(pg, |o| {
-            opt_row(o, fonts, "Click", |r| {
+            shape_row(o, fonts);
+            opt_row(o, fonts, "Control", |r| {
                 use citysim_sim::JunctionSetting as S;
                 spawn_segments(
                     r,
@@ -565,8 +601,9 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             o.spawn((
                 paragraph(
                     fonts,
-                    "Point at a junction of three or more roads to see its phases and queues; click to apply. \
-                     A ring takes the land it needs; Ctrl+Z puts everything back.",
+                    "Point at a junction to see its phases and queues, click to apply. A ring also fits where two \
+                     roads join, and where the highway meets the town; it takes the land it needs. Ctrl+Z puts \
+                     everything back.",
                     t::FONT_BODY,
                     t::W_MEDIUM,
                     t::TEXT_MUTED,
@@ -690,6 +727,11 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     OverlayMode::Service(citysim_sim::Service::Sewage),
                     "Sewage",
                     "Which buildings' sewage is taken away and where it backs up.",
+                ),
+                (
+                    OverlayMode::Transit,
+                    "Buses",
+                    "Every bus line in its colour; the stops by how many wait there.",
                 ),
             ] {
                 item(
@@ -978,6 +1020,10 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             "Water from the river or wells, towers for the peaks, sewage taken away and cleaned.",
                         ),
                         Group::Parking => (icon::PARKING, "Car parks and garages for districts with full kerbs."),
+                        Group::Transit => (
+                            icon::BUS,
+                            "A depot for the buses: lines send their vehicles out from it.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1016,10 +1062,165 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     );
                     items.commands().entity(id).insert(ShowWhen::ServiceGroup(spec.group));
                 }
+                // Public transport: the line tool beside the depot.
+                let id = item(
+                    items,
+                    fonts,
+                    UiAction::LineTool,
+                    "Line",
+                    Tooltip::new(
+                        "Draw a line",
+                        "Click stops along the streets and avenues; Enter builds the line. A depot sends its buses \
+                         out; a tram line's stops go on track, and a tram depot sends its trams out.",
+                    )
+                    .key("X"),
+                    None,
+                    (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::LinePrice),
+                    |pc| {
+                        pc.spawn(crate::ui::widgets::icon(fonts, icon::BUS, 30.0, t::ACCENT));
+                    },
+                );
+                items
+                    .commands()
+                    .entity(id)
+                    .insert(ShowWhen::ServiceGroup(Group::Transit));
+                let id = item(
+                    items,
+                    fonts,
+                    UiAction::TrackTool,
+                    "Track",
+                    Tooltip::new(
+                        "Lay tram track",
+                        "Click places on the roads: the track follows the roads between them; Enter lays it. On an \
+                         avenue, a reserved strip in its middle (cars keep off it); elsewhere in the street.",
+                    )
+                    .key("Y"),
+                    None,
+                    (caps(fonts, "", 10.5, t::TEXT_MUTED), TrayLabel::TrackLength),
+                    |pc| {
+                        pc.spawn(crate::ui::widgets::icon(fonts, icon::TRACK, 30.0, t::ACCENT));
+                    },
+                );
+                items
+                    .commands()
+                    .entity(id)
+                    .insert(ShowWhen::ServiceGroup(Group::Transit));
             });
         });
         tray_rule(pg);
         options(pg, |o| {
+            opt_row(o, fonts, "Line", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineLooped(false),
+                            Some(icon::BACK_AND_FORTH),
+                            "There and back",
+                            Some(Tooltip::new(
+                                "There and back",
+                                "The line runs to its last stop and back the same way.",
+                            )),
+                        ),
+                        (
+                            UiAction::LineLooped(true),
+                            Some(icon::REPEAT),
+                            "Loop",
+                            Some(Tooltip::new(
+                                "Loop",
+                                "After its last stop the line goes on to its first.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Runs", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineTram(false),
+                            Some(icon::BUS),
+                            "Buses",
+                            Some(Tooltip::new("Buses", "A new line runs buses on the roads.")),
+                        ),
+                        (
+                            UiAction::LineTram(true),
+                            Some(icon::TRAIN),
+                            "Trams",
+                            Some(Tooltip::new(
+                                "Trams",
+                                "A new line runs 30 m trams on track: three buses' worth each, priority at signals.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Track", |r| {
+                use citysim_sim::transit::TrackKind;
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::TrackKind(Some(TrackKind::Reserved)),
+                            None,
+                            "Strip",
+                            Some(Tooltip::new(
+                                "Reserved strip",
+                                "On avenues, the track takes the inner lanes and the middle: cars keep off it but to \
+                                 turn. Elsewhere it is laid in the street.",
+                            )),
+                        ),
+                        (
+                            UiAction::TrackKind(Some(TrackKind::Street)),
+                            None,
+                            "Street",
+                            Some(Tooltip::new(
+                                "In the street",
+                                "Trams share their lane with cars (the inner lane on an avenue).",
+                            )),
+                        ),
+                        (
+                            UiAction::TrackKind(None),
+                            None,
+                            "Lift",
+                            Some(Tooltip::new(
+                                "Lift track",
+                                "Take the track away; tram lines over it are cut until it is laid again.",
+                            )),
+                        ),
+                    ],
+                );
+            });
+            opt_row(o, fonts, "Bays", |r| {
+                spawn_segments(
+                    r,
+                    fonts,
+                    &[
+                        (
+                            UiAction::LineBays(true),
+                            None,
+                            "Bays",
+                            Some(Tooltip::new(
+                                "Bays at new stops",
+                                "Where the street has a parking lane, the bus pulls into it at the stop.",
+                            )),
+                        ),
+                        (
+                            UiAction::LineBays(false),
+                            None,
+                            "In the lane",
+                            Some(Tooltip::new(
+                                "Stops in the lane",
+                                "The bus stops in its lane; the cars behind wait.",
+                            )),
+                        ),
+                    ],
+                );
+            });
             opt_row(o, fonts, "Turn", |r| {
                 spawn_stepper(
                     r,
@@ -1050,5 +1251,7 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Outfall => "Outfall",
         F::CarPark => "Car park",
         F::Garage => "Garage",
+        F::BusDepot => "Depot",
+        F::TramDepot => "Tram depot",
     }
 }

@@ -41,6 +41,12 @@ pub struct ToolOptions {
     pub place_turn: u8,
     /// The services drawer's group.
     pub service_group: citysim_sim::services::Group,
+    /// The line tool: a loop (else there and back), bays at new stops, trams (else buses) on a new line.
+    pub line_looped: bool,
+    pub line_bays: bool,
+    pub line_tram: bool,
+    /// The track tool: what it lays (`None`: it lifts track).
+    pub track_kind: Option<citysim_sim::transit::TrackKind>,
 }
 
 impl Default for ToolOptions {
@@ -54,6 +60,10 @@ impl Default for ToolOptions {
             ring_brush: None,
             place_turn: 0,
             service_group: citysim_sim::services::Group::Power,
+            line_looped: false,
+            line_bays: true,
+            line_tram: false,
+            track_kind: Some(citysim_sim::transit::TrackKind::Reserved),
         }
     }
 }

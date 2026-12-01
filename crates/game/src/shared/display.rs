@@ -21,6 +21,32 @@ pub enum OverlayMode {
     Air,
     Noise,
     LandValue,
+    /// Public transport: every line's way in its colour, the stops by how
+    /// many board there.
+    Transit,
+}
+
+/// The colours of the lines (`Line::colour` indexes them; sRGB): gfx paints the lines and the buses' lit numbers'
+/// surrounds with them, ui the line chips. Twelve that tell apart on the map.
+pub const LINE_COLOURS: [[f32; 3]; 12] = [
+    [0.86, 0.20, 0.18],
+    [0.10, 0.45, 0.80],
+    [0.18, 0.62, 0.30],
+    [0.95, 0.62, 0.10],
+    [0.55, 0.30, 0.70],
+    [0.05, 0.62, 0.66],
+    [0.85, 0.36, 0.62],
+    [0.50, 0.38, 0.22],
+    [0.62, 0.70, 0.12],
+    [0.20, 0.25, 0.55],
+    [0.92, 0.45, 0.35],
+    [0.40, 0.40, 0.42],
+];
+
+/// The colour of line colour index `c`.
+pub fn line_colour(c: u8) -> Color {
+    let [r, g, b] = LINE_COLOURS[c as usize % LINE_COLOURS.len()];
+    Color::srgb(r, g, b)
 }
 
 impl OverlayMode {

@@ -88,6 +88,44 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
     Ok(false)
 }
 
+/// Place `f` on free land as near `at` as can be (within `within` metres), facing a road that is not the highway.
+pub fn place_near(w: &mut World, f: Facility, at: [f32; 2], within: f32) -> Result<bool, CommandError> {
+    let mut cells: Vec<(f32, crate::CellRef)> = w
+        .zoning
+        .cells()
+        .filter(|(_, x)| x.free() && x.fronts != 0 && x.zone != Some(Zone::Square))
+        .filter_map(|(c, _)| w.zoning.cell_center(c).map(|p| (crate::geom::dist(p, at), c)))
+        .filter(|(d, _)| *d < within)
+        .collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut tried = std::collections::BTreeSet::new();
+    for (_, c) in cells {
+        let Some(p) = w.zoning.cell_center(c) else { continue };
+        for turn in 0..2 {
+            let Some((cell, facing)) = services::snap(w, f, p, turn) else {
+                continue;
+            };
+            if !tried.insert((cell, facing as u8)) {
+                continue;
+            }
+            if services::plot(w, f, cell, facing).is_err() {
+                continue;
+            }
+            let cmd = crate::Command::Place {
+                facility: f,
+                cell,
+                facing,
+            };
+            return match w.apply(cmd) {
+                Ok(_) => Ok(true),
+                Err(e @ CommandError::InsufficientFunds { .. }) => Err(e),
+                Err(_) => continue,
+            };
+        }
+    }
+    Ok(false)
+}
+
 /// What the player keeps back when a service is needed today rather than planned.
 const URGENT_RESERVE: i64 = 5_300;
 

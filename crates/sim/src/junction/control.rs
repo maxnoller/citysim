@@ -201,7 +201,8 @@ fn build_state_with(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let pairs = build_tables(&movements);
+        let ways: Vec<bool> = arms.iter().map(|a| a.kind.pedestrian()).collect();
+        let pairs = build_tables(&movements, &ways);
         let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
         let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);

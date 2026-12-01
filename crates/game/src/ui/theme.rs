@@ -305,6 +305,14 @@ pub mod icon {
     pub const CYLINDER: char = '\u{e525}';
     pub const RECYCLE: char = '\u{e2e9}';
     pub const CONTAINER: char = '\u{e4d5}';
+    pub const BUS: char = '\u{e1d4}';
+    pub const WAREHOUSE: char = '\u{e3e6}';
+    pub const TRAIN: char = '\u{e506}'; // train-front (a tram)
+    pub const TRACK: char = '\u{e508}'; // train-track
+    pub const PENCIL: char = '\u{e1f9}';
+    pub const SIGNPOST: char = '\u{e540}';
+    pub const REPEAT: char = '\u{e146}';
+    pub const BACK_AND_FORTH: char = '\u{e24a}'; // arrow-left-right
 
     /// The icon of a building of the catalogue.
     pub fn facility(f: citysim_sim::Facility) -> char {
@@ -321,6 +329,8 @@ pub mod icon {
             F::Outfall => CONTAINER,
             F::CarPark => PARKING,
             F::Garage => PARKING,
+            F::BusDepot => WAREHOUSE,
+            F::TramDepot => TRAIN,
         }
     }
 }

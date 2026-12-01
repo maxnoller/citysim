@@ -86,6 +86,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
 | `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market, the west and east gates and the foot of the road in (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
+| `gateway` | `dev/scenario.rs::gateway`: the highway built on 640 m past its stub, a ramp off it to a grid of streets 80 m apart, a street across the grid at 45° cutting its blocks into wedges and triangles, workshops and shops along an avenue (`CITYSIM_DEMO_POP=0`: zoned and empty, for watching it fill) | 3,000 |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
 
@@ -93,6 +94,10 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
   ring road with a street through it, curved cul-de-sacs, a five-arm junction, a street leaving the avenue at 30°
   and a T on the outside of a bend. The `CITYSIM_GFX_TOOLDEMO` samples are placed on it.
 - `CITYSIM_DEMO_HOUR=h`: the fast-forward stops at this hour (default 8, the morning rush).
+- `CITYSIM_DEMO_TRANSIT=1`: once grown, the scripted transit player lays out lines (a depot, lines through the
+  centre) and the town runs on `CITYSIM_DEMO_TRANSIT_HOURS` (30) more hours; with `CITYSIM_DEMO_TRAMS=1` the first
+  line across the centre is a tram line (track along it, a reserved strip on avenues, a tram depot). All three are in
+  the cache key.
 - `CITYSIM_DEMO_AVENUES=1` (`town`, `city`, `hierarchy`): the main road (`y = 128`) is upgraded to an avenue.
 - Fast-forwarding stops after 70 in-game days if the target is never reached.
 - `CITYSIM_SEED=n` (default 1) sets the world seed. `hierarchy` reaches 10,000 fastest with seed 3.
@@ -116,7 +121,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value\|+power\|+water];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value\|+power\|+water\|+transit];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |
@@ -124,8 +129,12 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 A view is `wide`, `street` or `close` (the demo's autoshot presets), a pose `x,z,yaw,pitch,dist` (as
 `CITYSIM_GFX_POSE`), a model-sheet view name, or `trip:movein|moveout|lorry|delivery` (close behind a vehicle on such
-a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking). The time of
-day is the demo's (`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
+a trip; a moving household nearest its new home first) or `trip:walker` (close to a person walking), `trip:bus`
+(a bus at a stop where people wait, from ahead along the street), `trip:bay` (one in a bay), `trip:lane` (one
+stopped in its lane on a street, a car waiting behind it), `trip:stop` (the stop with most people waiting),
+`trip:tram` (a tram at a stop), `trip:tramstrip` (one running on a reserved strip), `trip:tramstreet` (one on track
+in the street), `trip:tramsignal` (one about to cross a signalled junction). The time of day is the demo's
+(`CITYSIM_DEMO_HOUR`) or `CITYSIM_GFX_HOUR`.
 
 About 7 s for one shot and 10 s for four with the demo cached; 4-5 s of that builds the render pipelines. There is no
 cursor, so nothing is hovered: states with hover or tools need `CITYSIM_UI_SHOTS`.
@@ -342,6 +351,7 @@ numbers, frames the camera, fast-forwards, finds things and takes screenshots; a
 | `find-home` | cell of a home whose first resident leaves for work within 1.5 h |
 | `find-car [MIN]` | window px of a slow car near the middle with MIN m (300) to go |
 | `find-ring-car X Y` | window px of a car heading through the junction at cell X Y |
+| `find-bus [bay|lane|riders]` | sim position, heading and a rider aboard of a line's bus at a stop (in a bay, in its lane on a street, carrying someone who changes) |
 | `find-walker [S]` | a home whose first resident is off the map with S real seconds (10) to go |
 | `find-building` | window px and residents of the fullest home on screen |
 | `node PREFIX` | window px of the first visible UI node whose `Name` starts with PREFIX |
@@ -378,6 +388,10 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
   cleared, homes zoned there, an industrial quarter built east of the town (downwind), the days run on with the air
   and land value maps. `[--display :N] [--ctl DIR] all OUT.mp4` launches, plays, records (x11grab) and squeezes the
   capture into 55 s (`join RAW OUT [SECONDS]`).
+
+- `scripts/tplay.py`: public transport with real input (after `play.py launch --demo european --env
+  CITYSIM_DEMO_TRANSIT=1`); points in sim metres. Phases `view`, `tool` (X), `stops X1 Y1 ...`, `via X Y`, `hover`,
+  `build`, `click X Y`, `map`, `undo`, `esc`, `shot PATH`; `TPLAY_FRAME` sets the pace.
 
 ## Graphics dev aids
 
@@ -449,6 +463,9 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   at 2.5x on average. Ten avenue cities take ≈8 min on 8 cores (`--seeds 10 hierarchy`). `CITYSIM_HEADLESS_SAVES=dir` also writes each seed run's final save and the same world
   loaded and saved again (byte comparisons between builds). Charts: `plot_headless.py DIR out.png [title] [before_dir]` (`PLOT_ONLY=a,b`);
   `plot_sweep.py OUT.png "before=DIR_A" "after=DIR_B" [--scenarios ...]` (`uv run --with matplotlib --with numpy`).
+- `giveups [SCENARIO] [SEED] [DAYS]` (european, 1, 10): grows a scripted town (`organic`, `european`, `hierarchy`,
+  `streets`) and prints the car trips given up by the kind of road they stood on, the ten junctions the most of them
+  waited for, and the cars on pedestrian streets from 12:00 to 17:00 of the last day by why they are there.
 - `scale grow [max_pop]` / `scale measure [SAVE...]`: the scale yardstick, what a tick, one road edit, one preview and
   a load cost phase by phase as the city grows. `grow` builds the benchmark city (`GridPlayer::dense_map`: the
   hierarchy layout's 10 x 5-cell blocks over the whole map, 1,104 blocks, every piece of land zoned, laid out nearest
@@ -515,7 +532,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
   acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
   lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
-  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `ringexit out.png [skip]` (a van or lorry leaving a ring on a curve, rings town seed 2 from 16:00 of day 2: six ticks round its exit, its body as drawn now and, outlined red, the old pose with the tail straight back along the lane, #28), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
   HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
   file's buildings that are gone outlined red, those cut off from the highway orange), `squarewalk out.png

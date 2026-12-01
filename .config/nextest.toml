@@ -65,6 +65,7 @@ not (
   | test(=traffic_costs_business_tax_and_the_budget_shows_it)
   | test(=turning_traffic_costs_capacity_but_never_blocks_a_junction)
   | test(=vehicle_bodies_never_overlap_in_grown_cities)
+  | test(=a_body_leaving_a_box_keeps_its_tail_on_the_way_it_came)
   | test(=zero_tax_is_no_growth_button_and_high_tax_slows_growth)
 )
 """

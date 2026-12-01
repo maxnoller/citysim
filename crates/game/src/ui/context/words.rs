@@ -36,7 +36,9 @@ pub fn error_text(e: &CommandError) -> String {
         CommandError::BuildingInTheWay { .. } => "A building is in the way. Bulldoze it first".into(),
         CommandError::OffMap { .. } => "That's outside the map".into(),
         CommandError::NoSuchRoad => "There's no road there".into(),
-        CommandError::NotANode => "Not a junction: point at a crossing of three or more roads".into(),
+        CommandError::NotANode => {
+            "Only two roads join here: nothing to give way or wait for. A roundabout fits (pick a size)".into()
+        }
         CommandError::TooManyArms { arms, .. } => format!("{arms} roads can't meet at one junction (6 at most)"),
         CommandError::CannotRestore(p) => match p {
             citysim_sim::RestoreProblem::LandChanged => "the land there has changed since".into(),
@@ -49,9 +51,11 @@ pub fn error_text(e: &CommandError) -> String {
         CommandError::NoSuchReceipt => "There's nothing to refund".into(),
         CommandError::CannotUndo(p) => match p {
             citysim_sim::UndoProblem::RoadsChanged => "the roads have changed since".into(),
+            citysim_sim::UndoProblem::LinesChanged => "the lines have changed since".into(),
             citysim_sim::UndoProblem::Nothing => "there's nothing to take back".into(),
         },
         CommandError::CannotPlace(p) => place_problem_text(p),
+        CommandError::Transit(p) => line_problem_text(p),
     }
 }
 
@@ -161,6 +165,8 @@ pub fn road_kind_name(kind: RoadChoice) -> &'static str {
         RoadChoice::Avenue => "Avenue",
         RoadChoice::Narrow => "Narrow street",
         RoadChoice::Pedestrian => "Pedestrian",
+        RoadChoice::Highway => "Highway",
+        RoadChoice::Ramp => "Ramp",
     }
 }
 
@@ -232,7 +238,7 @@ pub fn ring_name(s: citysim_sim::RoundaboutSize) -> String {
 pub fn ring_problem_text(p: &citysim_sim::RingProblem) -> String {
     use citysim_sim::RingProblem as P;
     match p {
-        P::TooFewArms => "A roundabout needs three or more roads".into(),
+        P::TooFewArms => "A road's end: a roundabout needs two roads or more meeting".into(),
         P::TooManyArms => "Too many roads meet here for a roundabout".into(),
         P::Highway => "Where the highway meets: only a grand roundabout".into(),
         P::AvenueOnMini => "Too small for an avenue: pick a bigger size".into(),
@@ -279,3 +285,27 @@ pub fn hours_text(ticks: u64) -> String {
 /// Speed cars crawl below on a jammed road (shared/display.rs: ~12 km/h at
 /// `CONGESTION_JAM`).
 pub const JAM_CRAWL_MPS: f32 = 12.0 / 3.6;
+
+/// Why a line cannot be drawn as asked, for the cursor card.
+pub fn line_problem_text(p: &citysim_sim::transit::LineProblem) -> String {
+    use citysim_sim::transit::{LineProblem as P, StopWhy as W};
+    match p {
+        P::TooFewStops => "Click on the roads: two points at least".into(),
+        P::TooManyStops => "Too many stops for one line".into(),
+        P::BadStop { why, .. } => match why {
+            W::NoRoad => "A stop goes on a street or an avenue".into(),
+            W::Highway => "No stops on the highway".into(),
+            W::Pedestrian => "Buses keep off pedestrian streets".into(),
+            W::Junction => "Too close to the junction: a stop needs room before the stop line".into(),
+            W::NoTrack => "A tram line's stops go on track: lay track first (the track tool)".into(),
+        },
+        P::NoWay { pedestrian: true, .. } => "The only road between these stops is a pedestrian street".into(),
+        P::NoWay { .. } => "No road joins these two stops".into(),
+        P::NoSuchLine => "That line is gone".into(),
+        P::NoSuchStop => "That stop is gone".into(),
+        P::BadService => "Out of range".into(),
+        P::NoTrack { .. } => "No track joins these two stops".into(),
+        P::OtherFleet => "A tram line stays a tram line: draw a bus line anew".into(),
+        P::NothingToChange => "The track there is already like that".into(),
+    }
+}

@@ -37,6 +37,11 @@ pub(super) fn route_valid(roads: &RoadNetwork, v: &Vehicle, dest: Option<Access>
     dest.is_none_or(|d| d.segment == last)
 }
 
+/// Find vehicle `id` a new route to its trip's place at the next re-plan, first in the queue.
+pub(crate) fn replan_now(world: &mut World, id: VehicleId) {
+    queue_replan(&mut world.traffic, id, true);
+}
+
 pub(super) fn queue_replan(traffic: &mut TrafficState, id: VehicleId, urgent: bool) {
     if let Some(t) = traffic.trips.get_mut(id)
         && !t.queued
@@ -51,6 +56,14 @@ pub(super) fn queue_replan(traffic: &mut TrafficState, id: VehicleId, urgent: bo
 }
 
 pub(crate) fn remove_vehicle(world: &mut World, id: VehicleId, end: TripEnd, ended: &mut Vec<Ended>) {
+    if world.transit.is_bus(id) {
+        // A line's vehicle: its people go on without it, the line sends
+        // another (no trip of anyone's ends here).
+        world.vehicles.remove(id);
+        world.traffic.trips.remove(id);
+        crate::transit::removed(world, id);
+        return;
+    }
     let car = world.vehicles.remove(id);
     let at = car.as_ref().map(|v| v.pos);
     let household = car.and_then(|v| v.household);
@@ -119,6 +132,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
         .road_change
         .take()
         .filter(|c| c.version == world.versions.roads);
+    // Stops and lines on what changed follow first (their vehicles' trips
+    // with them).
+    crate::transit::roads_changed(world, change.as_ref());
     let ids: Vec<VehicleId> = world.vehicles.keys().collect();
     // Cars of a changed box: put back on the lane they came from, or kept
     // in it just past the line.
@@ -180,8 +196,9 @@ pub(crate) fn sync_network(world: &mut World, ended: &mut Vec<Ended>) {
             continue;
         }
         // Refresh the destination and check the route still leads there.
-        let to = world.traffic.trips.get(id).map(|t| t.to);
-        let dest = to.and_then(|p| resolve(world, p));
+        let to = world.traffic.trips.get(id).map(|t| (t.to, t.purpose, t.to_building));
+        let household = world.vehicles.get(id).and_then(|v| v.household);
+        let dest = to.and_then(|(p, purpose, b)| super::routing::resolve_end(world, p, purpose, household, b));
         if let Some(t) = world.traffic.trips.get_mut(id) {
             t.dest = dest;
         }

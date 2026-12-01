@@ -43,6 +43,8 @@ pub(super) fn model(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, facility: 
         Facility::Outfall => outfall(m, rng, lot),
         Facility::CarPark => car_park(m, rng, lot, drive),
         Facility::Garage => garage(m, rng, lot, drive, spec.storeys),
+        Facility::BusDepot => bus_depot(m, rng, lot, drive),
+        Facility::TramDepot => tram_depot(m, rng, lot),
     }
 }
 
@@ -735,4 +737,144 @@ fn garage(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, drive: f32, decks: u
     m.detail_only(|m| f.rect(m, 1.4, 2.6, y + 0.2, y + 1.4, 0.08, WHITE_PAINT));
     // The way in.
     let _ = drive;
+}
+
+/// The bus depot: a long hall at the back of the lot with four tall doors onto the yard, a two-storey office by
+/// the gate with the transport company's sign, and buses standing in the yard in the town's livery.
+fn bus_depot(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, drive: f32) {
+    m.glow(Glow::Asphalt, 0.0, |m| lot_ground(m, lot, palette::ASPHALT));
+    let r = lot.inset(0.4);
+    // The hall: brick in the town's way, a shallow roof of profiled metal.
+    let hall = Rect {
+        x0: r.x0,
+        x1: r.x1,
+        z0: r.z0,
+        z1: r.z0 + 15.0,
+    };
+    let brick = rng.pick(&palette::BRICKS);
+    body(m, hall, 0.0, 6.5, brick, CONCRETE_DARK, Some(Glow::Brick));
+    m.cuboid2(
+        Vec3::new(hall.x0 - 0.3, 6.5, hall.z0 - 0.3),
+        Vec3::new(hall.x1 + 0.3, 6.8, hall.z1 + 0.3),
+        CONCRETE_DARK,
+        STEEL,
+    );
+    let f = Face::of(hall, 0.0)[0];
+    // Four doors on the yard, a lit strip of windows above them.
+    let n = 4;
+    let gap = hall.w() / n as f32;
+    for k in 0..n {
+        let x = gap * (k as f32 + 0.5);
+        f.rect(m, x - 1.9, x + 1.9, 0.0, 4.6, 0.04, shade(CONCRETE_DARK, 0.75));
+        m.detail_only(|m| {
+            for j in 0..5 {
+                let y = 0.4 + j as f32 * 0.85;
+                f.rect(m, x - 1.85, x + 1.85, y, y + 0.06, 0.05, shade(CONCRETE_DARK, 0.6));
+            }
+        });
+    }
+    f.lit_rect(m, Glow::Shop, 0.6, hall.w() - 0.6, 5.1, 5.9, 0.03, palette::GLASS);
+    // The office by the gate.
+    let office = Rect {
+        x0: r.x1 - 8.0,
+        x1: r.x1,
+        z0: r.z1 - 6.5,
+        z1: r.z1,
+    };
+    let render = rng.pick(&palette::TOWN_RENDERS);
+    body(m, office, 0.0, 6.2, render, CONCRETE_DARK, Some(Glow::Siding));
+    let fo = Face::of(office, 0.0)[0];
+    for x in [1.2f32, 3.4, 5.6] {
+        fo.lit_rect(m, Glow::Window, x, x + 1.3, 0.9, 2.3, 0.03, palette::GLASS);
+        fo.lit_rect(m, Glow::Window, x, x + 1.3, 3.7, 5.1, 0.03, palette::GLASS);
+    }
+    fo.rect(m, 0.5, 7.5, 5.4, 6.1, 0.06, super::bus_gen::GREEN);
+    m.detail_only(|m| fo.rect(m, 0.9, 7.1, 5.55, 5.95, 0.08, super::bus_gen::IVORY));
+    // Buses standing in the yard, side by side facing the doors.
+    let buses = (r.w() / 4.2).floor().clamp(1.0, 6.0) as usize;
+    let yard_z = (hall.z1 + office.z0) * 0.5;
+    m.detail_only(|m| {
+        let model = super::bus_gen::bus_model(false, 0, super::building_gen::Lod::Mid);
+        for k in 0..buses.min(4) {
+            let x = r.x0 + 2.4 + k as f32 * 4.0;
+            if x > office.x0 - 2.0 {
+                break;
+            }
+            m.append(
+                &model,
+                Vec3::new(x, 0.0, yard_z + 1.0),
+                std::f32::consts::FRAC_PI_2,
+                Vec3::ONE,
+                [1.0; 4],
+            );
+        }
+    });
+    let _ = drive;
+}
+
+/// The tram depot: a long brick shed with a saw-tooth roof at the back of the lot, three tracks out of it across the
+/// yard, two trams standing on them (`tram_gen`).
+fn tram_depot(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect) {
+    m.glow(Glow::Asphalt, 0.0, |m| lot_ground(m, lot, palette::ASPHALT));
+    let r = lot.inset(0.4);
+    let hall = Rect {
+        x0: r.x0,
+        x1: r.x1,
+        z0: r.z0,
+        z1: r.z0 + 13.0,
+    };
+    let brick = rng.pick(&palette::BRICKS);
+    body(m, hall, 0.0, 6.0, brick, CONCRETE_DARK, Some(Glow::Brick));
+    // The saw-tooth roof: north lights along the shed.
+    let teeth = (hall.d() / 4.3).floor().max(1.0) as usize;
+    let tw = hall.d() / teeth as f32;
+    for k in 0..teeth {
+        let z0 = hall.z0 + k as f32 * tw;
+        m.quad_facing(
+            [
+                Vec3::new(hall.x0, 6.0, z0),
+                Vec3::new(hall.x1, 6.0, z0),
+                Vec3::new(hall.x1, 7.6, z0 + tw * 0.8),
+                Vec3::new(hall.x0, 7.6, z0 + tw * 0.8),
+            ],
+            Vec3::new(0.0, 0.7, -0.7),
+            STEEL,
+        );
+        m.quad_facing(
+            [
+                Vec3::new(hall.x0, 7.6, z0 + tw * 0.8),
+                Vec3::new(hall.x1, 7.6, z0 + tw * 0.8),
+                Vec3::new(hall.x1, 6.0, z0 + tw),
+                Vec3::new(hall.x0, 6.0, z0 + tw),
+            ],
+            Vec3::new(0.0, 0.5, 0.8),
+            palette::GLASS,
+        );
+    }
+    // The shed's end doors, the company's band along the front.
+    let f = Face::of(hall, 0.0)[0];
+    f.rect(m, 0.4, hall.w() - 0.4, 4.9, 5.6, 0.05, super::bus_gen::GREEN);
+    m.detail_only(|m| f.rect(m, 0.8, hall.w() - 0.8, 5.05, 5.45, 0.07, super::bus_gen::IVORY));
+    // Tracks across the yard, along the shed, and two trams on them.
+    let yard = (hall.z1 + 1.5, r.z1 - 1.5);
+    let lanes = 3usize;
+    let step = ((yard.1 - yard.0) / lanes as f32).max(3.4);
+    let model = super::tram_gen::tram_model(0, super::building_gen::Lod::Mid);
+    for k in 0..lanes {
+        let z = yard.0 + step * (k as f32 + 0.5);
+        if z > yard.1 {
+            break;
+        }
+        for g in [-0.75f32, 0.75] {
+            m.cuboid(
+                Vec3::new(r.x0, 0.0, z + g - 0.04),
+                Vec3::new(r.x1, 0.05, z + g + 0.04),
+                Color::srgb(0.52, 0.53, 0.55),
+            );
+        }
+        if k < 2 && r.w() > 31.0 {
+            let x = (r.x0 + r.x1) * 0.5;
+            m.detail_only(|m| m.append(&model, Vec3::new(x, 0.0, z), 0.0, Vec3::ONE, [1.0; 4]));
+        }
+    }
 }

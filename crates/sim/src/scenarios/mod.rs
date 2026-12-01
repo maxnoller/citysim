@@ -5,6 +5,7 @@
 //! it around the avenue `y = 128`.
 
 mod rings;
+pub mod transit;
 mod utilities;
 pub use rings::rings;
 pub use utilities::{
