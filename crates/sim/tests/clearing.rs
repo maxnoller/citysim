@@ -56,9 +56,16 @@ fn lost_zones(before: &World, after: &World) -> Vec<([f32; 2], Zone)> {
     before
         .zoning
         .cells()
-        .filter_map(|(c, x)| Some((c, x.zone?)))
-        .filter(|&(c, z)| after.zoning.cell(c).is_none_or(|y| y.zone != Some(z)))
-        .filter_map(|(c, z)| Some((before.zoning.cell_center(c)?, z)))
+        .filter_map(|(c, x)| Some((before.zoning.cell_center(c)?, x.zone?)))
+        // (By where it was: the road's block may be laid out again on
+        // another grid.)
+        .filter(|&(p, z)| {
+            after
+                .zoning
+                .cell_at(p)
+                .and_then(|c| after.zoning.cell(c))
+                .is_none_or(|y| y.zone != Some(z))
+        })
         .collect()
 }
 

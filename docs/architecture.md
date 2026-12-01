@@ -308,10 +308,11 @@ The save bytes are part of the pinned checksum, so field order in serialised typ
 
 6. **Costs that grow with the city where they need not.** These matter for a map many times larger and a million residents:
    - **Every tick:**
-     - `stats::update` walks every building and segment;
+     - `stats::update` walks every segment (its sums over the buildings are kept by the buildings version);
      - `traffic::update_loads` walks every segment twice;
      - `tick_signals` walks every node;
-     - `drive` allocates arrays sized to every segment slot.
+     - (`drive`'s per-lane tables are sized to every segment slot but kept from tick to tick and reset lazily,
+       `drive::queues::LaneTable`: filling them afresh each tick cost a quarter of the rush-hour step at 20,000).
    - **Every road edit:**
      - every car is queued for a re-plan;
      - the walking network is rebuilt;

@@ -83,7 +83,7 @@ commands (`citysim_sim::scenarios`) and it is fast-forwarded before the first fr
 | `organic` | `scenarios::organic`: curved avenue, turned grid, ring, cul-de-sacs (8-13 s; ends near 4,300) | 3,800 |
 | `rings` | `scenarios::rings`: roundabouts of every size (ends near 3,300) | 3,000 |
 | `shapes` | gfx's road-shape test town (`dev/shapes.rs`, below) | 3,000 |
-| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market and the west and east gates (street view: down the pedestrian street to the square) | 10,000 |
+| `european` | `scenarios::european`: a German-style town: an old core of shops below flats in a ring road, a market square where five streets meet and a pedestrian street to it, 19th-century blocks and houses round it, workshops by the highway, laid out `EUROPEAN_SCALE` (2.4) times the size it is drawn at, roundabouts at the market, the west and east gates and the foot of the road in (street view: down the pedestrian street to the square) | 10,000 |
 | `works_upwind`, `works_downwind` | `scenarios::works_and_homes`: the same town with its works upwind (west) or downwind (east) of the homes | day 3 (`CITYSIM_DEMO_DAYS`) |
 | `jam` | `two_districts(grid = false)`: every commuter through one junction, on its third day | - |
 | `models` | the model sheet (below); paused, never cached | - |
@@ -115,7 +115,7 @@ CITYSIM_DEMO=organic CITYSIM_GFX_HOUR=21 CITYSIM_STILLS=/tmp/s \
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value];...`, each saved as `dir/name.png` | `wide=wide` |
+| `CITYSIM_STILLS_LIST` | `name=view[+zones\|+traffic\|+parking\|+air\|+noise\|+value\|+power\|+water];...`, each saved as `dir/name.png` | `wide=wide` |
 | `CITYSIM_SHOT_SIZE` | image size; the HUD is laid out as in a window of that size | `1920x1080` |
 | `CITYSIM_STILLS_SETTLE` | seconds between moving the camera and the capture (at least 20 frames) | 0.75 |
 | `CITYSIM_SHOT_DELAY` | seconds after the scene is ready before the first shot | 1 |
@@ -490,7 +490,8 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
 - `citysim_sim::prof`: the span profiler behind it. `prof::enable(true)` on a thread, run steps or commands,
   `prof::take()` for `(name, calls, ns)`; off, a span costs one thread-local read and nothing reaches the state.
 - `bench [population] [cars]`: step timing over a day in a big city (default 20,000 citizens; extra trips through
-  the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5).
+  the rush if fewer than `cars`, 2,500, are on the road at the peak); slow steps re-timed on clones (best of 5);
+  the rush hours (07:00-09:00 and 16:00-18:00: mean, p99, worst, steps of 4 ms or more) beside the day's average.
   `CITYSIM_BENCH_CITY=file` reuses the grown city (written on the first run);
   `CITYSIM_BENCH_TIMES=file` writes every step time (µs).
 - `planbench [pop] [nu] [nv]`: the cost of checking a street grid (default 8 x 13 blocks of 40 m) beside the

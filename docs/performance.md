@@ -26,9 +26,17 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   [`architecture.md`](architecture.md), section 2, item 6, for whoever takes them on:
   - every road edit rebuilds the walking network and the connected-cell sets (`Derived::ensure_zoning`), and
     zoning's `blocks::resolve` still scans every block and building for its context;
-  - `stats::update` sums every building each tick; `parking::ensure` checks every building's lot whenever any
-    building changed (every growth event of a growing town);
-  - `drive::step` visits every node for signals and clears arrays sized to every segment slot.
+  - `parking::ensure` checks every building's lot whenever any building changed (every growth event of a growing
+    town);
+  - `drive::step` visits every node for signals.
+- Per-building work is redone only for what changed: growth's look for a free cell (not again until a cell is let
+  go), the services' consumer order (the touched buildings re-sorted in), the stats' building sums (by the buildings
+  version), which shops face a square (`Derived::plazas`), road access of places (`traffic::resolve_cached`).
+- No table the size of the map is filled afresh each tick: a tick's per-lane tables are reset lazily
+  (`drive::queues::LaneTable`). In a spread-out city the step is bound by memory, not instructions: compare cycles
+  and cache misses as well as instructions (`perf stat -e cycles:u,instructions:u,cache-misses:u`).
+- Measure the rush hours, not only the day: `bench` reports 07:00-09:00 and 16:00-18:00 beside the day's average
+  (the demo cities stand at 08:00, and a player at top speed sits in the rush).
 - The fields (`fields::tick`) cost a fixed slice a tick per 512 m piece that exists (cells) plus one building slot in
   `FIELD_CYCLE_TICKS` (the buildings' sweep) and the cars every 20 ticks: about 9 µs at 20,000 residents and 25 µs
   at 180,000. Land far from the town has no piece and costs nothing; nothing in them walks the whole road network.

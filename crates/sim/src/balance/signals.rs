@@ -158,3 +158,6 @@ pub const SPAWN_CLEARANCE_M: f32 = 6.0;
 pub const SPAWN_QUEUE_M: f32 = 25.0;
 /// How far from a building (centre) its road access point may be, cells.
 pub const ACCESS_SEARCH_CELLS: i32 = 4;
+/// Road access points remembered for places at most (`traffic::resolve_cached`;
+/// forgotten all at once beyond it, and whenever the roads change).
+pub const ACCESS_MEMO_MAX: usize = 200_000;

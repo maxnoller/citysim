@@ -103,6 +103,42 @@ pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
     )
 }
 
+/// What `stats::update` counts over the buildings (derived, kept in
+/// `world.cache` by the buildings version).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct BuildingSums {
+    placed: u32,
+    mixed: u32,
+    houses: u32,
+    by_kind: [u32; 3],
+    homes: u32,
+    commercial: u32,
+    industrial: u32,
+}
+
+fn building_sums(world: &World) -> BuildingSums {
+    let mut s = BuildingSums::default();
+    for b in world.buildings.values() {
+        if b.is_placed() {
+            s.placed += 1;
+            continue;
+        }
+        match b.zone {
+            Zone::Mixed => s.mixed += 1,
+            Zone::Houses => s.houses += 1,
+            z => s.by_kind[crate::derived::zone_index(z)] += 1,
+        }
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => s.homes += u.capacity,
+                Some(Business::Commercial) => s.commercial += u.capacity,
+                Some(Business::Industrial) => s.industrial += u.capacity,
+            }
+        }
+    }
+    s
+}
+
 /// Recompute what can be derived cheaply from state.
 pub(crate) fn update(world: &mut World) {
     let road_cells = world.cache.road_cells(&world.roads, world.versions.roads);
@@ -118,24 +154,22 @@ pub(crate) fn update(world: &mut World) {
         waiting_departures: world.traffic.pending.len() as u32,
         ..Stats::default()
     };
-    for b in world.buildings.values() {
-        if b.is_placed() {
-            s.buildings_placed += 1;
-            continue;
+    // (Counted again only when the buildings changed.)
+    let sums = match world.cache.building_sums {
+        Some((v, sums)) if v == world.versions.buildings => sums,
+        _ => {
+            let sums = building_sums(world);
+            world.cache.building_sums = Some((world.versions.buildings, sums));
+            sums
         }
-        match b.zone {
-            Zone::Mixed => s.buildings_mixed += 1,
-            Zone::Houses => s.buildings_houses += 1,
-            z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
-        }
-        for u in b.uses.iter() {
-            match u.kind.business() {
-                None => s.residential_capacity += u.capacity,
-                Some(Business::Commercial) => s.commercial_jobs += u.capacity,
-                Some(Business::Industrial) => s.industrial_jobs += u.capacity,
-            }
-        }
-    }
+    };
+    s.buildings_placed = sums.placed;
+    s.buildings_mixed = sums.mixed;
+    s.buildings_houses = sums.houses;
+    s.buildings_by_kind = sums.by_kind;
+    s.residential_capacity = sums.homes;
+    s.commercial_jobs = sums.commercial;
+    s.industrial_jobs = sums.industrial;
     s.jobs = s.commercial_jobs + s.industrial_jobs;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);

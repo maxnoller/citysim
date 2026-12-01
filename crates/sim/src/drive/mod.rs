@@ -58,7 +58,8 @@ mod tables;
 mod waits;
 pub use body::*;
 use lanes::*;
-use queues::Queues;
+pub(crate) use queues::LaneTables;
+use queues::{LaneTable, Queues};
 pub use rules::*;
 use signals::*;
 pub use tables::*;
@@ -120,7 +121,8 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
     };
     // 1. Who is where.
     let p = span("drive.queues");
-    let mut queues = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks);
+    let tables = std::mem::take(&mut cache.lane_tables);
+    let (mut queues, held_by_red) = Queues::of(roads, vehicles, &mut cache.car_order, &mut cache.car_marks, tables);
     drop(p);
     // 2. The front cars close to their stop lines.
     let p = span("drive.fronts");
@@ -132,7 +134,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
     drop(p);
     // 4. Who may enter which box.
     let p = span("drive.entry");
-    let held_by_red = entry::decide(&net, traffic, cache, vehicles, &mut fronts, &mut queues);
+    let held_by_red = entry::decide(&net, traffic, cache, vehicles, &mut fronts, &mut queues, held_by_red);
     drop(p);
     // 5. Cars inside boxes move (and leave them).
     let p = span("drive.boxes");
@@ -157,6 +159,7 @@ pub(crate) fn step(world: &mut World, ended: &mut Vec<Ended>) {
         .extend(queues.cars.iter().map(|c| (c.0 / (2 * LANE_SLOTS as u32), c.2)));
     cache.walk_boxed.clear();
     cache.walk_boxed.extend(queues.boxed.iter().map(|b| (b.0, b.3)));
+    cache.lane_tables = queues.into_tables(held_by_red);
     world.cache.setbacks = setbacks;
     world.cache.pockets = pockets;
     for (id, f) in done {

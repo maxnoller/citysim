@@ -393,6 +393,12 @@ impl From<Building> for BuildingBody {
     }
 }
 
+/// Is a building of zone `zone` and `form` a house, one household's home
+/// (houses on land zoned for houses, terraced houses in town housing)?
+pub fn one_household(zone: Zone, form: Form) -> bool {
+    zone == Zone::Houses || (zone == Zone::Residential && form == Form::Terrace)
+}
+
 impl Building {
     /// Residents living here (0 without homes).
     pub fn residents(&self) -> u32 {
@@ -402,6 +408,13 @@ impl Building {
     /// Places for residents (0 without homes).
     pub fn home_capacity(&self) -> u32 {
         self.uses.homes()
+    }
+
+    /// Is it a house, one household's home ([`one_household`])? Newcomers
+    /// and movers take only an empty one; the household in it grows into its
+    /// spare places.
+    pub fn one_household(&self) -> bool {
+        one_household(self.zone, self.form)
     }
 
     /// Does it have homes with room for `n` more residents?

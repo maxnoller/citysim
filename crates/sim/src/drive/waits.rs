@@ -12,7 +12,7 @@ pub(super) fn count_waits(
     traffic: &mut TrafficState,
     cache: &mut crate::derived::Derived,
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
-    held_by_red: &[bool],
+    held_by_red: &LaneTable<bool>,
     entered: &[VehicleId],
     done: &mut Vec<(VehicleId, TripEnd)>,
 ) {
