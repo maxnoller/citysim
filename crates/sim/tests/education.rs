@@ -13,12 +13,20 @@ use common::*;
 fn place_mid(w: &mut World, f: Facility) -> BuildingId {
     w.economy.money += 1_000_000;
     w.stats.population = w.stats.population.max(10_000);
-    let homes: Vec<[f32; 2]> = w.buildings.values().filter(|b| b.has_homes()).map(|b| b.center()).collect();
+    let homes: Vec<[f32; 2]> = w
+        .buildings
+        .values()
+        .filter(|b| b.has_homes())
+        .map(|b| b.center())
+        .collect();
     let s = homes.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0], a[1] + p[1]]);
     let mid = [s[0] / homes.len() as f32, s[1] / homes.len() as f32];
     let before: Vec<BuildingId> = w.buildings.keys().collect();
     assert!(scenarios::place_near(w, f, mid, 900.0).unwrap(), "{f:?} placed");
-    w.buildings.keys().find(|k| !before.contains(k)).expect("the new building")
+    w.buildings
+        .keys()
+        .find(|k| !before.contains(k))
+        .expect("the new building")
 }
 
 /// Step until every household has had its night (and a little more).
@@ -97,8 +105,18 @@ fn a_pupil_who_attended_long_enough_finishes_with_the_level() {
     p.attended = balance::SCHOOL_DAYS[0];
     w.citizens[c].age_days = (balance::SCHOOL_AGES[0][1] + 1) * balance::DAYS_PER_YEAR;
     nights(&mut w, 1);
-    assert!(w.citizens[c].education >= Education::Primary, "{:?}", w.citizens[c].education);
-    assert!(w.services.schools.pupils.get(&c).is_none_or(|p| p.level == Education::Secondary));
+    assert!(
+        w.citizens[c].education >= Education::Primary,
+        "{:?}",
+        w.citizens[c].education
+    );
+    assert!(
+        w.services
+            .schools
+            .pupils
+            .get(&c)
+            .is_none_or(|p| p.level == Education::Secondary)
+    );
 }
 
 #[test]

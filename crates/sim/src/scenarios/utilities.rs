@@ -424,7 +424,9 @@ pub fn keep_schools(w: &mut World, reserve: i64) -> u32 {
             .collect();
         let lacking: Vec<[f32; 2]> = homes
             .iter()
-            .filter(|(id, _)| level == Education::Higher && have.is_empty() || !services::education::in_catchment(w, level, *id))
+            .filter(|(id, _)| {
+                level == Education::Higher && have.is_empty() || !services::education::in_catchment(w, level, *id)
+            })
             .map(|x| x.1)
             .collect();
         let gap = lacking.len() * 5 > homes.len();

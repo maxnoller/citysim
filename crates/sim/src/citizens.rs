@@ -73,7 +73,12 @@ pub enum Education {
 }
 
 impl Education {
-    pub const ALL: [Education; 4] = [Education::None, Education::Primary, Education::Secondary, Education::Higher];
+    pub const ALL: [Education; 4] = [
+        Education::None,
+        Education::Primary,
+        Education::Secondary,
+        Education::Higher,
+    ];
 
     pub fn index(self) -> usize {
         self as usize

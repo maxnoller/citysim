@@ -39,11 +39,11 @@
 pub mod catalogue;
 pub mod civic;
 pub mod cover;
+pub mod education;
 mod effects;
 pub mod fleet;
 pub mod incidents;
 mod network;
-pub mod education;
 mod place;
 pub mod waste;
 

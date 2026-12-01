@@ -762,10 +762,16 @@ pub(crate) fn schools(
     if x.pupils.len() > nc || x.education.len() > nc {
         return bad("more pupils than citizens".into());
     }
-    if x.pupils.iter().any(|(_, p)| p.level == crate::Education::None || p.last_day > w.time.day) {
+    if x.pupils
+        .iter()
+        .any(|(_, p)| p.level == crate::Education::None || p.last_day > w.time.day)
+    {
         return bad("a pupil out of range".into());
     }
-    if x.education.iter().any(|&(_, e)| e as usize >= crate::Education::ALL.len()) {
+    if x.education
+        .iter()
+        .any(|&(_, e)| e as usize >= crate::Education::ALL.len())
+    {
         return bad("an education out of range".into());
     }
     Ok(())

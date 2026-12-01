@@ -80,7 +80,16 @@ pub(crate) fn match_jobs(world: &mut World) {
                 let w = people::wage_of(tier, false) as f32;
                 let need = crate::Education::for_tier(tier);
                 let basic = tier == crate::JobTier::Basic;
-                (id, s.kind, rect_center(b.footprint), s.free(), w, teen_work(s.kind), need, basic)
+                (
+                    id,
+                    s.kind,
+                    rect_center(b.footprint),
+                    s.free(),
+                    w,
+                    teen_work(s.kind),
+                    need,
+                    basic,
+                )
             })
         })
         .collect();

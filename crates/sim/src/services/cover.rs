@@ -399,7 +399,10 @@ pub(crate) fn ensure_school_grid(world: &mut World) {
             only.as_ref().is_none_or(|areas| {
                 let (lo, hi) = (
                     [x as f32 * balance::CRIME_CELL_M, y as f32 * balance::CRIME_CELL_M],
-                    [(x + 1) as f32 * balance::CRIME_CELL_M, (y + 1) as f32 * balance::CRIME_CELL_M],
+                    [
+                        (x + 1) as f32 * balance::CRIME_CELL_M,
+                        (y + 1) as f32 * balance::CRIME_CELL_M,
+                    ],
                 );
                 areas.iter().any(|a| {
                     !(a.1[0] + pad < lo[0] || a.0[0] - pad > hi[0] || a.1[1] + pad < lo[1] || a.0[1] - pad > hi[1])
@@ -412,7 +415,10 @@ pub(crate) fn ensure_school_grid(world: &mut World) {
                     continue;
                 }
                 cells[(y * n + x) as usize] = 0.0;
-                let p = [(x as f32 + 0.5) * balance::CRIME_CELL_M, (y as f32 + 0.5) * balance::CRIME_CELL_M];
+                let p = [
+                    (x as f32 + 0.5) * balance::CRIME_CELL_M,
+                    (y as f32 + 0.5) * balance::CRIME_CELL_M,
+                ];
                 let Some(a) = world.cache.access_near(&world.roads, p) else {
                     continue;
                 };
@@ -426,7 +432,9 @@ pub(crate) fn ensure_school_grid(world: &mut World) {
                             .is_some_and(|p| p.facility.school_level() == Some(level))
                             && response_from(world, id, (a.segment, a.from_a)).is_some_and(|t| {
                                 t <= super::education::catchment_s(
-                                    world.buildings[id].placed.map_or(Facility::PrimarySchool, |p| p.facility),
+                                    world.buildings[id]
+                                        .placed
+                                        .map_or(Facility::PrimarySchool, |p| p.facility),
                                 )
                             })
                     });

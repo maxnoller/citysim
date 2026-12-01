@@ -262,7 +262,9 @@ fn educated_enough(world: &World, b: BuildingId) -> bool {
     if need == crate::Education::None {
         return true;
     }
-    let Some(p) = world.people.places.get(b) else { return true };
+    let Some(p) = world.people.places.get(b) else {
+        return true;
+    };
     if p.workers.is_empty() {
         return true;
     }

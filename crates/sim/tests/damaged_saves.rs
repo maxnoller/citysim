@@ -150,8 +150,12 @@ fn rich_town_with(block: u32) -> World {
         if block >= 22 {
             let f = services::Facility::PrimarySchool;
             let (cell, facing) = services::snap(w, f, c(30, 141).center(), 0).expect("a road side");
-            w.apply(Command::Place { facility: f, cell, facing })
-                .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+            w.apply(Command::Place {
+                facility: f,
+                cell,
+                facing,
+            })
+            .unwrap_or_else(|e| panic!("{f:?}: {e}"));
         }
         if block >= 21 {
             // (A depot unlocks with the town's size: as if it had grown.)

@@ -195,6 +195,56 @@ pub fn waste_band(days: f32) -> WasteBand {
     }
 }
 
+/// What a home has of schools on the education map (`services::education::reach`, worst of primary and
+/// secondary): gfx paints homes with it, ui's legend and panels name it, so both agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchoolBand {
+    /// A free place within reach at both levels.
+    Place,
+    /// Within a catchment, but the schools there are full.
+    Full,
+    /// Outside every catchment of a level the town has schools of.
+    Beyond,
+    /// No school of the level in town.
+    NoSchool,
+}
+
+impl SchoolBand {
+    pub const ALL: [SchoolBand; 4] = [
+        SchoolBand::Place,
+        SchoolBand::Full,
+        SchoolBand::Beyond,
+        SchoolBand::NoSchool,
+    ];
+
+    /// Its colour on the map and in the legend (sRGB): the cover bands' green, amber, red and grey.
+    pub fn srgb(self) -> [f32; 3] {
+        match self {
+            SchoolBand::Place => CoverBand::Covered.srgb(),
+            SchoolBand::Full => CoverBand::Near.srgb(),
+            SchoolBand::Beyond => CoverBand::Beyond.srgb(),
+            SchoolBand::NoSchool => CoverBand::Unreached.srgb(),
+        }
+    }
+}
+
+/// The band of `home` on the education map: the worse of its primary and secondary reach.
+pub fn school_band(world: &citysim_sim::World, home: citysim_sim::BuildingId) -> SchoolBand {
+    use citysim_sim::services::education::{SchoolReach, reach};
+    let one = |l| match reach(world, l, home) {
+        SchoolReach::Free(_) => SchoolBand::Place,
+        SchoolReach::Full => SchoolBand::Full,
+        SchoolReach::Beyond => SchoolBand::Beyond,
+        SchoolReach::NoSchool => SchoolBand::NoSchool,
+    };
+    let rank = |b: SchoolBand| SchoolBand::ALL.iter().position(|&x| x == b).unwrap_or(3);
+    let (a, b) = (
+        one(citysim_sim::Education::Primary),
+        one(citysim_sim::Education::Secondary),
+    );
+    if rank(a) >= rank(b) { a } else { b }
+}
+
 /// The police map's crime patches (`services::crime_at`) and the health
 /// map's care areas (`services::care_at`), sRGB.
 pub const CRIME_SRGB: [f32; 3] = [0.91, 0.41, 0.35];

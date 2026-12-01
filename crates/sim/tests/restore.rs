@@ -354,7 +354,9 @@ fn roads_and_buildings_of_an_area_come_back_together() {
     let mut done = false;
     for home in homes.iter().map(|h| h.1).filter(|&h| road_comes_back(&w, h)).take(6) {
         let mut c = w.clone();
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| roads_and_buildings_come_back(&mut c, home)));
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            roads_and_buildings_come_back(&mut c, home)
+        }));
         if ok.is_ok() {
             check_consistency(&c, true);
             done = true;

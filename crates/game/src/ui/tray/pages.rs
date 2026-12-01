@@ -1184,6 +1184,10 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                             icon::TRASH,
                             "Refuse lorries on rounds from a depot, and where it goes: buried, burnt or sorted again.",
                         ),
+                        Group::Education => (
+                            icon::SCHOOL,
+                            "Primary and secondary schools and a college: places for the children and young people near them.",
+                        ),
                     };
                     (
                         UiAction::ServiceGroup(g),
@@ -1282,5 +1286,8 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::Landfill => "Landfill",
         F::RecyclingYard => "Recycling",
         F::Incinerator => "Burner",
+        F::PrimarySchool => "Primary",
+        F::SecondarySchool => "Secondary",
+        F::College => "College",
     }
 }

@@ -141,8 +141,13 @@ pub fn in_catchment(world: &World, level: Education, home: BuildingId) -> bool {
             .get(id)
             .and_then(|b| b.placed)
             .is_some_and(|p| p.facility.school_level() == Some(level))
-            && cover::response_from(world, id, to)
-                .is_some_and(|t| t <= catchment_s(world.buildings[id].placed.map_or(Facility::PrimarySchool, |p| p.facility)))
+            && cover::response_from(world, id, to).is_some_and(|t| {
+                t <= catchment_s(
+                    world.buildings[id]
+                        .placed
+                        .map_or(Facility::PrimarySchool, |p| p.facility),
+                )
+            })
     })
 }
 
@@ -157,7 +162,9 @@ fn school_for(world: &World, level: Education, home: BuildingId) -> Option<Build
         if p.facility.school_level() != Some(level) || taken(world, id) >= places(world, id) {
             continue;
         }
-        let Some(t) = cover::response_from(world, id, to) else { continue };
+        let Some(t) = cover::response_from(world, id, to) else {
+            continue;
+        };
         if t <= catchment_s(p.facility) && best.is_none_or(|b| t < b.0) {
             best = Some((t, id));
         }
@@ -216,6 +223,41 @@ pub(crate) fn review(world: &mut World, c: CitizenId) {
                 *t = t.saturating_add(1);
             }
         }
+    }
+}
+
+/// What a home has of schools of one level (`reach`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchoolReach {
+    /// No school of the level in town.
+    NoSchool,
+    /// Schools of the level, none whose catchment takes the home in.
+    Beyond,
+    /// Within the catchment of one or more, all of them full.
+    Full,
+    /// A school with a free place within reach (the nearest).
+    Free(BuildingId),
+}
+
+/// Has `home` a school of `level` within reach, and one with room? (A view
+/// for the education map and the panels: a pass over the town's schools.)
+pub fn reach(world: &World, level: Education, home: BuildingId) -> SchoolReach {
+    if let Some(s) = school_for(world, level, home) {
+        return SchoolReach::Free(s);
+    }
+    let any = world.services.civic.cover.stations.keys().any(|&id| {
+        world
+            .buildings
+            .get(id)
+            .and_then(|b| b.placed)
+            .is_some_and(|p| p.facility.school_level() == Some(level))
+    });
+    if !any {
+        SchoolReach::NoSchool
+    } else if in_catchment(world, level, home) {
+        SchoolReach::Full
+    } else {
+        SchoolReach::Beyond
     }
 }
 
