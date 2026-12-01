@@ -156,7 +156,9 @@ or the car 2.5 m further on), and gfx draws it.
   page shows the legend, gfx's `overlay` draws it) or `Service(Service)`: a networked city service (roads by their
   network's state, buildings served or going without, providers), fire, police or health (`Service::is_emergency`:
   roads by their response band, crime on the police map, care on the health map) or refuse (`Service::Waste`: how
-  long refuse has waited at each building, the depots and tips, how full the landfills are), or a field map `Air`,
+  long refuse has waited at each building, the depots and tips, how full the landfills are) or education
+  (`Service::Education`: each home's school band, the schools and how full they are, the roads within a primary
+  school's catchment), or a field map `Air`,
   `Noise`, `LandValue` (`OverlayMode::field()`: the sim's layer it shows; gfx's `fields` paints it, ui's maps page
   shows its legend).
   - **`CoverBand`**, `cover_band(service, secs)`, `COVER_NEAR`: the fire, police and health maps' bands of a road's
@@ -167,6 +169,11 @@ or the car 2.5 m further on), and gfx draws it.
     (`services::waste::days_waiting`): fresh under a day, waiting up to `balance::WASTE_OVERDUE_DAYS`, overdue beyond;
     `WasteBand::srgb` its colour (the cover bands' green, amber and red). gfx paints the map with them; ui's legend, a
     building's refuse line and its card read the same bands.
+  - **`SchoolBand`**, `school_band(world, home)`: the education map's bands of a home, the worse of its primary and
+    secondary reach (`services::education::reach`): a free place within reach (`Place`), within a catchment but the
+    schools there full (`Full`), outside every catchment of a level the town has schools of (`Beyond`), no school of
+    the level in town (`NoSchool`); `SchoolBand::srgb` its colour (the cover bands' green, amber, red and grey). gfx
+    paints the homes with them; ui's legend and a home's card read the same bands.
   - **`FieldScale`**, `field_scale(mode)`, `field_color(scale, v)`: a field map's colour scale (values, sRGB colours,
     legend names and words), the one both halves read, so the map and its legend agree.
   - The traffic bands are below `CONGESTION_BUSY` (0.5) free, below `CONGESTION_JAM` busy, and jammed from it on.

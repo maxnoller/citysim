@@ -15,7 +15,9 @@
 //!   by `land::parts_at`); care within a clinic's or hospital's area raises
 //!   its residents' health (`civic::care_at`, read by `land::health_care`)
 //!   and lowers illness; the ill miss work (`civic::is_sick`), the untreated
-//!   old may die (`civic::frailty`).
+//!   old may die (`civic::frailty`);
+//! * schools: a building levels up to work that asks for an education only
+//!   while a quarter of its workers have it (`educated_enough`).
 
 use super::{Lack, Service};
 use crate::{Building, BuildingId, HouseholdId, World, balance};

@@ -60,7 +60,7 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore`, `undo` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; putting buildings back, exact undo of an action (`EditRecord`, `Command::Undo`) |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces/` (`perimeter`), `lots`, `growth`, `buildings`, `fields/` (`sources`), `land` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build; air, noise and ground pollution and land value on a 16 m grid in 512 m pieces, and what they do (`land::desirability`, the one place growth asks) |
-| services | `services/` (`catalogue`, `place`, `network`, `effects`, `civic`, `cover`, `incidents`, `fleet`, `waste`) | buildings the player places, the one model of providers and consumers, what going without does; fire, police and health: stations' reach, calls, service vehicles; refuse rounds and tips |
+| services | `services/` (`catalogue`, `place`, `network`, `effects`, `civic`, `cover`, `incidents`, `fleet`, `waste`, `education`) | buildings the player places, the one model of providers and consumers, what going without does; fire, police and health: stations' reach, calls, service vehicles; refuse rounds and tips; schools: places, catchments, pupils, education |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
 | views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `drive::body_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
@@ -78,7 +78,8 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
 
 ```text
  0  roads edited directly since the last step?  -> blocks::sync, growth::remove_buildings
- 1  time.advance()                                   (new day? hour?); services::ensure_cover (stations' reach)
+ 1  time.advance()                                   (new day? hour?); services::ensure_cover (stations' and
+                            schools' reach, the schools' land-value grid)
  2  demand::tick            every 20 ticks
  3  growth::tick            abandonment (hourly at half past); every 10 ticks, off by 5, spawn / upgrade (RNG)
  4  economy::end_of_day     only on a new day: stats, the day's budget, fiscal state (RNG); payday is in
@@ -90,7 +91,8 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
                             map), waiting calls sent, beds; refuse: rounds sent (WASTE_CHECK_TICKS), lorries
                             on (every check), the hour's grid and fires
     parking::ensure         kerb spaces for these roads, lot spaces of changed buildings, occupancy
- 6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
+ 6  households::tick        indices, legacy adoption, life::night (with each member's school review),
+                            job matching (education asked), arrivals,
                             day::tick (each citizen's next step), inspect::gather (city stats)
  7  errands::tick           goods deliveries, every 10 ticks
  8  walk::prepare           walking network up to date, crossing states gathered
@@ -145,7 +147,7 @@ The other derived state follows lazily, keyed on the version counters:
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((21, ExtensionV21)) optional; older readers ignore trailing bytes
+                                   | postcard((22, ExtensionV22)) optional; older readers ignore trailing bytes
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
 ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
@@ -155,6 +157,7 @@ ExtensionV18 { v17: ExtensionV17 { .. }, face_lattices, band_links }
 ExtensionV19 { v18: ExtensionV18 { .. }, roads that keep the old reserve }
 ExtensionV20 { v19: ExtensionV19 { .. }, civic (fire, police, health), civic budget lines }
 ExtensionV21 { v20: ExtensionV20 { .. }, waste (refuse) }
+ExtensionV22 { v21: ExtensionV21 { .. }, schools (pupils, the school days) }
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
@@ -168,6 +171,7 @@ ExtensionV21 { v20: ExtensionV20 { .. }, waste (refuse) }
   block 19 the roads laid out under the reserve of saves from before road widths
   block 20 fire, police and health: calls, runs, patients, damage, ruins, crime, stations' records
   block 21 refuse: streets emptied, rounds, landfills, bunkers, the overdue grid
+  block 22 schools: pupils (school, level, days attended), today's and yesterday's school days
 ```
 
 - **Versions 3 and 4** decode into frozen copies of their own types (`save::v3`, `save::v4`, sharing the frozen grid types of `save::frozen`, which on `main` was misnamed `save::v5`) and are upgraded. Households get generated citizens.

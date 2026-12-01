@@ -78,6 +78,10 @@ struct Recorder {
     walk_follow: Option<(f32, f32)>,
     followed: Option<citysim_sim::CitizenId>,
     last_focus: Option<Vec3>,
+    /// `CITYSIM_RECORD_FOLLOW_SIREN` window, the vehicle followed and where it was last seen.
+    siren_follow: Option<(f32, f32)>,
+    siren: Option<citysim_sim::VehicleId>,
+    siren_last: Option<Vec3>,
     image: Option<Handle<Image>>,
     /// Frames rendered since the scene was ready (warm-up first).
     frame: u32,
@@ -179,6 +183,9 @@ impl Plugin for RecordPlugin {
                 walk_follow: pair("CITYSIM_RECORD_FOLLOW"),
                 followed: None,
                 last_focus: None,
+                siren_follow: pair("CITYSIM_RECORD_FOLLOW_SIREN"),
+                siren: None,
+                siren_last: None,
                 image: None,
                 frame: 0,
                 saved: 0,
@@ -282,10 +289,12 @@ fn record(
     mut images: ResMut<Assets<Image>>,
     mut cams: Query<(Entity, Option<&RenderTarget>, &mut Camera), With<WorldCamera>>,
     mut exit: MessageWriter<AppExit>,
-    (sim, people, mut hour): (
+    (sim, people, mut hour, entities, tfs): (
         Res<SimWorld>,
         Query<&crate::gfx::people::PersonVisual>,
         ResMut<crate::gfx::daynight::PinnedHour>,
+        Res<VehicleEntities>,
+        Query<&GlobalTransform>,
     ),
 ) {
     clock.speed = rec.speed;
@@ -327,7 +336,14 @@ fn record(
         None => {
             let t = frame.saturating_sub(WARMUP) as f32 / rec.fps;
             let end = rec.keys.last().map_or(0.0, |k| k[0]);
-            let pose = keyed_pose(&mut rec, &mut clock, &sim, &people, t, frame);
+            let drawn = |v: citysim_sim::VehicleId| {
+                entities
+                    .0
+                    .get(&v)
+                    .and_then(|e| tfs.get(*e).ok())
+                    .map(|t| t.translation().with_y(0.0))
+            };
+            let pose = keyed_pose(&mut rec, &mut clock, &sim, &people, &drawn, t, frame);
             camera.0 = Some(pose);
             if let Some((a, b)) = rec.hours {
                 let k = (t / end.max(1e-3)).clamp(0.0, 1.0);
@@ -336,7 +352,8 @@ fn record(
             (t, end)
         }
     };
-    clock.paused = rec.pause.is_some_and(|(a, b)| t >= a && t < b);
+    // (Held until the scene is ready, so every run, and every piece of a video, starts from the same world.)
+    clock.paused = !ready.0 || rec.pause.is_some_and(|(a, b)| t >= a && t < b);
     if !ready.0 {
         return;
     }
@@ -380,12 +397,14 @@ fn record(
 }
 
 /// The path's pose at `t`, the speed its keyframes set, and the focus on
-/// a person walking during `CITYSIM_RECORD_FOLLOW`.
+/// a person walking during `CITYSIM_RECORD_FOLLOW` or on a vehicle with its
+/// siren on during `CITYSIM_RECORD_FOLLOW_SIREN`.
 fn keyed_pose(
     rec: &mut Recorder,
     clock: &mut SimClock,
     sim: &SimWorld,
     people: &Query<&crate::gfx::people::PersonVisual>,
+    drawn: &dyn Fn(citysim_sim::VehicleId) -> Option<Vec3>,
     t: f32,
     frame: u32,
 ) -> CameraPose {
@@ -441,7 +460,66 @@ fn keyed_pose(
             pose.focus = f;
         }
     }
+    if let Some((t0, t1)) = rec.siren_follow
+        && (t0..=t1).contains(&t)
+        && frame > WARMUP
+    {
+        siren_focus(rec, sim, drawn, &mut pose, t, t0, t1);
+    }
     pose
+}
+
+/// Seconds over which the focus moves onto the followed vehicle and back to the path.
+const SIREN_EASE_S: f32 = 1.5;
+
+/// `CITYSIM_RECORD_FOLLOW_SIREN`: the focus on a vehicle with its siren on (picked at `t0`: a fire engine if any,
+/// nearest the path's focus; its drawn body), eased in from the path's focus over the first 1.5 s and back to it
+/// over the last; once it is off the road (at work) the focus stays where it was last seen.
+fn siren_focus(
+    rec: &mut Recorder,
+    sim: &SimWorld,
+    drawn: &dyn Fn(citysim_sim::VehicleId) -> Option<Vec3>,
+    pose: &mut CameraPose,
+    t: f32,
+    t0: f32,
+    t1: f32,
+) {
+    let w = &sim.world;
+    if rec.siren.is_none() && rec.siren_last.is_none() {
+        let f = Vec2::new(pose.focus.x, pose.focus.z);
+        rec.siren = w
+            .vehicles
+            .iter()
+            .filter(|(_, v)| v.siren)
+            .map(|(id, v)| {
+                let p = Vec2::from(citysim_sim::drive::vehicle_pose(w, v).0);
+                ((v.class != citysim_sim::VehicleClass::FireEngine, p.distance(f)), id)
+            })
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|x| x.1);
+        match rec.siren {
+            Some(v) => info!("record: following {v:?} ({:?})", w.vehicles.get(v).map(|x| x.class)),
+            None => info!("record: no vehicle with its siren on at {t:.1} s"),
+        }
+    }
+    let at = rec.siren.and_then(|v| {
+        drawn(v).or_else(|| {
+            let p = citysim_sim::drive::vehicle_pose(w, w.vehicles.get(v)?).0;
+            Some(Vec3::new(p[0], 0.0, p[1]))
+        })
+    });
+    if at.is_some() {
+        rec.siren_last = at;
+    } else {
+        rec.siren = None;
+    }
+    let Some(target) = rec.siren_last else { return };
+    let smooth = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let k = smooth((t - t0) / SIREN_EASE_S) * smooth((t1 - t) / SIREN_EASE_S);
+    pose.focus = pose.focus.lerp(target, k);
 }
 
 /// The next frame's time step (`CITYSIM_RECORD_DT` cycles).
