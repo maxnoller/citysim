@@ -459,7 +459,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   06:00 and `city-<k>-night.citysave` the tick before midnight) into `target/scale` (`CITYSIM_SCALE_DIR`). The map
   holds about 77,000 residents this way at today's densities (22,500 buildings, 2,281 road pieces; 356,000 before the
   European building forms); growing it takes ≈8 min on 8 cores,
-  so `CITYSIM_SCALE_SECONDS=s` stops at the first midnight after `s` seconds with a checkpoint the next `grow`
+  so `CITYSIM_SCALE_SECONDS=s` stops at the first whole hour after `s` seconds with a checkpoint the next `grow`
   carries on from (deterministic: the snapshots are the same). `measure` loads each snapshot (best of 3, by phase),
   previews a 100-cell street through grown blocks, applies sample road edits (streets removed and built across blocks,
   after one warm-up edit reported as `first_edit`; each on a clone, `World::apply` by phase plus what the next step

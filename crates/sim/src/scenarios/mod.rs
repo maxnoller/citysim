@@ -58,6 +58,15 @@ pub fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
     });
 }
 
+/// A benchmark shortcut: one more round of growth events now (what the
+/// step runs every `GROWTH_INTERVAL_TICKS`). The scale yardstick runs extra
+/// rounds on a large map so a city of a million grows in hours, not days of
+/// computing; nothing in play calls it.
+#[doc(hidden)]
+pub fn grow_more(w: &mut World) {
+    crate::growth::round(w);
+}
+
 /// Run a scripted layout with its construction paid for: money is the same
 /// afterwards as before. The static layouts ([`two_districts`]) build a
 /// whole town at once, which costs more than a new game starts with; use

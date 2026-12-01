@@ -101,6 +101,14 @@ pub(crate) fn tick(world: &mut World) {
     if world.time.tick % balance::GROWTH_INTERVAL_TICKS != balance::GROWTH_INTERVAL_TICKS / 2 {
         return;
     }
+    round(world);
+}
+
+/// One round of growth events: each growing zone's demand added to its
+/// accumulator, and a building spawned or levelled up for each whole one
+/// (every `GROWTH_INTERVAL_TICKS`; benchmarks may run more,
+/// `scenarios::grow_more`).
+pub(crate) fn round(world: &mut World) {
     world.cache.ensure_roads(&world.roads, world.versions.roads);
     world.cache.ensure_zoning(&world.zoning);
     let per_tick = balance::GROWTH_INTERVAL_TICKS as f32 / balance::TICKS_PER_HOUR as f32;

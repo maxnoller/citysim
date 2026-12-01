@@ -25,8 +25,11 @@
 //! `GridPlayer::dense_map_on`, the same blocks over the whole map, the
 //! highway at the middle of its west edge; snapshots then go on past
 //! 500,000 to 750,000, 1,000,000 and 1,500,000, and it stops after 80 days
-//! a 256 cells of map side).
-//! `CITYSIM_SCALE_SECONDS=s` stops it at the first midnight after `s`
+//! a 256 cells of map side). It grows as many standard maps' worth at once:
+//! blocks laid out as much faster as the map is wider, as many more rounds
+//! of growth events as it has more area (`scenarios::grow_more`), and
+//! newcomers as fast as there are homes.
+//! `CITYSIM_SCALE_SECONDS=s` stops it at the first whole hour after `s`
 //! seconds with a checkpoint (`grow.checkpoint`) the next `grow` carries on
 //! from (the run is deterministic: stopping changes nothing).
 //!
@@ -152,7 +155,7 @@ fn grow(max_pop: u32) {
     let out = dir();
     std::fs::create_dir_all(&out).expect("output dir");
     let checkpoint = format!("{out}/grow.checkpoint");
-    // `CITYSIM_SCALE_SECONDS=s`: stop at the first midnight after `s`
+    // `CITYSIM_SCALE_SECONDS=s`: stop at the first whole hour after `s`
     // seconds, leaving a checkpoint the next `grow` carries on from.
     let limit: f64 = std::env::var("CITYSIM_SCALE_SECONDS")
         .ok()
@@ -186,7 +189,10 @@ fn grow(max_pop: u32) {
         let tick_of_day = w.time.tick_of_day;
         // Power, water and sewage as the scripted players keep them (held
         // or not: a town without them empties).
-        if tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) {
+        // (Every six hours on a larger map: once the land by the highway is
+        // full, each look for a site goes over the whole city.)
+        let services_every = if w.map == MapSize::STANDARD { 1 } else { 6 } * balance::TICKS_PER_HOUR;
+        if tick_of_day.is_multiple_of(services_every) {
             w.economy.money = w.economy.money.max(10_000_000);
             scenarios::keep_services(&mut w, 0);
         }
@@ -216,6 +222,21 @@ fn grow(max_pop: u32) {
             }
         }
         w.step();
+        // A larger map grows as many standard maps' worth at once: as many
+        // more rounds of growth events, and newcomers as fast as there are
+        // homes (benchmark shortcuts; the standard map's run is as before).
+        let area = (w.map.cells() / MapSize::STANDARD.cells()).pow(2);
+        if !hold && area > 1 {
+            w.growth.move_in_acc = w.growth.move_in_acc.max(3.0);
+            if w.time.tick.is_multiple_of(10) {
+                for _ in 1..area {
+                    for a in &mut w.growth.acc {
+                        *a = a.max(1.0);
+                    }
+                    scenarios::grow_more(&mut w);
+                }
+            }
+        }
         let pop = w.stats.population;
         if !hold && next < THRESHOLDS.len() && pop >= THRESHOLDS[next] {
             pending = Some(THRESHOLDS[next]);
@@ -243,24 +264,6 @@ fn grow(max_pop: u32) {
                 done = true;
             }
             day_start_pop = pop;
-            if t0.elapsed().as_secs_f64() > limit {
-                let c = Checkpoint {
-                    world: w.save(),
-                    player: p.clone(),
-                    next,
-                    pending,
-                    night_saved,
-                    day_start_pop,
-                    done,
-                };
-                std::fs::write(&checkpoint, postcard::to_stdvec(&c).expect("checkpoint encodes"))
-                    .expect("write checkpoint");
-                println!(
-                    "stopped after {:.0} s; run grow again to carry on",
-                    t0.elapsed().as_secs_f64()
-                );
-                return;
-            }
         }
         if let Some(k) = pending {
             if !night_saved && w.time.tick_of_day == balance::TICKS_PER_DAY - 1 {
@@ -277,6 +280,29 @@ fn grow(max_pop: u32) {
                     break;
                 }
             }
+        }
+        // Stopped at the first whole hour after the time allowed (a day of a
+        // city of a million takes minutes).
+        if w.time.tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR) && t0.elapsed().as_secs_f64() > limit {
+            let c = Checkpoint {
+                world: w.save(),
+                player: p.clone(),
+                next,
+                pending,
+                night_saved,
+                day_start_pop,
+                done,
+            };
+            std::fs::write(&checkpoint, postcard::to_stdvec(&c).expect("checkpoint encodes"))
+                .expect("write checkpoint");
+            println!(
+                "stopped after {:.0} s at day {} {:02}:00, pop {}; run grow again to carry on",
+                t0.elapsed().as_secs_f64(),
+                w.time.day,
+                w.time.tick_of_day / balance::TICKS_PER_HOUR,
+                w.stats.population
+            );
+            return;
         }
     }
 }
