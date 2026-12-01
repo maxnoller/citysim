@@ -420,6 +420,9 @@ pub(crate) fn trip_ended(world: &mut World, e: &Ended) -> bool {
     let Some(id) = round_of(world, e.vehicle, e.requested_tick, e.from_building) else {
         return false;
     };
+    // (The streets' buildings for these roads: a loaded world finds them
+    // at first use, as the running one did.)
+    ensure_streets(world);
     let now = world.time.tick;
     let Some(r) = world.services.waste.rounds.get_mut(&id) else {
         return true;
@@ -612,6 +615,7 @@ fn unload(world: &mut World, tip: Option<BuildingId>, load: f32) {
 
 /// Every check: lorries done at their stops and tips go on.
 fn step_rounds(world: &mut World) {
+    ensure_streets(world);
     let now = world.time.tick;
     let ids: Vec<u32> = world.services.waste.rounds.keys().copied().collect();
     for id in ids {

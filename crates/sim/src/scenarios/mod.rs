@@ -8,7 +8,7 @@ mod rings;
 mod utilities;
 pub use rings::rings;
 pub use utilities::{
-    keep_civic, keep_services, keep_waste, place_near, place_near_highway, place_toward, power_wanted,
+    keep_civic, keep_schools, keep_services, keep_waste, place_near, place_near_highway, place_toward, power_wanted,
     saving_for_services, supply_for_layout,
 };
 

@@ -59,11 +59,15 @@ fn works_upwind_of_the_homes_make_a_poorer_district_than_works_downwind() {
     assert!(bad.2 < good.2, "and people are less healthy: {bad:?} against {good:?}");
     // What the building panel says about a home on the works' side.
     let w = &towns[0];
+    // (The home with the worst air on the works' side.)
     let home = w
         .buildings
         .iter()
         .filter(|(_, b)| b.zone == Zone::Residential)
-        .min_by(|a, b| a.1.center()[0].total_cmp(&b.1.center()[0]))
+        .max_by(|a, b| {
+            let air = |b: &Building| w.fields.at(Layer::AirDay, land::spot_of(b));
+            air(a.1).total_cmp(&air(b.1))
+        })
         .map(|(id, _)| id)
         .unwrap();
     let view = inspect::land(w, home).unwrap();

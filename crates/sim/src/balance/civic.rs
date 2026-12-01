@@ -149,3 +149,30 @@ pub const WASTE_ILLNESS: f32 = 0.8;
 /// A landfill's ground pollution at full use, and how near it spoils the land
 /// (as a works).
 pub const GROUND_PER_LANDFILL: f32 = 3.0;
+
+/// Schools (`services::education`). One in-game day is a year of age: ages
+/// a school takes (`SCHOOL_AGES`, from and to, years) are days of a child's
+/// life; it finishes a school after attending it `SCHOOL_DAYS` school days
+/// (primary, secondary, college).
+pub const SCHOOL_AGES: [[u32; 2]; 3] = [[6, 10], [11, 17], [18, 21]];
+pub const SCHOOL_DAYS: [u16; 3] = [3, 4, 3];
+/// A school's catchment: the homes within this many seconds by road
+/// (primary, secondary; a college takes the whole town within its reach).
+pub const SCHOOL_CATCHMENT_S: [f32; 3] = [120.0, 220.0, 600.0];
+/// School hours (in-game hours): pupils leave home from `SCHOOL_LEAVE_H`
+/// (each a little later by their own habit, up to `SCHOOL_LEAVE_SPREAD_H`),
+/// lessons end at `SCHOOL_END_H` (college an hour later); a pupil not there
+/// by `SCHOOL_LATE_H` stays home that day. Weekdays only.
+pub const SCHOOL_LEAVE_H: f32 = 7.0;
+pub const SCHOOL_LEAVE_SPREAD_H: f32 = 0.6;
+pub const SCHOOL_LATE_H: f32 = 9.5;
+pub const SCHOOL_END_H: f32 = 14.0;
+/// Newcomers' education (adults): shares of none, primary, secondary,
+/// higher.
+pub const NEWCOMER_EDUCATION: [f32; 4] = [0.04, 0.16, 0.45, 0.35];
+/// The college-educated take a basic job only after this many days out of
+/// work (they leave it to commuters from outside), while the town's
+/// unemployment is under `PICKY_UNEMPLOYMENT` (in a tight job market they
+/// take what there is).
+pub const PICKY_DAYS: u16 = 2;
+pub const PICKY_UNEMPLOYMENT: f32 = 0.04;

@@ -43,12 +43,13 @@ fn refuse_piles_up_by_use_and_time() {
         .unwrap();
     let r = waste::rate(&w.buildings[home]);
     assert!(r > 0.0);
-    let p0 = waste::pile(&w, home);
+    let d0 = waste::days_waiting(&w, home);
     for _ in 0..(DAY / 2) {
         w.step();
     }
-    let p1 = waste::pile(&w, home);
-    assert!(p1 > p0, "{p0} -> {p1}");
+    let d1 = waste::days_waiting(&w, home);
+    assert!(d1 > d0, "{d0} -> {d1} days");
+    assert!(waste::pile(&w, home) > 0.0);
     assert!(waste::days_waiting(&w, home) <= balance::WASTE_PILE_CAP_DAYS);
 }
 

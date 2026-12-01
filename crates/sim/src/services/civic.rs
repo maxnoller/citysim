@@ -297,6 +297,8 @@ pub struct Civic {
     /// The clinics and hospitals (`care_at`): found again whenever a
     /// command changes the buildings, and on load.
     pub(crate) carers: Vec<BuildingId>,
+    /// Not saved: school catchments for land value (`cover::schools_at`).
+    pub(crate) school_grid: cover::SchoolGrid,
 }
 
 impl PartialEq for Civic {

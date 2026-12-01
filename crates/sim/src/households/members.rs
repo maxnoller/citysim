@@ -14,7 +14,8 @@ pub(crate) fn new_citizen(world: &mut World, hid: HouseholdId, age_days: u32, ro
         age_days,
         stage,
         seed,
-        education: Default::default(),
+        // (A child born here has none yet; a newcomer brings theirs.)
+        education: crate::services::education::newcomer(seed, age_days / balance::DAYS_PER_YEAR),
         job: None,
         retired: stage == LifeStage::Senior,
         homemaker: false,
@@ -81,6 +82,7 @@ pub(crate) fn remove_member(world: &mut World, id: CitizenId) -> Option<Citizen>
     people::leave_guests(world, id);
     let home = world.households.get(hid).map(|h| h.home);
     let c = world.citizens.remove(id)?;
+    crate::services::education::gone(world, id);
     let n = &mut world.people.activity_counts[Activity::Home.index()];
     *n = n.saturating_sub(1);
     if c.in_workforce() {

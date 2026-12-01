@@ -147,6 +147,12 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
+        if block >= 22 {
+            let f = services::Facility::PrimarySchool;
+            let (cell, facing) = services::snap(w, f, c(30, 141).center(), 0).expect("a road side");
+            w.apply(Command::Place { facility: f, cell, facing })
+                .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        }
         if block >= 21 {
             // (A depot unlocks with the town's size: as if it had grown.)
             w.stats.population = 1_000;
@@ -242,6 +248,10 @@ fn rich_town_with(block: u32) -> World {
         ws.taken.insert(lf, 3.0);
         ws.grid.insert((7, 16), 0.8);
         assert!(!ws.rounds.is_empty(), "a round");
+    }
+    if block >= 22 {
+        // Every record block 22 carries: pupils (the nights gave them places).
+        assert!(!w.services.schools.pupils.is_empty(), "pupils");
     }
     w
 }

@@ -65,17 +65,22 @@ pub(crate) fn match_jobs(world: &mut World) {
         return;
     }
     world.cache.ensure_roads(&world.roads, world.versions.roads);
-    // Vacancies: (building, use, centre, free places, wage, open to teens),
-    // one entry per workplace use with room.
-    let mut vac: Vec<(BuildingId, Use, [f32; 2], u32, f32, bool)> = world
+    // Vacancies: (building, use, centre, free places, wage, open to teens,
+    // the education it asks for, basic work), one entry per workplace use
+    // with room.
+    type Vacancy = (BuildingId, Use, [f32; 2], u32, f32, bool, crate::Education, bool);
+    let mut vac: Vec<Vacancy> = world
         .buildings
         .iter()
         .filter(|(_, b)| b.uses.vacancy().is_some())
         .filter(|(_, b)| households::connected(world, b.footprint))
         .flat_map(|(id, b)| {
             b.uses.work().filter(|s| s.free() > 0).map(move |s| {
-                let w = people::wage_of(people::job_tier(b, s.kind), false) as f32;
-                (id, s.kind, rect_center(b.footprint), s.free(), w, teen_work(s.kind))
+                let tier = people::job_tier(b, s.kind);
+                let w = people::wage_of(tier, false) as f32;
+                let need = crate::Education::for_tier(tier);
+                let basic = tier == crate::JobTier::Basic;
+                (id, s.kind, rect_center(b.footprint), s.free(), w, teen_work(s.kind), need, basic)
             })
         })
         .collect();
@@ -94,6 +99,12 @@ pub(crate) fn match_jobs(world: &mut World) {
             continue;
         }
         let teen = c.stage == LifeStage::Teen;
+        // Jobs ask for education; the college-educated leave basic work to
+        // commuters from outside until they have been out of work a while.
+        let edu = c.education;
+        let picky = edu == crate::Education::Higher
+            && c.unemployed_days < balance::PICKY_DAYS
+            && world.stats.unemployment < balance::PICKY_UNEMPLOYMENT;
         let Some(h) = world.households.get(c.household) else {
             continue;
         };
@@ -110,6 +121,9 @@ pub(crate) fn match_jobs(world: &mut World) {
         for _ in 0..balance::JOB_MATCH_SAMPLES.min(vac.len() * 2) {
             let i = world.rng.below(vac.len() as u32) as usize;
             if teen && !vac[i].5 {
+                continue;
+            }
+            if edu < vac[i].6 || (picky && vac[i].7) {
                 continue;
             }
             let d = geom::dist(home, vac[i].2);

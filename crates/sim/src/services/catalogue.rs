@@ -34,13 +34,16 @@ pub enum Service {
     /// Refuse collected on rounds from a depot, tonnes a day
     /// (`services::waste`).
     Waste,
+    /// School places for the children and young people within a school's
+    /// catchment (`services::education`).
+    Education,
 }
 
 impl Service {
     /// The services with a network along the roads, in the order they are
     /// worked out (water pumps need power, sewage follows the water used).
     pub const NETWORKED: [Service; 3] = [Service::Power, Service::Water, Service::Sewage];
-    pub const ALL: [Service; 8] = [
+    pub const ALL: [Service; 9] = [
         Service::Power,
         Service::Water,
         Service::Sewage,
@@ -49,6 +52,7 @@ impl Service {
         Service::Police,
         Service::Health,
         Service::Waste,
+        Service::Education,
     ];
     /// The services that answer calls with vehicles from their stations
     /// (`services::cover`, `services::fleet`).
@@ -67,6 +71,7 @@ impl Service {
             Service::Parking => "spaces",
             Service::Fire | Service::Police | Service::Health => "vehicles",
             Service::Waste => "t/day",
+            Service::Education => "places",
         }
     }
 
@@ -81,6 +86,7 @@ impl Service {
             Service::Police => "Police",
             Service::Health => "Health",
             Service::Waste => "Waste",
+            Service::Education => "Education",
         }
     }
 
@@ -104,6 +110,7 @@ impl Service {
             Service::Police => Reach::Response(crate::balance::POLICE_COVER_S),
             Service::Health => Reach::Response(crate::balance::HEALTH_COVER_S),
             Service::Waste => Reach::Response(crate::balance::WASTE_ROUND_S),
+            Service::Education => Reach::Response(crate::balance::SCHOOL_CATCHMENT_S[0]),
         }
     }
 }
@@ -152,16 +159,18 @@ pub enum Group {
     Safety,
     Health,
     Waste,
+    Education,
 }
 
 impl Group {
-    pub const ALL: [Group; 6] = [
+    pub const ALL: [Group; 7] = [
         Group::Power,
         Group::Water,
         Group::Parking,
         Group::Safety,
         Group::Health,
         Group::Waste,
+        Group::Education,
     ];
 
     pub fn name(self) -> &'static str {
@@ -172,6 +181,7 @@ impl Group {
             Group::Safety => "Fire & police",
             Group::Health => "Health",
             Group::Waste => "Waste",
+            Group::Education => "Education",
         }
     }
 }
@@ -199,6 +209,9 @@ pub enum Facility {
     Landfill,
     RecyclingYard,
     Incinerator,
+    PrimarySchool,
+    SecondarySchool,
+    College,
 }
 
 /// One entry of the catalogue.
@@ -255,6 +268,8 @@ pub struct Spec {
     pub tip: f32,
     /// Refuse it holds before it is full, tonnes (landfills).
     pub holds: f32,
+    /// School places at full funding (`services::education`).
+    pub places: u16,
 }
 
 const POWER_SMALL: &[(Service, f32)] = &[(Service::Power, 0.05)];
@@ -264,7 +279,7 @@ const POWER_HOSPITAL: &[(Service, f32)] = &[(Service::Power, 0.3)];
 const NOTHING: &[(Service, f32)] = &[];
 
 /// The catalogue, in drawer order.
-pub const CATALOGUE: [Spec; 20] = [
+pub const CATALOGUE: [Spec; 23] = [
     Spec {
         facility: Facility::GasPlant,
         name: "Gas power station",
@@ -289,6 +304,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 12,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::WindTurbine,
@@ -314,6 +330,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 1,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::SolarField,
@@ -339,6 +356,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 2,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::CoalPlant,
@@ -364,6 +382,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 60,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::WaterPump,
@@ -389,6 +408,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 6,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Well,
@@ -414,6 +434,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 1,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::WaterTower,
@@ -439,6 +460,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 1,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::TreatmentWorks,
@@ -464,6 +486,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 14,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Outfall,
@@ -489,6 +512,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 1,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::CarPark,
@@ -514,6 +538,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 1,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Garage,
@@ -539,6 +564,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 4,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::FireStation,
@@ -564,6 +590,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 14,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::FireHq,
@@ -589,6 +616,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 36,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::PoliceStation,
@@ -614,6 +642,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 18,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Clinic,
@@ -639,6 +668,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 12,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Hospital,
@@ -664,6 +694,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 80,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::WasteDepot,
@@ -689,6 +720,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 16,
         tip: 0.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Landfill,
@@ -714,6 +746,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 6,
         tip: 400.0,
         holds: 2_500.0,
+        places: 0,
     },
     Spec {
         facility: Facility::RecyclingYard,
@@ -739,6 +772,7 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 14,
         tip: 25.0,
         holds: 0.0,
+        places: 0,
     },
     Spec {
         facility: Facility::Incinerator,
@@ -764,11 +798,90 @@ pub const CATALOGUE: [Spec; 20] = [
         staff: 24,
         tip: 60.0,
         holds: 0.0,
+        places: 0,
+    },
+    Spec {
+        facility: Facility::PrimarySchool,
+        name: "Primary school",
+        blurb: "Places for the children of the streets around it, six to ten",
+        group: Group::Education,
+        size: [3, 3],
+        door: 0.5,
+        access: 0.2,
+        price: 12_000,
+        upkeep: 1_100,
+        provides: Some((Service::Education, 360.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 2,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 22,
+        tip: 0.0,
+        holds: 0.0,
+        places: 360,
+    },
+    Spec {
+        facility: Facility::SecondarySchool,
+        name: "Secondary school",
+        blurb: "Places for eleven to seventeen: the skills offices and good shops want",
+        group: Group::Education,
+        size: [4, 4],
+        door: 0.5,
+        access: 0.15,
+        price: 26_000,
+        upkeep: 2_300,
+        provides: Some((Service::Education, 700.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 1_500,
+        storeys: 3,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 45,
+        tip: 0.0,
+        holds: 0.0,
+        places: 700,
+    },
+    Spec {
+        facility: Facility::College,
+        name: "College",
+        blurb: "Places for young adults from the whole town: the professions",
+        group: Group::Education,
+        size: [5, 4],
+        door: 0.5,
+        access: 0.2,
+        price: 48_000,
+        upkeep: 3_800,
+        provides: Some((Service::Education, 900.0)),
+        needs: POWER_SMALL,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 6_000,
+        storeys: 4,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        staff: 70,
+        tip: 0.0,
+        holds: 0.0,
+        places: 900,
     },
 ];
 
 impl Facility {
-    pub const ALL: [Facility; 20] = [
+    pub const ALL: [Facility; 23] = [
         Facility::GasPlant,
         Facility::WindTurbine,
         Facility::SolarField,
@@ -789,6 +902,9 @@ impl Facility {
         Facility::Landfill,
         Facility::RecyclingYard,
         Facility::Incinerator,
+        Facility::PrimarySchool,
+        Facility::SecondarySchool,
+        Facility::College,
     ];
 
     /// Its catalogue entry.
@@ -814,6 +930,16 @@ impl Facility {
     /// Does it send refuse lorries on rounds?
     pub fn is_depot(self) -> bool {
         self == Facility::WasteDepot
+    }
+
+    /// The level of school it is, if it is one.
+    pub fn school_level(self) -> Option<crate::Education> {
+        match self {
+            Facility::PrimarySchool => Some(crate::Education::Primary),
+            Facility::SecondarySchool => Some(crate::Education::Secondary),
+            Facility::College => Some(crate::Education::Higher),
+            _ => None,
+        }
     }
 
     /// Does it take refuse in (landfill, incinerator, recycling yard)?

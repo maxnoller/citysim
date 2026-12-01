@@ -380,6 +380,79 @@ pub fn keep_waste(w: &mut World, reserve: i64) -> u32 {
     placed
 }
 
+/// Every in-game hour (from `keep_services`): a school where the town's
+/// homes lie outside every catchment of that level (or the schools are
+/// full), from the size at which a sensible player builds it, as long as
+/// `reserve` dollars stay; at most `1 + residents / SCHOOL_RESIDENTS` of each.
+/// Returns how many were placed.
+pub fn keep_schools(w: &mut World, reserve: i64) -> u32 {
+    use crate::Education;
+    let pop = w.stats.population;
+    let mut placed = 0;
+    for (i, (f, from)) in [
+        (Facility::PrimarySchool, 400u32),
+        (Facility::SecondarySchool, 2_000),
+        (Facility::College, 7_000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if pop < from.max(f.spec().unlock) || w.services.civic.in_grace(w.time.tick) && pop < 1_500 {
+            continue;
+        }
+        let level = f.school_level().unwrap_or(Education::Primary);
+        let have: Vec<crate::BuildingId> = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == f))
+            .map(|(id, _)| id)
+            .collect();
+        if have.len() >= 1 + pop as usize / SCHOOL_RESIDENTS[i] {
+            continue;
+        }
+        let full = !have.is_empty()
+            && have
+                .iter()
+                .all(|&b| services::education::taken(w, b) * 10 >= services::education::places(w, b) * 9);
+        // Homes outside every catchment of this level (a sample).
+        let homes: Vec<(crate::BuildingId, [f32; 2])> = w
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.has_homes())
+            .step_by(7)
+            .map(|(id, b)| (id, b.center()))
+            .collect();
+        let lacking: Vec<[f32; 2]> = homes
+            .iter()
+            .filter(|(id, _)| level == Education::Higher && have.is_empty() || !services::education::in_catchment(w, level, *id))
+            .map(|x| x.1)
+            .collect();
+        let gap = lacking.len() * 5 > homes.len();
+        if !(gap || full) {
+            continue;
+        }
+        let keep = if have.is_empty() { 2 * reserve } else { 3 * reserve };
+        if w.economy.money < f.spec().price + keep {
+            continue;
+        }
+        let pts = if lacking.is_empty() {
+            homes.iter().map(|x| x.1).collect()
+        } else {
+            lacking
+        };
+        let s = pts.iter().fold([0.0f32; 2], |a, p| [a[0] + p[0], a[1] + p[1]]);
+        let at = [s[0] / pts.len().max(1) as f32, s[1] / pts.len().max(1) as f32];
+        if matches!(place_near(w, f, at, 300.0), Ok(true)) || matches!(place_near(w, f, at, 900.0), Ok(true)) {
+            placed += 1;
+        }
+    }
+    placed
+}
+
+/// Residents per school beyond the first (primary, secondary, college) the
+/// scripted player runs at most.
+const SCHOOL_RESIDENTS: [usize; 3] = [3_500, 8_000, 30_000];
+
 /// Residents per refuse depot beyond the first the scripted player runs at
 /// most.
 const WASTE_RESIDENTS_PER_DEPOT: usize = 6_000;
@@ -563,7 +636,7 @@ pub fn keep_services(w: &mut World, reserve: i64) -> u32 {
     }
     // (The town's first fire station before more water: without it nothing
     // grows tall once the grace is over.)
-    let civic = keep_civic(w, reserve) + keep_waste(w, reserve);
+    let civic = keep_civic(w, reserve) + keep_waste(w, reserve) + keep_schools(w, reserve);
     placed + civic + keep_water(w, reserve)
 }
 

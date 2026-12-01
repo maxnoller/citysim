@@ -38,6 +38,9 @@ pub(crate) struct StationReach {
     /// the reach).
     pub(crate) lo: [f32; 2],
     pub(crate) hi: [f32; 2],
+    /// Which computation made it (`Cover::computed` then): what depends on
+    /// it sees whether it was worked out again.
+    pub(crate) stamp: u64,
 }
 
 impl StationReach {
@@ -60,6 +63,10 @@ pub(crate) struct Cover {
     pub(crate) stations: BTreeMap<BuildingId, StationReach>,
     /// Reaches worked out (tests: a road edit redoes only what it touched).
     computed: u64,
+    /// Where the roads changed since the school grid last looked, or
+    /// everywhere (`roads_all`).
+    road_areas: Vec<crate::changes::Area>,
+    roads_all: bool,
 }
 
 /// How many station reaches were worked out so far (tests).
@@ -160,7 +167,7 @@ fn station_list(world: &World) -> Vec<(BuildingId, Facility)> {
         .buildings
         .iter()
         .filter_map(|(id, b)| b.placed.map(|p| (id, p.facility)))
-        .filter(|(_, f)| f.emergency().is_some() || f.is_depot())
+        .filter(|(_, f)| f.emergency().is_some() || f.is_depot() || f.school_level().is_some())
         .collect()
 }
 
@@ -196,16 +203,27 @@ pub(crate) fn ensure(world: &mut World) {
                         redo.push(id);
                     }
                 }
+                // (The school grid redoes the cells round them.)
+                cover.road_areas.extend(areas);
             }
-            _ => redo.extend(cover.stations.keys().copied()),
+            _ => {
+                redo.extend(cover.stations.keys().copied());
+                cover.roads_all = true;
+            }
         }
     }
     cover.stations.retain(|id, _| list.iter().any(|x| x.0 == *id));
     for &(id, f) in &list {
         if !cover.stations.contains_key(&id) || redo.contains(&id) {
-            let s = f.emergency().unwrap_or(Service::Waste);
-            cover.stations.insert(id, reach_of(world, id, s));
+            let s = f.emergency().unwrap_or(if f.is_depot() {
+                Service::Waste
+            } else {
+                Service::Education
+            });
             cover.computed += 1;
+            let mut r = reach_of(world, id, s);
+            r.stamp = cover.computed;
+            cover.stations.insert(id, r);
         }
     }
     cover.built = true;
@@ -325,4 +343,117 @@ pub fn reach_count(world: &World, b: BuildingId) -> u32 {
         .iter()
         .filter(|x| x.1 * slow + balance::TURNOUT_S <= cover_s(s))
         .count() as u32
+}
+
+/// The land-value grid of school catchments: per 64 m cell, 0.5 for each of
+/// a primary and a secondary school whose catchment takes the cell's
+/// nearest road point (`land::Hooks::schools`). Worked out again only when
+/// the roads or the schools change (a pure function of them).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SchoolGrid {
+    key: Option<Vec<(BuildingId, u64)>>,
+    pub(crate) cells: Vec<f32>,
+}
+
+/// Cells per side of the school grid.
+fn school_side() -> i32 {
+    libm::ceilf(crate::MAP_SIZE_M / balance::CRIME_CELL_M) as i32 + 1
+}
+
+/// The school grid up to date (after `ensure`).
+pub(crate) fn ensure_school_grid(world: &mut World) {
+    // (Keyed on the schools and their reaches: a road edit that touched no
+    // school's reach leaves the grid as it is.)
+    let key: Vec<(BuildingId, u64)> = world
+        .services
+        .civic
+        .cover
+        .stations
+        .iter()
+        .filter(|(_, r)| r.service == Some(Service::Education))
+        .map(|(&id, r)| (id, r.stamp))
+        .collect();
+    let areas = std::mem::take(&mut world.services.civic.cover.road_areas);
+    let all_roads = std::mem::take(&mut world.services.civic.cover.roads_all);
+    let n = school_side();
+    let same = world.services.civic.school_grid.key.as_ref() == Some(&key);
+    if same && !all_roads && (areas.is_empty() || key.is_empty()) {
+        return;
+    }
+    // Same schools, same reaches: only the cells near where the roads
+    // changed (a cell's nearest road may have changed) are worked out again.
+    let only: Option<Vec<crate::changes::Area>> = (same && !all_roads).then_some(areas);
+    let mut cells = if only.is_some() {
+        std::mem::take(&mut world.services.civic.school_grid.cells)
+    } else {
+        Vec::new()
+    };
+    if !key.is_empty() {
+        if cells.len() != (n * n) as usize {
+            cells = vec![0.0f32; (n * n) as usize];
+        }
+        // (A cell's nearest road is found within the access search: pad by
+        // it and a cell.)
+        let pad = (crate::balance::ACCESS_SEARCH_CELLS as f32 + 1.0) * crate::CELL_SIZE + balance::CRIME_CELL_M;
+        let touched = |x: i32, y: i32| {
+            only.as_ref().is_none_or(|areas| {
+                let (lo, hi) = (
+                    [x as f32 * balance::CRIME_CELL_M, y as f32 * balance::CRIME_CELL_M],
+                    [(x + 1) as f32 * balance::CRIME_CELL_M, (y + 1) as f32 * balance::CRIME_CELL_M],
+                );
+                areas.iter().any(|a| {
+                    !(a.1[0] + pad < lo[0] || a.0[0] - pad > hi[0] || a.1[1] + pad < lo[1] || a.0[1] - pad > hi[1])
+                })
+            })
+        };
+        for y in 0..n {
+            for x in 0..n {
+                if !touched(x, y) {
+                    continue;
+                }
+                cells[(y * n + x) as usize] = 0.0;
+                let p = [(x as f32 + 0.5) * balance::CRIME_CELL_M, (y as f32 + 0.5) * balance::CRIME_CELL_M];
+                let Some(a) = world.cache.access_near(&world.roads, p) else {
+                    continue;
+                };
+                let mut v = 0.0f32;
+                for level in [crate::Education::Primary, crate::Education::Secondary] {
+                    let near = key.iter().any(|&(id, _)| {
+                        world
+                            .buildings
+                            .get(id)
+                            .and_then(|b| b.placed)
+                            .is_some_and(|p| p.facility.school_level() == Some(level))
+                            && response_from(world, id, (a.segment, a.from_a)).is_some_and(|t| {
+                                t <= super::education::catchment_s(
+                                    world.buildings[id].placed.map_or(Facility::PrimarySchool, |p| p.facility),
+                                )
+                            })
+                    });
+                    if near {
+                        v += 0.5;
+                    }
+                }
+                cells[(y * n + x) as usize] = v;
+            }
+        }
+    }
+    let g = &mut world.services.civic.school_grid;
+    g.key = Some(key);
+    g.cells = cells;
+}
+
+/// Schools' catchments at `pos` (0..1): the land-value hook.
+pub fn schools_at(world: &World, pos: [f32; 2]) -> f32 {
+    let g = &world.services.civic.school_grid.cells;
+    if g.is_empty() {
+        return 0.0;
+    }
+    let n = school_side();
+    let k = |v: f32| libm::floorf(v / balance::CRIME_CELL_M) as i32;
+    let (x, y) = (k(pos[0]), k(pos[1]));
+    if !(0..n).contains(&x) || !(0..n).contains(&y) {
+        return 0.0;
+    }
+    g[(y * n + x) as usize]
 }

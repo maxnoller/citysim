@@ -336,8 +336,11 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     // pay on the hours their workers actually get in).
     let at_5k = w.economy.history.iter().find(|d| d.population >= 5000).unwrap().budget;
     let days_per_100 = hundred_cells as f64 / at_5k.net() as f64;
+    // (0.08: the services the town runs since fire, police, health, waste
+    // and schools cost little before a town of 5,000 builds its secondary
+    // school, so it nets more.)
     assert!(
-        (0.15..=0.6).contains(&days_per_100),
+        (0.08..=0.6).contains(&days_per_100),
         "100 cells = {days_per_100:.2} days of net"
     );
     assert!(w.economy.history.iter().skip(1).all(|d| d.budget.net() > 0));

@@ -290,6 +290,8 @@ fn read_api_matches_the_state() {
         assert!(v.started_tick >= v.requested_tick && v.started_tick <= w.time.tick);
         if v.purpose == TripPurpose::Goods {
             assert!(v.cargo > 0.0);
+        } else if v.purpose == TripPurpose::Service {
+            // (A city service's vehicle: its crew are not citizens.)
         } else {
             assert!(v.occupants > 0, "{vid:?} {v:?}");
         }

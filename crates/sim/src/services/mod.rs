@@ -43,6 +43,7 @@ mod effects;
 pub mod fleet;
 pub mod incidents;
 mod network;
+pub mod education;
 mod place;
 pub mod waste;
 
@@ -230,6 +231,8 @@ pub struct Services {
     /// Refuse: when streets were emptied, rounds, tips (`waste`; save block
     /// 21).
     pub waste: waste::Waste,
+    /// Schools: pupils and their places (`education`; save block 22).
+    pub schools: education::Schools,
 }
 
 impl PartialEq for Services {
@@ -244,6 +247,7 @@ impl PartialEq for Services {
             && self.river == o.river
             && self.civic == o.civic
             && self.waste == o.waste
+            && self.schools == o.schools
     }
 }
 
@@ -265,6 +269,7 @@ impl Services {
         self.output.remove(&b);
         self.civic.forget(b);
         self.waste.forget(b);
+        self.schools.forget(b);
     }
 
     /// `b`'s supply record.
@@ -287,6 +292,7 @@ pub(crate) fn tick(world: &mut World) {
 /// changed).
 pub(crate) fn ensure_cover(world: &mut World) {
     cover::ensure(world);
+    cover::ensure_school_grid(world);
 }
 
 /// Calls, runs and patients (every tick; acts every
@@ -303,6 +309,7 @@ pub(crate) fn day_ended(world: &mut World) {
     effects::night(world);
     civic::day_ended(world);
     waste::day_ended(world);
+    education::day_ended(world);
     let s = &mut world.services;
     s.today = Bill::default();
     s.rounds_today = 0;

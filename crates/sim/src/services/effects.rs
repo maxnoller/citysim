@@ -239,7 +239,39 @@ pub(crate) fn can_upgrade(world: &World, b: BuildingId) -> bool {
         return false;
     }
     let tall = world.buildings.get(b).is_some_and(|x| x.level >= 2);
-    !tall || world.services.civic.in_grace(world.time.tick) || super::cover::covered(world, Service::Fire, b)
+    if tall && !world.services.civic.in_grace(world.time.tick) && !super::cover::covered(world, Service::Fire, b) {
+        return false;
+    }
+    educated_enough(world, b)
+}
+
+/// Are at least a quarter of `b`'s workers educated for the work its next level
+/// brings (skilled work secondary school, professional work a college:
+/// `Education::for_tier`)? A town without the education cannot grow the work
+/// that asks for it.
+fn educated_enough(world: &World, b: BuildingId) -> bool {
+    let Some(x) = world.buildings.get(b) else { return false };
+    let mut next = x.clone();
+    next.level = x.level.saturating_add(1);
+    let need = next
+        .uses
+        .work()
+        .map(|u| crate::Education::for_tier(crate::people::job_tier(&next, u.kind)))
+        .max()
+        .unwrap_or(crate::Education::None);
+    if need == crate::Education::None {
+        return true;
+    }
+    let Some(p) = world.people.places.get(b) else { return true };
+    if p.workers.is_empty() {
+        return true;
+    }
+    let ok = p
+        .workers
+        .iter()
+        .filter(|&&c| world.citizens.get(c).is_some_and(|c| c.education >= need))
+        .count();
+    ok * 4 >= p.workers.len()
 }
 
 /// Do customers come to `b` (its shop floor has power)?

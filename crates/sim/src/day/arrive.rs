@@ -219,6 +219,14 @@ pub(super) fn arrive(world: &mut World, id: CitizenId) {
         people::set_place(world, id, Activity::Home, Location::In(home), now);
         return;
     }
+    // A pupil at school: there until lessons end (`services::education`).
+    if j.purpose == TripPurpose::ToWork
+        && world.citizens[id].workplace() != Some(to)
+        && let Some(until) = crate::services::education::arrived(world, id, to)
+    {
+        people::set_place(world, id, Activity::Working, Location::In(to), until);
+        return;
+    }
     let c = &world.citizens[id];
     if j.purpose == TripPurpose::Leisure
         && c.workplace() == Some(to)

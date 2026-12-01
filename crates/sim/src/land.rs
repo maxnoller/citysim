@@ -143,6 +143,7 @@ pub fn parts_at(world: &World, pos: [f32; 2]) -> LandParts {
             services: f.at(Layer::Served, pos),
             crime: crate::services::crime_at(world, pos),
             waste: crate::services::waste::waste_at(world, pos),
+            schools: crate::services::cover::schools_at(world, pos),
             ..Hooks::at(pos)
         },
     }
