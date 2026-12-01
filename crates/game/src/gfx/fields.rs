@@ -5,7 +5,7 @@
 //! Each is a textured layer whose texture holds one pixel per field cell
 //! (`citysim_sim::fields::FIELD_M`, 16 m), filtered smoothly: a map is one
 //! quad over the map coloured by the scale in `shared::field_scale` (the
-//! legend's); the haze is one layer at roof height whose opacity follows the
+//! legend's); the haze is three thin layers at roof height and above whose opacity follows the
 //! live air (so it drifts with the wind), the spoilt ground a dull brown wash
 //! where the ground is polluted. Those two are blended over everything under
 //! them, so they cover only the tiles (`TILE` cells square) where there is
@@ -29,9 +29,11 @@ use crate::shared::{GameSet, GraphicsQuality, OverlayMode, SimWorld, field_color
 const ROWS_PER_FRAME: usize = 32;
 /// Heights of the map, the haze layers and the spoilt ground (m).
 const MAP_Y: f32 = 0.26;
-/// (One layer at the middle height of the three it replaced, as thick as
-/// the three together: a third of the blended pixels.)
-const HAZE_Y: [f32; 1] = [31.0];
+/// (Three thin layers: from a camera among them, at street level, the ones
+/// below it veil the street and the ones above the sky, as one layer of all
+/// three's thickness cannot: it dimmed the lamps' light pools seen from the
+/// street.)
+const HAZE_Y: [f32; 3] = [21.0, 31.0, 44.0];
 const STAIN_Y: f32 = 0.055;
 /// The haze's colour, and how thick it gets (per layer) in bad air.
 const HAZE_RGB: [f32; 3] = [0.66, 0.61, 0.53];
@@ -86,9 +88,9 @@ fn show_blend() -> Option<&'static str> {
 }
 
 /// A tile is drawn when a pixel of it is at least this opaque (of 255): the
-/// faintest wash (under 1.6 %) cannot be seen, and drew whole tiles over a
+/// faintest wash (under 0.8 % a layer) cannot be seen, and drew whole tiles over a
 /// town with a little traffic.
-const SHOW_ALPHA: u8 = 4;
+const SHOW_ALPHA: u8 = 2;
 
 fn tiles(n: usize) -> usize {
     n.div_ceil(TILE)
@@ -251,12 +253,7 @@ fn setup(
         None => m,
     };
     let haze_mat = shown(&mut materials, haze_mat);
-    let heights: &[f32] = if show_blend() == Some("full") {
-        &[21.0, 31.0, 44.0]
-    } else {
-        &HAZE_Y
-    };
-    for (k, &y) in heights.iter().enumerate() {
+    for (k, y) in HAZE_Y.into_iter().enumerate() {
         commands.spawn((
             Name::new(format!("Haze {k}")),
             Haze,
@@ -314,8 +311,7 @@ fn map_px(f: &Fields, mode: OverlayMode, x: i32, y: i32) -> [u8; 4] {
 
 fn haze_px(f: &Fields, x: i32, y: i32) -> [u8; 4] {
     let a = ((f.get(Layer::Air, x, y) - HAZE_AIR[0]) / (HAZE_AIR[1] - HAZE_AIR[0])).clamp(0.0, 1.0);
-    // Three layers of `HAZE_MAX_ALPHA` each, seen through together.
-    px(HAZE_RGB, 1.0 - (1.0 - a * HAZE_MAX_ALPHA).powi(3))
+    px(HAZE_RGB, a * HAZE_MAX_ALPHA)
 }
 
 fn stain_px(f: &Fields, x: i32, y: i32) -> [u8; 4] {

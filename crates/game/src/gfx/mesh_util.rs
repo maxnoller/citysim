@@ -516,6 +516,18 @@ impl MeshBuilder {
         self.build_with(RenderAssetUsages::default())
     }
 
+    /// The mesh with full-float colours, for an additive glow (the lamps'
+    /// light pools): half floats dimmed their bright middles visibly.
+    pub fn build_exact(self) -> Mesh {
+        let normals: Vec<[i8; 4]> = self.nrm.iter().map(|n| pack_normal(*n)).collect();
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
+            .with_inserted_attribute(ATTRIBUTE_NORMAL_PACKED, VertexAttributeValues::Snorm8x4(normals))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
+            .with_inserted_indices(Indices::U32(self.idx))
+    }
+
     /// The mesh for the GPU only: Bevy drops its CPU copy once uploaded
     /// (it keeps the bounding box for culling). Use for models nothing
     /// reads back (buildings, vehicles), added with [`add_gpu`], which notes

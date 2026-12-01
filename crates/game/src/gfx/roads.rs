@@ -378,7 +378,7 @@ fn rebuild_roads(
         }
         match (g.as_ref(), glow.is_empty()) {
             (Some(&ent), false) => {
-                commands.entity(ent).insert(Mesh3d(meshes.add(glow.build())));
+                commands.entity(ent).insert(Mesh3d(meshes.add(glow.build_exact())));
             }
             (None, false) => {
                 *g = Some(
@@ -386,7 +386,7 @@ fn rebuild_roads(
                         .spawn((
                             Name::new(format!("Lamp light {c}")),
                             LampPoolMesh,
-                            Mesh3d(meshes.add(glow.build())),
+                            Mesh3d(meshes.add(glow.build_exact())),
                             MeshMaterial3d(pools.material.clone()),
                             Transform::default(),
                             Visibility::Hidden,

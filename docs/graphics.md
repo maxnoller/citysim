@@ -97,7 +97,8 @@ z-fight. Tests live in files of their own:
   and face normal). A vertex is 32 bytes: position and `uv` (the glow tag and its coordinate) as floats, the normal in
   8 bits a component (`ATTRIBUTE_NORMAL_PACKED`) and the colour as half floats (`ATTRIBUTE_COLOR_HALF`; a mesh with
   a value beyond `HALF_COLOUR_MAX` in its colours, such as a square's setts with world metres in the alpha, keeps full
-  floats), under Bevy's own attribute ids so the mesh pipeline takes them. That is the whole look: one shared white material, colour in the vertices, so thousands of
+  floats; the lamps' additive light pools too, `build_exact`: half floats dimmed their bright middles), under Bevy's
+  own attribute ids so the mesh pipeline takes them. That is the whole look: one shared white material, colour in the vertices, so thousands of
   objects batch. Colours come from `palette` (sRGB hex, stored linear through `palette::lin`). A builder can bake
   ground AO (`with_ground_ao`) and records smoke `emitters`, `driveways` meeting the lot's front and front `doors`.
 - **Road kinds**: `road_geom::style` gives each kind its widths; a narrow street has no centre line, a pedestrian
@@ -462,8 +463,7 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   simulation's wind (`citysim_sim::fields::wind`, the wind that carries the air pollution).
 - `fields`: the simulation's fields drawn, each as a textured layer with a pixel per 16 m field cell (linear
   filtering): the air, noise and land value maps (one quad over the map, `OverlayMode::field()`, coloured by
-  `shared::field_scale`; land value fades out where no work is within reach), haze (one layer at 31 m, as thick as
-  the three at 21-44 m it replaced together; its opacity follows the live air: it drifts with the wind; off on Low and
+  `shared::field_scale`; land value fades out where no work is within reach), haze (three thin layers at 21-44 m whose opacity follows the live air: it drifts with the wind; off on Low and
   while a map is shown) and spoilt ground (a dull brown wash where the ground pollution is). Haze and spoilt ground
   are blended over everything under them, so their meshes are quads over only the 256 m tiles (`fields::TILE` cells)
   where a texture pass found something to show, and their neighbours; hidden where the air and ground are clean.
