@@ -517,7 +517,7 @@ software renderer: `CITYSIM_BENCH_SCRIPT_SCALE=0.1`, `CPLAY_FRAME=0.9`, `CITYSIM
   and zoned cells), `lotsheet out.png [days]` (the hand-drawn blocks of `scripts/bplay.py` and three odd blocks, an
   acute wedge, a block with a curved side and five streets meeting at a small square, zoned and grown 4 days: cells by
   lattice beside zones and buildings; `CITYSIM_TOPDOWN_ONLY=NAME,NAME` those panels alone, larger;
-  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
+  `CITYSIM_TOPDOWN_TITLE`; `CITYSIM_TOPDOWN_SAVE=path` also writes the grown world's save), `ringexit out.png [skip]` (a van or lorry leaving a ring on a curve, rings town seed 2 from 16:00 of day 2: six ticks round its exit, its body as drawn now and, outlined red, the old pose with the tail straight back along the lane, #28), `organic-zoom`, `organic-video`, `curve`, `junctions`, `blocks`, `lattices`, `queue`, `rings
   [secs]`, `save out.png SAVE HOUR X Y PX_PER_M [title]`, `savewatch out.png SAVE HOUR X Y TICKS`, `loadpanel out.png SAVE file|load
   HOURS X Y PX_PER_M [title]` (a town as the file holds it, or loaded and played; zoned cells with their lattice, the
   file's buildings that are gone outlined red, those cut off from the highway orange), `rush [s]`

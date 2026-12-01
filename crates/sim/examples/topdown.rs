@@ -2233,6 +2233,134 @@ fn rings_sheet(out: &str, secs: u32) {
     ffmpeg_png(&cv, out);
 }
 
+/// A van or lorry leaving a ring (#28), as a strip of ticks round the moment it
+/// leaves the box: `ringexit out.png [skip]` (the rings town, seed 2, from
+/// 16:00 of its second day; the first van or lorry whose tail the two rules
+/// put more than 5 degrees apart as it leaves, `skip` such lorries passed over). Filled: its
+/// body as drawn now (`drive::body_pose`: the tail on the ring path until it
+/// is out); red outline: where it was drawn before, the tail straight back
+/// along the exit lane from the first tick out of the box.
+fn ring_exit(out: &str, skip: usize) {
+    let mut w = World::new(2);
+    scenarios::prebuilt(&mut w, |w| {
+        scenarios::rings(w);
+    });
+    let day = balance::TICKS_PER_DAY as u64;
+    let start = 2 * day + 16 * balance::TICKS_PER_HOUR as u64 - balance::START_TICK_OF_DAY as u64;
+    while w.time.tick < start {
+        w.step();
+    }
+    // The body with its tail straight back along the lane (the old rule).
+    let straight = |w: &World, v: &traffic::Vehicle| -> Option<([f32; 2], [f32; 2])> {
+        let seg = w.roads.segments.get(v.segment?)?;
+        let half = drive::body_of(v.class).half_len;
+        let off = drive::lane_offset(seg.kind, v.lane, v.lane_shift);
+        let point = |x: f32| {
+            let inside = x.clamp(0.0, seg.length);
+            let p = seg.pose_dir(v.forward, inside, off);
+            [p.pos[0] + p.dir[0] * (x - inside), p.pos[1] + p.dir[1] * (x - inside)]
+        };
+        let (f, r) = (point(v.progress + half), point(v.progress - half));
+        let d = [f[0] - r[0], f[1] - r[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-3);
+        Some(([(f[0] + r[0]) * 0.5, (f[1] + r[1]) * 0.5], [d[0] / l, d[1] / l]))
+    };
+    let corners = |p: [f32; 2], d: [f32; 2], b: drive::Body| {
+        let r = [-d[1], d[0]];
+        let c = |a: f32, s: f32| [p[0] + d[0] * a + r[0] * s, p[1] + d[1] * a + r[1] * s];
+        [
+            c(b.half_len, -b.half_w),
+            c(b.half_len, b.half_w),
+            c(-b.half_len, b.half_w),
+            c(-b.half_len, -b.half_w),
+        ]
+    };
+    // Lorries in ring boxes last tick.
+    let mut in_ring: std::collections::HashMap<VehicleId, NodeId> = Default::default();
+    let mut skipped = 0;
+    let (id, node, frames) = 'search: loop {
+        let before = w.clone();
+        w.step();
+        assert!(
+            w.time.tick < start + 4 * balance::TICKS_PER_HOUR as u64,
+            "no delivery left a ring on a curve"
+        );
+        let mut now = std::collections::HashMap::new();
+        for (id, v) in w.vehicles.iter() {
+            if drive::body_of(v.class).tier() == 0 {
+                continue;
+            }
+            if let Some(jm) = v.junction
+                && junction::junction(&w, jm.node).is_some_and(|j| j.control == JunctionControl::Roundabout)
+            {
+                now.insert(id, jm.node);
+            } else if let Some(&n) = in_ring.get(&id) {
+                // Only where the two differ: a lorry leaving on a curve.
+                let differs = straight(&w, v).is_some_and(|(_, d0)| {
+                    let (_, d1) = drive::body_pose(&w, id, v);
+                    (d0[0] * d1[0] + d0[1] * d1[1]).clamp(-1.0, 1.0).acos().to_degrees() > 5.0
+                });
+                if !differs || v.speed < 1.0 {
+                    continue;
+                }
+                if skipped < skip {
+                    skipped += 1;
+                    continue;
+                }
+                // Out this tick: the ticks round it, from the one before.
+                let mut frames = vec![before, w.clone()];
+                let mut x = w.clone();
+                for _ in 0..12 {
+                    x.step();
+                    frames.push(x.clone());
+                }
+                break 'search (id, n, frames);
+            }
+        }
+        in_ring = now;
+    };
+    let picks = [0usize, 1, 3, 5, 8, 12];
+    let (pw, ph) = (420usize, 420usize);
+    let mut cv = Canvas::new(pw * picks.len() + 6, ph + 64 + 30, GRASS);
+    let centre = frames[1]
+        .vehicles
+        .get(id)
+        .map_or(frames[1].roads.nodes[node].pos, |v| v.pos);
+    for (k, &f) in picks.iter().enumerate() {
+        let fw = &frames[f];
+        let view = View::centred(centre, pw - 6, ph - 6, 20.0);
+        let mut map = Canvas::new(pw - 6, ph - 6, GRASS);
+        draw_world_opts(&mut map, fw, &view, false, false);
+        draw_ring(&mut map, fw, &view, node);
+        draw_cars(&mut map, fw, &view);
+        if let Some(v) = fw.vehicles.get(id) {
+            let b = drive::body_of(v.class);
+            let (p, d) = drive::body_pose(fw, id, v);
+            let now: Vec<[f32; 2]> = corners(p, d, b).iter().map(|&q| view.px(q)).collect();
+            map.poly(&now, [250, 250, 250], 1.0);
+            if v.junction.is_none()
+                && let Some((p, d)) = straight(fw, v)
+            {
+                let old: Vec<[f32; 2]> = corners(p, d, b).to_vec();
+                outline(&mut map, &view, &old, 0.15, [235, 55, 50]);
+            }
+            let label = if v.junction.is_some() {
+                "IN THE BOX".to_string()
+            } else {
+                format!("OUT, TICK +{}", f - 1)
+            };
+            map.text(10, 10, &label, 2, [250, 250, 250]);
+        }
+        cv.blit(&map, k * pw + 3, 64 + 3);
+    }
+    header(
+        &mut cv,
+        "A DELIVERY LEAVING A RING (ISSUE 28): WHITE, ITS BODY AS DRAWN NOW; RED, BEFORE",
+        "NOW THE TAIL STAYS ON THE RING PATH UNTIL IT IS OUT; BEFORE, IT JUMPED STRAIGHT BACK ALONG THE EXIT LANE",
+    );
+    ffmpeg_png(&cv, out);
+}
+
 /// Cars only (over a world drawn without them).
 fn draw_world_cars(c: &mut Canvas, w: &World, v: &View) {
     let mut empty = Canvas::new(1, 1, GRASS);
@@ -2598,6 +2726,7 @@ fn main() {
         "loadpanel" => load_panel(&out, &args[2..]),
         "rush" => rush(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20)),
         "rings" => rings_sheet(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(90)),
+        "ringexit" => ring_exit(&out, args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
         _ => panic!("modes: signal, lots, video, day, watch, organic, curve, junctions, blocks, lattices, queue"),
     }
 }
