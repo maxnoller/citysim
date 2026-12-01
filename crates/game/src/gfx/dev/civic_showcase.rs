@@ -17,8 +17,8 @@
 //! `CITYSIM_GFX_SCHOOL=1` (or `=x,z`): the schools. A primary school, a secondary school and a college go on free land
 //! near the spot (the town's bins emptied just before, so no refuse piles up in the pictures); the town runs through a
 //! night (the children get their places at the night's review) to the next school day's morning, then minute by minute
-//! to 7:50, and is kept as it was at the minute from 7:20 with the most children walking near the primary school,
-//! paused, so the stills catch them on their way. It logs where everything is (`school showcase:` lines:
+//! to 8:45, and is kept as it was at the minute from 7:30 with the most children walking near the primary school,
+//! paused, so the stills catch them on their way (`CITYSIM_GFX_SCHOOL_HOURS=a,b` sets the hours searched). It logs where everything is (`school showcase:` lines:
 //! each school's lot, its front, its places taken and a pose looking at it; the children on foot to the primary school,
 //! nearest first). `CITYSIM_GFX_CIVIC_MAP=education` holds the education map on.
 

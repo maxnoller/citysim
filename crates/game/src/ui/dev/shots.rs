@@ -3243,6 +3243,8 @@ fn education_shot(w: &mut World, which: u8) {
             } else if let Some(h) = home {
                 w.write_message(UiAction::Place(h));
                 look(w, p, 160.0);
+                // The pointer on the home (parked at the right it would rest on the panel's rows and raise a tooltip).
+                point(w, Some(p));
             }
             w.resource_mut::<SimClock>().paused = true;
         }

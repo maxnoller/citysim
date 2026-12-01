@@ -209,7 +209,8 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   (right after `zone-fill`: another world with the same version counters under the fill tool), `tight-roads`,
   `tight-zones` (the widest drawer pages just above the compact width), `min-roads`, `min-zones` (at 1280x720 and
   130 %). The last four resize the window themselves.
-- `CITYSIM_SHOT_SIZE=WxH` sets the window size. `CITYSIM_UI_SCALE=0..3` captures at another interface size.
+- `CITYSIM_SHOT_SIZE=WxH` sets the window size (default 1280x720; `1920x1080` for full-size pictures).
+  `CITYSIM_UI_SCALE=0..3` captures at another interface size. The folder must exist before the run.
 - The `save-load` step saves and loads only when `CITYSIM_SAVE_DIR` is set, never over the player's save.
 - `CITYSIM_UI_TOUR=1`: instead of shots, a scripted walk through the tools for videos (a curved avenue drawn across
   open land, zoning beside it, a building selected).
@@ -430,10 +431,11 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
 | `CITYSIM_GFX_PEOPLE_SHOWCASE=x,z` | every figure build standing and walking at a spot |
 | `CITYSIM_PEOPLE_TIMING=1` | people sync CPU time, logged every 5 s |
 | `CITYSIM_GFX_CIVIC=1\|x,z` | fire, police and health in a demo town for stills: stations, a fire fought and one the engines drive to, a ruin, a damaged building, a break-in, an illness (changes the world: dev only) |
+| `CITYSIM_GFX_CIVIC_ALARM=s[,x,z]` | with it, for a video of a call: instead of the two fires, one fire raised `s` s of game time after the scene is ready (in the building nearest `x,z`, else one near the spot), every other fire put out first; `civic alarm:` lines log the call and the engine's position every 2 s. With the recorder the fire comes `s - 3` s into the video at 30 fps (the 90 warm-up frames), and the same `s` gives the same call in every piece |
 | `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health\|waste\|education` | with it (or `CITYSIM_GFX_WASTE`, `CITYSIM_GFX_SCHOOL`), hold that service's map on |
 | `CITYSIM_GFX_CIVIC_DARK=1` | with it, the lamps west of the spot dark (the brown-out grid at night) |
 | `CITYSIM_GFX_WASTE=1\|x,z` | refuse in a demo town for stills: five days of refuse at the fronts, a depot, a recycling yard, a smoking incinerator and a half-full landfill near the spot, a lorry held at a stop (changes the world: dev only; `CITYSIM_SHOT_DELAY=25`) |
-| `CITYSIM_GFX_SCHOOL=1\|x,z` | schools in a demo town for stills: a primary school, a secondary school and a college near the spot, the town run to the next school day and paused at the minute between 7:20 and 7:50 with the most children walking near the primary school; `school showcase:` lines give each school's lot, places taken and a pose looking at its front (changes the world, empties the bins first: dev only) |
+| `CITYSIM_GFX_SCHOOL=1\|x,z` | schools in a demo town for stills: a primary school, a secondary school and a college near the spot, the town run to the next school day and paused at the minute between 7:30 and 8:45 (`CITYSIM_GFX_SCHOOL_HOURS=a,b`, game hours) with the most children walking near the primary school (the recorder runs on from there); `school showcase:` lines give each school's lot, places taken and a pose looking at its front (changes the world, empties the bins first: dev only) |
 
 `CITYSIM_GFX_TOOLDEMO` fills the ui-owned tool feedback with a fixed example round `CITYSIM_GFX_TOOLDEMO_AT=x,z`
 (default 900,1150, a spot of `shapes`), so its drawing can be checked without input: 1 a hovered junction and the
