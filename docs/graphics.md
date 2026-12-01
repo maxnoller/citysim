@@ -236,8 +236,8 @@ z-fight. Tests live in files of their own:
   `merged::DARK_KIND`). Building sites stay entities wherever they are; a building growing in or shrinking out far
   away is not animated. Merged building meshes are redone from the change log's chunks (and power changes) in the
   shared rebuild budget, from the distant models' geometry kept on the CPU (`BuildingModels`); parked cars' chunks
-  within `parked::MERGE_MS` a frame, and only within `parked::KEEP_M` of the camera (beyond the cut-off nothing is
-  drawn). Coming into the band, at most `FILL_PER_FRAME` buildings and 400 parked cars become entities a frame,
+  within `parked::MERGE_MS` a frame, and only within `parked::MAKE_M` of the camera (beyond the cut-off nothing is
+  drawn; a far chunk is redone when the camera comes near). Coming into the band, at most `FILL_PER_FRAME` buildings and 400 parked cars become entities a frame,
   nearest first. Without a camera (tests) every chunk is drawn as entities.
 - **Model meshes are let go when unused** (`buildings::evict_models`, every 2 s): the middle and distant meshes of
   models no building drawn as an entity has had for `KEEP_S` (60 s; their geometry stays on the CPU and is uploaded

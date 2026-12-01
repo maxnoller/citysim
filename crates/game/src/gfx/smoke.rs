@@ -26,6 +26,11 @@ struct Stacks {
     /// Where each smoking stack is, and how busy its works is (0..1).
     points: Vec<(Vec3, f32)>,
     since: f32,
+    frames: u32,
+    /// The buildings whose models have stacks (kept while the drawn
+    /// buildings are the same: most buildings have none, and looking at
+    /// every one of them twice a second cost a millisecond in a big city).
+    with_stacks: Vec<citysim_sim::BuildingId>,
 }
 
 pub struct SmokePlugin;
@@ -75,12 +80,24 @@ fn animate(
     let Ok(cam) = cams.single() else { return };
     let cam = cam.translation();
     stacks.since += time.delta_secs();
-    if stacks.since > 0.5 {
+    stacks.frames += 1;
+    if index.is_changed() {
+        stacks.with_stacks = index
+            .0
+            .iter()
+            .filter(|(_, d)| !models.emitters(d.key).is_empty())
+            .map(|(id, _)| *id)
+            .collect();
+        stacks.with_stacks.sort();
+    }
+    // Twice a second, and not more often than every 15 frames.
+    if stacks.since > 0.5 && stacks.frames >= 15 {
         stacks.since = 0.0;
+        stacks.frames = 0;
         let mut pts: Vec<(f32, Vec3, f32)> = Vec::new();
         if *quality != GraphicsQuality::Low {
             let world = &sim.world;
-            for (&id, d) in index.0.iter() {
+            for (id, d) in stacks.with_stacks.iter().filter_map(|id| Some((*id, index.0.get(id)?))) {
                 let local = models.emitters(d.key);
                 if local.is_empty() {
                     continue;

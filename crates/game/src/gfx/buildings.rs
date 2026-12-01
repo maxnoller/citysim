@@ -486,13 +486,16 @@ fn evict_models(
     spawned: Res<Spawned>,
     cams: Query<&GlobalTransform, With<WorldCamera>>,
     mut models: ResMut<BuildingModels>,
-    mut since: Local<f32>,
+    mut since: Local<(f32, u32)>,
 ) {
-    *since += time.delta_secs();
-    if *since < EVICT_EVERY_S {
+    // (Every `EVICT_EVERY_S`, and not more often than every 120 frames: it
+    // looks at every building.)
+    since.0 += time.delta_secs();
+    since.1 += 1;
+    if since.0 < EVICT_EVERY_S || since.1 < 120 {
         return;
     }
-    *since = 0.0;
+    *since = (0.0, 0);
     let eye = cams.single().ok().map(GlobalTransform::translation);
     let reach = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested))
         .map_or(0.0, |f| f.end + NEAR_DROP + NEAR_KEEP_M);

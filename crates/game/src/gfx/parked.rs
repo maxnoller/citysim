@@ -39,9 +39,9 @@ const BAND: Band = Band {
     enter: MID_TO_FAR.1 + 40.0,
     leave: MID_TO_FAR.1 + 80.0,
 };
-/// Merged meshes are kept only for chunks this near the camera (nearest point): beyond the cut-off nothing is drawn,
-/// so farther chunks hold no mesh (it is made as the camera comes near, like any stale chunk).
-const KEEP_M: f32 = CUT_OFF_M.1 + 320.0;
+/// A merged chunk whose cars changed is redone only within this of the camera (nearest point): beyond the cut-off
+/// nothing is drawn, so a farther one waits until the camera comes near. (Dropping the far chunks' meshes too saved
+/// a few MB but made a moving camera build and upload them again and again.)
 const MAKE_M: f32 = CUT_OFF_M.1 + 60.0;
 /// Milliseconds a frame for redoing merged chunks (at least one a frame).
 const MERGE_MS: f64 = 0.7;
@@ -312,20 +312,7 @@ fn band(commands: &mut Commands, st: &mut Parked, mats: &WorldMaterials, meshes:
             }
         }
     }
-    // Out of reach: the merged mesh goes (the chunk is made again when the camera comes near).
     let dist = |c: IVec2| eye.map_or(0.0, |e| super::merged::chunk_distance(e, c, CHUNK_M));
-    let far: Vec<IVec2> = st
-        .chunks
-        .iter()
-        .filter(|(c, ch)| !ch.entities && ch.merged.is_some() && dist(**c) > KEEP_M)
-        .map(|(c, _)| *c)
-        .collect();
-    for c in far {
-        if let Some(e) = st.chunks.get_mut(&c).and_then(|ch| ch.merged.take()) {
-            commands.entity(e).despawn();
-        }
-        st.stale.insert(c);
-    }
     let mut stale: Vec<(f32, IVec2)> = st
         .stale
         .iter()
