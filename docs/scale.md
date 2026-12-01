@@ -193,6 +193,13 @@ put on the main roads (section 5).
   instances in a few hundred shared meshes. A million keeps the near and middle bands as today (they hold the same
   number of buildings at the same density) and adds at most 576 merged piece meshes: one draw call each, built once
   per piece version and rebuilt within `follow::REBUILD_MS` after an edit there.
+- **What exists (#126)**: the first half of this. Buildings and parked cars are entities only near the camera
+  (chunks within about 520 m and 290 m); beyond, a 64 m chunk of them is one merged mesh of their distant models
+  (`gfx/merged.rs`, `docs/graphics.md`), redone from the change log within the rebuild budget. Small street furniture
+  and road markings are drawn near the camera only. At 20,000 residents that is about 5,000 entities with a mesh
+  instead of 26,000-33,000. Still to do: the 512 m pieces beyond 1.5 km (footprints only; a first try of distant
+  meshes without windows' glass beyond 1 km saved too little for its memory and was taken out), merged roads and
+  land per piece, and streaming.
 - **Streaming**: the gfx caches keep only pieces within the far band in memory and build them nearest first, with the
   rebuild budget, as the camera moves (the same dirty-chunk mechanism, marked by distance instead of by edits).
 
