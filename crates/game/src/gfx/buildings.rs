@@ -363,12 +363,25 @@ fn swap_near(
     mut parts: Query<(&ChildOf, &GlobalTransform, &mut BuildingDetail, &mut VisibilityRange), Without<BuildingNear>>,
     mut nears: Query<&mut VisibilityRange, With<BuildingNear>>,
     mut last_fade: Local<Option<std::ops::Range<f32>>>,
+    added: Query<(), (With<BuildingVisual>, Changed<Children>)>,
+    mut last_cam: Local<Option<Vec3>>,
+    mut pending: Local<bool>,
 ) {
     let _t = crate::gfx::dev::systimes::time("buildings::swap_near");
     let Ok(cam) = cams.single() else { return };
     let cam = cam.translation();
     let fade = near_fade(super::scene::drawn_quality(applied.as_deref(), *requested));
     let moved = *last_fade != fade;
+    // Nothing to look at while the camera stands (within 2 m), the fade is
+    // where it was and no building got models (a building's `Children`
+    // change): not every building every frame.
+    // (`pending`: near models still to be made for buildings in reach.)
+    let still = last_cam.is_some_and(|c| c.distance(cam) < 2.0);
+    if still && !moved && added.is_empty() && !*pending {
+        return;
+    }
+    *pending = false;
+    *last_cam = Some(cam);
     *last_fade = fade.clone();
     let reach = |on: bool| {
         fade.as_ref()
@@ -407,6 +420,7 @@ fn swap_near(
         match (want, p.near, fade.as_ref()) {
             (true, None, Some(f)) => {
                 let Some(mesh) = models.meshes.get(&p.key).and_then(|m| m.near.clone()) else {
+                    *pending = true;
                     continue;
                 };
                 let e = commands
