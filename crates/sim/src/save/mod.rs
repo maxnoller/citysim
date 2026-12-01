@@ -1424,7 +1424,7 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
     }
     // A town saved before fire, police and health: a grace period from now.
     if !had_civic {
-        world.services.civic.grace_until = world.time.tick + civic_grace_ticks();
+        world.services.civic.grace_until = world.time.tick.saturating_add(civic_grace_ticks());
     }
     crate::services::refresh_carers(&mut world);
     // A newer build's placed buildings read through an older block: empty

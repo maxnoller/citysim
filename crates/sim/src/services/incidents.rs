@@ -511,7 +511,7 @@ fn untreated(world: &mut World, c: CitizenId, i: &Incident) {
     civic.sick.insert(
         c,
         Sick {
-            until: now + h(balance::SICK_UNTREATED_H),
+            until: now.saturating_add(h(balance::SICK_UNTREATED_H)),
             bed: None,
             bed_until: 0,
             treated: false,
@@ -605,9 +605,13 @@ pub(crate) fn admit(world: &mut World, c: CitizenId, st: BuildingId, in_time: bo
     civic.sick.insert(
         c,
         Sick {
-            until: now + h(sick_h),
+            until: now.saturating_add(h(sick_h)),
             bed,
-            bed_until: if bed.is_some() { now + h(balance::TREAT_H) } else { 0 },
+            bed_until: if bed.is_some() {
+                now.saturating_add(h(balance::TREAT_H))
+            } else {
+                0
+            },
             treated: in_time,
         },
     );

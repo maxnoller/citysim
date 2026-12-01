@@ -63,7 +63,7 @@ pub(crate) fn send(
         RunStage::Out
     } else {
         RunStage::Away {
-            until: now + ticks(estimate_s),
+            until: now.saturating_add(ticks(estimate_s)),
             back: false,
         }
     };
@@ -177,7 +177,7 @@ pub(crate) fn trip_ended(world: &mut World, e: Ended) {
                 (r.estimate_s - now.saturating_sub(r.dispatched) as f32 / crate::TICKS_PER_SECOND as f32).max(20.0)
             };
             r.stage = RunStage::Away {
-                until: now + ticks(left),
+                until: now.saturating_add(ticks(left)),
                 back,
             };
         }
@@ -197,7 +197,7 @@ fn arrive(world: &mut World, id: u32) {
     let now = world.time.tick;
     if let Some(r) = world.services.civic.runs.get_mut(&id) {
         r.stage = RunStage::Working {
-            until: now + ticks(work),
+            until: now.saturating_add(ticks(work)),
         };
     }
 }
@@ -253,7 +253,7 @@ pub(crate) fn step(world: &mut World) {
                     None => {
                         // The call's building went: straight home off the map.
                         x.stage = RunStage::Away {
-                            until: now + ticks(x.free_s * balance::COVER_SLOWDOWN_START),
+                            until: now.saturating_add(ticks(x.free_s * balance::COVER_SLOWDOWN_START)),
                             back: true,
                         };
                     }

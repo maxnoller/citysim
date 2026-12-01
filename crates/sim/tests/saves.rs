@@ -195,7 +195,14 @@ fn a_town_saved_before_road_widths_loads_with_its_lots_and_widens_only_what_is_r
         w.step();
     }
     assert!(w.buildings.len() > 200, "{}", w.buildings.len());
-    // What an older build wrote: block 17, no road widths.
+    // What an older build wrote: block 17, no road widths. (Nor fire, police
+    // and health: the town has no stations, so only its calls and patients
+    // would be lost; as an older build's town it has none, and its grace runs
+    // from the load.)
+    assert!(w.services.civic.runs.is_empty());
+    let grace = w.time.tick + balance::CIVIC_GRACE_DAYS as u64 * balance::TICKS_PER_DAY as u64;
+    w.services.civic = Default::default();
+    w.services.civic.grace_until = grace;
     let old = save::save_with_extension(&w, 7, 17);
     let mut l = World::load(&old).expect("loads");
     assert!(l.roads.segments.values().all(|s| s.legacy_reserve));

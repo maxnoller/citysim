@@ -462,7 +462,8 @@ pub fn crime_at(world: &World, pos: [f32; 2]) -> f32 {
         return 0.0;
     }
     let n = crime_side();
-    let k = |v: f32| libm::floorf(v / balance::CRIME_CELL_M) as i32 + 1;
+    // (Far off the map, as on a damaged save: none.)
+    let k = |v: f32| (libm::floorf(v / balance::CRIME_CELL_M) as i32).saturating_add(1);
     let (x, y) = (k(pos[0]), k(pos[1]));
     if !(0..n).contains(&x) || !(0..n).contains(&y) {
         return 0.0;

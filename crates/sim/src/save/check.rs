@@ -675,7 +675,7 @@ pub(crate) fn civic(w: &World, c: &crate::services::civic::CivicSave, part: Save
         if !r.service.is_emergency() {
             return bad(format!("a run of {:?}", r.service));
         }
-        let far = now + 400 * crate::balance::TICKS_PER_DAY as u64;
+        let far = now.saturating_add(400 * crate::balance::TICKS_PER_DAY as u64);
         if let crate::services::RunStage::Working { until } | crate::services::RunStage::Away { until, .. } = r.stage
             && until > far
         {

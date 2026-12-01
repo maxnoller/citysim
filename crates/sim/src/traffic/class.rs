@@ -90,10 +90,15 @@ impl VehicleClass {
         }
     }
 
-    /// A goods vehicle (lorries, and vans on deliveries are told by the
-    /// trip).
+    /// A lorry-sized body: lorries, and the fire engine and refuse lorry
+    /// built on their chassis (no turn pockets: too wide beside the inner
+    /// lane; slow away from the line). Vans on deliveries are told by the
+    /// trip.
     pub fn is_lorry(self) -> bool {
-        matches!(self, VehicleClass::Lorry | VehicleClass::LongLorry)
+        matches!(
+            self,
+            VehicleClass::Lorry | VehicleClass::LongLorry | VehicleClass::FireEngine | VehicleClass::RefuseLorry
+        )
     }
 
     /// Lower-case name for the interface.
