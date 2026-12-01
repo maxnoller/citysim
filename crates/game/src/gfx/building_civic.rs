@@ -76,7 +76,7 @@ pub(super) fn model(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, facility: 
 }
 
 /// Plain windows of a public building.
-fn plain(frame: Color) -> Win {
+pub(super) fn plain(frame: Color) -> Win {
     Win {
         frame,
         glass: palette::WINDOW,
@@ -89,7 +89,7 @@ fn plain(frame: Color) -> Win {
 /// A row of windows `w` x `h` on face `f` from `a0` to `a1` about `step` apart, sills at `b`, leaving out those
 /// `skip` says.
 #[allow(clippy::too_many_arguments)]
-fn window_row(
+pub(super) fn window_row(
     m: &mut MeshBuilder,
     f: &Face,
     (a0, a1): (f32, f32),
@@ -110,7 +110,14 @@ fn window_row(
 
 /// A ribbon of glass on face `f` from `b0` to `b1`: panes about 2.4 m wide, each lit on its own at night, mullions
 /// between them (and in them, near).
-fn ribbon(m: &mut MeshBuilder, f: &Face, (a0, a1): (f32, f32), (b0, b1): (f32, f32), glass: Color, frame: Color) {
+pub(super) fn ribbon(
+    m: &mut MeshBuilder,
+    f: &Face,
+    (a0, a1): (f32, f32),
+    (b0, b1): (f32, f32),
+    glass: Color,
+    frame: Color,
+) {
     let n = (((a1 - a0) / 2.4).round() as usize).max(1);
     let pw = (a1 - a0) / n as f32;
     for k in 0..n {
@@ -128,7 +135,7 @@ fn ribbon(m: &mut MeshBuilder, f: &Face, (a0, a1): (f32, f32), (b0, b1): (f32, f
 
 /// A flat disc of `n` sides on face `f` centred at `(a, b)`, `off` out.
 #[allow(clippy::too_many_arguments)]
-fn disc(m: &mut MeshBuilder, f: &Face, a: f32, b: f32, r: f32, off: f32, n: usize, col: Color) {
+pub(super) fn disc(m: &mut MeshBuilder, f: &Face, a: f32, b: f32, r: f32, off: f32, n: usize, col: Color) {
     let c = f.at(a, b, off);
     for i in 0..n {
         let t0 = i as f32 / n as f32 * std::f32::consts::TAU;
@@ -158,7 +165,7 @@ fn cross(m: &mut MeshBuilder, f: &Face, a: f32, b: f32, s: f32, off: f32, col: C
 
 /// A lit sign panel on face `f` (a box `out` deep), its face in `col`; what is drawn on it goes in `on`, lit too.
 #[allow(clippy::too_many_arguments)]
-fn sign_panel(
+pub(super) fn sign_panel(
     m: &mut MeshBuilder,
     f: &Face,
     (a0, a1): (f32, f32),
@@ -176,7 +183,7 @@ fn sign_panel(
 
 /// A canopy on face `f` from `a0` to `a1` at height `y`, `out` deep, on two posts at its front corners when `posts`.
 #[allow(clippy::too_many_arguments)]
-fn canopy(m: &mut MeshBuilder, f: &Face, (a0, a1): (f32, f32), y: f32, out: f32, col: Color, posts: bool) {
+pub(super) fn canopy(m: &mut MeshBuilder, f: &Face, (a0, a1): (f32, f32), y: f32, out: f32, col: Color, posts: bool) {
     f.slab(m, a0, a1, y, y + 0.28, out, col, shade(col, 1.1));
     if posts {
         for a in [a0 + 0.25, a1 - 0.25] {
@@ -206,7 +213,7 @@ fn canopy(m: &mut MeshBuilder, f: &Face, (a0, a1): (f32, f32), y: f32, out: f32,
 
 /// A glazed entrance of width `w` at `a` on face `f`: glass doors lit as a lobby after dark, a frame; records the
 /// door.
-fn glass_entrance(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32) {
+pub(super) fn glass_entrance(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32) {
     f.entrance(m, a);
     if !m.lod {
         f.rect(
@@ -244,7 +251,7 @@ fn glass_entrance(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32) {
 }
 
 /// A radio mast on a roof at `p`: a lattice-looking pole and a few aerials (not far).
-fn radio_mast(m: &mut MeshBuilder, p: Vec3, h: f32) {
+pub(super) fn radio_mast(m: &mut MeshBuilder, p: Vec3, h: f32) {
     m.detail_only(|m| {
         m.cuboid(
             p - Vec3::new(0.12, 0.0, 0.12),
@@ -272,7 +279,7 @@ fn radio_mast(m: &mut MeshBuilder, p: Vec3, h: f32) {
 }
 
 /// A flat roof's plant: a box or two and vents (not far).
-fn roof_plant(m: &mut MeshBuilder, r: Rect, top: f32) {
+pub(super) fn roof_plant(m: &mut MeshBuilder, r: Rect, top: f32) {
     m.detail_only(|m| {
         let c = mix(palette::ROOF_FLAT, palette::GUARDRAIL, 0.5);
         m.cuboid2(
@@ -303,7 +310,7 @@ fn yard_wall(m: &mut MeshBuilder, a: Vec2, b: Vec2, h: f32, col: Color) {
 
 /// The appliance hall's sectional door on face `f` centred at `a`, `w` x `h`: red panels, a glazed row lit at
 /// night, the opening's dark frame.
-fn bay_door(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32, col: Color) {
+pub(super) fn bay_door(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32, col: Color) {
     let (a0, a1) = (a - w * 0.5, a + w * 0.5);
     if !m.lod {
         f.rect(m, a0 - 0.12, a1 + 0.12, 0.0, h + 0.12, 0.02, palette::ANTHRACITE);
@@ -335,7 +342,7 @@ fn bay_door(m: &mut MeshBuilder, f: &Face, a: f32, w: f32, h: f32, col: Color) {
 }
 
 /// Keep-clear hatching (yellow diagonals in a frame) on the ground over `r` (not far).
-fn hatching(m: &mut MeshBuilder, r: Rect) {
+pub(super) fn hatching(m: &mut MeshBuilder, r: Rect) {
     m.detail_only(|m| {
         let y = 0.06;
         let t = 0.18;

@@ -72,6 +72,19 @@ pub(super) fn subtitle(w: &World, page: CityPage) -> String {
                 format!("{name} · {calls}")
             }
         }
+        CityPage::Waste => {
+            let wst = &w.services.waste;
+            let out = wst.rounds.len();
+            let lorries = match out {
+                0 => "no lorries out".to_string(),
+                1 => "1 lorry out on its round".to_string(),
+                n => format!("{n} lorries out on rounds"),
+            };
+            format!(
+                "{name} · {lorries} · {} collected today",
+                crate::ui::waste::tonnes(wst.today.collected)
+            )
+        }
         CityPage::Budget if w.economy.history.is_empty() => format!(
             "{name} · {} in the bank · the first day is booked at midnight",
             format::money(w.economy.money)
@@ -240,6 +253,104 @@ pub(super) fn safety_note(v: &citysim_sim::services::CivicView) -> (&'static str
     ("Calls today", parts.join(" · "), t::SLOT_INK)
 }
 
+/// The refuse page's live figures: what the town puts out, the share overdue, collected today, the lorries out, how
+/// full the landfills are, what went out of town today.
+pub(super) fn waste_tiles(v: &citysim_sim::services::waste::WasteView) -> [(&'static str, String, Color); WASTE_TILES] {
+    use crate::ui::waste::{per_day, tonnes};
+    let overdue_c = if v.overdue > 0.25 {
+        t::NEGATIVE
+    } else if v.overdue > 0.05 {
+        t::WARNING
+    } else {
+        t::TEXT
+    };
+    let (held, room) = v.landfill;
+    let fill = if room > 0.0 { held / room } else { 0.0 };
+    [
+        ("Put out", per_day(v.made_t_day), t::TEXT),
+        (
+            "Overdue",
+            format::percent((v.overdue * 100.0).round() / 100.0),
+            overdue_c,
+        ),
+        ("Collected today", tonnes(v.today.collected), t::TEXT),
+        (
+            "Lorries out",
+            format!("{} of {}", v.lorries.0, v.lorries.1),
+            if v.lorries.1 == 0 { t::WARNING } else { t::TEXT },
+        ),
+        (
+            "Landfill",
+            if room > 0.0 {
+                format!("{} full", format::percent((fill * 100.0).round() / 100.0))
+            } else {
+                "none".into()
+            },
+            if fill >= crate::ui::waste::FILL_WARN {
+                t::NEGATIVE
+            } else {
+                t::TEXT
+            },
+        ),
+        (
+            "Out of town today",
+            if v.today.exported > 0.0 {
+                format!(
+                    "{} · {}",
+                    tonnes(v.today.exported),
+                    format::money(v.today.export_cost.round() as i64)
+                )
+            } else {
+                "none".into()
+            },
+            if v.today.exported > 0.0 { t::WARNING } else { t::TEXT },
+        ),
+    ]
+}
+
+/// The line under the refuse tiles: what went where today, or why refuse goes out of town.
+pub(super) fn waste_note(w: &World, v: &citysim_sim::services::waste::WasteView) -> (&'static str, String, Color) {
+    use crate::ui::waste::tonnes;
+    if v.depots == 0 {
+        return (
+            "No depot",
+            "Nobody collects the refuse: it piles up by the buildings. A refuse depot sends lorries on rounds.".into(),
+            t::WARNING,
+        );
+    }
+    if v.today.exported > 0.0 {
+        let tips = w.buildings.values().any(|b| {
+            b.placed.is_some_and(|p| {
+                matches!(
+                    p.facility,
+                    citysim_sim::Facility::Landfill | citysim_sim::Facility::Incinerator
+                )
+            })
+        });
+        return (
+            "Out of town",
+            if tips {
+                "The tips have no room left today: lorries drive it to the highway, where a neighbour takes it at a price."
+                    .into()
+            } else {
+                "No landfill or incinerator: lorries drive it to the highway, where a neighbour takes it at a price."
+                    .into()
+            },
+            t::WARNING,
+        );
+    }
+    (
+        "Today",
+        format!(
+            "{} buried · {} burnt · {} sorted again",
+            tonnes(v.today.buried),
+            tonnes(v.today.burnt),
+            tonnes(v.today.recycled)
+        ),
+        t::SLOT_INK,
+    )
+}
+
 /// Why people are out of work, with the free jobs and the land for work.
 pub(super) fn jobs_note(w: &World) -> (String, Color) {
     use citysim_sim::demand::JoblessReason as R;
@@ -279,10 +390,11 @@ pub(super) fn update_tiles(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     sim: Res<SimWorld>,
-    civic: Res<crate::ui::civic::CivicFigures>,
-    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>)>,
-    mut note: Query<(&mut Text, &mut TextColor), (With<JobsNote>, Without<SafetyNote>)>,
-    mut safety: Query<(&SafetyNote, &mut Text, &mut TextColor), Without<JobsNote>>,
+    (civic, refuse): (Res<crate::ui::civic::CivicFigures>, Res<crate::ui::waste::WasteFigures>),
+    mut tiles: Query<(&Tile, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>, Without<WasteNote>)>,
+    mut note: Query<(&mut Text, &mut TextColor), (With<JobsNote>, Without<SafetyNote>, Without<WasteNote>)>,
+    mut safety: Query<(&SafetyNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<WasteNote>)>,
+    mut waste_line: Query<(&WasteNote, &mut Text, &mut TextColor), (Without<JobsNote>, Without<SafetyNote>)>,
     mut age: Local<f32>,
     mut smooth: Local<Smoothed>,
 ) {
@@ -321,11 +433,28 @@ pub(super) fn update_tiles(
             color.set_if_neq(TextColor(col));
         }
     }
+    let waste_view = refuse.view.as_ref().filter(|_| page == CityPage::Waste);
+    let refuse_tiles = waste_view.map(waste_tiles);
+    if let Some(v) = waste_view {
+        let (cap, text, c) = waste_note(w, v);
+        for (which, mut shown, mut color) in &mut waste_line {
+            let (value, col) = if which.0 {
+                (cap.to_uppercase(), t::TEXT_MUTED)
+            } else {
+                (text.clone(), c)
+            };
+            if shown.0 != value {
+                shown.0 = value;
+            }
+            color.set_if_neq(TextColor(col));
+        }
+    }
     for (tile, mut text, mut color) in &mut tiles {
         let row = match tile.0 {
             CityPage::Stats => stats.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::People => ppl.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Safety => safe.as_ref().and_then(|s| s.get(tile.1)),
+            CityPage::Waste => refuse_tiles.as_ref().and_then(|s| s.get(tile.1)),
             CityPage::Budget => None,
         };
         let Some((c, v, col)) = row else { continue };

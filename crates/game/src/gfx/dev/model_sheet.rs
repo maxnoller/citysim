@@ -60,6 +60,17 @@ const CIVIC_STATIONS: [citysim_sim::Facility; 5] = [
     citysim_sim::Facility::Hospital,
 ];
 
+/// Where the refuse service's buildings stand (fronts towards `+z`; the middle and distant models 50 and 100 m further
+/// south), a landfill's mound at three fills beside them, bins and piles at every stage before them. No named view:
+/// `CITYSIM_GFX_POSE`, e.g. `1560,1060,0.3,0.5,120`.
+const WASTE: Vec2 = Vec2::new(1460.0, 1020.0);
+const WASTE_BUILDINGS: [citysim_sim::Facility; 4] = [
+    citysim_sim::Facility::WasteDepot,
+    citysim_sim::Facility::RecyclingYard,
+    citysim_sim::Facility::Incinerator,
+    citysim_sim::Facility::Landfill,
+];
+
 fn at(p: Vec2) -> Transform {
     Transform::from_xyz(p.x, 0.0, p.y)
 }
@@ -180,6 +191,35 @@ fn spawn_sheet(
             }
         }
     }
+    // The refuse service's buildings (`WASTE`), the landfill's mound in the near one and at two more fills beside it,
+    // bins and piles before them.
+    for (i, f) in WASTE_BUILDINGS.into_iter().enumerate() {
+        let [w, d] = f.spec().size;
+        let key = ModelKey {
+            facility: Some(f),
+            ..ModelKey::of(Zone::Industrial, (w, d), 1, 0)
+        };
+        let p = WASTE + Vec2::new(i as f32 * 50.0, 0.0);
+        for lod in 0..sheet::LODS {
+            if let Some(m) = building_gen::generate_lod(key, lod) {
+                put(m, at(p + Vec2::new(0.0, lod as f32 * 50.0)), 0);
+            }
+        }
+        if f == citysim_sim::Facility::Landfill {
+            let lot = |x: f32| x * citysim_sim::CELL_SIZE * 0.5;
+            for (k, fill) in [0.6f32, 0.0, 1.0].into_iter().enumerate() {
+                let m = crate::gfx::refuse::sheet_mound(lot(w as f32), lot(d as f32), fill);
+                put(m, at(p + Vec2::new(k as f32 * 50.0, 0.0)), 0);
+                if k > 0 {
+                    // (The landfill's own model under the other fills too.)
+                    if let Some(m) = building_gen::generate_lod(key, 0) {
+                        put(m, at(p + Vec2::new(k as f32 * 50.0, 0.0)), 0);
+                    }
+                }
+            }
+        }
+    }
+    put(crate::gfx::refuse::sheet_piles(), at(WASTE + Vec2::new(0.0, -30.0)), 0);
     for (k, (w, level)) in [(8.0, 1u8), (12.0, 2), (16.0, 3)].into_iter().enumerate() {
         let m = crate::gfx::emergency::ruin(Vec2::new(w, 8.0), level, k as u32 * 77 + 5);
         put(m, at(CIVIC + Vec2::new(250.0 + k as f32 * 40.0, 0.0)), 0);

@@ -20,10 +20,14 @@ Plain modules (no layout, no Bevy state; all but `planner` have unit tests):
 - `civic` (a small plugin: fire, police and health. `CivicFigures` keeps `services::civic_view`, which samples the
   buildings, refreshed twice a second only while the safety page, a fire / police / health map or their drawer
   shows; the sim's notices become toasts; the words for stations, vehicles, calls and response times).
+- `waste` (a small plugin: refuse. `WasteFigures` keeps `services::waste::waste_view`, which samples the buildings,
+  refreshed twice a second only while the refuse page, the waste map or the waste drawer shows; the notices as
+  toasts; the words for tonnes, waits, rounds and tips).
 - `people/` (people as data: `names.rs` names and portraits from seeds, `words.rs` life stages, activities, trip
   reasons, moods, clock times and durations, `build.rs` the sheets of a person, a place, a vehicle and the city,
   `civic.rs` those of a station, a service vehicle on a call and the town's safety and health, and the safety and
-  sickness lines of a building and a person).
+  sickness lines of a building and a person, `waste.rs` those of a depot, a landfill, a recycling yard, an
+  incinerator, a refuse lorry on its round and the town's refuse, and a building's refuse line).
 
 Systems and layout:
 - `tools/`: the tool state machine (below).
@@ -39,7 +43,7 @@ Systems and layout:
 `UiState` holds what only ui cares about:
 - `tray: Option<InfoTray>`: the open info drawer (only `Maps`; a tool's drawer replaces it). `maps_by_key`: the maps
   drawer came up for an overlay key (T / O), so turning the map off puts it away again.
-- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Safety`, `Budget`).
+- `window: Option<CityPage>`: the city window and its page (`Stats`, `People`, `Safety`, `Waste`, `Budget`).
 - `menu_open`, `paused_before_menu`, `settings_open`, `keys_open`, `hint_visible` (the first-run plate).
 - `last_zone`: the zone the Zones slot selects. `before_demolish`: the tool to go back to when the bulldozer goes off.
 - `ui_scale`: index into `settings::UI_SCALES` (85 / 100 / 115 / 130 %). `compact`: the bar's compact form.
@@ -208,7 +212,7 @@ What the tools do:
 - **Service notices**: a service running short, or back for everyone, is a toast (`fiscal::service_toasts`, checked
   at every sharing-out). The maps page has Power, Water and Sewage maps (O cycles them after parking) with their
   legend and figures (supply, demand, buildings going without, bought in or stored). The budget page's running costs
-  have Power, Water & sewage, Car parks, Fire stations, Police stations and Clinics & hospitals lines
+  have Power, Water & sewage, Car parks, Fire stations, Police stations, Clinics & hospitals and Refuse lines
   (`ServiceLines::of`), and "Other services, per resident"; power sold is an income line.
 - **Fire, police and health** (`civic.rs`, `people/civic.rs`):
   - A station's panel (`station_overview`, `station_record`, `station_runs`, `station_town`): its vehicles out of
@@ -238,6 +242,36 @@ What the tools do:
   - The services drawer has "Fire & police" and "Health" groups: a card's tooltip adds its vehicles, beds, care
     radius, staff and cover time; the group's figures are its cover, calls open, beds and the ill at home; the grace
     shows under the cards while it lasts.
+- **Refuse** (`waste.rs`, `people/waste.rs`):
+  - A depot's panel: its lorries out of all (a bar), how many junctions its rounds reach within
+    `balance::WASTE_ROUND_S`, what a lorry carries, staff; its lorries out on rounds, each a link with where it is
+    and its load; funding; the town's refuse today (collected, rounds, where it went, out of town and its cost).
+  - A landfill's: filled of what it holds (a bar), taken in today of its day's room, "full in about N days" at
+    yesterday's pace (yesterday's burial shared among the landfills by what each took in today; red once 90 % full).
+    A recycling yard's: sorted today of its day's room. An incinerator's: its power (the power bar), its bunker, taken
+    in today. Their cursor cards say the same in short; the placing card says what a tip takes, holds, sorts or
+    burns, and the drawer's tooltips the lorries, tonnes a day, what it holds, staff (the unlock is in the price line).
+  - A refuse lorry's panel (`refuse_lorry_sheet`, `services::waste::round_of_vehicle`): where it is on its round
+    ("to stop 3 of 8", "emptying bins at stop 3 of 8", "full, to the landfill", "taking it out of town: no tip has
+    room", "back to the depot"), stops done and its load of `balance::LORRY_T` as bars, its depot and tip (links and
+    actions), time out, what is still to go.
+  - Any other building's panel has a "Refuse" line: how long it has been out and the pile, in warning tone once
+    overdue (the waste map's band, `shared::waste_band`); its cursor card says "Refuse waits 3 days" only then. A
+    building's land section adds "Refuse piling up nearby" from `services::waste::waste_at` while the land's own
+    reasons leave it out.
+  - Notices (`waste::notice_toasts`, checked once a second): a landfill passing 90 % (with the days left) and one
+    filling up (with where the lorries go now), each with "Show"; refuse taken out of town for want of a tip, at most
+    once a day. A new world's state is not news.
+  - The city window's "Refuse" page: what the town puts out, overdue, collected today, lorries out, the landfill's
+    fill and what went out of town today as tiles; a line under them (no depot, why refuse goes out of town, or
+    today's buried, burnt and sorted); then collection, where it went (today and yesterday, the cost out of town) and
+    the tips, each landfill a link (`people::waste_sheet`).
+  - The maps page's "Refuse" item: the waste map's legend (fresh, waiting, overdue by `shared::WasteBand`; depots
+    and tips) with a line on refuse taken out of town today, and its figures (overdue, put out, lorries out, the
+    landfills' fill). O cycles to it after Health. The services drawer's "Waste" group shows overdue, lorries out and
+    the landfills' fill (or what went out of town).
+  - The budget page's running costs have a "Refuse: depots, tips" line (`ServiceLines::of(Waste)`: their upkeep and
+    the cost of refuse taken out of town).
 - **Air, noise and land value**: the maps page has Air, Noise and Land value maps (keys H, N, L; O cycles them after
   parking) with their legends from `shared::field_scale` (the air map's also says where the wind comes from) and
   figures (`citysim_sim::inspect::land_summary`: residents in dirty air, in noise, homes' land per m², declining
@@ -292,16 +326,18 @@ What the tools do:
   has a "Show" button and stays 6 s). `tooltip.rs` is one shared tooltip: name and key, a description, figures
   (`Tooltip::detail`), a price.
 - `tray/`, the drawer standing on the bar: pages for roads, zones, junctions, services and maps (`pages.rs`; the
-  bulldozer has none). The services page has a group switch (power, water and sewage, parking;
-  `ToolOptions::service_group`), a card per building of the group with its price (a lock and the residents it waits
-  for until the town is big enough, `TrayLock`), the Turn button, and the group's supply, demand and buildings going
-  without (parking: car parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and pedestrian streets (key R cycles them while
-  drawing). The zones page offers houses, town housing, town centre, shops and offices, industry, squares and de-zone
-  (key Z cycles them in that order); the zones map's legend counts the buildings of each. The demand meters are R, C, I and T (town
-  centre).
+  bulldozer has none). The maps page lays its twelve maps out as small items in a grid of six a row
+  (`parts::map_item`), so the legend and the figures fit beside them. The services page has a group switch (power,
+  water and sewage, parking, fire and police, health, waste; `ToolOptions::service_group`), a card per building of
+  the group with its price (short: "$28k"; a lock and the residents it waits for until the town is big enough,
+  "6k res.", `TrayLock`), the Turn button, and the group's supply, demand and buildings going without (parking: car
+  parks and kerbs taken, cars out of sight). The roads page offers narrow streets, streets, avenues and pedestrian
+  streets (key R cycles them while drawing). The zones page offers houses, town housing, town centre, shops and
+  offices, industry, squares and de-zone (key Z cycles them in that order); the zones map's legend counts the
+  buildings of each. The demand meters are R, C, I and T (town centre).
   - `parts.rs` holds its building blocks; `update.rs` keeps it current.
   - `tray::TrayExtent` is its height: the side panel and the cursor readout stay above it.
-- `city/`, the city window: statistics, people, safety and health, and budget pages in one plate between the top
+- `city/`, the city window: statistics, people, safety and health, refuse, and budget pages in one plate between the top
   edge and the bar,
   centred, left of the side panel when that is open.
   - `layout.rs` builds it, `place.rs` positions it (`WindowArea`), `tiles.rs` holds the live figures and why people
@@ -339,7 +375,7 @@ What the tools do:
 | Esc | step back the action; else close menu, window, drawer, panel; else Inspect; else the menu |
 | right-click | step back the action; else Inspect |
 | Space, 1-4 | pause; speed 1x / 3x / 6x / 12x |
-| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, off); traffic map on / off in every state; parking map on / off |
+| O, T, K | cycle maps (zones, traffic, parking, air, noise, land value, power, water, sewage, fire, police, health, refuse, off); traffic map on / off in every state; parking map on / off |
 | H, N, L | air map, noise map, land value map on / off |
 | G, F3 | graphics quality (also in the menu); performance panel size (everywhere) |
 | F5, F9 | save, load |

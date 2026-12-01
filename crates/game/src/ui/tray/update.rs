@@ -72,7 +72,7 @@ pub(super) fn update_figures(
     opts: Res<ToolOptions>,
     sim: Res<SimWorld>,
     kind: Res<RoadChoice>,
-    civic: Res<crate::ui::civic::CivicFigures>,
+    (civic, refuse): (Res<crate::ui::civic::CivicFigures>, Res<crate::ui::waste::WasteFigures>),
     mut figs: Query<(&FigText, &mut Text, &mut TextColor), Without<TrayLabel>>,
     mut labels: Query<(&TrayLabel, &mut Text, &mut TextColor), Without<FigText>>,
 ) {
@@ -96,8 +96,14 @@ pub(super) fn update_figures(
         _ => None,
     };
     let zone = matches!(*tool, ActiveTool::Zone(_)).then(|| readout::zone_figures(plan));
-    let services = matches!(*tool, ActiveTool::Place(_))
-        .then(|| service_figures(&sim.world, opts.service_group, civic.view.as_ref()));
+    let services = matches!(*tool, ActiveTool::Place(_)).then(|| {
+        service_figures(
+            &sim.world,
+            opts.service_group,
+            civic.view.as_ref(),
+            refuse.view.as_ref(),
+        )
+    });
     for (f, mut text, mut color) in &mut figs {
         let set = match f.0 {
             Page::Road => road.as_ref(),
@@ -136,10 +142,14 @@ pub(super) fn update_figures(
             }
             TrayLabel::FacilityPrice(f) => {
                 let spec = f.spec();
+                // (Short: a card's name and price share its narrow footer; the tooltip has them in full.)
                 if w.stats.population < spec.unlock {
-                    (format!("{} res.", format::group(spec.unlock as u64)), t::TEXT_MUTED)
+                    (
+                        format!("{} res.", format::group_short(spec.unlock as u64)),
+                        t::TEXT_MUTED,
+                    )
                 } else {
-                    (format::money(spec.price), t::POSITIVE)
+                    (format::money_short(spec.price), t::POSITIVE)
                 }
             }
             _ => continue,
@@ -157,6 +167,7 @@ pub fn service_figures(
     w: &citysim_sim::World,
     g: citysim_sim::services::Group,
     civic: Option<&citysim_sim::services::CivicView>,
+    refuse: Option<&citysim_sim::services::waste::WasteView>,
 ) -> [Figure; 3] {
     use citysim_sim::Service;
     use citysim_sim::services::Group;
@@ -199,6 +210,50 @@ pub fn service_figures(
                     civic.map_or_else(none, |v| format::group(v.sick as u64)),
                     Tone::Normal,
                 ),
+            ]
+        }
+        Group::Waste => {
+            let overdue = refuse.map(|v| v.overdue);
+            [
+                fig(
+                    "Overdue",
+                    overdue.map_or_else(none, pct),
+                    match overdue {
+                        Some(o) if o > 0.25 => Tone::Bad,
+                        Some(o) if o > 0.05 => Tone::Warn,
+                        Some(_) => Tone::Good,
+                        None => Tone::Muted,
+                    },
+                ),
+                fig(
+                    "Lorries out",
+                    refuse.map_or_else(none, |v| format!("{} / {}", v.lorries.0, v.lorries.1)),
+                    Tone::Normal,
+                ),
+                match refuse {
+                    Some(v) if v.landfill.1 > 0.0 => {
+                        let share = v.landfill.0 / v.landfill.1;
+                        fig(
+                            "Landfill full",
+                            pct(share),
+                            if share >= crate::ui::waste::FILL_WARN {
+                                Tone::Bad
+                            } else {
+                                Tone::Normal
+                            },
+                        )
+                    }
+                    Some(v) => fig(
+                        "Out of town",
+                        crate::ui::waste::tonnes(v.today.exported),
+                        if v.today.exported > 0.0 {
+                            Tone::Warn
+                        } else {
+                            Tone::Muted
+                        },
+                    ),
+                    None => fig("Landfill full", none(), Tone::Muted),
+                },
             ]
         }
         Group::Parking => {
@@ -287,6 +342,34 @@ fn cover_figures(
     }
 }
 
+/// The figures beside the waste map's legend.
+fn waste_figures(v: Option<&citysim_sim::services::waste::WasteView>) -> [(&'static str, String); 4] {
+    use crate::ui::waste::{per_day, tonnes};
+    let Some(v) = v else {
+        return [
+            ("Overdue", "\u{2014}".into()),
+            ("", String::new()),
+            ("", String::new()),
+            ("", String::new()),
+        ];
+    };
+    [
+        ("Overdue", pct(v.overdue)),
+        ("Put out", per_day(v.made_t_day)),
+        ("Lorries out", format!("{} of {}", v.lorries.0, v.lorries.1)),
+        (
+            "Landfill",
+            if v.landfill.1 > 0.0 {
+                format!("{} full", pct(v.landfill.0 / v.landfill.1))
+            } else if v.today.exported > 0.0 {
+                format!("none · {} out", tonnes(v.today.exported))
+            } else {
+                "none".into()
+            },
+        ),
+    ]
+}
+
 /// Plain reading of a demand value (`-1..=1`).
 pub fn demand_word(v: f32) -> (&'static str, Color) {
     if v >= 0.5 {
@@ -324,7 +407,10 @@ pub(super) fn update_conditions(
             ShowWhen::JunctionHovered => hovered_junction,
             ShowWhen::NoJunctionHovered => !hovered_junction,
             ShowWhen::ServiceGroup(g) => opts.service_group == *g,
-            ShowWhen::ServiceMap => matches!(*overlay, OverlayMode::Service(s) if !s.is_emergency()),
+            ShowWhen::ServiceMap => {
+                matches!(*overlay, OverlayMode::Service(s) if !s.is_emergency() && s != citysim_sim::Service::Waste)
+            }
+            ShowWhen::WasteMap => *overlay == OverlayMode::Service(citysim_sim::Service::Waste),
             ShowWhen::CoverMap(None) => matches!(*overlay, OverlayMode::Service(s) if s.is_emergency()),
             ShowWhen::CoverMap(Some(m)) => *overlay == OverlayMode::Service(*m),
         };
@@ -414,7 +500,11 @@ pub(super) fn update_maps(
     time: Res<Time<Real>>,
     ui: Res<UiState>,
     overlay: Res<OverlayMode>,
-    (sim, civic): (Res<SimWorld>, Res<crate::ui::civic::CivicFigures>),
+    (sim, civic, refuse): (
+        Res<SimWorld>,
+        Res<crate::ui::civic::CivicFigures>,
+        Res<crate::ui::waste::WasteFigures>,
+    ),
     mut labels: Query<(&TrayLabel, &mut Text)>,
     mut last: Local<Option<MapsKey>>,
     mut smooth: Local<crate::ui::city::Smoothed>,
@@ -440,6 +530,9 @@ pub(super) fn update_maps(
             } else if matches!(*overlay, OverlayMode::Service(sv) if sv.is_emergency()) {
                 // (The town's cover figures refresh twice a second.)
                 civic.version.wrapping_mul(0x9e37_79b9)
+            } else if *overlay == OverlayMode::Service(citysim_sim::Service::Waste) {
+                // (So do the town's refuse figures.)
+                refuse.version.wrapping_mul(0x85eb_ca6b)
             } else {
                 0
             },
@@ -508,6 +601,7 @@ pub(super) fn update_maps(
             }
         }
         OverlayMode::Service(sv) if sv.is_emergency() => cover_figures(sv, civic.view.as_ref()),
+        OverlayMode::Service(citysim_sim::Service::Waste) => waste_figures(refuse.view.as_ref()),
         OverlayMode::Service(sv) => {
             let n = citysim_sim::services::totals(&sim.world, sv);
             [
@@ -555,6 +649,18 @@ pub(super) fn update_maps(
                     / citysim_sim::balance::TICKS_PER_DAY as f32;
                 crate::ui::civic::grace_text(days)
                     .unwrap_or_else(|| "By road from the nearest station, slowed by the traffic its runs met.".into())
+            }
+            TrayLabel::WasteNote => {
+                let d = &sim.world.services.waste.today;
+                if d.exported > 0.0 {
+                    format!(
+                        "{} taken out of town today for want of a tip, at {}",
+                        crate::ui::waste::tonnes(d.exported),
+                        format::money(d.export_cost.round() as i64)
+                    )
+                } else {
+                    "Each building's refuse waits from the last time a lorry emptied its street.".into()
+                }
             }
             TrayLabel::ZoneCount(z) => {
                 let n = match z {

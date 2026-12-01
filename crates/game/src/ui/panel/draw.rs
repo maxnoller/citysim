@@ -40,9 +40,10 @@ pub(super) fn draw_sheets(
     mut routes: ResMut<crate::ui::route::TripCache>,
     mut roots: Query<&mut PanelRoot>,
     bodies: Query<(Entity, &Body)>,
-    (city_body, civic): (
+    (city_body, civic, refuse): (
         Query<(Entity, &crate::ui::city::CitySheetBody)>,
         Res<crate::ui::civic::CivicFigures>,
+        Res<crate::ui::waste::WasteFigures>,
     ),
     mut texts: TextQuery,
     mut bars: BarQuery,
@@ -61,9 +62,12 @@ pub(super) fn draw_sheets(
     let city = match ui.window.filter(|_| !ui.menu_open) {
         Some(CityPage::People) => Some(people::city_sheet(w)),
         Some(CityPage::Safety) => civic.view.as_ref().map(people::safety_sheet),
+        Some(CityPage::Waste) => refuse.view.as_ref().map(|v| people::waste_sheet(w, v)),
         _ => None,
     };
-    let city_page = ui.window.filter(|p| matches!(p, CityPage::People | CityPage::Safety));
+    let city_page = ui
+        .window
+        .filter(|p| matches!(p, CityPage::People | CityPage::Safety | CityPage::Waste));
     if city_page != shown.city_page {
         // Another page: its body is drawn afresh.
         shown.city = None;

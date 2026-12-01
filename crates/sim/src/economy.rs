@@ -509,7 +509,12 @@ pub fn service_lines(world: &World) -> ServiceLines {
     let mut l = ServiceLines::default();
     for b in world.buildings.values() {
         let Some(p) = b.placed else { continue };
-        let k = p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index();
+        // (What handles refuse is the refuse line, whatever else it makes.)
+        let k = if p.spec().group == crate::services::Group::Waste {
+            crate::Service::Waste.index()
+        } else {
+            p.spec().provides.map_or(crate::Service::Parking, |x| x.0).index()
+        };
         if k >= 4 {
             l.civic[k - 4] += p.upkeep();
         } else {

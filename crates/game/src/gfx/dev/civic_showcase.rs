@@ -7,6 +7,12 @@
 //! It changes the world as the interface's dev shots do: never in a game. `CITYSIM_GFX_CIVIC_MAP=fire|police|health`
 //! holds that service's map on (over what the stills ask for); `CITYSIM_GFX_CIVIC_DARK=1` darkens the street
 //! lamps west of the spot as a brown-out would (`BrownoutGrid`, held over what the town's power says).
+//!
+//! `CITYSIM_GFX_WASTE=1` (or `=x,z`): the refuse service in the same way. The town's refuse has waited five days
+//! (its service starts then), so bags pile up at every front; a refuse depot, a recycling yard, a waste incinerator
+//! (with refuse in its bunker: it smokes) and a landfill (half full: its mound) go on free land near the spot, and the
+//! town runs until a lorry stands at a stop emptying the bins, held there for a few minutes of game time. It logs
+//! where everything is (`waste showcase:` lines). `CITYSIM_GFX_CIVIC_MAP=waste` holds the refuse map on.
 
 use bevy::prelude::*;
 use citysim_sim::services::{self, IncidentKind};
@@ -21,10 +27,14 @@ impl Plugin for CivicShowcasePlugin {
         if std::env::var("CITYSIM_GFX_CIVIC").is_ok() {
             app.add_systems(Update, showcase);
         }
+        if std::env::var("CITYSIM_GFX_WASTE").is_ok() {
+            app.add_systems(Update, waste_showcase);
+        }
         let map = match std::env::var("CITYSIM_GFX_CIVIC_MAP").as_deref() {
             Ok("fire") => Some(citysim_sim::Service::Fire),
             Ok("police") => Some(citysim_sim::Service::Police),
             Ok("health") => Some(citysim_sim::Service::Health),
+            Ok("waste") => Some(citysim_sim::Service::Waste),
             _ => None,
         };
         if std::env::var("CITYSIM_GFX_CIVIC_DARK").is_ok() {
@@ -101,13 +111,9 @@ fn place_near(w: &mut World, f: Facility, p: [f32; 2]) -> Option<[f32; 2]> {
     None
 }
 
-fn showcase(mut sim: ResMut<SimWorld>, mut done: Local<bool>) {
-    if *done || sim.world.buildings.len() < 50 {
-        return;
-    }
-    *done = true;
-    let w = &mut sim.world;
-    let p = std::env::var("CITYSIM_GFX_CIVIC")
+/// The spot `var` names (`x,z`), else the middle of the town's buildings.
+fn spot(w: &World, var: &str) -> [f32; 2] {
+    std::env::var(var)
         .ok()
         .and_then(|s| {
             let (x, z) = s.split_once(',')?;
@@ -120,7 +126,119 @@ fn showcase(mut sim: ResMut<SimWorld>, mut done: Local<bool>) {
                 [a[0] + c[0], a[1] + c[1]]
             });
             [s[0] / n, s[1] / n]
-        });
+        })
+}
+
+/// The player's building of `f` whose lot's middle is nearest `p`.
+fn placed_at(w: &World, f: Facility, p: [f32; 2]) -> Option<BuildingId> {
+    w.buildings
+        .iter()
+        .filter(|(_, b)| b.placed.is_some_and(|x| x.facility == f))
+        .min_by(|a, b| dist(a.1.center(), p).total_cmp(&dist(b.1.center(), p)))
+        .map(|(id, _)| id)
+}
+
+/// The refuse service's showcase (`CITYSIM_GFX_WASTE`, see the module).
+fn waste_showcase(mut sim: ResMut<SimWorld>, mut done: Local<bool>) {
+    use citysim_sim::services::waste::{self, RoundStage};
+    if *done || sim.world.buildings.len() < 50 {
+        return;
+    }
+    *done = true;
+    let w = &mut sim.world;
+    let p = spot(w, "CITYSIM_GFX_WASTE");
+    info!("waste showcase: spot {p:?}");
+    w.economy.money = w.economy.money.max(5_000_000);
+    let now = w.time.tick;
+    w.services.civic.grace_until = w.services.civic.grace_until.min(now);
+    // Nobody has emptied a bin for five days.
+    w.services.waste.epoch = now.saturating_sub(5 * citysim_sim::balance::TICKS_PER_DAY as u64);
+    w.services.waste.seg_last.clear();
+    for f in [
+        Facility::WasteDepot,
+        Facility::RecyclingYard,
+        Facility::Incinerator,
+        Facility::Landfill,
+    ] {
+        // (Unlocked for the showcase whatever the town's size.)
+        let pop = w.stats.population;
+        w.stats.population = pop.max(f.spec().unlock);
+        let at = place_near(w, f, p);
+        w.stats.population = pop;
+        info!("waste showcase: {f:?} at {at:?}");
+        let Some(id) = at.and_then(|at| placed_at(w, f, at)) else {
+            continue;
+        };
+        match f {
+            Facility::Landfill => {
+                let holds = f.spec().holds;
+                w.services.waste.filled.insert(id, holds * 0.55);
+            }
+            Facility::Incinerator => {
+                w.services.waste.bunker.insert(id, 30.0);
+            }
+            _ => {}
+        }
+    }
+    // Run until a lorry stands at a stop; hold it there a few minutes.
+    for _ in 0..400 {
+        run(w, 2.0);
+        let standing = waste::rounds(w)
+            .into_iter()
+            .find(|r| r.at.is_some() && matches!(r.stage, RoundStage::Collecting { .. }));
+        if let Some(r) = standing {
+            let hold = w.time.tick + 240 * citysim_sim::TICKS_PER_SECOND as u64;
+            if let Some(x) = w.services.waste.rounds.get_mut(&r.round)
+                && let RoundStage::Collecting { stop, .. } = x.stage
+            {
+                x.stage = RoundStage::Collecting { stop, until: hold };
+            }
+            info!("waste showcase: lorry collecting at {:?}", r.at);
+            break;
+        }
+    }
+    for (_, v) in w.vehicles.iter() {
+        if v.class == citysim_sim::VehicleClass::RefuseLorry {
+            info!("waste showcase: refuse lorry on the road at {:?}", v.pos);
+        }
+    }
+    let over = w
+        .buildings
+        .iter()
+        .filter(|(id, _)| waste::days_waiting(w, *id) > citysim_sim::balance::WASTE_OVERDUE_DAYS)
+        .count();
+    info!("waste showcase: {over} buildings with refuse overdue");
+    // Piles near the spot, as far from every depot as may be (the last streets the lorries come to).
+    let depots: Vec<[f32; 2]> = w
+        .buildings
+        .values()
+        .filter(|b| b.placed.is_some_and(|x| x.facility.is_depot()))
+        .map(|b| b.center())
+        .collect();
+    let far = |c: [f32; 2]| depots.iter().map(|&d| dist(c, d)).fold(f32::INFINITY, f32::min);
+    if let Some(b) = nearest(w, p, &[])
+        .into_iter()
+        .take(400)
+        .filter(|&b| waste::days_waiting(w, b) > citysim_sim::balance::WASTE_OVERDUE_DAYS + 0.8)
+        .max_by(|&a, &b| {
+            let c = |x: BuildingId| w.buildings.get(x).map_or(0.0, |x| far(x.center()));
+            c(a).total_cmp(&c(b))
+        })
+    {
+        info!(
+            "waste showcase: piles at {:?}",
+            w.buildings.get(b).map(|x| crate::gfx::buildings::lot_of(x).c)
+        );
+    }
+}
+
+fn showcase(mut sim: ResMut<SimWorld>, mut done: Local<bool>) {
+    if *done || sim.world.buildings.len() < 50 {
+        return;
+    }
+    *done = true;
+    let w = &mut sim.world;
+    let p = spot(w, "CITYSIM_GFX_CIVIC");
     info!("civic showcase: spot {p:?}");
     w.economy.money = w.economy.money.max(5_000_000);
     // Out of the grace, so an unanswered fire does harm.

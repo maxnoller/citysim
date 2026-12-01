@@ -1133,6 +1133,50 @@ fn steps() -> Vec<Step> {
             wait: 2.0,
             setup: |w| safety_shot(w, 12),
         },
+        // Refuse: a depot and a landfill near the town (placed if it has none), stepped until a lorry is on its
+        // round (and, for the landfill, the page and the budget, until refuse has been buried); the depot's panel,
+        // the landfill's, the waste map, the refuse page, a lorry followed, a building whose refuse is overdue, the
+        // drawer's landfill card and the budget's refuse line.
+        Step {
+            name: "waste-depot",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 0),
+        },
+        Step {
+            name: "waste-landfill",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 1),
+        },
+        Step {
+            name: "waste-map",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 2),
+        },
+        Step {
+            name: "waste-page",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 3),
+        },
+        Step {
+            name: "waste-lorry",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 4),
+        },
+        Step {
+            name: "waste-home",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 5),
+        },
+        Step {
+            name: "waste-drawer",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 6),
+        },
+        Step {
+            name: "waste-budget",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 7),
+        },
         Step {
             name: "carpark-before",
             wait: 2.0,
@@ -2724,6 +2768,136 @@ fn safety_shot(w: &mut World, which: u8) {
                 look(w, p, 300.0);
             }
         }
+    }
+}
+
+/// Refuse pictures (`which`, the `waste-*` steps): a depot and a landfill placed near the middle of the town if it
+/// has none, then the town stepped until a lorry drives its round (for the landfill, the page and the budget, until
+/// a lorry has unloaded at a tip, or out of town).
+fn waste_shot(w: &mut World, which: u8) {
+    use citysim_sim::Facility;
+    use citysim_sim::services;
+    reset(w);
+    stash_world(w);
+    let f = town_focus(w);
+    let nearest = |s: &citysim_sim::World, fac: Facility| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == fac))
+            .map(|(id, b)| (dist(b.center(), f), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let (depot, landfill) = {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(2_000_000);
+        for (fac, reach) in [(Facility::WasteDepot, 700.0), (Facility::Landfill, 1_400.0)] {
+            if nearest(world, fac).is_none() {
+                let placed = citysim_sim::scenarios::place_near(world, fac, f, reach);
+                if !matches!(placed, Ok(true)) {
+                    let _ = citysim_sim::scenarios::place_near_highway(world, fac);
+                }
+            }
+        }
+        for _ in 0..(services::ROUND_TICKS * 2 + 1) {
+            world.step();
+        }
+        // Until a lorry drives (then a few seconds more), or until one has tipped its load.
+        let tipped = |world: &citysim_sim::World| {
+            let wst = &world.services.waste;
+            wst.filled.values().sum::<f32>() + wst.bunker.values().sum::<f32>() + wst.today.exported > 0.0
+        };
+        let driving = |world: &citysim_sim::World| world.services.waste.rounds.values().any(|r| r.vehicle.is_some());
+        let mut extra = 0;
+        for _ in 0..60_000 {
+            world.step();
+            // (The lorry followed: one on the road with refuse aboard, part way through its round.)
+            let laden = |world: &citysim_sim::World| {
+                world
+                    .services
+                    .waste
+                    .rounds
+                    .values()
+                    .any(|r| r.vehicle.is_some() && r.load > 1.0)
+            };
+            let done = match which {
+                1 | 3 | 7 => tipped(world) && driving(world),
+                4 => laden(world),
+                _ => driving(world),
+            };
+            if done {
+                extra += 1;
+                if extra > 60 {
+                    break;
+                }
+            }
+        }
+        (nearest(world, Facility::WasteDepot), nearest(world, Facility::Landfill))
+    };
+    let s = sim(w);
+    let lorry = s
+        .services
+        .waste
+        .rounds
+        .values()
+        .filter(|r| Some(r.depot) == depot || depot.is_none())
+        .filter(|r| r.vehicle.is_some_and(|v| s.vehicles.contains_key(v)))
+        .max_by(|a, b| a.load.total_cmp(&b.load))
+        .and_then(|r| r.vehicle);
+    match which {
+        0 | 1 => {
+            let b = if which == 0 { depot } else { landfill };
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, if which == 0 { 170.0 } else { 230.0 });
+            }
+        }
+        2 => {
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(citysim_sim::Service::Waste);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            look(w, f, 900.0);
+        }
+        3 => w.resource_mut::<UiState>().window = Some(CityPage::Waste),
+        4 => {
+            if let Some(v) = lorry {
+                w.write_message(UiAction::Vehicle(v));
+                w.write_message(UiAction::Follow);
+                w.resource_mut::<CameraOverride>().0 = None;
+                let at = citysim_sim::drive::vehicle_pose(sim(w), &sim(w).vehicles[v]).0;
+                w.write_message(crate::shared::CameraGoTo {
+                    focus: at,
+                    distance: Some(110.0),
+                });
+            }
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        5 => {
+            // The building whose refuse has waited longest (overdue where the lorries have not come yet).
+            let s = sim(w);
+            let b = s
+                .buildings
+                .iter()
+                .filter(|(_, b)| !b.is_placed() && !b.uses.is_empty())
+                .map(|(id, _)| (services::waste::days_waiting(s, id), id))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|x| x.1);
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 160.0);
+            }
+            // (Held: a lorry passing would empty its bins before the picture.)
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        6 => {
+            *w.resource_mut::<ActiveTool>() = ActiveTool::Place(Facility::Landfill);
+            w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = Facility::Landfill.spec().group;
+            w.resource_mut::<Pointer>().target =
+                PointerTarget::Button(UiAction::Tool(ActiveTool::Place(Facility::Landfill)));
+        }
+        _ => w.resource_mut::<UiState>().window = Some(CityPage::Budget),
     }
 }
 

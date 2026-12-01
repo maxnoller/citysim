@@ -500,6 +500,7 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let station = spec.provides.map(|p| p.0).filter(|s| s.is_emergency());
     let headline = match spec.provides {
         _ if let Some(sv) = station => station_headline(world, id, sv),
+        _ if is_refuse(v.placed.facility) => refuse_headline(world, id, &v),
         _ if v.placed.facility.is_parking() => format!("{} of {} spaces taken", v.spaces.0, v.spaces.1),
         _ if spec.store > 0.0 => format!("Holds {:.0} of {:.0} m³", v.stored, spec.store),
         Some((s, _)) => format!(
@@ -519,9 +520,12 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         inside: Some(id),
         ..Default::default()
     };
+    let refuse = is_refuse(v.placed.facility);
     let mut sec = Section::new("Overview");
     if let Some(sv) = station {
         station_overview(world, id, &v, sv, &mut sec);
+    } else if refuse && v.placed.facility != citysim_sim::Facility::Incinerator {
+        refuse_overview(world, id, &v, &mut sec);
     } else if let Some((sv, _)) = spec.provides {
         if v.placed.facility.is_parking() {
             sec.bar(
@@ -541,6 +545,10 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
                 format!("{} of {}", amount(sv, v.output.used), amount(sv, v.capacity)),
                 v.output.used / v.capacity.max(1e-3),
             );
+        }
+        if refuse {
+            // (The incinerator: its power above, its refuse here.)
+            refuse_overview(world, id, &v, &mut sec);
         }
     }
     for &(n, a) in spec.needs {
@@ -570,6 +578,8 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     if let Some(sv) = station {
         s.sections.push(station_record(world, id, sv));
         s.sections.push(station_runs(world, id, sv));
+    } else if v.placed.facility.is_depot() {
+        s.sections.push(depot_rounds(world, id));
     }
     let mut fund = Section::new("Budget");
     let f = v.placed.funding as f32;
@@ -587,6 +597,8 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     s.sections.push(fund);
     if let Some(sv) = station {
         s.sections.push(station_town(world, sv));
+    } else if refuse {
+        s.sections.push(refuse_town(world));
     } else if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
         let n = services::totals(world, sv);
         let mut net = Section::new(format!("{} in the town", sv.name()));
@@ -675,6 +687,9 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     lack_lines(world, id, &mut sec);
     if citysim_sim::services::damaged(world, id).is_some() {
         sec.line("Fire", "Damaged by fire: being repaired", Tone::Bad);
+    }
+    if let Some(l) = refuse_line(world, id) {
+        sec.items.push(Item::Line(l));
     }
     if b.has_homes() {
         let home = inspect::residents(world, id)
@@ -821,11 +836,25 @@ fn land_section(world: &World, id: BuildingId) -> Option<Section> {
     if let Some(d) = &l.declining {
         sec.line("", d.clone(), Tone::Bad);
     }
-    for r in l.reasons.iter().take(6) {
+    let mut reasons: Vec<(String, bool)> = l.reasons.iter().take(6).map(|r| (r.text.clone(), r.good)).collect();
+    // (Overdue refuse nearby lowers the land: said here while the land's own reasons leave it out.)
+    let refuse = citysim_sim::services::waste::waste_at(world, b.center());
+    if refuse > 0.15 && !reasons.iter().any(|r| r.0.to_lowercase().contains("refuse")) {
+        reasons.push((
+            if refuse > 0.6 {
+                "Refuse piling up all around"
+            } else {
+                "Refuse piling up nearby"
+            }
+            .into(),
+            false,
+        ));
+    }
+    for (text, good) in reasons {
         sec.line(
-            r.text.clone(),
-            if r.good { "raises it" } else { "lowers it" },
-            if r.good { Tone::Good } else { Tone::Bad },
+            text,
+            if good { "raises it" } else { "lowers it" },
+            if good { Tone::Good } else { Tone::Bad },
         );
     }
     sec.line(
@@ -859,6 +888,9 @@ fn air_word(air: f32) -> String {
 pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
     if let Some(r) = citysim_sim::services::run_of(world, id) {
         return service_vehicle_sheet(world, id, &r);
+    }
+    if let Some(r) = citysim_sim::services::waste::round_of_vehicle(world, id) {
+        return refuse_lorry_sheet(world, id, &r);
     }
     let v = inspect::vehicle(world, id)?;
     let veh = world.vehicles.get(id)?;

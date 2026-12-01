@@ -1,7 +1,8 @@
 //! Models of the buildings the player places (`citysim_sim::services`): power stations, wind turbines and solar
 //! fields, the waterworks, sewage works and outfall, car parks and garages. Plain shapes in the town's palette:
 //! brick and render with red tiled roofs where a continental town would build them so (pumping stations, water
-//! towers, works buildings), steel and concrete where it would not (turbines, tanks, decks).
+//! towers, works buildings), steel and concrete where it would not (turbines, tanks, decks). The stations of fire,
+//! police and health are `building_civic`'s, the refuse service's buildings `building_waste`'s.
 //!
 //! The same frame and levels of detail as every building (`building_gen`): the lot centred on the origin, the front
 //! towards `+z`; the whole lot is the model's (no yard behind). Every level draws the same random numbers.
@@ -43,13 +44,16 @@ pub(super) fn model(m: &mut MeshBuilder, rng: &mut Stream, lot: Rect, facility: 
         Facility::Outfall => outfall(m, rng, lot),
         Facility::CarPark => car_park(m, rng, lot, drive),
         Facility::Garage => garage(m, rng, lot, drive, spec.storeys),
+        Facility::WasteDepot | Facility::Landfill | Facility::RecyclingYard | Facility::Incinerator => {
+            super::building_waste::model(m, rng, lot, facility, drive, door)
+        }
         // (Models of their own: `building_civic`.)
         _ => super::building_civic::model(m, rng, lot, facility, drive, door),
     }
 }
 
 /// Gravel ground over the lot, a concrete drive from the road at `drive`.
-fn works_ground(m: &mut MeshBuilder, lot: Rect, drive: f32) {
+pub(super) fn works_ground(m: &mut MeshBuilder, lot: Rect, drive: f32) {
     m.glow(Glow::Soil, SOIL_GRAVEL, |m| lot_ground(m, lot, palette::GRAVEL));
     flat_patch(
         m,
@@ -65,7 +69,7 @@ fn works_ground(m: &mut MeshBuilder, lot: Rect, drive: f32) {
 }
 
 /// A palisade fence round the lot, open for the drive.
-fn palisade(m: &mut MeshBuilder, lot: Rect, drive: f32, h: f32) {
+pub(super) fn palisade(m: &mut MeshBuilder, lot: Rect, drive: f32, h: f32) {
     let r = lot.inset(0.25);
     let post = shade(STEEL, 0.75);
     let rail = |m: &mut MeshBuilder, a: Vec2, b: Vec2| {

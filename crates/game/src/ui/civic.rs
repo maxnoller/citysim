@@ -245,12 +245,15 @@ pub fn class_of(s: Service) -> VehicleClass {
     services::fleet::class_of(s)
 }
 
-/// "2 fire engines", "1 ambulance".
+/// "2 fire engines", "1 ambulance", "4 refuse lorries".
 pub fn vehicles_word(c: VehicleClass, n: u32) -> String {
+    let name = c.name();
     if n == 1 {
-        format!("1 {}", c.name())
+        format!("1 {name}")
+    } else if let Some(stem) = name.strip_suffix("ry") {
+        format!("{n} {stem}ries")
     } else {
-        format!("{n} {}s", c.name())
+        format!("{n} {name}s")
     }
 }
 
@@ -354,6 +357,7 @@ mod tests {
     fn words_read_well() {
         assert_eq!(vehicles_word(VehicleClass::FireEngine, 2), "2 fire engines");
         assert_eq!(vehicles_word(VehicleClass::Ambulance, 1), "1 ambulance");
+        assert_eq!(vehicles_word(VehicleClass::RefuseLorry, 4), "4 refuse lorries");
         assert_eq!(capital("break-in"), "Break-in");
         assert_eq!(in_time_text(0, 0), "\u{2014}");
         assert!(grace_text(0.0).is_none());

@@ -169,7 +169,11 @@ wants `rings`); with the demo cached a run of a few states takes about 10 s.
   raised by hand: `safety-station` with its engines out, `safety-engine` and `safety-ambulance` followed with their
   panels, `safety-hospital`, `safety-page`, `safety-fire-map`, `safety-police-map`, `safety-health-map`,
   `safety-home` (a home's panel), `safety-drawer` (the fire station's card and tooltip), `safety-budget`,
-  `safety-toast` (a fire's alarm), `safety-patient` (the ambulance's patient)), `road-curve`,
+  `safety-toast` (a fire's alarm), `safety-patient` (the ambulance's patient)), the `waste-*` states (a depot and a
+  landfill placed near the middle if the town has none, the town stepped until a lorry drives its round, and for
+  `waste-landfill`, `waste-page` and `waste-budget` until one has tipped its load: `waste-depot`, `waste-landfill`,
+  `waste-map`, `waste-page`, `waste-lorry` (a lorry followed with its panel), `waste-home` (the building whose refuse
+  has waited longest), `waste-drawer` (the landfill's card and tooltip), `waste-budget`), `road-curve`,
   `people-person`, `people-mixed` (the panel of a shop with flats), `inspect-mixed`, `zone-mixed`,
   `maps-zones`, `maps-air`, `maps-noise`, `maps-value`, `land-home` (the panel of the home on the worst land;
   `CITYSIM_SHOT_LAND=best` the best), `ring-fits`, `ring-refused`, `ring-buildings`, `ring-existing`, `zone-cut` (the
@@ -398,8 +402,9 @@ Other play scripts (all `--ctl DIR --display :N PHASE`, built on `play.py`):
 | `CITYSIM_GFX_PEOPLE_SHOWCASE=x,z` | every figure build standing and walking at a spot |
 | `CITYSIM_PEOPLE_TIMING=1` | people sync CPU time, logged every 5 s |
 | `CITYSIM_GFX_CIVIC=1\|x,z` | fire, police and health in a demo town for stills: stations, a fire fought and one the engines drive to, a ruin, a damaged building, a break-in, an illness (changes the world: dev only) |
-| `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health` | with it, hold that cover map on |
+| `CITYSIM_GFX_CIVIC_MAP=fire\|police\|health\|waste` | with it (or `CITYSIM_GFX_WASTE`), hold that service's map on |
 | `CITYSIM_GFX_CIVIC_DARK=1` | with it, the lamps west of the spot dark (the brown-out grid at night) |
+| `CITYSIM_GFX_WASTE=1\|x,z` | refuse in a demo town for stills: five days of refuse at the fronts, a depot, a recycling yard, a smoking incinerator and a half-full landfill near the spot, a lorry held at a stop (changes the world: dev only; `CITYSIM_SHOT_DELAY=25`) |
 
 `CITYSIM_GFX_TOOLDEMO` fills the ui-owned tool feedback with a fixed example round `CITYSIM_GFX_TOOLDEMO_AT=x,z`
 (default 900,1150, a spot of `shapes`), so its drawing can be checked without input: 1 a hovered junction and the

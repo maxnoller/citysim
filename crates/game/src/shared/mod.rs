@@ -37,7 +37,7 @@
 //! | `CameraFollow` | ui (panel, each frame while following) | gfx (camera, vehicles, people), dev |
 //! | `CameraGoTo` (message) | ui (route, civic, shots) | gfx (camera) |
 //! | `OverlayMode` (incl. the service maps), `GraphicsQuality`, `DisplaySettings` | ui (controls, tray, settings) | gfx |
-//! | `FieldScale`, `CoverBand` and the traffic bands (constants and functions) | shared | gfx (overlays), ui (legends, cards) |
+//! | `FieldScale`, `CoverBand`, `WasteBand` and the traffic bands (constants and functions) | shared | gfx (overlays), ui (legends, cards) |
 //! | `PerfProbe` | ui (`detail`), gfx (`render`) | ui (perf panel) |
 //! | `SettingsFile` | dev (at start-up: `None` for windowless and scripted runs) | ui (settings) |
 

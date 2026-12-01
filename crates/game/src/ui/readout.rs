@@ -632,6 +632,9 @@ pub fn place(plan: &ToolPlan, world: &World) -> Option<Readout> {
         };
         lines.push(Line::new(s.name(), what, Tone::Good));
     }
+    for (label, what) in super::waste::place_lines(spec) {
+        lines.push(Line::new(label, what, Tone::Good));
+    }
     for &(s, amount) in spec.needs {
         lines.push(Line::new(
             "Needs",

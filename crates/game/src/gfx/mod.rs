@@ -12,6 +12,7 @@ mod building_res;
 mod building_slab;
 mod building_svc;
 mod building_town;
+mod building_waste;
 mod building_work;
 mod buildings;
 mod camera;
@@ -42,6 +43,7 @@ mod people;
 mod perf;
 mod person_gen;
 mod props;
+mod refuse;
 mod ring_geom;
 mod road_geom;
 mod road_tool;
@@ -108,6 +110,7 @@ impl Plugin for GfxPlugin {
         app.add_plugins((
             water::WaterPlugin,
             emergency::EmergencyPlugin,
+            refuse::RefusePlugin,
             dev::civic_showcase::CivicShowcasePlugin,
         ));
     }

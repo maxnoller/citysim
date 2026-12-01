@@ -474,7 +474,11 @@ fn arrive(world: &mut World, id: u32, stage: RoundStage) {
             }
         }
         RoundStage::ToTip(tip) => {
+            let at = tip.and_then(|t| world.buildings.get(t)).map(super::drive_point);
             if let Some(r) = world.services.waste.rounds.get_mut(&id) {
+                if let Some(p) = at {
+                    r.at = p;
+                }
                 r.stage = RoundStage::Unloading {
                     tip,
                     until: now.saturating_add(ticks(balance::WASTE_UNLOAD_S)),

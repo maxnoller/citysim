@@ -252,6 +252,9 @@ fn handle_actions(
                         OverlayMode::Service(citysim_sim::Service::Police) => {
                             OverlayMode::Service(citysim_sim::Service::Health)
                         }
+                        OverlayMode::Service(citysim_sim::Service::Health) => {
+                            OverlayMode::Service(citysim_sim::Service::Waste)
+                        }
                         OverlayMode::Service(_) => OverlayMode::None,
                     },
                 };

@@ -142,6 +142,8 @@ enum ShowWhen {
     ServiceMap,
     /// The fire, police or health map (any of them, or `Some` that one).
     CoverMap(Option<citysim_sim::Service>),
+    /// The waste map.
+    WasteMap,
 }
 
 /// Disabled while a condition does not hold.
@@ -173,6 +175,8 @@ enum TrayLabel {
     Grace,
     /// The legend line of a fire, police or health map under its bands.
     CoverNote,
+    /// The line under the waste map's legend: refuse taken out of town today, or how the map is worked out.
+    WasteNote,
 }
 
 #[derive(Component, Clone, Copy)]

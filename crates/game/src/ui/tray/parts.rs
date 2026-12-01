@@ -163,6 +163,26 @@ pub(super) const TRAY_PAD: [f32; 2] = [50.0, 34.0];
 /// Width of a picture item: wide, compact.
 pub(super) const ITEM_W: [f32; 2] = [116.0, 90.0];
 
+/// Width of a map's item on the maps page: wide, compact; the height of its picture; maps in a row.
+pub(super) const MAP_ITEM_W: [f32; 2] = [88.0, 76.0];
+pub(super) const MAP_PIC_H: f32 = 40.0;
+pub(super) const MAP_COLUMNS: usize = 6;
+/// The gap between the maps' items.
+pub(super) const MAP_GAP: f32 = 6.0;
+
+/// A map's item (its width follows the compact drawer).
+#[derive(Component)]
+pub(super) struct TrayMapItem;
+
+/// The grid of the maps' items (its width follows the compact drawer).
+#[derive(Component)]
+pub(super) struct TrayMapGrid;
+
+/// The width of the maps' grid: wide, compact.
+pub(super) fn map_grid_w(k: usize) -> f32 {
+    MAP_COLUMNS as f32 * MAP_ITEM_W[k] + (MAP_COLUMNS - 1) as f32 * MAP_GAP
+}
+
 /// A picture item (its width follows the compact drawer).
 #[derive(Component)]
 pub(super) struct TrayItem;
@@ -194,6 +214,16 @@ pub(super) fn compact_tray(
             Without<TrayFigures>,
         ),
     >,
+    mut maps: Query<
+        (&mut Node, Has<TrayMapGrid>),
+        (
+            Or<(With<TrayMapItem>, With<TrayMapGrid>)>,
+            Without<TrayItem>,
+            Without<TrayPlate>,
+            Without<TrayWide>,
+            Without<TrayFigures>,
+        ),
+    >,
     mut first: Local<bool>,
 ) {
     if !ui.is_changed() && *first {
@@ -215,6 +245,12 @@ pub(super) fn compact_tray(
     }
     for mut n in &mut items {
         let w = px(ITEM_W[k]);
+        if n.width != w {
+            n.width = w;
+        }
+    }
+    for (mut n, grid) in &mut maps {
+        let w = px(if grid { map_grid_w(k) } else { MAP_ITEM_W[k] });
         if n.width != w {
             n.width = w;
         }
@@ -362,6 +398,64 @@ pub(super) fn item(
     id
 }
 
+/// A map's item on the maps page: a small picture and its name, in a grid of `MAP_COLUMNS` (twelve maps fit beside
+/// the legend and the figures).
+pub(super) fn map_item(
+    p: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    action: UiAction,
+    name: &str,
+    tip: Tooltip,
+    mode: OverlayMode,
+) -> Entity {
+    let id = spawn_button(
+        p,
+        UiButton::new(action, ButtonKind::Item),
+        Node {
+            width: px(MAP_ITEM_W[0]),
+            height: px(MAP_PIC_H + 26.0),
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            ..default()
+        },
+        Some(tip),
+        |b, id| {
+            b.spawn(layout(Node {
+                height: px(MAP_PIC_H),
+                width: percent(100),
+                overflow: Overflow::clip(),
+                ..default()
+            }))
+            .insert(BackgroundColor(t::PIC_GRASS))
+            .with_children(|pc| map_pic(pc, mode, MAP_ITEM_W[0], MAP_PIC_H));
+            b.spawn((
+                ActiveFill { owner: id },
+                layout(Node {
+                    height: px(26),
+                    padding: UiRect::horizontal(px(8)),
+                    border: UiRect::top(px(1)),
+                    align_items: AlignItems::Center,
+                    ..default()
+                }),
+                crate::ui::widgets::vgrad(Color::NONE, Color::NONE),
+                BorderColor::all(t::LINE),
+            ))
+            .with_children(|f| {
+                f.spawn((
+                    label(fonts, name, t::FONT_SMALL, t::W_SEMIBOLD, t::TEXT),
+                    ButtonFg {
+                        owner: id,
+                        base: t::TEXT,
+                    },
+                ));
+            });
+            spawn_brackets(b, id);
+        },
+    );
+    p.commands().entity(id).insert(TrayMapItem);
+    id
+}
+
 /// A road seen from above: asphalt band with lane marks (and a median).
 /// A road seen from above: `lanes` in all (0: a pedestrian street, paved;
 /// 1: a narrow street's one carriageway).
@@ -463,7 +557,7 @@ pub(super) fn zone_pic(p: &mut ChildSpawnerCommands, zone: Option<Zone>) {
 }
 
 /// A little map tile for the maps tray.
-pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
+pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode, w: f32, h: f32) {
     // A crossroads: a horizontal and a vertical road.
     let road = |p: &mut ChildSpawnerCommands, n: Node, c: Color| {
         p.spawn((layout(n), BackgroundColor(c)));
@@ -479,10 +573,10 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
                     p,
                     Node {
                         position_type: PositionType::Absolute,
-                        left: px(4.0 + x * 62.0),
-                        top: px(3.0 + y * 36.0),
-                        width: px(46),
-                        height: px(24),
+                        left: px(4.0 + x * (w * 0.5 + 4.0)),
+                        top: px(3.0 + y * (h * 0.5 + 3.0)),
+                        width: px(w * 0.5 - 12.0),
+                        height: px(h * 0.5 - 9.0),
                         ..default()
                     },
                     t::alpha(t::zone_color(Some(z)), 0.9),
@@ -493,7 +587,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
     if let Some(scale) = crate::shared::field_scale(mode) {
         // Patches of the map's colours, the worst in the middle.
         for (k, &(_, rgb, _, _)) in scale.stops.iter().enumerate().rev() {
-            let inset = 6.0 + k as f32 * 7.0;
+            let inset = (6.0 + k as f32 * 7.0) * h / 66.0;
             road(
                 p,
                 Node {
@@ -508,7 +602,7 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
             );
         }
     }
-    let (h, v) = match mode {
+    let (across, down) = match mode {
         OverlayMode::Traffic => (t::POSITIVE, t::NEGATIVE),
         OverlayMode::Parking => (t::WARNING, t::POSITIVE),
         OverlayMode::Service(s) if s.is_emergency() => {
@@ -517,6 +611,13 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
                 Color::srgb(r, g, bl)
             };
             (c(crate::shared::CoverBand::Covered), c(crate::shared::CoverBand::Near))
+        }
+        OverlayMode::Service(citysim_sim::Service::Waste) => {
+            let c = |b: crate::shared::WasteBand| {
+                let [r, g, bl] = b.srgb();
+                Color::srgb(r, g, bl)
+            };
+            (c(crate::shared::WasteBand::Fresh), c(crate::shared::WasteBand::Overdue))
         }
         OverlayMode::Service(s) => (t::service_color(s), t::alpha(t::service_color(s), 0.55)),
         _ => (t::PIC_ASPHALT, t::PIC_ASPHALT),
@@ -527,32 +628,32 @@ pub(super) fn map_pic(p: &mut ChildSpawnerCommands, mode: OverlayMode) {
             position_type: PositionType::Absolute,
             left: px(0),
             right: px(0),
-            top: px(28),
+            top: px((h - 10.0) * 0.5),
             height: px(10),
             ..default()
         },
-        h,
+        across,
     );
     road(
         p,
         Node {
             position_type: PositionType::Absolute,
-            left: px(53),
+            left: px((w - 10.0) * 0.5),
             width: px(10),
             top: px(0),
             bottom: px(0),
             ..default()
         },
-        v,
+        down,
     );
     if mode == OverlayMode::Traffic {
         road(
             p,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(53),
+                left: px((w - 10.0) * 0.5),
                 width: px(10),
-                top: px(38),
+                top: px((h + 10.0) * 0.5),
                 bottom: px(0),
                 ..default()
             },

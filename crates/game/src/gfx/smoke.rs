@@ -1,6 +1,7 @@
 //! Chimney smoke: soft puffs rising and drifting from the stacks of the
 //! bigger works (`MeshBuilder::emitters`), only while the works is on shift
-//! and thicker the busier it is, blown along by the simulation's wind
+//! and thicker the busier it is (a waste incinerator's while there is refuse
+//! in its bunker, `waste.bunker`), blown along by the simulation's wind
 //! (`citysim_sim::fields::wind`, the wind that carries its air pollution). A
 //! fixed pool of puff entities is shared by the stacks nearest the camera,
 //! so the cost never grows with the city; Low quality has none.
@@ -116,13 +117,27 @@ fn animate(
                 if local.is_empty() {
                     continue;
                 }
-                // Smoke while the works is on shift, more the busier it is.
-                let staff = world.people.places.get(id).map_or(0, |p| p.staff_present) as f32;
-                let jobs = world.buildings.get(id).map_or(1, |b| b.uses.jobs().max(1)) as f32;
-                if staff <= 0.0 {
-                    continue;
-                }
-                let busy = (staff / jobs).clamp(0.15, 1.0);
+                let busy = if world
+                    .buildings
+                    .get(id)
+                    .and_then(|b| b.placed)
+                    .is_some_and(|p| p.facility == citysim_sim::Facility::Incinerator)
+                {
+                    // An incinerator smokes while it has refuse to burn, day and night.
+                    let t = world.services.waste.bunker.get(&id).copied().unwrap_or(0.0);
+                    if t <= 0.01 {
+                        continue;
+                    }
+                    (0.5 + t / 40.0).min(1.0)
+                } else {
+                    // Smoke while the works is on shift, more the busier it is.
+                    let staff = world.people.places.get(id).map_or(0, |p| p.staff_present) as f32;
+                    let jobs = world.buildings.get(id).map_or(1, |b| b.uses.jobs().max(1)) as f32;
+                    if staff <= 0.0 {
+                        continue;
+                    }
+                    (staff / jobs).clamp(0.15, 1.0)
+                };
                 let Ok(g) = parents.get(parent) else { continue };
                 for &p in local {
                     let w = g.transform_point(model_tf.transform_point(p));

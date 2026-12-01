@@ -15,10 +15,12 @@ use super::readout::{Line, Tone};
 mod build;
 mod civic;
 mod names;
+mod waste;
 mod words;
 pub use build::*;
 pub use civic::*;
 pub use names::*;
+pub use waste::*;
 pub use words::*;
 
 // ---------------------------------------------------------------- names

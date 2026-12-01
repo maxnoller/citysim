@@ -334,6 +334,7 @@ pub mod icon {
             citysim_sim::Service::Fire => EXTINGUISHER,
             citysim_sim::Service::Police => SHIELD,
             citysim_sim::Service::Health => AMBULANCE,
+            citysim_sim::Service::Waste => TRUCK,
             _ => CAR,
         }
     }

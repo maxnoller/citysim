@@ -159,6 +159,42 @@ pub fn cover_band(s: citysim_sim::Service, secs: Option<f32>) -> CoverBand {
     }
 }
 
+/// How long a building's refuse has waited on the waste map (`services::waste::days_waiting`): gfx paints the
+/// map with it, ui's legend and panels name it, so both agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WasteBand {
+    /// Collected within the last day.
+    Fresh,
+    /// Waiting up to `balance::WASTE_OVERDUE_DAYS`.
+    Waiting,
+    /// Overdue: waiting longer (it lowers the land value, makes people ill and unhappy).
+    Overdue,
+}
+
+impl WasteBand {
+    pub const ALL: [WasteBand; 3] = [WasteBand::Fresh, WasteBand::Waiting, WasteBand::Overdue];
+
+    /// Its colour on the map and in the legend (sRGB): the cover bands' green, amber and red.
+    pub fn srgb(self) -> [f32; 3] {
+        match self {
+            WasteBand::Fresh => CoverBand::Covered.srgb(),
+            WasteBand::Waiting => CoverBand::Near.srgb(),
+            WasteBand::Overdue => CoverBand::Beyond.srgb(),
+        }
+    }
+}
+
+/// The band of refuse that has waited `days`.
+pub fn waste_band(days: f32) -> WasteBand {
+    if days < 1.0 {
+        WasteBand::Fresh
+    } else if days <= citysim_sim::balance::WASTE_OVERDUE_DAYS {
+        WasteBand::Waiting
+    } else {
+        WasteBand::Overdue
+    }
+}
+
 /// The police map's crime patches (`services::crime_at`) and the health
 /// map's care areas (`services::care_at`), sRGB.
 pub const CRIME_SRGB: [f32; 3] = [0.91, 0.41, 0.35];

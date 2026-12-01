@@ -20,6 +20,14 @@
 //! where none reaches; the bands of `shared::cover_band` the ui legend names), the stations in the service's colour;
 //! the police map adds crime as translucent red, the health map care as a soft green. Redrawn at a road or building
 //! change, when the calls change (`civic.version`, at most once a second) and every few seconds anyway.
+//!
+//! The refuse map (`OverlayMode::Service(Service::Waste)`): roads in the service's colour where a depot's lorries
+//! reach them on a round (`services::segment_response` within `WASTE_ROUND_S`), grey where none does; every building
+//! that puts refuse out a patch coloured by how long its refuse has waited (`waste::days_waiting`, the bands of
+//! `shared::waste_band`: green under a day, amber up to `WASTE_OVERDUE_DAYS`, red beyond); depots and tips in the
+//! service's colour with a white edge, a landfill filled from the back by how full it is (`waste::fill_share`,
+//! darker). Redrawn at a road or building change, when `waste.version` moves (at most once a second) and every few
+//! seconds anyway.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -29,7 +37,7 @@ use super::mesh_util::MeshBuilder;
 use super::palette::{self, lin, mix};
 use super::road_geom::{self, RoadLayout};
 use crate::shared::{
-    CARE_SRGB, CONGESTION_BUSY, CONGESTION_JAM, CRIME_SRGB, GameSet, OverlayMode, SimWorld, cover_band,
+    CARE_SRGB, CONGESTION_BUSY, CONGESTION_JAM, CRIME_SRGB, GameSet, OverlayMode, SimWorld, cover_band, waste_band,
 };
 
 const REFRESH_SECS: f32 = 0.25;
@@ -499,6 +507,64 @@ fn emergency_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout
     m
 }
 
+/// The refuse map (see the module docs).
+fn waste_patches(world: &citysim_sim::World, layout: &RoadLayout) -> MeshBuilder {
+    use citysim_sim::services::{self, waste};
+    use citysim_sim::{Facility, Service};
+    let mut m = MeshBuilder::new();
+    let ok = service_color(Service::Waste);
+    let grey = Color::srgb(0.55, 0.57, 0.6);
+    let round = services::cover_s(Service::Waste);
+    for g in &layout.segs {
+        let Some(id) = g.id else { continue };
+        let (t0, t1) = g.span();
+        if t1 - t0 < 0.1 {
+            continue;
+        }
+        let reached = services::segment_response(world, Service::Waste, id)
+            .iter()
+            .any(|r| r.is_some_and(|t| t <= round));
+        let col = if reached { mix(ok, Color::WHITE, 0.1) } else { grey };
+        let h = g.style.h * 0.35;
+        road_geom::strip(&mut m, &g.frame, t0, t1, -h, h, STRIP_Y, lin(col));
+    }
+    let inset = |b: &citysim_sim::Building, k: f32| {
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        q.map(|p| p + (c - p).normalize_or_zero() * k)
+    };
+    let up = |q: [Vec2; 4], y: f32| q.map(|v| Vec3::new(v.x, y, v.y));
+    for (id, b) in world.buildings.iter() {
+        match b.placed.map(|p| p.facility) {
+            Some(f) if f.is_depot() || f.is_tip() => {
+                m.quad_up(up(inset(b, 0.5), STRIP_Y + 0.02), lin(Color::WHITE));
+                let inner = inset(b, 1.6);
+                m.quad_up(up(inner, STRIP_Y + 0.04), lin(ok));
+                if f == Facility::Landfill {
+                    // How full: from the back (corners 2, 3) towards the front (1, 0).
+                    let s = waste::fill_share(world, id);
+                    if s > 0.0 {
+                        let q = [
+                            inner[3].lerp(inner[0], s),
+                            inner[2].lerp(inner[1], s),
+                            inner[2],
+                            inner[3],
+                        ];
+                        m.quad_up(up(q, STRIP_Y + 0.06), lin(palette::shade(ok, 0.45)));
+                    }
+                }
+            }
+            Some(_) => {}
+            None if b.uses.is_empty() => {}
+            None => {
+                let [r, g, bl] = waste_band(waste::days_waiting(world, id)).srgb();
+                m.quad_up(up(inset(b, 1.0), STRIP_Y + 0.02), lin(Color::srgb(r, g, bl)));
+            }
+        }
+    }
+    m
+}
+
 /// Sample spacing of the police and health maps' tints, metres.
 const TINT_STEP: f32 = 32.0;
 
@@ -576,8 +642,8 @@ fn emergency_tint(world: &citysim_sim::World, s: citysim_sim::Service) -> MeshBu
 /// What the service map was last drawn for: world, roads, buildings, service.
 type ServiceKey = (u64, u64, u64, Option<citysim_sim::Service>);
 
-/// How often an emergency map follows its calls and cover (`civic.version`), and redraws anyway (the measured
-/// slowdowns, crime fading), seconds.
+/// How often an emergency map (and the refuse map) follows its calls and cover (`civic.version`; `waste.version`),
+/// and redraws anyway (the measured slowdowns, crime fading; piles growing), seconds.
 const EMERGENCY_FOLLOW_S: f32 = 1.0;
 const EMERGENCY_EVERY_S: f32 = 4.0;
 
@@ -609,11 +675,19 @@ fn draw_service(
     let key = (sim.generation, w.versions.roads, w.versions.buildings, Some(s));
     // The networked services' maps follow every sharing-out; the emergency ones their calls and cover, at most once
     // a second, and every few seconds anyway.
-    let (sv, cv) = (w.services.version, w.services.civic.version);
+    let waste_map = s == citysim_sim::Service::Waste;
+    let (sv, cv) = (
+        w.services.version,
+        if waste_map {
+            w.services.waste.version
+        } else {
+            w.services.civic.version
+        },
+    );
     if let Some((k, lsv, lcv, at)) = *last
         && k == key
     {
-        let due = if s.is_emergency() {
+        let due = if s.is_emergency() || waste_map {
             (lcv != cv && now - at >= EMERGENCY_FOLLOW_S) || now - at >= EMERGENCY_EVERY_S
         } else {
             lsv != sv
@@ -630,6 +704,8 @@ fn draw_service(
     let Some((_, l)) = layout.as_ref() else { return };
     let (m, t) = if s.is_emergency() {
         (emergency_patches(w, s, l), emergency_tint(w, s))
+    } else if waste_map {
+        (waste_patches(w, l), MeshBuilder::new())
     } else {
         (service_patches(w, s, l), MeshBuilder::new())
     };

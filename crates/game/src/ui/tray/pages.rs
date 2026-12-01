@@ -643,10 +643,18 @@ pub(super) fn junction_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
 pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     page(p, Page::Maps, |pg| {
         title_block(pg, fonts, "Maps", "Over the city", false);
-        pg.spawn(layout(Node {
-            column_gap: px(8),
-            ..default()
-        }))
+        pg.spawn((
+            layout(Node {
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(MAP_GAP),
+                row_gap: px(MAP_GAP),
+                width: px(map_grid_w(0)),
+                flex_shrink: 0.0,
+                align_content: AlignContent::Center,
+                ..default()
+            }),
+            TrayMapGrid,
+        ))
         .with_children(|items| {
             for (mode, name, desc) in [
                 (OverlayMode::None, "Off", "The city as it is."),
@@ -697,9 +705,15 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     "Fire, police and health: how fast the nearest station's vehicles reach every street, with crime \
                      and care on their maps.",
                 ),
+                (
+                    OverlayMode::Service(citysim_sim::Service::Waste),
+                    "Refuse",
+                    "How long refuse has waited at every building, the depots and the tips, and how full the \
+                     landfills are.",
+                ),
             ] {
                 let fire = mode == OverlayMode::Service(citysim_sim::Service::Fire);
-                item(
+                map_item(
                     items,
                     fonts,
                     if fire {
@@ -716,9 +730,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         OverlayMode::LandValue => "L",
                         _ => "O",
                     }),
-                    None,
-                    Text::new(""),
-                    |pc| map_pic(pc, mode),
+                    mode,
                 );
             }
         });
@@ -836,6 +848,7 @@ pub(super) fn maps_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 }
             }
             cover_legend(l, fonts);
+            waste_legend(l, fonts);
             l.spawn((caps(fonts, "Service", t::FONT_CAP, t::TEXT_MUTED), ShowWhen::ServiceMap));
             for (c, name, what) in [
                 (t::POSITIVE, "Served", "has what it needs"),
@@ -1070,6 +1083,69 @@ fn cover_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     ));
 }
 
+/// The waste map's legend: how long refuse has waited at the buildings (the bands gfx paints them with,
+/// `shared::waste_band`), the depots and tips, how full the landfills are.
+fn waste_legend(l: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    use crate::shared::WasteBand;
+    let show = ShowWhen::WasteMap;
+    let row = |l: &mut ChildSpawnerCommands, swatch: Color, square: bool, name: &str, what: String| {
+        l.spawn((
+            layout(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(9),
+                ..default()
+            }),
+            show,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                layout(Node {
+                    width: px(if square { 12.0 } else { 26.0 }),
+                    height: px(if square { 12.0 } else { 7.0 }),
+                    margin: UiRect::horizontal(px(if square { 7.0 } else { 0.0 })),
+                    ..default()
+                }),
+                BackgroundColor(swatch),
+            ));
+            r.spawn((
+                label(fonts, name, t::FONT_BODY, t::W_SEMIBOLD, t::TEXT),
+                Node {
+                    width: px(78),
+                    ..default()
+                },
+            ));
+            r.spawn(label(fonts, what, t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED));
+        });
+    };
+    l.spawn((
+        caps(fonts, "Refuse waiting at a building", t::FONT_CAP, t::TEXT_MUTED),
+        show,
+    ));
+    let overdue = citysim_sim::balance::WASTE_OVERDUE_DAYS.round() as u32;
+    for band in WasteBand::ALL {
+        let (name, what) = match band {
+            WasteBand::Fresh => ("Fresh", "collected within a day".to_string()),
+            WasteBand::Waiting => ("Waiting", format!("up to {overdue} days")),
+            WasteBand::Overdue => ("Overdue", "longer: land loses value, people fall ill".to_string()),
+        };
+        let [r, g, b] = band.srgb();
+        row(l, Color::srgb(r, g, b), false, name, what);
+    }
+    l.spawn((caps(fonts, "Depots and tips", t::FONT_CAP, t::TEXT_MUTED), show));
+    let c = t::service_color(citysim_sim::Service::Waste);
+    row(l, c, true, "Depots", "where the lorries' rounds start".into());
+    row(l, c, true, "Tips", "landfills by how full they are".into());
+    l.spawn((
+        paragraph(fonts, "", t::FONT_SMALL, t::W_MEDIUM, t::TEXT_MUTED),
+        TrayLabel::WasteNote,
+        show,
+        Node {
+            width: px(260),
+            ..default()
+        },
+    ));
+}
+
 /// The catalogue of buildings to place: a group switch (power, water and sewage, parking), the buildings of the
 /// group (a locked one hatched until the town is big enough), the rotate key, and the group's network at a glance.
 pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
@@ -1134,7 +1210,9 @@ pub(super) fn services_page(p: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     } else {
                         format!("{} · {}/day", format::money(spec.price), format::money(spec.upkeep))
                     });
-                    if let Some(d) = crate::ui::civic::facility_detail(spec) {
+                    if let Some(d) =
+                        crate::ui::civic::facility_detail(spec).or_else(|| crate::ui::waste::facility_detail(spec))
+                    {
                         tip = tip.detail(d);
                     }
                     let id = item(
@@ -1203,6 +1281,6 @@ fn short_name(f: citysim_sim::Facility) -> &'static str {
         F::WasteDepot => "Depot",
         F::Landfill => "Landfill",
         F::RecyclingYard => "Recycling",
-        F::Incinerator => "Incinerator",
+        F::Incinerator => "Burner",
     }
 }
