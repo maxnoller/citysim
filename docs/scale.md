@@ -274,6 +274,27 @@ on the standard yardstick's last snapshot (80,700 residents, 2,281 road pieces) 
 - Cheap next steps not taken: the road cell index as one sorted list instead of a hash map of lists (about 40 of its
   59 B), the connected land's per-front counts packed (about half of its 107 B).
 
+### The game on the 8 km map (scale-6-lean, software renderer)
+
+Runs of the game on the 8 km snapshots ended the sandbox: the kernel's out-of-memory killer took the game at
+10.2 GB private and 4.6 GB shared memory on a 16 GB machine. Heap profiles (`heaptrack`) of the windowless benchmark:
+
+- at 104,000, High: 7.9 GB of tree meshes (`gfx/trees.rs`: near and far meshes for every chunk of the whole map, and
+  an 8 km map is mostly open land);
+- at 306,000 (with `CITYSIM_NO_TREES=1`, High or Low): 8.1 GB of road meshes within 8 s of the start, nearly all
+  street furniture (`road_geom::road_detail`), every chunk built at once while the scene loads;
+- at 104,000 without trees the game holds 10.2 GB resident, 2.1 GB of it in 11,500 meshes (150,000 mesh entities,
+  17 million triangles).
+
+Frame CPU at 104,000 (no trees, 320 x 180, `CITYSIM_SYSTEM_TIMES`, the first frames after the scene is ready): a
+frame takes about 7.4 s, nearly all of it the software rasteriser (`render_graph`); the main thread 122 ms (the
+simulation 51 ms of it: the 8 km city's step), the render thread 39 ms. By system, mean (most of it the first
+frames' remaking): `roads::rebuild_roads` 441 ms (3.5 s in one frame), `buildings::sync_buildings` 189 ms,
+`signals::sync_junctions` 24 ms, `greens::update_greens` 18 ms, `greens::parks` 15 ms, `buildings::swap_near` 6 ms,
+`roads::update_layout` 5 ms, `cells::warm_fits` and `cells::follow_fits` 4 ms each. At 306,000 the game does not fit
+in memory on this machine. Drawing a large map needs section 6 first: meshes by distance (pieces streamed in and
+out), furniture and trees only near the camera, and the CPU copies of uploaded meshes dropped.
+
 ## 8. The order to build it in
 
 Each stage leaves the game playable, has a measurable goal on the yardstick, and is written as an issue to file. The
