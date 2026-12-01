@@ -98,8 +98,9 @@ can measure CPU times of the game's own systems and the simulation, and the dete
   - **A road edit** refits only the buildings near the 64 m buckets of `RoadEdges` that changed.
   - **A loaded world's buildings** spawn `FILL_PER_FRAME` a frame, nearest the camera first.
   - **The zone land cache** (`land::FitCache`) fills `land::WARM_MS` (1.5 ms) a frame in the background.
-  - **The zone overlay** meshes what changed `zones::ZONE_MS` (3 ms) a frame, nearest the camera first: its first
-    showing in the 20,000 city meshed every chunk in one frame (70 ms).
+  - **The zone overlay** keeps its cells as the city changes (0.5 ms a frame while hidden) and meshes what changed
+    `zones::ZONE_MS` (3 ms) a frame, nearest the camera first: its first showing in the 20,000 city gathered and
+    meshed every chunk in one frame (70 ms).
 - Meshes of buildings, sites and vehicles are GPU-only. Read their triangle counts with `mesh_util::mesh_triangles`.
 
 ## Open performance issues

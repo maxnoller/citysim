@@ -11,14 +11,15 @@
 //! roads. Chunked; a chunk is re-meshed only when its cells change while
 //! the overlay is showing. Hiding it just hides the chunk entities.
 
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use citysim_sim::{CellRef, Zone};
 
+use super::follow::{DirtyChunks, WorldChanges};
 use super::heights;
 use super::land::{self, CellView, RoadEdges};
 use super::mesh_util::MeshBuilder;
@@ -47,35 +48,41 @@ pub fn full_overlay(mode: OverlayMode, tool: ActiveTool) -> bool {
 #[derive(Resource)]
 struct ZoneMaterial(Handle<StandardMaterial>);
 
-/// Grid and roads keys, and whether empty land shows.
-type ChunkKey = ((u64, u64), (u64, u64), bool);
-
 #[derive(Default)]
 struct ZoneChunks {
-    /// Grid and roads keys the chunks were last built for.
-    key: Option<ChunkKey>,
     shown: bool,
-    chunks: HashMap<IVec2, (u64, Entity, bool)>,
-    /// The cells of the key being drawn, and the chunks still to look at
-    /// (nearest the camera first, `ZONE_MS` a frame).
-    pending: Option<Pending>,
-}
-
-struct Pending {
-    by_chunk: HashMap<IVec2, Vec<CellView>>,
+    /// Whether the empty zoneable land is gathered too (a zone tool is on).
+    land: Option<bool>,
+    /// Each chunk's cells as drawn (`land::cells_by_chunk`), kept up to date
+    /// from the change log, also while the overlay is hidden.
+    cells: HashMap<IVec2, Vec<CellView>>,
+    /// The zone of every gathered cell (outlines look at the neighbours').
     zones: HashMap<CellRef, Zone>,
-    todo: Vec<IVec2>,
+    /// Chunks whose cells may be out of date, and whose meshes may be.
+    stale: DirtyChunks,
+    remesh: HashSet<IVec2>,
+    chunks: HashMap<IVec2, (u64, Entity, bool)>,
 }
 
-/// Milliseconds a frame for meshing zone chunks (at least one a frame): the
-/// overlay's first showing in a big city meshed everything in one frame
-/// (40-70 ms); now it fills in over a few frames, nearest the camera first.
+/// Milliseconds a frame for gathering cells and meshing chunks while the
+/// overlay shows (at least one piece a frame), and for keeping the cells
+/// up to date while it is hidden. Its first showing in a big city gathered
+/// and meshed every chunk in one frame (40-70 ms); now the cells are kept
+/// as the city changes and the meshes fill in over a few frames, nearest the
+/// camera first.
 const ZONE_MS: f64 = 3.0;
+const HIDDEN_MS: f64 = 0.5;
+/// How far from a change a chunk's cells can change (their fit follows the
+/// road edges near them; outlines look at the neighbours).
+const REACH_M: f32 = 64.0;
+/// Chunks gathered in one pass (each pass walks every cell once).
+const BATCH: usize = 16;
 
 pub struct ZonesPlugin;
 
 impl Plugin for ZonesPlugin {
     fn build(&self, app: &mut App) {
+        crate::gfx::follow::needed(app);
         app.add_systems(Startup, setup)
             .add_systems(Update, rebuild_zones.in_set(GameSet::Render).after(land::LandUpdate));
     }
@@ -178,74 +185,114 @@ fn rebuild_zones(
     mut vis: Query<&mut Visibility>,
     edges: Res<RoadEdges>,
     mut fits: ResMut<land::FitCache>,
+    changes: Res<WorldChanges>,
     cams: Query<&GlobalTransform, With<crate::shared::WorldCamera>>,
 ) {
     let _t = crate::gfx::dev::systimes::time("zones::rebuild_zones");
+    use citysim_sim::changes::Kind;
+    let st = &mut *state;
     let show = full_overlay(*mode, *tool);
-    if show != state.shown {
-        state.shown = show;
+    if show != st.shown {
+        st.shown = show;
         let v = if show {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-        for (_, e, has_mesh) in state.chunks.values() {
+        for (_, e, has_mesh) in st.chunks.values() {
             if let Ok(mut vis) = vis.get_mut(*e) {
                 vis.set_if_neq(if *has_mesh { v } else { Visibility::Hidden });
             }
         }
     }
-    // Re-mesh only while showing; a hidden overlay catches up when shown.
-    // While a zone tool is active the empty zoneable land shows too.
+    // While a zone tool is active the empty zoneable land shows too: every
+    // chunk is gathered again.
     let land = matches!(*tool, ActiveTool::Zone(_));
-    let key = (
-        sim.key(sim.world.versions.grid),
-        sim.key(sim.world.versions.roads),
-        land,
-    );
+    if st.land != Some(land) {
+        st.land = Some(land);
+        st.stale.all = true;
+    }
+    st.stale.mark(&changes, &[Kind::Grid, Kind::Roads], CHUNK_M, REACH_M);
+    // The cells follow the drawn road edges: wait until they do.
+    if st.stale.is_empty() && st.remesh.is_empty() || edges.key != Some(sim.key(sim.world.versions.roads)) {
+        return;
+    }
+    if st.stale.all {
+        st.stale.clear_all();
+        let n = (citysim_sim::MAP_SIZE_M / CHUNK_M).ceil() as i32;
+        for y in -1..=n {
+            for x in -1..=n {
+                st.stale.insert(IVec2::new(x, y));
+            }
+        }
+    }
+    let budget = super::budget::FrameBudget::start(if show { ZONE_MS } else { HIDDEN_MS });
+    let eye = cams
+        .single()
+        .map_or(Vec2::ZERO, |t| Vec2::new(t.translation().x, t.translation().z));
+    let near_first = |set: &mut Vec<IVec2>| {
+        let d = |c: &IVec2| ((c.as_vec2() + 0.5) * CHUNK_M).distance_squared(eye);
+        set.sort_by(|a, b| d(a).total_cmp(&d(b)));
+    };
+    // Gather the stale chunks' cells, a batch at a time.
+    let world = &sim.world;
+    let mut passes = 0;
+    while !st.stale.is_empty() && (passes == 0 || !budget.spent()) {
+        passes += 1;
+        let mut todo: Vec<IVec2> = st.stale.chunks().collect();
+        near_first(&mut todo);
+        todo.truncate(BATCH);
+        let batch: HashSet<IVec2> = todo.iter().copied().collect();
+        let mut got = land::cells_by_chunk_where(
+            world,
+            &edges,
+            &mut fits,
+            CHUNK_M,
+            |z| z.zone.is_some() || (land && z.building.is_none()),
+            |k| batch.contains(&k),
+        );
+        for c in todo {
+            st.stale.clear(c);
+            for v in st.cells.remove(&c).into_iter().flatten() {
+                st.zones.remove(&v.cell);
+            }
+            if let Some(list) = got.remove(&c) {
+                for v in &list {
+                    if let Some(z) = v.zone {
+                        st.zones.insert(v.cell, z);
+                    }
+                }
+                st.cells.insert(c, list);
+            }
+            // (Outlines look across into the chunks round it.)
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let n = c + IVec2::new(dx, dy);
+                    if st.cells.contains_key(&n) || st.chunks.contains_key(&n) {
+                        st.remesh.insert(n);
+                    }
+                }
+            }
+        }
+    }
+    // Mesh what changed, while the overlay shows.
     if !show {
         return;
     }
-    if state.key != Some(key) {
-        state.key = Some(key);
-        let world = &sim.world;
-        let by_chunk = land::cells_by_chunk(world, &edges, &mut fits, CHUNK_M, |z| {
-            z.zone.is_some() || (land && z.building.is_none())
-        });
-        let zones: HashMap<CellRef, Zone> = by_chunk
-            .values()
-            .flatten()
-            .filter_map(|c| Some((c.cell, c.zone?)))
-            .collect();
-        // Chunks that lost all their zones too.
-        let mut todo: Vec<IVec2> = by_chunk.keys().copied().collect();
-        todo.extend(state.chunks.keys().copied());
-        todo.sort_by_key(|c| (c.x, c.y));
-        todo.dedup();
-        // Nearest last (taken from the end).
-        let eye = cams
-            .single()
-            .map_or(Vec2::ZERO, |t| Vec2::new(t.translation().x, t.translation().z));
-        let d = |c: &IVec2| ((c.as_vec2() + 0.5) * CHUNK_M).distance_squared(eye);
-        todo.sort_by(|a, b| d(b).total_cmp(&d(a)));
-        state.pending = Some(Pending { by_chunk, zones, todo });
-    }
-    let budget = super::budget::FrameBudget::start(ZONE_MS);
-    let Some(mut p) = state.pending.take() else { return };
-    let mut done = 0;
-    while let Some(c) = p.todo.pop() {
+    let mut todo: Vec<IVec2> = st.remesh.iter().copied().collect();
+    near_first(&mut todo);
+    for (done, c) in todo.into_iter().enumerate() {
         if done > 0 && budget.spent() {
-            p.todo.push(c);
             break;
         }
-        done += 1;
-        let cells = p.by_chunk.get(&c).map(Vec::as_slice).unwrap_or(&[]);
-        let hash = chunk_hash(cells, &p.zones);
-        if state.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
+        st.remesh.remove(&c);
+        let cells = st.cells.get(&c).map(Vec::as_slice).unwrap_or(&[]);
+        let hash = chunk_hash(cells, &st.zones);
+        if st.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
             continue;
         }
-        let mesh = chunk_mesh(cells, &p.zones);
-        match (mesh, state.chunks.get_mut(&c)) {
+        let mesh = chunk_mesh(cells, &st.zones);
+        match (mesh, st.chunks.get_mut(&c)) {
             (Some(mesh), Some((h, e, has_mesh))) => {
                 *h = hash;
                 *has_mesh = true;
@@ -264,7 +311,7 @@ fn rebuild_zones(
                         NotShadowCaster,
                     ))
                     .id();
-                state.chunks.insert(c, (hash, e, true));
+                st.chunks.insert(c, (hash, e, true));
             }
             (None, Some((h, e, has_mesh))) => {
                 *h = hash;
@@ -274,8 +321,5 @@ fn rebuild_zones(
             }
             (None, None) => {}
         }
-    }
-    if !p.todo.is_empty() {
-        state.pending = Some(p);
     }
 }

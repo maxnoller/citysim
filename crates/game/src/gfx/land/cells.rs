@@ -323,6 +323,22 @@ pub fn cells_by_chunk(
     chunk: f32,
     keep: impl Fn(&ZoneCell) -> bool,
 ) -> HashMap<IVec2, Vec<CellView>> {
+    cells_by_chunk_where(world, edges, cache, chunk, keep, |_| true)
+}
+
+/// [`cells_by_chunk`] for the chunks `want` names only (a cell's edges
+/// look across into the chunks round it, so those are worked out too and
+/// then left out): the same cells as the whole map's, for a part of the
+/// work.
+pub fn cells_by_chunk_where(
+    world: &World,
+    edges: &RoadEdges,
+    cache: &mut FitCache,
+    chunk: f32,
+    keep: impl Fn(&ZoneCell) -> bool,
+    want: impl Fn(IVec2) -> bool,
+) -> HashMap<IVec2, Vec<CellView>> {
+    let near = |k: IVec2| (-1..=1).any(|dy| (-1..=1).any(|dx| want(k + IVec2::new(dx, dy))));
     cache.follow(world, edges);
     let mut out: HashMap<IVec2, Vec<CellView>> = HashMap::new();
     let mut shaped: Vec<(IVec2, usize)> = Vec::new();
@@ -332,6 +348,9 @@ pub fn cells_by_chunk(
                 continue;
             }
             let lot = cell_lot(l, i, j);
+            if !near(road_geom::chunk_of(lot.c, chunk)) {
+                continue;
+            }
             let cell = CellRef::new(id, i, j);
             // Cells a road runs through, or that only a sliver of is left
             // of, are not drawn as land.
@@ -455,5 +474,6 @@ pub fn cells_by_chunk(
             }
         }
     }
+    out.retain(|k, _| want(*k));
     out
 }

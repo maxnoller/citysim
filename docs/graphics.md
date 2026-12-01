@@ -413,8 +413,10 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
     `LandShapes`), cached in `FitCache` and grouped by chunk (`cells_by_chunk`) for the zone overlay and lot markers.
 - `zones`: only in `OverlayMode::Zones` or while a zoning tool is active: a 40 % fill and a bright outline round each
   zoned area (on the edges where the neighbour's zone differs), with the tool faint outlines on land that can be
-  zoned. Hiding it hides the chunk entities. What changed is meshed `zones::ZONE_MS` (3 ms) a frame, nearest the
-  camera first (its first showing in a big city meshed every chunk in one 40-70 ms frame).
+  zoned. Hiding it hides the chunk entities. Its cells (`land::cells_by_chunk_where`) are kept per 256 m chunk and
+  follow the change log (grid and road changes, 64 m reach), gathered `zones::HIDDEN_MS` (0.5 ms) a frame while hidden
+  and `ZONE_MS` (3 ms) while shown, 16 chunks a pass; what changed is meshed while shown, nearest the camera first.
+  Its first showing in a big city gathered and meshed every chunk in one 40-70 ms frame.
 - `lots`: pegs and string, a faint painted border and small "lot" signs on zoned but empty land, while
   `DisplaySettings::lot_markers` is on and the zone overlay is not.
 - `yards` (lawns mown, works yards gravel in the shader): a lot's land behind its building (which stands on the front two rows). Homes get a fenced or hedged
