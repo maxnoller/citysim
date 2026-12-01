@@ -155,6 +155,33 @@ impl MeshBuilder {
         self.idx.is_empty()
     }
 
+    /// Take out the triangles tagged `kind` (`uv.x`) into a builder of their
+    /// own (a road chunk's markings, drawn near the camera only).
+    pub fn take_tagged(&mut self, kind: Glow) -> MeshBuilder {
+        let k = kind as u32 as f32;
+        let tagged = |i: u32| (self.uv[i as usize][0] - k).abs() < 0.5;
+        let mut out = MeshBuilder::new();
+        let mut keep = MeshBuilder::new();
+        for t in self.idx.as_chunks::<3>().0 {
+            let to = if tagged(t[0]) { &mut out } else { &mut keep };
+            let base = to.pos.len() as u32;
+            for &i in t {
+                let i = i as usize;
+                to.pos.push(self.pos[i]);
+                to.nrm.push(self.nrm[i]);
+                to.col.push(self.col[i]);
+                to.uv.push(self.uv[i]);
+            }
+            to.idx.extend([base, base + 1, base + 2]);
+        }
+        self.pos = keep.pos;
+        self.nrm = keep.nrm;
+        self.col = keep.col;
+        self.uv = keep.uv;
+        self.idx = keep.idx;
+        out
+    }
+
     /// Move every vertex by `v`.
     pub fn translate(&mut self, v: Vec3) {
         for p in &mut self.pos {

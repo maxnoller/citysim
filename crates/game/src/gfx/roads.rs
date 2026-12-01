@@ -27,9 +27,68 @@ struct RoadChunks {
     /// mesh entities (`None` while that mesh would be empty: Bevy warns
     /// about meshes without vertices).
     chunks: HashMap<IVec2, (u64, Option<Entity>, Option<Entity>)>,
-    /// Per chunk: the small street furniture's entity (drawn near the
-    /// camera only, `SMALL_RANGE`; its mesh is local to the chunk centre).
+    /// Per chunk: the small street furniture's entity and the painted
+    /// markings' (drawn near the camera only, `SMALL_RANGE`, `MARKS_RANGE`;
+    /// their meshes local to the chunk centre).
     small: HashMap<IVec2, Entity>,
+    marks: HashMap<IVec2, Entity>,
+}
+
+/// Where a road chunk's painted markings (lane lines, zebras, arrows, bay
+/// marks: a few centimetres to a pixel wide beyond) fade out, metres from
+/// the chunk's centre: all within about 560 m of the camera, none beyond
+/// about 840 m. They are flat and cast no shadow.
+const MARKS_RANGE: std::ops::Range<f32> = 650.0..750.0;
+
+/// A part of a road chunk drawn near the camera only (`range` from the
+/// chunk's centre), no shadow: made, given a new mesh, or hidden.
+#[allow(clippy::too_many_arguments)]
+fn near_part(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    lit: &Handle<super::city_material::CityMaterial>,
+    parts: &mut HashMap<IVec2, Entity>,
+    c: IVec2,
+    centre: Vec3,
+    m: MeshBuilder,
+    name: &str,
+    range: std::ops::Range<f32>,
+) {
+    match (parts.get(&c).copied(), m.is_empty()) {
+        (Some(ent), false) => {
+            commands
+                .entity(ent)
+                .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
+        }
+        (None, false) => {
+            parts.insert(
+                c,
+                commands
+                    .spawn((
+                        Name::new(format!("{name} {c}")),
+                        Mesh3d(meshes.add(m.build())),
+                        MeshMaterial3d(lit.clone()),
+                        Transform::from_translation(centre),
+                        Visibility::Inherited,
+                        // (A metre high at most: their shadows are a few
+                        // pixels, and every shadow cascade would draw them
+                        // again.)
+                        bevy::light::NotShadowCaster,
+                        bevy::camera::visibility::VisibilityRange {
+                            start_margin: 0.0..0.0,
+                            end_margin: range,
+                            use_aabb: false,
+                        },
+                    ))
+                    .id(),
+            );
+        }
+        // Hidden, never without its mesh (see `cursor.rs`).
+        (Some(ent), true) => {
+            commands.entity(ent).insert(Visibility::Hidden);
+        }
+        (None, true) => {}
+    }
 }
 
 /// Where a road chunk's small street furniture (benches, bins, bollards,
@@ -218,7 +277,7 @@ fn rebuild_roads(
                 commands.entity(e).despawn();
             }
         }
-        if let Some(e) = state.small.remove(&c) {
+        for e in [state.small.remove(&c), state.marks.remove(&c)].into_iter().flatten() {
             commands.entity(e).despawn();
         }
     }
@@ -261,44 +320,36 @@ fn rebuild_roads(
             }
         }
         rebuilt += 1;
-        // The small furniture, local to the chunk centre (the fade is
-        // measured from the entity's origin).
+        // The small furniture and the painted markings, each its own mesh
+        // local to the chunk centre (the fade is measured from the entity's
+        // origin), drawn near the camera only.
         let centre = Vec3::new((c.x as f32 + 0.5) * CHUNK, 0.0, (c.y as f32 + 0.5) * CHUNK);
+        let mut marks = m.take_tagged(super::mesh_util::Glow::Paint);
         small.translate(-centre);
-        match (state.small.get(&c).copied(), small.is_empty()) {
-            (Some(ent), false) => {
-                commands
-                    .entity(ent)
-                    .insert((Mesh3d(meshes.add(small.build())), Visibility::Inherited));
-            }
-            (None, false) => {
-                state.small.insert(
-                    c,
-                    commands
-                        .spawn((
-                            Name::new(format!("Road furniture {c}")),
-                            Mesh3d(meshes.add(small.build())),
-                            MeshMaterial3d(mats.lit.clone()),
-                            Transform::from_translation(centre),
-                            Visibility::Inherited,
-                            // (A metre high: their shadows are a few pixels, and
-                            // every shadow cascade would draw them again.)
-                            bevy::light::NotShadowCaster,
-                            bevy::camera::visibility::VisibilityRange {
-                                start_margin: 0.0..0.0,
-                                end_margin: SMALL_RANGE,
-                                use_aabb: false,
-                            },
-                        ))
-                        .id(),
-                );
-            }
-            // Hidden, never without its mesh (see `cursor.rs`).
-            (Some(ent), true) => {
-                commands.entity(ent).insert(Visibility::Hidden);
-            }
-            (None, true) => {}
-        }
+        marks.translate(-centre);
+        let mats_lit = mats.lit.clone();
+        near_part(
+            &mut commands,
+            &mut meshes,
+            &mats_lit,
+            &mut state.small,
+            c,
+            centre,
+            small,
+            "Road furniture",
+            SMALL_RANGE,
+        );
+        near_part(
+            &mut commands,
+            &mut meshes,
+            &mats_lit,
+            &mut state.marks,
+            c,
+            centre,
+            marks,
+            "Road markings",
+            MARKS_RANGE,
+        );
         let (h, e, g) = state.chunks.entry(c).or_insert((hash, None, None));
         *h = hash;
         // A chunk can hold a node without a surface of its own, and most

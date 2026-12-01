@@ -258,7 +258,11 @@ z-fight. Tests live in files of their own:
 - Small street furniture (benches, bins, bollards, cycle stands, advertising columns, parking signs, manholes,
   gratings) is a road chunk's second mesh ("Road furniture"), local to the chunk centre and faded out at 240-280 m
   from it (`roads::SMALL_RANGE`): within about 150 m of the camera all of it is drawn, beyond about 370 m none.
-  Street trees, lamps, signals, signs at junctions and bus shelters stay in the chunk's mesh at every distance.
+  Street trees, lamps, signals, signs at junctions and bus shelters stay in the chunk's mesh at every distance. The
+  painted markings (every triangle tagged `Glow::Paint`: lane lines, zebras, arrows, bay marks; `MeshBuilder::
+  take_tagged`) are its third mesh ("Road markings"), faded out 650-750 m from the chunk's centre (`roads::
+  MARKS_RANGE`: all of them within about 560 m of the camera, none beyond about 840 m, where they are under a pixel
+  wide); neither casts a shadow.
 - Building, site and vehicle meshes are GPU-only (`MeshBuilder::build_gpu` + `mesh_util::add_gpu`): Bevy drops the
   CPU copy once uploaded and keeps the bounds. Read their triangles and bytes with `mesh_util::mesh_triangles` and
   `mesh_bytes` (noted by `add_gpu`).

@@ -173,6 +173,7 @@ fn content(app: &mut App) -> (Vec<(String, u64)>, Vec<[u32; 4]>) {
         if ![
             "Roads",
             "Road furniture",
+            "Road markings",
             "Lamp light",
             "Zones",
             "Yards",
