@@ -53,6 +53,8 @@ pub enum TripReason {
     HomeFromNightOut,
     /// A truck bringing goods to a shop or taking them out of the city.
     Delivery,
+    /// A city service's vehicle on a run.
+    ServiceRun,
 }
 
 impl TripReason {
@@ -73,6 +75,7 @@ impl TripReason {
             TripReason::NightOut => "A night out",
             TripReason::HomeFromNightOut => "Home from a night out",
             TripReason::Delivery => "Delivering goods",
+            TripReason::ServiceRun => "On a call",
         }
     }
 }
@@ -99,6 +102,7 @@ pub(super) fn reason_of(
         TripPurpose::MoveIn => TripReason::MovingIn,
         TripPurpose::MoveOut => TripReason::MovingOut,
         TripPurpose::Goods => TripReason::Delivery,
+        TripPurpose::Service => TripReason::ServiceRun,
         TripPurpose::Shopping if to_home => TripReason::HomeFromShopping,
         TripPurpose::Shopping if at_work(from) => TripReason::ShoppingAfterWork,
         TripPurpose::Shopping => TripReason::Groceries,
@@ -428,6 +432,8 @@ pub fn citizen(world: &World, id: CitizenId) -> Option<CitizenView<'_>> {
                     .and_then(|d| world.citizens.get(d))
                     .and_then(|d| d.location.journey())
                     .and_then(|dj| dj.vehicle),
+                // A ride's vehicle is the line's, not theirs (`transit::ride_view` names it).
+                TravelMode::Transit => None,
                 _ => j.vehicle,
             };
             Some(TripView {
@@ -435,7 +441,11 @@ pub fn citizen(world: &World, id: CitizenId) -> Option<CitizenView<'_>> {
                 from: j.from,
                 to: j.to,
                 mode: j.mode,
-                vehicle: vehicle.or(j.vehicle),
+                vehicle: if j.mode == TravelMode::Transit {
+                    None
+                } else {
+                    vehicle.or(j.vehicle)
+                },
                 driver: j.driver,
                 departed_tick: j.departed_tick,
                 eta_tick: j.arrive_tick,

@@ -21,6 +21,32 @@ pub enum OverlayMode {
     Air,
     Noise,
     LandValue,
+    /// Public transport: every line's way in its colour, the stops by how
+    /// many board there.
+    Transit,
+}
+
+/// The colours of the lines (`Line::colour` indexes them; sRGB): gfx paints the lines and the buses' lit numbers'
+/// surrounds with them, ui the line chips. Twelve that tell apart on the map.
+pub const LINE_COLOURS: [[f32; 3]; 12] = [
+    [0.86, 0.20, 0.18],
+    [0.10, 0.45, 0.80],
+    [0.18, 0.62, 0.30],
+    [0.95, 0.62, 0.10],
+    [0.55, 0.30, 0.70],
+    [0.05, 0.62, 0.66],
+    [0.85, 0.36, 0.62],
+    [0.50, 0.38, 0.22],
+    [0.62, 0.70, 0.12],
+    [0.20, 0.25, 0.55],
+    [0.92, 0.45, 0.35],
+    [0.40, 0.40, 0.42],
+];
+
+/// The colour of line colour index `c`.
+pub fn line_colour(c: u8) -> Color {
+    let [r, g, b] = LINE_COLOURS[c as usize % LINE_COLOURS.len()];
+    Color::srgb(r, g, b)
 }
 
 impl OverlayMode {
@@ -108,6 +134,97 @@ pub fn field_color(scale: &FieldScale, v: f32) -> [f32; 3] {
     }
     s[s.len() - 1].1
 }
+
+/// How far beyond its cover a response still reads "near the limit" on the
+/// fire, police and health maps (a factor of `services::cover_s`).
+pub const COVER_NEAR: f32 = 1.5;
+
+/// A road's band on the fire, police and health maps by the estimated
+/// response of the service's best station (`services::segment_response`):
+/// gfx paints the roads with it, ui's maps legend names it, so both agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoverBand {
+    /// Reached within the service's cover (`services::cover_s`).
+    Covered,
+    /// Reached, but late: up to `COVER_NEAR` times the cover.
+    Near,
+    /// Reached only well after the cover.
+    Beyond,
+    /// No station reaches it.
+    Unreached,
+}
+
+impl CoverBand {
+    pub const ALL: [CoverBand; 4] = [
+        CoverBand::Covered,
+        CoverBand::Near,
+        CoverBand::Beyond,
+        CoverBand::Unreached,
+    ];
+
+    /// Its colour on the map and in the legend (sRGB).
+    pub fn srgb(self) -> [f32; 3] {
+        match self {
+            CoverBand::Covered => [0.36, 0.83, 0.55],
+            CoverBand::Near => [0.89, 0.65, 0.24],
+            CoverBand::Beyond => [0.91, 0.41, 0.35],
+            CoverBand::Unreached => [0.45, 0.48, 0.53],
+        }
+    }
+}
+
+/// The band of an estimated response of service `s` (seconds; `None`: no
+/// station reaches).
+pub fn cover_band(s: citysim_sim::Service, secs: Option<f32>) -> CoverBand {
+    let cover = citysim_sim::services::cover_s(s);
+    match secs {
+        None => CoverBand::Unreached,
+        Some(t) if t <= cover => CoverBand::Covered,
+        Some(t) if t <= cover * COVER_NEAR => CoverBand::Near,
+        Some(_) => CoverBand::Beyond,
+    }
+}
+
+/// How long a building's refuse has waited on the waste map (`services::waste::days_waiting`): gfx paints the
+/// map with it, ui's legend and panels name it, so both agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WasteBand {
+    /// Collected within the last day.
+    Fresh,
+    /// Waiting up to `balance::WASTE_OVERDUE_DAYS`.
+    Waiting,
+    /// Overdue: waiting longer (it lowers the land value, makes people ill and unhappy).
+    Overdue,
+}
+
+impl WasteBand {
+    pub const ALL: [WasteBand; 3] = [WasteBand::Fresh, WasteBand::Waiting, WasteBand::Overdue];
+
+    /// Its colour on the map and in the legend (sRGB): the cover bands' green, amber and red.
+    pub fn srgb(self) -> [f32; 3] {
+        match self {
+            WasteBand::Fresh => CoverBand::Covered.srgb(),
+            WasteBand::Waiting => CoverBand::Near.srgb(),
+            WasteBand::Overdue => CoverBand::Beyond.srgb(),
+        }
+    }
+}
+
+/// The band of refuse that has waited `days`.
+pub fn waste_band(days: f32) -> WasteBand {
+    if days < 1.0 {
+        WasteBand::Fresh
+    } else if days <= citysim_sim::balance::WASTE_OVERDUE_DAYS {
+        WasteBand::Waiting
+    } else {
+        WasteBand::Overdue
+    }
+}
+
+/// The police map's crime patches (`services::crime_at`) and the health
+/// map's care areas (`services::care_at`), sRGB.
+pub const CRIME_SRGB: [f32; 3] = [0.91, 0.41, 0.35];
+pub const CARE_SRGB: [f32; 3] = [0.36, 0.83, 0.55];
 
 /// Traffic overlay bands for a segment direction's `congestion_in` (load /
 /// capacity). The sim counts a direction as congested above 0.8 (cars crawl

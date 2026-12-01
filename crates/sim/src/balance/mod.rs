@@ -42,6 +42,7 @@
 //! age ([`DAYS_PER_YEAR`]), half the earlier pace of life per real minute,
 //! so a 30-minute session spans about five years.
 
+mod civic;
 mod day;
 mod demand;
 mod goods;
@@ -60,7 +61,9 @@ mod services;
 mod signals;
 mod time;
 mod traffic;
+mod transit;
 
+pub use civic::*;
 pub use day::*;
 pub use demand::*;
 pub use goods::*;
@@ -79,3 +82,4 @@ pub use services::*;
 pub use signals::*;
 pub use time::*;
 pub use traffic::*;
+pub use transit::*;

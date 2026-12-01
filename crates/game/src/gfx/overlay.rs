@@ -14,6 +14,20 @@
 //! enough, amber where some of its buildings go without, grey where no provider reaches; every building that needs
 //! the service a patch, green while served and red while it goes without; providers in the service's colour.
 //! Redrawn at every sharing-out (`world.services.version`) or road change.
+//!
+//! Fire, police and health maps (`OverlayMode::Service` of an emergency service): roads by the estimated response of
+//! the best station (green within the service's cover, amber up to `shared::COVER_NEAR` times it, red beyond, grey
+//! where none reaches; the bands of `shared::cover_band` the ui legend names), the stations in the service's colour;
+//! the police map adds crime as translucent red, the health map care as a soft green. Redrawn at a road or building
+//! change, when the calls change (`civic.version`, at most once a second) and every few seconds anyway.
+//!
+//! The refuse map (`OverlayMode::Service(Service::Waste)`): roads in the service's colour where a depot's lorries
+//! reach them on a round (`services::segment_response` within `WASTE_ROUND_S`), grey where none does; every building
+//! that puts refuse out a patch coloured by how long its refuse has waited (`waste::days_waiting`, the bands of
+//! `shared::waste_band`: green under a day, amber up to `WASTE_OVERDUE_DAYS`, red beyond); depots and tips in the
+//! service's colour with a white edge, a landfill filled from the back by how full it is (`waste::fill_share`,
+//! darker). Redrawn at a road or building change, when `waste.version` moves (at most once a second) and every few
+//! seconds anyway.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -22,7 +36,9 @@ use citysim_sim::RoadNetwork;
 use super::mesh_util::MeshBuilder;
 use super::palette::{self, lin, mix};
 use super::road_geom::{self, LiveLayout};
-use crate::shared::{CONGESTION_BUSY, CONGESTION_JAM, GameSet, OverlayMode, SimWorld};
+use crate::shared::{
+    CARE_SRGB, CONGESTION_BUSY, CONGESTION_JAM, CRIME_SRGB, GameSet, OverlayMode, SimWorld, cover_band, waste_band,
+};
 
 const REFRESH_SECS: f32 = 0.25;
 const STRIP_Y: f32 = 0.30;
@@ -38,6 +54,10 @@ struct ParkingPatches;
 
 #[derive(Component)]
 struct ServicePatches;
+
+/// The police and health maps' translucent tint (crime, care).
+#[derive(Component)]
+struct ServiceTint;
 
 #[derive(Default)]
 struct OverlayState {
@@ -129,6 +149,21 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
             ..default()
         })),
         Transform::default(),
+        Visibility::Hidden,
+        NotShadowCaster,
+    ));
+    commands.spawn((
+        Name::new("Service map tint"),
+        ServiceTint,
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        })),
+        // Over the veil (0.22 m, also blended: this one is nearer the camera, so drawn after it), under the roads'
+        // strips.
+        Transform::from_xyz(0.0, 0.26, 0.0),
         Visibility::Hidden,
         NotShadowCaster,
     ));
@@ -256,7 +291,13 @@ fn draw_traffic(
     let target = if on { Visibility::Inherited } else { Visibility::Hidden };
     vis.set_if_neq(target);
     // (The veil is under both maps.)
-    let veiled = if on || matches!(*mode, OverlayMode::Parking | OverlayMode::Service(_)) || mode.field().is_some() {
+    let veiled = if on
+        || matches!(
+            *mode,
+            OverlayMode::Parking | OverlayMode::Service(_) | OverlayMode::Transit
+        )
+        || mode.field().is_some()
+    {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -393,6 +434,10 @@ pub fn service_color(s: citysim_sim::Service) -> Color {
         citysim_sim::Service::Water => Color::srgb_u8(0x5a, 0xa9, 0xe6),
         citysim_sim::Service::Sewage => Color::srgb_u8(0x9b, 0x8f, 0x5a),
         citysim_sim::Service::Parking => Color::srgb_u8(0x6f, 0x8f, 0xb3),
+        citysim_sim::Service::Fire => Color::srgb_u8(0xe0, 0x4a, 0x3a),
+        citysim_sim::Service::Police => Color::srgb_u8(0x3f, 0x6f, 0xd8),
+        citysim_sim::Service::Health => Color::srgb_u8(0x4c, 0xb8, 0x8a),
+        citysim_sim::Service::Waste => Color::srgb_u8(0xb0, 0x8a, 0x4e),
     }
 }
 
@@ -436,38 +481,270 @@ fn service_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: 
     m
 }
 
-/// What the service map was last drawn for: world, roads, sharing-out, service.
+/// The emergency services' maps (fire, police, health): every road coloured by the estimated response of the
+/// service's best station at its ends (`services::segment_response`, the bands of `shared::cover_band`, blended along
+/// the road), the service's stations in its colour. The tint (crime, care) is [`emergency_tint`].
+fn emergency_patches(world: &citysim_sim::World, s: citysim_sim::Service, layout: &LiveLayout) -> MeshBuilder {
+    use citysim_sim::services;
+    let mut m = MeshBuilder::new();
+    let band = |secs: Option<f32>| {
+        let [r, g, b] = cover_band(s, secs).srgb();
+        Color::srgb(r, g, b)
+    };
+    for g in layout.segs() {
+        let Some(id) = g.id else { continue };
+        let (t0, t1) = g.span();
+        if t1 - t0 < 0.1 {
+            continue;
+        }
+        let [ra, rb] = services::segment_response(world, s, id);
+        let len = g.len().max(0.1);
+        // Pieces of about 12 m, each in the band of the response interpolated at its middle (the nearer end's when
+        // only one end is reached).
+        let n = ((t1 - t0) / 12.0).ceil().clamp(1.0, 24.0) as usize;
+        let h = g.style.h * 0.45;
+        for k in 0..n {
+            let (a, b) = (
+                t0 + (t1 - t0) * k as f32 / n as f32,
+                t0 + (t1 - t0) * (k + 1) as f32 / n as f32,
+            );
+            let u = ((a + b) * 0.5 / len).clamp(0.0, 1.0);
+            let secs = match (ra, rb) {
+                (Some(x), Some(y)) => Some(x + (y - x) * u),
+                (Some(x), None) if u < 0.5 => Some(x),
+                (None, Some(y)) if u >= 0.5 => Some(y),
+                _ => None,
+            };
+            road_geom::strip(&mut m, &g.frame, a, b, -h, h, STRIP_Y, lin(band(secs)));
+        }
+    }
+    // The stations: their lot in the service's colour, a white edge.
+    let ok = service_color(s);
+    for (_, b) in world.buildings.iter() {
+        let Some(p) = b.placed else { continue };
+        if p.facility.emergency() != Some(s) {
+            continue;
+        }
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        let outer = q.map(|p| p + (c - p).normalize_or_zero() * 0.5);
+        let inner = q.map(|p| p + (c - p).normalize_or_zero() * 1.6);
+        m.quad_up(outer.map(|v| Vec3::new(v.x, STRIP_Y + 0.02, v.y)), lin(Color::WHITE));
+        m.quad_up(inner.map(|v| Vec3::new(v.x, STRIP_Y + 0.04, v.y)), lin(ok));
+    }
+    m
+}
+
+/// The refuse map (see the module docs).
+fn waste_patches(world: &citysim_sim::World, layout: &LiveLayout) -> MeshBuilder {
+    use citysim_sim::services::{self, waste};
+    use citysim_sim::{Facility, Service};
+    let mut m = MeshBuilder::new();
+    let ok = service_color(Service::Waste);
+    let grey = Color::srgb(0.55, 0.57, 0.6);
+    let round = services::cover_s(Service::Waste);
+    for g in layout.segs() {
+        let Some(id) = g.id else { continue };
+        let (t0, t1) = g.span();
+        if t1 - t0 < 0.1 {
+            continue;
+        }
+        let reached = services::segment_response(world, Service::Waste, id)
+            .iter()
+            .any(|r| r.is_some_and(|t| t <= round));
+        let col = if reached { mix(ok, Color::WHITE, 0.1) } else { grey };
+        let h = g.style.h * 0.35;
+        road_geom::strip(&mut m, &g.frame, t0, t1, -h, h, STRIP_Y, lin(col));
+    }
+    let inset = |b: &citysim_sim::Building, k: f32| {
+        let q = b.corners().map(Vec2::from);
+        let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+        q.map(|p| p + (c - p).normalize_or_zero() * k)
+    };
+    let up = |q: [Vec2; 4], y: f32| q.map(|v| Vec3::new(v.x, y, v.y));
+    for (id, b) in world.buildings.iter() {
+        match b.placed.map(|p| p.facility) {
+            Some(f) if f.is_depot() || f.is_tip() => {
+                m.quad_up(up(inset(b, 0.5), STRIP_Y + 0.02), lin(Color::WHITE));
+                let inner = inset(b, 1.6);
+                m.quad_up(up(inner, STRIP_Y + 0.04), lin(ok));
+                if f == Facility::Landfill {
+                    // How full: from the back (corners 2, 3) towards the front (1, 0).
+                    let s = waste::fill_share(world, id);
+                    if s > 0.0 {
+                        let q = [
+                            inner[3].lerp(inner[0], s),
+                            inner[2].lerp(inner[1], s),
+                            inner[2],
+                            inner[3],
+                        ];
+                        m.quad_up(up(q, STRIP_Y + 0.06), lin(palette::shade(ok, 0.45)));
+                    }
+                }
+            }
+            Some(_) => {}
+            None if b.uses.is_empty() => {}
+            None => {
+                let [r, g, bl] = waste_band(waste::days_waiting(world, id)).srgb();
+                m.quad_up(up(inset(b, 1.0), STRIP_Y + 0.02), lin(Color::srgb(r, g, bl)));
+            }
+        }
+    }
+    m
+}
+
+/// Sample spacing of the police and health maps' tints, metres.
+const TINT_STEP: f32 = 32.0;
+
+/// The police map's crime (translucent red where thieves have been, `services::crime_at`) or the health map's care
+/// (a soft green where a clinic or hospital is within reach, `services::care_at`, over the built-up land): a grid of
+/// `TINT_STEP` quads whose corners carry the value as alpha, so the patches have soft edges. Only where the value is
+/// above nothing.
+fn emergency_tint(world: &citysim_sim::World, s: citysim_sim::Service) -> MeshBuilder {
+    use citysim_sim::{Service, balance, services};
+    let mut m = MeshBuilder::new();
+    let (rgb, most, f): (_, f32, &dyn Fn([f32; 2]) -> f32) = match s {
+        Service::Police => (CRIME_SRGB, 0.85, &|p| services::crime_at(world, p)),
+        Service::Health => (CARE_SRGB, 0.38, &|p| services::care_at(world, p)),
+        _ => return m,
+    };
+    // Where to look: the crime cells (and their neighbours), or the map where care can reach.
+    let n = (world.map.size_m() / TINT_STEP).ceil() as i32;
+    let mut cells: std::collections::BTreeSet<(i32, i32)> = Default::default();
+    match s {
+        Service::Police => {
+            let per = (balance::CRIME_CELL_M / TINT_STEP).round().max(1.0) as i32;
+            for &(i, j) in world.services.civic.crime.keys() {
+                let (i, j) = (i as i32 * per, j as i32 * per);
+                for di in -per - 1..2 * per + 1 {
+                    for dj in -per - 1..2 * per + 1 {
+                        cells.insert((i + di, j + dj));
+                    }
+                }
+            }
+        }
+        _ => {
+            // Where people live and work (and a cell round it): care matters there.
+            for (_, b) in world.buildings.iter() {
+                let c = b.center();
+                let (i, j) = ((c[0] / TINT_STEP).floor() as i32, (c[1] / TINT_STEP).floor() as i32);
+                for di in -1..=1 {
+                    for dj in -1..=1 {
+                        cells.insert((i + di, j + dj));
+                    }
+                }
+            }
+        }
+    }
+    let mut at: std::collections::HashMap<(i32, i32), f32> = Default::default();
+    let mut value = |i: i32, j: i32| -> f32 {
+        *at.entry((i, j))
+            .or_insert_with(|| f([i as f32 * TINT_STEP, j as f32 * TINT_STEP]).clamp(0.0, 1.0))
+    };
+    let y = 0.0;
+    for (i, j) in cells {
+        if i < 0 || j < 0 || i >= n || j >= n {
+            continue;
+        }
+        let v = [value(i, j), value(i + 1, j), value(i + 1, j + 1), value(i, j + 1)];
+        if v.iter().all(|&v| v < 0.02) {
+            continue;
+        }
+        let p = |di: i32, dj: i32| Vec3::new((i + di) as f32 * TINT_STEP, y, (j + dj) as f32 * TINT_STEP);
+        // (The square root: a single break-in reads, a street of them stands out.)
+        let col = |v: f32| [rgb[0], rgb[1], rgb[2], v.sqrt() * most].map(|c| c.max(0.0));
+        // (sRGB to linear as `palette::lin` does, alpha kept.)
+        let col = |v: f32| {
+            let c = col(v);
+            let l = lin(Color::srgb(c[0], c[1], c[2]));
+            [l[0], l[1], l[2], c[3]]
+        };
+        m.quad_c(
+            [p(0, 0), p(0, 1), p(1, 1), p(1, 0)],
+            [col(v[0]), col(v[3]), col(v[2]), col(v[1])],
+        );
+    }
+    m
+}
+
+/// What the service map was last drawn for: world, roads, buildings, service.
 type ServiceKey = (u64, u64, u64, Option<citysim_sim::Service>);
 
-#[allow(clippy::too_many_arguments)]
+/// How often an emergency map (and the refuse map) follows its calls and cover (`civic.version`; `waste.version`),
+/// and redraws anyway (the measured slowdowns, crime fading; piles growing), seconds.
+const EMERGENCY_FOLLOW_S: f32 = 1.0;
+const EMERGENCY_EVERY_S: f32 = 4.0;
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_service(
     mut commands: Commands,
     mode: Res<OverlayMode>,
     sim: Res<SimWorld>,
+    time: Res<Time<Real>>,
     shared: Res<super::roads::SharedLayout>,
-    mut last: Local<Option<ServiceKey>>,
+    mut last: Local<Option<(ServiceKey, u64, u64, f32)>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut q: Query<(Entity, &mut Visibility), With<ServicePatches>>,
+    mut q: Query<(Entity, &mut Visibility), (With<ServicePatches>, Without<ServiceTint>)>,
+    mut tint: Query<(Entity, &mut Visibility), (With<ServiceTint>, Without<ServicePatches>)>,
 ) {
     let Ok((entity, mut vis)) = q.single_mut() else { return };
+    let Ok((tint_e, mut tint_vis)) = tint.single_mut() else {
+        return;
+    };
     let OverlayMode::Service(s) = *mode else {
         vis.set_if_neq(Visibility::Hidden);
+        tint_vis.set_if_neq(Visibility::Hidden);
         *last = None;
         return;
     };
     let w = &sim.world;
-    let key = (sim.generation, w.versions.roads, w.services.version, Some(s));
-    if *last == Some(key) || shared.key != Some(sim.key(w.versions.roads)) {
+    let now = time.elapsed_secs();
+    let key = (sim.generation, w.versions.roads, w.versions.buildings, Some(s));
+    // The networked services' maps follow every sharing-out; the emergency ones their calls and cover, at most once
+    // a second, and every few seconds anyway.
+    let waste_map = s == citysim_sim::Service::Waste;
+    let (sv, cv) = (
+        w.services.version,
+        if waste_map {
+            w.services.waste.version
+        } else {
+            w.services.civic.version
+        },
+    );
+    if let Some((k, lsv, lcv, at)) = *last
+        && k == key
+    {
+        let due = if s.is_emergency() || waste_map {
+            (lcv != cv && now - at >= EMERGENCY_FOLLOW_S) || now - at >= EMERGENCY_EVERY_S
+        } else {
+            lsv != sv
+        };
+        if !due {
+            return;
+        }
+    }
+    *last = Some((key, sv, cv, now));
+    // (Drawn over the shared road layout once it follows these roads.)
+    if shared.key != Some(sim.key(w.versions.roads)) {
+        *last = None;
         return;
     }
-    *last = Some(key);
-    let m = service_patches(w, s, &shared.live);
-    if m.is_empty() {
-        commands.entity(entity).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
+    let l = &shared.live;
+    let (m, t) = if s.is_emergency() {
+        (emergency_patches(w, s, l), emergency_tint(w, s))
+    } else if waste_map {
+        (waste_patches(w, l), MeshBuilder::new())
     } else {
-        commands
-            .entity(entity)
-            .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
+        (service_patches(w, s, l), MeshBuilder::new())
+    };
+    for (e, m) in [(entity, m), (tint_e, t)] {
+        if m.is_empty() {
+            commands.entity(e).insert(Visibility::Hidden); // never remove Mesh3d: see cursor.rs
+        } else {
+            commands
+                .entity(e)
+                .insert((Mesh3d(meshes.add(m.build())), Visibility::Inherited));
+        }
     }
 }
 

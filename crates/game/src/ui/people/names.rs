@@ -186,5 +186,8 @@ pub fn building_name(world: &World, b: BuildingId) -> String {
         Some(Use::Shops) if bd.level >= 3 => format!("{who} Offices"),
         Some(Use::Shops) => format!("{who}'s shop"),
         Some(Use::Industry) => format!("{who} Works"),
+        Some(Use::Public) => bd
+            .placed
+            .map_or_else(|| format!("{who} Hall"), |p| p.spec().name.to_string()),
     }
 }

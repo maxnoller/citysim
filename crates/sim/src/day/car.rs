@@ -14,7 +14,7 @@ fn who(world: &World, id: CitizenId) -> u64 {
 }
 
 /// Are this driver's walks to and from the car drawn (`CAR_WALK_*`)?
-fn walks_drawn(world: &World, id: CitizenId) -> bool {
+pub(crate) fn walks_drawn(world: &World, id: CitizenId) -> bool {
     let pop = world.stats.population;
     let share = if pop <= balance::CAR_WALK_FULL_POP {
         1.0
@@ -300,6 +300,30 @@ pub(crate) fn abandon(world: &mut World, id: CitizenId) {
         .is_some_and(|c| matches!(c.at, CarAt::Road(_)))
     {
         parking::put(world, t.car, CarAt::Away);
+    }
+}
+
+/// A car trip that goes on off the map (its departure cancelled while the car still stood on its space, the road
+/// taken away under it, or the walk to the car finished off screen): the trip is forgotten and the car leaves with
+/// them, out of sight until they arrive, as a trip off the map from the start takes it (#119). A car the driver has
+/// already parked at the end of the drive (walking from it to the door) stays where it stands.
+pub(crate) fn abandon_off_map(world: &mut World, id: CitizenId) {
+    let parked = world
+        .parking
+        .trips
+        .get(&id)
+        .filter(|t| t.leg != Leg::FromCar)
+        .map(|t| t.car)
+        .filter(|k| {
+            world
+                .parking
+                .cars
+                .get(k)
+                .is_some_and(|c| matches!(c.at, CarAt::Spot(_)))
+        });
+    abandon(world, id);
+    if let Some(k) = parked {
+        parking::put(world, k, CarAt::Away);
     }
 }
 

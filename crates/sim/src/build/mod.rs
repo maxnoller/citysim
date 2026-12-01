@@ -493,11 +493,17 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
                 min_angle = min_angle.min(angle_deg(a, b));
             }
         }
-        if min_angle < balance::MIN_ARM_ANGLE_DEG {
+        // A ramp joins the highway at a shallow angle (#115).
+        let min_allowed = if kind.is_ramp() {
+            balance::RAMP_MIN_ANGLE_DEG
+        } else {
+            balance::MIN_ARM_ANGLE_DEG
+        };
+        if min_angle < min_allowed {
             return Err(CommandError::SharpAngle {
                 at: st.pos,
                 degrees: min_angle,
-                min: balance::MIN_ARM_ANGLE_DEG,
+                min: min_allowed,
             });
         }
         if st.node != StopNode::New {

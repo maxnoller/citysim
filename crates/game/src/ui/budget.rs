@@ -44,23 +44,29 @@ enum Line {
     TrafficLost,
     /// Power sold at the highway.
     Sales,
+    /// Bus fares.
+    Fares,
     Income,
     Upkeep,
     Services,
+    /// Running the buses and their depots.
+    Transit,
     Expenses,
     Net,
 }
 
 impl Line {
-    const ALL: [Line; 10] = [
+    const ALL: [Line; 12] = [
         Line::Residential,
         Line::Commercial,
         Line::Industrial,
         Line::TrafficLost,
         Line::Sales,
+        Line::Fares,
         Line::Income,
         Line::Upkeep,
         Line::Services,
+        Line::Transit,
         Line::Expenses,
         Line::Net,
     ];
@@ -72,6 +78,8 @@ impl Line {
             Line::Industrial => "Industrial tax",
             Line::TrafficLost => "Business tax lost to traffic",
             Line::Sales => "Power sold",
+            Line::Fares => "Bus fares",
+            Line::Transit => "Buses and depots",
             Line::Income => "Income",
             Line::Upkeep => "Road upkeep",
             Line::Services => "City services",
@@ -89,6 +97,8 @@ impl Line {
             // Shown from `TrafficLoss`, never part of the totals.
             Line::TrafficLost => 0,
             Line::Sales => b.services_income,
+            Line::Fares => b.transit_fares,
+            Line::Transit => -b.transit_costs,
             Line::Income => b.income(),
             Line::Upkeep => -b.road_upkeep,
             Line::Services => -b.services,
@@ -130,7 +140,7 @@ enum BudgetText {
 }
 
 /// The running-cost lines: name and amount (a cost, positive).
-const COST_LINES: [&str; 8] = [
+const COST_LINES: [&str; 12] = [
     "Streets",
     "Avenues",
     "Highway",
@@ -138,11 +148,16 @@ const COST_LINES: [&str; 8] = [
     "Power",
     "Water & sewage",
     "Car parks",
+    "Fire stations",
+    "Police stations",
+    "Clinics & hospitals",
+    "Refuse",
     "Other services",
 ];
 
 /// A running-cost line: roads by kind, then the services the player runs (buildings, fuel, what the highway
-/// connection brought in), then the services still run by the resident (police, fire, health, schools, waste).
+/// connection brought in; fire, police and health by their stations' upkeep; refuse by its depots' and tips' upkeep
+/// and what taking it out of town cost), then the services still run by the resident (schools and the rest).
 fn cost_line(c: &RunningCosts, i: usize) -> (String, i64) {
     use citysim_sim::Service;
     let l = &c.lines;
@@ -154,6 +169,10 @@ fn cost_line(c: &RunningCosts, i: usize) -> (String, i64) {
         4 => ("Power: stations, fuel, bought in".into(), l.of(Service::Power)),
         5 => ("Water & sewage".into(), l.of(Service::Water) + l.of(Service::Sewage)),
         6 => ("Car parks".into(), l.of(Service::Parking)),
+        7 => ("Fire stations".into(), l.of(Service::Fire)),
+        8 => ("Police stations".into(), l.of(Service::Police)),
+        9 => ("Clinics & hospitals".into(), l.of(Service::Health)),
+        10 => ("Refuse: depots, tips".into(), l.of(Service::Waste)),
         _ => ("Other services, per resident".into(), c.services_per_resident()),
     }
 }
@@ -1008,14 +1027,18 @@ mod tests {
             road_upkeep: 40,
             services: 30,
             services_income: 12,
+            transit_fares: 9,
+            transit_costs: 7,
         };
         let sum: i64 = [
             Line::Residential,
             Line::Commercial,
             Line::Industrial,
             Line::Sales,
+            Line::Fares,
             Line::Upkeep,
             Line::Services,
+            Line::Transit,
         ]
         .iter()
         .map(|l| l.amount(&b))

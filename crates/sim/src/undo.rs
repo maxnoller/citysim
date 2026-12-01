@@ -43,6 +43,8 @@ use crate::{BuildingId, BuildingMeta, Footprint, World};
 pub enum UndoProblem {
     /// The roads are no longer as the action left them.
     RoadsChanged,
+    /// The lines and stops are no longer as the action left them.
+    LinesChanged,
     /// The record holds no change.
     Nothing,
 }
@@ -51,6 +53,7 @@ impl fmt::Display for UndoProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             UndoProblem::RoadsChanged => "the roads have changed since",
+            UndoProblem::LinesChanged => "the lines have changed since",
             UndoProblem::Nothing => "nothing to take back",
         })
     }
@@ -136,6 +139,8 @@ pub struct EditRecord {
     cost: i64,
     /// Receipts the action's road payments left (redeemed by the undo).
     receipts: Vec<(u64, i64)>,
+    /// Stops and lines the action changed (`transit`).
+    transit: Option<Box<crate::transit::TransitBack>>,
 }
 
 fn same_segment(a: &RoadSegment, b: &RoadSegment) -> bool {
@@ -250,6 +255,7 @@ impl EditRecord {
             added,
             cost: before.economy.money - after.economy.money,
             receipts: after.economy.receipts.issued_since(&before.economy.receipts),
+            transit: crate::transit::back_of(&before.transit, &after.transit).map(Box::new),
         }
     }
 
@@ -262,6 +268,7 @@ impl EditRecord {
             && self.buildings.is_empty()
             && self.lots.is_empty()
             && self.added.is_empty()
+            && self.transit.is_none()
             && self.cost == 0
     }
 
@@ -383,6 +390,9 @@ pub(crate) fn plan(world: &World, rec: &EditRecord) -> Result<UndoPlan, UndoProb
     {
         return Err(UndoProblem::RoadsChanged);
     }
+    if rec.transit.as_ref().is_some_and(|t| !crate::transit::holds(world, t)) {
+        return Err(UndoProblem::LinesChanged);
+    }
     let mut doomed = Vec::new();
     let mut keep = std::collections::BTreeSet::new();
     let land = rec.land();
@@ -500,7 +510,8 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
     // Buildings the action placed go again, last first, under the ids they
-    // had never been given.
+    // had never been given (their staff, hired since, lose their jobs).
+    let mut gone_staffed = Vec::new();
     for (id, b) in rec.added.iter().rev() {
         if world
             .buildings
@@ -512,6 +523,9 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             world.growth.meta.remove(*id);
             world.services.forget(*id);
             if let Some(g) = gone {
+                if g.uses.workers() > 0 {
+                    gone_staffed.push(*id);
+                }
                 world.versions.buildings += 1;
                 crate::changes::note(
                     world,
@@ -521,6 +535,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             }
         }
     }
+    crate::households::buildings_removed(world, &gone_staffed);
     for &(id, before, _) in &rec.lots {
         if let Some(b) = world.buildings.get_mut(id) {
             let now = std::mem::replace(&mut b.footprint, before);
@@ -576,6 +591,10 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     if !boxes.is_empty() {
         let doomed = crate::blocks::refresh_boxes(world, &boxes);
         crate::growth::remove_buildings(world, &doomed);
+    }
+    // Stops and lines (after the roads: they are found on the roads put back).
+    if let Some(t) = &rec.transit {
+        crate::transit::put_back(world, t);
     }
     // Money, and the day's counts of what did not happen after all.
     world.economy.money += rec.cost;

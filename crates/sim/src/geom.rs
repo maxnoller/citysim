@@ -6,7 +6,7 @@ use crate::{CELL_SIZE, MAP_CELLS};
 
 /// The map's size: a square of `cells` x `cells` cells of [`CELL_SIZE`]
 /// metres, `(0, 0)` at the sim-space origin. A property of the world
-/// (`World::map`, saved in extension block 20; [`MapSize::STANDARD`] for
+/// (`World::map`, saved in extension block 23; [`MapSize::STANDARD`] for
 /// every save before it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct MapSize {

@@ -31,13 +31,19 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             to: dep.to,
             to_building: dep.to_building,
             at: None,
+            vehicle: None,
+            from_building: dep.from_building,
+            requested_tick: dep.requested_tick,
         };
         let waited = world.time.tick.saturating_sub(dep.requested_tick);
         if waited > secs_to_ticks(balance::MAX_DEPARTURE_WAIT_S) {
             ended.push(gone(TripEnd::Cancelled));
             continue;
         }
-        let (Some(from), Some(to)) = (resolve_cached(world, dep.from), resolve_cached(world, dep.to)) else {
+        let (Some(from), Some(to)) = (
+            super::routing::resolve_end_cached(world, dep.from, dep.purpose, dep.household, dep.from_building),
+            super::routing::resolve_end_cached(world, dep.to, dep.purpose, dep.household, dep.to_building),
+        ) else {
             ended.push(gone(TripEnd::NoRoute));
             continue;
         };
@@ -46,9 +52,17 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         if lanes.is_none() {
             // Only the segments this tick's departures start on (the first
             // `tries` in the queue; blocked ones go to its back).
-            let starts: Vec<Place> = world.traffic.pending.iter().take(tries).map(|d| d.from).collect();
-            for p in starts {
-                if let Some(a) = resolve_cached(world, p) {
+            // (Where each really starts: a pedestrian street's end moved to
+            // the road beside it, `resolve_end`.)
+            let starts: Vec<_> = world
+                .traffic
+                .pending
+                .iter()
+                .take(tries)
+                .map(|d| (d.from, d.purpose, d.household, d.from_building))
+                .collect();
+            for (p, purpose, household, building) in starts {
+                if let Some(a) = super::routing::resolve_end_cached(world, p, purpose, household, building) {
                     marked.push(key_index(a.segment));
                 }
             }
@@ -81,7 +95,15 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         // The vehicle that would go (a household's own car, a van, a lorry;
         // chosen by the trip, so trying again later chooses the same).
         let class_seed = (dep.requested_tick as u32).wrapping_mul(0x9e37_79b9) ^ from.from_a.to_bits();
-        let class = class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, class_seed);
+        let class = if dep.purpose.is_service() {
+            // (A run that is over: its departure is dropped.)
+            let Some(c) = crate::services::departure_class(world, &dep) else {
+                continue;
+            };
+            c
+        } else {
+            class_for(world, dep.purpose, dep.from, dep.to, dep.citizen, class_seed)
+        };
         let my_half = class.dims()[0] * 0.5;
         let my_half_w = class.dims()[1] * 0.5;
         // Where the car would start in direction `fwd`: at its access point,
@@ -210,7 +232,9 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
                 started_tick: world.time.tick,
             },
         );
-        if let Some(c) = dep.citizen {
+        if dep.purpose.is_service() {
+            crate::services::departed(world, id, &dep);
+        } else if let Some(c) = dep.citizen {
             board(world, c, id);
         } else if let Some(h) = dep.household.and_then(|h| world.households.get_mut(h))
             && h.citizens.is_empty()

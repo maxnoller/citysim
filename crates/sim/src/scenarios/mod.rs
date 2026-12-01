@@ -9,10 +9,12 @@
 //! for the standard map only.
 
 mod rings;
+pub mod transit;
 mod utilities;
 pub use rings::rings;
 pub use utilities::{
-    keep_services, place_near_highway, place_toward, power_wanted, saving_for_services, supply_for_layout,
+    keep_civic, keep_services, keep_waste, place_near, place_near_highway, place_toward, power_wanted,
+    saving_for_services, supply_for_layout,
 };
 
 use crate::{Cell, Command, RoadKind, World, Zone};
@@ -546,6 +548,36 @@ impl GridPlayer {
         n
     }
 
+    /// The roads of the blocks it has not built yet, as boxes in metres
+    /// (the block's edges, a road's width either side).
+    fn planned_roads(&self) -> Vec<([f32; 2], [f32; 2])> {
+        let m = |c: i32| c as f32 * crate::CELL_SIZE;
+        let pad = 1.5 * crate::CELL_SIZE;
+        let mut out = Vec::new();
+        for (zi, list) in self.lists.iter().enumerate() {
+            for b in list.iter().skip(self.next[zi]) {
+                let (x0, y0, x1, y1) = (m(b.x0), m(b.y0), m(b.x0 + 10), m(b.y0 + b.h));
+                out.push((
+                    [x0 - pad, y0 - pad],
+                    [x0 + pad + crate::CELL_SIZE, y1 + pad + crate::CELL_SIZE],
+                ));
+                out.push((
+                    [x1 - pad, y0 - pad],
+                    [x1 + pad + crate::CELL_SIZE, y1 + pad + crate::CELL_SIZE],
+                ));
+                out.push((
+                    [x0 - pad, y0 - pad],
+                    [x1 + pad + crate::CELL_SIZE, y0 + pad + crate::CELL_SIZE],
+                ));
+                out.push((
+                    [x0 - pad, y1 - pad],
+                    [x1 + pad + crate::CELL_SIZE, y1 + pad + crate::CELL_SIZE],
+                ));
+            }
+        }
+        out
+    }
+
     /// Call every tick; acts once per in-game hour.
     pub fn act(&mut self, w: &mut World) {
         if !w.time.tick.is_multiple_of(crate::balance::TICKS_PER_HOUR as u64) {
@@ -554,7 +586,10 @@ impl GridPlayer {
         // Power before new blocks: while a power station is wanted and cannot
         // be paid for yet, the money is saved for it.
         let saving = !self.no_services && {
-            keep_services(w, PLAYER_RESERVE + PLAYER_RESERVE / 5);
+            // (Its facilities clear of the roads it still means to build.)
+            utilities::with_plans(self.planned_roads(), || {
+                keep_services(w, PLAYER_RESERVE + PLAYER_RESERVE / 5)
+            });
             saving_for_services(w)
         };
         self.link(w);

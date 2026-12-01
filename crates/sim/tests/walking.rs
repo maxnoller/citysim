@@ -381,8 +381,9 @@ fn walks_start_and_end_at_the_models_doors() {
 #[test]
 fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
     // (At lunch, when most people are out on foot: how many happen to be
-    // out at 07:00 moves with every rule of the town's day.)
-    let mut w = organic_at(4, 2, 12);
+    // out at 07:00 moves with every rule of the town's day; town 5: in town
+    // 4, with a household to each house, few wait at the same kerb.)
+    let mut w = organic_at(5, 2, 12);
     let mut crowded = 0;
     // Where each walker stands and for how many ticks it has stood there
     // (places are worked out every few ticks).
@@ -419,4 +420,122 @@ fn people_waiting_at_a_kerb_do_not_stand_on_top_of_each_other() {
         }
     }
     assert!(crowded > 20, "{crowded} pairs waited together");
+}
+
+/// A square closed in by four streets: a walk from one corner to the far
+/// one goes across it, about as short as the diagonal, not round its edge
+/// (#90); painting the square away puts the walk back round the edge.
+#[test]
+fn people_walk_across_a_square() {
+    let mut w = World::new(5);
+    w.economy.money = i64::MAX / 4;
+    let road = |w: &mut World, a: (i32, i32), b: (i32, i32)| {
+        w.apply(Command::BuildRoad {
+            from: Cell::new(a.0, a.1),
+            to: Cell::new(b.0, b.1),
+            kind: RoadKind::Street,
+        })
+        .unwrap();
+    };
+    road(&mut w, (11, 128), (50, 128));
+    road(&mut w, (20, 128), (20, 140));
+    road(&mut w, (32, 128), (32, 140));
+    road(&mut w, (20, 140), (32, 140));
+    let square = |w: &mut World, zone| {
+        w.apply(Command::SetZone {
+            min: Cell::new(21, 129),
+            max: Cell::new(31, 139),
+            zone,
+        })
+        .unwrap();
+        w.step();
+    };
+    square(&mut w, Some(Zone::Square));
+    // Kerb corners inside the block, north-west and south-east.
+    let (a, b): ([f32; 2], [f32; 2]) = (
+        [20.5 * 8.0 + 7.0, 128.5 * 8.0 + 7.0],
+        [32.5 * 8.0 - 7.0, 140.5 * 8.0 - 7.0],
+    );
+    let diagonal = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    let round = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
+    let mut net = walk::network(&w).expect("the network").clone();
+    let r = net.route(a, b, 2_000.0).expect("a way");
+    let deep = r.pts.windows(2).any(|l| {
+        let p = [(l[0][0] + l[1][0]) * 0.5, (l[0][1] + l[1][1]) * 0.5];
+        p[0] > 190.0 && p[0] < 240.0 && p[1] > 1050.0 && p[1] < 1100.0
+    });
+    assert!(
+        r.len < diagonal * 1.15 && deep,
+        "{:.0} m across ({diagonal:.0} m diagonal, {round:.0} round)",
+        r.len
+    );
+    square(&mut w, None);
+    let mut net = walk::network(&w).expect("the network").clone();
+    let r = net.route(a, b, 2_000.0).expect("a way");
+    assert!(r.len > round * 0.95, "{:.0} m without the square", r.len);
+}
+
+/// The European town's market square at midday: people cross it on their
+/// walks (legs of walks run over its cells, not only round its edge), and
+/// the visitors of the cafés and shops round it are out on it, sitting and
+/// standing, the same people from one moment to the next (#90).
+#[test]
+fn the_market_square_is_crossed_and_people_sit_on_it_at_midday() {
+    let mut w = World::new(9);
+    scenarios::prebuilt(&mut w, |w| {
+        assert!(scenarios::european(w).is_empty());
+    });
+    let until = 3 * DAY + 8 * HOUR - balance::START_TICK_OF_DAY as u64;
+    while w.time.tick < until {
+        w.step();
+    }
+    // The points just inside the square where its paths begin.
+    let inner: Vec<[f32; 2]> = walk::network(&w)
+        .expect("the network")
+        .edges()
+        .filter(|e| e.kind == walk::EdgeKind::Square)
+        .flat_map(|e| e.pts.clone())
+        .filter(|&p| {
+            zoning::cell_at(&w, p)
+                .and_then(|c| w.zoning.cell(c))
+                .is_some_and(|x| x.zone == Some(Zone::Square))
+        })
+        .collect();
+    assert!(inner.len() >= 10, "{} points on the square's paths", inner.len());
+    let mut crossing = std::collections::BTreeSet::new();
+    for _ in 0..6 * HOUR {
+        w.step();
+        for (&id, wk) in w.walking.walkers.iter() {
+            if wk
+                .route
+                .pts
+                .iter()
+                .any(|p| inner.iter().any(|q| geom::dist(*p, *q) < 0.01))
+            {
+                crossing.insert(id);
+            }
+        }
+    }
+    eprintln!("{} walks crossed the square", crossing.len());
+    assert!(crossing.len() >= 3, "{} walks crossed the square", crossing.len());
+    // Two in the afternoon.
+    let last = &walk::people_on_squares(&w);
+    let sitting = last.iter().filter(|p| p.sitting).count();
+    assert!(
+        last.len() >= 5 && sitting > 0,
+        "{} out on the square, {sitting} sitting",
+        last.len()
+    );
+    for p in last {
+        assert!(w.zoning.cell(p.cell).is_some_and(|x| x.zone == Some(Zone::Square)));
+        assert!(matches!(w.citizens[p.citizen].location, citizens::Location::In(b) if b == p.building));
+    }
+    // The same people a moment later (unless they left).
+    w.step();
+    let next = walk::people_on_squares(&w);
+    let kept = last
+        .iter()
+        .filter(|p| next.iter().any(|q| q.citizen == p.citizen && q.cell == p.cell))
+        .count();
+    assert!(kept * 10 >= last.len() * 9, "{kept} of {} still there", last.len());
 }

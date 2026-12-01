@@ -232,7 +232,7 @@ impl RingProblem {
 impl std::fmt::Display for RingProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RingProblem::TooFewArms => write!(f, "a roundabout needs three or more roads"),
+            RingProblem::TooFewArms => write!(f, "a roundabout needs two or more roads meeting: not at a dead end"),
             RingProblem::TooManyArms => write!(f, "too many roads meet here for a roundabout"),
             RingProblem::Highway => write!(f, "only a grand ring takes the highway"),
             RingProblem::AvenueOnMini => write!(f, "too small for an avenue"),

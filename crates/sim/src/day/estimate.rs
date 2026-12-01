@@ -23,7 +23,13 @@ pub(crate) fn expected_commute_ticks(world: &World, id: CitizenId) -> u64 {
             est.max(world.traffic.avg_commute_s * 0.75 * TICKS_PER_SECOND as f32)
         }
     };
-    (t * balance::COMMUTE_TIME_MARGIN).min(MAX_PLANNED_TRIP_H * balance::TICKS_PER_HOUR as f32) as u64
+    // Someone who rides to work plans by the ride (its walks are long on the clock), up to the longest ride.
+    let cap = if world.transit.riders.get(id).is_some() || world.transit.commuters.get(id).is_some() {
+        (balance::RIDE_MAX_S * TICKS_PER_SECOND as f32).max(MAX_PLANNED_TRIP_H * balance::TICKS_PER_HOUR as f32)
+    } else {
+        MAX_PLANNED_TRIP_H * balance::TICKS_PER_HOUR as f32
+    };
+    (t * balance::COMMUTE_TIME_MARGIN).min(cap) as u64
 }
 
 /// Estimated drive time between two points, vehicle seconds.

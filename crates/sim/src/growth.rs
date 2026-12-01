@@ -403,12 +403,12 @@ fn upgrade(world: &mut World, z: Zone) -> bool {
     // `land::level_allowed`): the land is weighed only for the ones looked at.
     let start = world.rng.below(full.len() as u32) as usize;
     let Some(id) = (0..full.len()).map(|k| full[(start + k) % full.len()]).find(|&id| {
-        crate::services::can_upgrade(world, id)
-            && crate::land::level_allowed(
-                z,
-                world.buildings[id].level + 1,
-                crate::land::building_desirability(world, id),
-            )
+        // (Services last: it reads the stations' reach.)
+        crate::land::level_allowed(
+            z,
+            world.buildings[id].level + 1,
+            crate::land::building_desirability(world, id),
+        ) && crate::services::can_upgrade(world, id)
     }) else {
         return false;
     };

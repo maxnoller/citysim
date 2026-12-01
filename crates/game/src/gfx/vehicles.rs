@@ -8,7 +8,10 @@
 //! * goods between the highway and the town (imports, exports): an
 //!   articulated lorry (curtain-side, box, tanker, flatbed, container);
 //!   goods inside the town: a rigid lorry (box, curtain-side, dropside) or a
-//!   panel van, by the class the simulation gives the trip.
+//!   panel van, by the class the simulation gives the trip;
+//! * the city's services: a fire engine, a police patrol car, an ambulance,
+//!   a refuse lorry (`service_gen`), their blue lights flashing while the
+//!   simulation says the siren is on (`Vehicle::siren`, `TAG_SIREN`).
 //!
 //! Each vehicle has a class in the simulation (`VehicleClass`: compact,
 //! car, estate, van, lorry, long lorry) with a body length the rules space it
@@ -44,7 +47,8 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use citysim_sim::Place;
 
 use super::building_gen::Lod;
-use super::city_material::TAG_BRAKE;
+use super::bus_gen;
+use super::city_material::{TAG_BRAKE, TAG_SIREN};
 use super::lorry_gen;
 use super::mesh_util::add_gpu;
 use super::motion::lerp_angle;
@@ -52,6 +56,7 @@ use super::noise::hash;
 use super::palette;
 use super::road_geom::ROAD_Y;
 use super::scene::{QualityApplied, WorldMaterials, drawn_quality};
+use super::service_gen;
 use super::vehicle_gen;
 use crate::shared::{
     CameraFollow, DrawnPoses, DrawnVehicle, FollowOn, GameSet, GraphicsQuality, RouteView, SimStep, SimWorld,
@@ -73,7 +78,7 @@ const NEAR_HYST: f32 = 8.0;
 const PLATES: u32 = 4;
 
 /// Distance up to which vehicles show their near model, per quality.
-fn near_distance(q: GraphicsQuality) -> f32 {
+pub(super) fn near_distance(q: GraphicsQuality) -> f32 {
     match q {
         GraphicsQuality::Low => 0.0,
         GraphicsQuality::Medium => 60.0,
@@ -81,21 +86,69 @@ fn near_distance(q: GraphicsQuality) -> f32 {
     }
 }
 
+/// The level of detail (0 near, 1 middle, 2 far) of a vehicle `d` metres
+/// from the camera that showed level `was`, near models up to `near_m`.
+pub(super) fn level_for(d: f32, was: usize, near_m: f32) -> usize {
+    let far = if was == 2 { d > LOD_NEAR } else { d > LOD_FAR };
+    let near = if was == 0 {
+        d < near_m + NEAR_HYST
+    } else {
+        d < near_m - NEAR_HYST
+    };
+    if far {
+        2
+    } else if near && near_m > 0.0 {
+        0
+    } else {
+        1
+    }
+}
+
 /// Which model a vehicle shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum VModel {
     /// A private car: body type, paint and which of its plates.
-    Car { shape: u8, paint: u8, plate: u8 },
+    Car {
+        shape: u8,
+        paint: u8,
+        plate: u8,
+    },
     /// A panel van in a firm's livery (deliveries, a van hired for a move):
     /// the livery and which of its firms (name and plates).
-    Van { livery: u8, firm: u8 },
+    Van {
+        livery: u8,
+        firm: u8,
+    },
     /// A removal van (livery).
     Mover(u8),
     /// A rigid lorry (body, livery).
-    Delivery { kind: u8, livery: u8 },
+    Delivery {
+        kind: u8,
+        livery: u8,
+    },
     /// An articulated lorry (trailer, livery), at the bus's length when
     /// `long`.
-    Lorry { kind: u8, livery: u8, long: bool },
+    Lorry {
+        kind: u8,
+        livery: u8,
+        long: bool,
+    },
+    /// A line's bus (`bus_gen`): articulated or not, the line number it
+    /// shows (only the near model draws it).
+    Bus {
+        artic: bool,
+        number: u16,
+    },
+    /// A line's tram (`tram_gen`), the line number it shows.
+    Tram {
+        number: u16,
+    },
+    /// The city's services (`service_gen`): a fire engine, a police patrol
+    /// car, an ambulance, a refuse lorry.
+    FireEngine,
+    PoliceCar,
+    Ambulance,
+    RefuseLorry,
 }
 
 impl VModel {
@@ -107,6 +160,25 @@ impl VModel {
             VModel::Delivery { .. } => (lorry_gen::TRUCK_LEN, lorry_gen::TRUCK_WIDTH),
             VModel::Lorry { long: false, .. } => (lorry_gen::LORRY_LEN, lorry_gen::LORRY_WIDTH),
             VModel::Lorry { long: true, .. } => (lorry_gen::BUS_LEN, lorry_gen::BUS_WIDTH),
+            VModel::Bus { artic: false, .. } => bus_gen::BUS_SIZE,
+            VModel::Bus { artic: true, .. } => bus_gen::ARTIC_SIZE,
+            VModel::Tram { .. } => super::tram_gen::TRAM_SIZE,
+            m => {
+                let [l, w] = m.service_class().map_or([0.0; 2], |c| c.dims());
+                (l, w)
+            }
+        }
+    }
+
+    /// The service class a service vehicle's model is drawn for.
+    pub fn service_class(self) -> Option<citysim_sim::VehicleClass> {
+        use citysim_sim::VehicleClass as C;
+        match self {
+            VModel::FireEngine => Some(C::FireEngine),
+            VModel::PoliceCar => Some(C::PoliceCar),
+            VModel::Ambulance => Some(C::Ambulance),
+            VModel::RefuseLorry => Some(C::RefuseLorry),
+            _ => None,
         }
     }
 
@@ -116,6 +188,8 @@ impl VModel {
         match self {
             VModel::Car { shape, paint, .. } => VModel::Car { shape, paint, plate: 0 },
             VModel::Van { livery, .. } => VModel::Van { livery, firm: 0 },
+            VModel::Bus { artic, .. } => VModel::Bus { artic, number: 0 },
+            VModel::Tram { .. } => VModel::Tram { number: 0 },
             m => m,
         }
     }
@@ -140,6 +214,12 @@ impl VModel {
                 let (len, w) = self.size();
                 lorry_gen::articulated(len, w, a, b, c, kind as u32, lod)
             }
+            VModel::Bus { artic, number } => bus_gen::bus_model(artic, number, lod),
+            VModel::Tram { number } => super::tram_gen::tram_model(number, lod),
+            VModel::FireEngine => service_gen::fire_engine(lod),
+            VModel::PoliceCar => service_gen::police_car(lod),
+            VModel::Ambulance => service_gen::ambulance(lod),
+            VModel::RefuseLorry => service_gen::refuse_lorry(lod),
         }
     }
 
@@ -184,8 +264,18 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
     let trip = world.traffic.trips.get(id);
     let h = hash(v.seed ^ 0x2C1B_3C6D);
     let household = trip.and_then(|t| household_seed(world, t)).unwrap_or(v.seed);
+    if let Some(m) = service_model(v.class) {
+        return m;
+    }
     match v.class {
-        C::LongLorry | C::Bus => {
+        C::Tram => VModel::Tram {
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
+        C::Bus | C::ArticBus => VModel::Bus {
+            artic: v.class == C::ArticBus,
+            number: citysim_sim::transit::bus_view(world, id).map_or(0, |b| b.number),
+        },
+        C::LongLorry => {
             // Exports leave in anything; imports come curtained, boxed or in
             // a container.
             let export = trip.is_some_and(|t| t.to == Place::Entry);
@@ -197,7 +287,7 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             VModel::Lorry {
                 kind: kind as u8,
                 livery: ((h / 8) as usize % lorry_gen::LORRY_LIVERIES.len()) as u8,
-                long: v.class == C::Bus,
+                long: false,
             }
         }
         C::Lorry => VModel::Delivery {
@@ -234,6 +324,18 @@ pub(super) fn model_for(world: &World, id: VehicleId, v: &Vehicle) -> VModel {
             Some((_, seed)) => car_for(class, seed),
             None => car_for(class, household),
         },
+    }
+}
+
+/// The model of a service vehicle's class (`None` for the others).
+pub(super) fn service_model(class: citysim_sim::VehicleClass) -> Option<VModel> {
+    use citysim_sim::VehicleClass as C;
+    match class {
+        C::FireEngine => Some(VModel::FireEngine),
+        C::PoliceCar => Some(VModel::PoliceCar),
+        C::Ambulance => Some(VModel::Ambulance),
+        C::RefuseLorry => Some(VModel::RefuseLorry),
+        _ => None,
     }
 }
 
@@ -293,6 +395,12 @@ impl VehicleModels {
         }
     }
 
+    /// The near, middle and distant meshes of `model`, built first if need be.
+    pub(super) fn meshes_of(&mut self, model: VModel, meshes: &mut Assets<Mesh>) -> [Handle<Mesh>; 3] {
+        self.prepare([model], meshes);
+        [0, 1, 2].map(|l| self.mesh(model, l))
+    }
+
     fn mesh(&self, model: VModel, level: usize) -> Handle<Mesh> {
         match level {
             0 => self.near[&model].clone(),
@@ -320,8 +428,10 @@ pub(super) struct VehicleVisual {
     /// Speed at the last sample, and whether the brake lights are on.
     speed: f32,
     brake: bool,
-    /// Brake state the entity's material shows.
-    shown_brake: Option<bool>,
+    /// A service vehicle on a call: its blue lights flash.
+    siren: bool,
+    /// The `MeshTag` the entity shows (brake lights, blue lights).
+    shown_tag: Option<u32>,
 }
 
 /// Brake lights: the sim's flag, or standing.
@@ -332,7 +442,7 @@ fn braking(v: &Vehicle) -> bool {
 impl VehicleVisual {
     fn new(world: &World, id: VehicleId, v: &Vehicle) -> Self {
         let model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         VehicleVisual {
             poses: [now; 3],
             shown: now,
@@ -342,7 +452,8 @@ impl VehicleVisual {
             lod: 1,
             speed: v.speed,
             brake: braking(v),
-            shown_brake: None,
+            siren: v.siren,
+            shown_tag: None,
         }
     }
 
@@ -353,13 +464,13 @@ impl VehicleVisual {
             *self = VehicleVisual {
                 lod: self.lod,
                 mesh_model: self.mesh_model,
-                shown_brake: self.shown_brake,
+                shown_tag: self.shown_tag,
                 ..VehicleVisual::new(world, id, v)
             };
             return;
         }
         self.model = model_for(world, id, v);
-        let now = place(world, v);
+        let now = place(world, id, v);
         self.speed = v.speed;
         if self.poses[2].0.distance(now.0) > TELEPORT_M {
             self.poses = [now; 3];
@@ -483,8 +594,8 @@ pub(super) struct VehicleEntities(pub HashMap<VehicleId, Entity>);
 
 /// Centre and heading of a vehicle's body: the simulation's body pose
 /// (`drive::body_pose`), the one rule for where a body is.
-fn place(world: &World, v: &Vehicle) -> (Vec2, f32) {
-    let (p, d) = citysim_sim::drive::body_pose(world, v);
+fn place(world: &World, id: VehicleId, v: &Vehicle) -> (Vec2, f32) {
+    let (p, d) = citysim_sim::drive::body_pose(world, id, v);
     (Vec2::from(p), d[1].atan2(d[0]))
 }
 
@@ -611,21 +722,7 @@ fn sync_vehicles(
     );
     let k = clock.k();
     let near_m = near_distance(drawn_quality(quality.0.as_deref(), *quality.1));
-    let level_at = |d: f32, was: usize| {
-        let far = if was == 2 { d > LOD_NEAR } else { d > LOD_FAR };
-        let near = if was == 0 {
-            d < near_m + NEAR_HYST
-        } else {
-            d < near_m - NEAR_HYST
-        };
-        if far {
-            2
-        } else if near && near_m > 0.0 {
-            0
-        } else {
-            1
-        }
-    };
+    let level_at = |d: f32, was: usize| level_for(d, was, near_m);
     // Models of new vehicles (and of trips that changed), built side by
     // side before they are needed.
     let now = (clock.newest, vehicles.len());
@@ -638,6 +735,7 @@ fn sync_vehicles(
             Some(&e) => {
                 if let Ok((mut vis, _, _, _)) = q.get_mut(e) {
                     vis.brake = braking(v);
+                    vis.siren = v.siren;
                 }
             }
             None => {
@@ -661,11 +759,12 @@ fn sync_vehicles(
         }
     }
     for (mut vis, mut t, mut mesh, mut tag) in &mut q {
-        if vis.shown_brake != Some(vis.brake) {
-            vis.shown_brake = Some(vis.brake);
+        let want = if vis.brake { TAG_BRAKE } else { 0 } | if vis.siren { TAG_SIREN } else { 0 };
+        if vis.shown_tag != Some(want) {
+            vis.shown_tag = Some(want);
             // A tag, not a second material: swapping materials would make
             // the renderer re-specialise the car.
-            *tag = MeshTag::new(if vis.brake { TAG_BRAKE } else { 0 });
+            *tag = MeshTag::new(want);
         }
         let (p, h) = vis.pose_at(k);
         vis.shown = (p, h);
@@ -775,7 +874,7 @@ mod tests {
         v.progress = 10.0;
         let (pa, pb) = w.roads.segment_ends(s);
         let dir = (Vec2::from(pb) - Vec2::from(pa)).normalize();
-        let (p, h) = place(&w, &v);
+        let (p, h) = place(&w, VehicleId::default(), &v);
         let on_line = Vec2::from(pa) + dir * 8.0;
         let side = p - on_line;
         assert!(side.dot(Vec2::new(-dir.y, dir.x)) > 1.0, "{side}");
@@ -797,7 +896,7 @@ mod tests {
                 .iter()
                 .map(|(id, v)| {
                     let (l, w) = model_for(world, id, v).size();
-                    let (p, h) = place(world, v);
+                    let (p, h) = place(world, id, v);
                     (id, (p, h, l * 0.5, w * 0.5))
                 })
                 .collect();

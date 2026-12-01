@@ -58,6 +58,8 @@ pub enum Damage {
     Fields,
     /// City services and placed buildings (block 16).
     Services,
+    /// Public transport: stops, lines, their vehicles and riders (block 18).
+    Transit,
 }
 
 impl Corruption {
@@ -84,6 +86,7 @@ impl fmt::Display for Damage {
             Damage::Economy => "the money or the clock",
             Damage::Fields => "the air, noise and land values",
             Damage::Services => "the city services",
+            Damage::Transit => "the public transport",
         })
     }
 }
@@ -594,7 +597,8 @@ pub(crate) fn rings(
     part: SavePart,
 ) -> Result<(), Corruption> {
     for &(n, _) in rings {
-        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 3) || w.traffic.junction_states.get(n).is_none() {
+        // (A ring fits where two roads join, #135.)
+        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 2) || w.traffic.junction_states.get(n).is_none() {
             return Err(Corruption::new(part, Damage::Roundabouts, format!("a ring at {n:?}")));
         }
     }
@@ -644,6 +648,110 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
         if !all.iter().all(|&v| ok(v)) {
             return bad("a network figure out of range".into());
         }
+    }
+    Ok(())
+}
+
+/// Fire, police and health of extension block 21: references to buildings
+/// and citizens that exist (calls at buildings gone since are dropped by
+/// the step; runs' stations and targets are looked up), numbers in range,
+/// no more records than the town could hold.
+pub(crate) fn civic(w: &World, c: &crate::services::civic::CivicSave, part: SavePart) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Services, d));
+    let nb = w.buildings.slot_count() + 1;
+    let nc = w.citizens.slot_count() + 1;
+    if c.incidents.len() > 4 * nb || c.runs.len() > 64 * nb || c.sick.len() > nc || c.damaged.len() > nb {
+        return bad("more fire, police and health records than the town holds".into());
+    }
+    if c.ruins.len() > 4 * nb || c.crime.len() > 1_000_000 || c.stations.len() > nb {
+        return bad("more ruins or crime than the town holds".into());
+    }
+    let ok = |x: f32| x.is_finite() && (0.0..1.0e7).contains(&x);
+    let now = w.time.tick;
+    for (_, i) in &c.incidents {
+        if !w.buildings.contains_key(i.building) || !i.at.iter().all(|v| v.is_finite()) || i.started > now {
+            return bad(format!("a call at {:?} out of range", i.building));
+        }
+    }
+    for (_, r) in &c.runs {
+        if !ok(r.estimate_s) || !ok(r.free_s) || r.dispatched > now || r.requested > now {
+            return bad("a run's figures out of range".into());
+        }
+        if !r.service.is_emergency() {
+            return bad(format!("a run of {:?}", r.service));
+        }
+        let far = now.saturating_add(400 * crate::balance::TICKS_PER_DAY as u64);
+        if let crate::services::RunStage::Working { until } | crate::services::RunStage::Away { until, .. } = r.stage
+            && until > far
+        {
+            return bad("a run that never ends".into());
+        }
+        if let Some(v) = r.vehicle
+            && !w.vehicles.contains_key(v)
+        {
+            return bad(format!("a run's vehicle {v:?} is missing"));
+        }
+    }
+    for (_, l) in &c.stations {
+        let [lo, hi] = crate::balance::COVER_SLOWDOWN_RANGE;
+        if !ok(l.response_s) || !(lo..=hi).contains(&l.slowdown) || l.in_time > l.calls {
+            return bad("a station's record out of range".into());
+        }
+    }
+    if c.crime.iter().any(|(_, v)| !ok(*v))
+        || c.owed.iter().any(|v| !(0.0..=64.0).contains(v))
+        || c.today
+            .response_s
+            .iter()
+            .chain(&c.yesterday.response_s)
+            .any(|&v| !ok(v))
+    {
+        return bad("crime or a day's figures out of range".into());
+    }
+    for r in &c.ruins {
+        if !r.footprint.center.iter().all(|v| v.is_finite()) || r.footprint.size.contains(&0) {
+            return bad("a ruin out of range".into());
+        }
+    }
+    Ok(())
+}
+
+/// Refuse of extension block 21: sane counts, numbers in range, the
+/// rounds' depots and vehicles there.
+pub(crate) fn waste(w: &World, x: &crate::services::waste::WasteSave, part: SavePart) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Services, d));
+    let nb = w.buildings.slot_count() + 1;
+    if x.seg_last.len() > w.roads.segments.slot_count() + 4096 || x.rounds.len() > 64 * nb || x.grid.len() > 1_000_000 {
+        return bad("more refuse records than the town holds".into());
+    }
+    let now = w.time.tick;
+    let ok = |v: f32| v.is_finite() && (0.0..1.0e9).contains(&v);
+    if x.seg_last.iter().any(|&(_, t)| t > now) || x.epoch > now {
+        return bad("a street emptied in the future".into());
+    }
+    for (_, r) in &x.rounds {
+        if !ok(r.load) || r.started > now || r.requested > now || !r.at.iter().all(|v| v.is_finite()) {
+            return bad("a round's figures out of range".into());
+        }
+        if r.stops.len() > 64 {
+            return bad("a round of too many stops".into());
+        }
+        if let Some(v) = r.vehicle
+            && !w.vehicles.contains_key(v)
+        {
+            return bad(format!("a round's lorry {v:?} is missing"));
+        }
+    }
+    if x.filled.iter().chain(&x.bunker).chain(&x.taken).any(|(_, v)| !ok(*v)) || x.grid.iter().any(|(_, v)| !ok(*v)) {
+        return bad("a tip's or the grid's figures out of range".into());
+    }
+    let day = [x.today, x.yesterday];
+    if day.iter().any(|d| {
+        ![d.collected, d.buried, d.burnt, d.recycled, d.exported, d.export_cost]
+            .iter()
+            .all(|&v| ok(v))
+    }) {
+        return bad("a day's refuse out of range".into());
     }
     Ok(())
 }
@@ -749,6 +857,139 @@ pub(crate) fn redo(
         .any(|(lo, hi)| !near_map(w.map, *lo) || !near_map(w.map, *hi))
     {
         return bad("off the map");
+    }
+    Ok(())
+}
+
+/// Public transport as block 18 holds it, before it is put in: every stop on a road, every line's stops and plan
+/// consistent, its numbers in range, every line vehicle a vehicle, every rider a citizen on the way, every queue and
+/// load naming riders.
+pub(crate) fn transit(
+    w: &World,
+    t: &crate::transit::Transit,
+    rides: &[(crate::CitizenId, Option<u64>, Option<crate::VehicleId>)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Transit, d));
+    let near = |p: [f32; 2]| {
+        p.iter()
+            .all(|v| v.is_finite() && (-1000.0..=w.map.size_m() + 1000.0).contains(v))
+    };
+    if t.stops.len() > crate::balance::MAX_STOPS * 2 || t.lines.len() > 4096 {
+        return bad(format!("{} stops, {} lines", t.stops.len(), t.lines.len()));
+    }
+    for (id, s) in t.stops.iter() {
+        let Some(seg) = w.roads.segments.get(s.segment) else {
+            return bad(format!("stop {id:?} on a road that is not there"));
+        };
+        if !near(s.pos) || !s.from_a.is_finite() || s.from_a < -1.0 || s.from_a > seg.length + 1.0 {
+            return bad(format!("stop {id:?} at {:?} / {}", s.pos, s.from_a));
+        }
+        if s.queue.len() > 100_000 {
+            return bad(format!("stop {id:?}: {} waiting", s.queue.len()));
+        }
+        for q in &s.queue {
+            if !t
+                .riders
+                .get(q.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Waiting && r.at == Some(id))
+            {
+                return bad(format!("stop {id:?}: {:?} waits but is not a rider waiting", q.who));
+            }
+        }
+    }
+    for (id, l) in t.lines.iter() {
+        let p = &l.plan;
+        if l.vehicles > crate::balance::MAX_LINE_VEHICLES
+            || l.fare > crate::balance::MAX_FARE_CENTS
+            || l.colour >= crate::transit::LINE_COLOURS
+            || l.points.len() > crate::balance::MAX_LINE_STOPS * 2
+        {
+            return bad(format!("line {id:?}: out of range"));
+        }
+        if p.legs.len() != p.calls.len() || p.at_s.len() != p.calls.len() || !p.cycle_s.is_finite() || p.cycle_s < 0.0 {
+            return bad(format!(
+                "line {id:?}: plan of {} calls, {} legs",
+                p.calls.len(),
+                p.legs.len()
+            ));
+        }
+        if p.cut.iter().any(|&c| c as usize >= p.legs.len().max(1)) {
+            return bad(format!("line {id:?}: cut leg out of range"));
+        }
+        for pt in &l.points {
+            match *pt {
+                crate::transit::LinePoint::Stop(s) if !t.stops.contains_key(s) => {
+                    return bad(format!("line {id:?} calls at a stop that is not there"));
+                }
+                crate::transit::LinePoint::Via(v) if !near(v) => return bad(format!("line {id:?}: via {v:?}")),
+                _ => {}
+            }
+        }
+        // (A cut line keeps the plan it had, calls at stops lost with their
+        // road included, until it can be planned again.)
+        for c in &p.calls {
+            if !t.stops.contains_key(c.stop) && p.cut.is_empty() {
+                return bad(format!("line {id:?}: a call at a stop that is not there"));
+            }
+        }
+        for (k, leg) in p.legs.iter().enumerate() {
+            if !p.cut.contains(&(k as u16)) && leg.route.iter().any(|s| !w.roads.segments.contains_key(*s)) {
+                return bad(format!("line {id:?}: leg {k} over a road that is not there"));
+            }
+            if !leg.length.is_finite() || !leg.run_s.is_finite() || leg.route.len() > w.roads.segments.len() + 1 {
+                return bad(format!("line {id:?}: leg {k}"));
+            }
+        }
+        if p.at_s.iter().any(|x| !x.is_finite()) {
+            return bad(format!("line {id:?}: timetable"));
+        }
+    }
+    for (v, b) in t.buses.iter() {
+        if !w.vehicles.contains_key(v) || !w.traffic.trips.get(v).is_some() {
+            return bad(format!("line vehicle {v:?} is not on the road"));
+        }
+        match t.lines.get(b.line) {
+            Some(l) if (b.call as usize) < l.plan.calls.len().max(1) => {}
+            None if b.state == crate::transit::BusState::ToDepot => {}
+            _ => return bad(format!("line vehicle {v:?}: line or call")),
+        }
+        for a in &b.aboard {
+            if !t
+                .riders
+                .get(a.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Riding(v))
+            {
+                return bad(format!("line vehicle {v:?}: {:?} aboard is not riding it", a.who));
+            }
+        }
+    }
+    for (c, r) in t.riders.iter() {
+        // (The destination may be gone, demolished under way: on arrival they go home, as from any journey.)
+        if !w.citizens.contains_key(c) {
+            return bad(format!("rider {c:?}: no such citizen"));
+        }
+        if r.legs.is_empty() || r.legs.len() > 2 || r.leg as usize >= r.legs.len() {
+            return bad(format!("rider {c:?}: legs"));
+        }
+        for l in &r.legs {
+            let Some(line) = t.lines.get(l.line) else {
+                return bad(format!("rider {c:?}: a line that is not there"));
+            };
+            if l.board as usize >= line.plan.calls.len() || l.alight as usize >= line.plan.calls.len() {
+                return bad(format!("rider {c:?}: a call that is not there"));
+            }
+        }
+        if let crate::transit::RideStage::Riding(v) = r.stage
+            && !t.buses.get(v).is_some_and(|b| b.aboard.iter().any(|a| a.who == c))
+        {
+            return bad(format!("rider {c:?}: not aboard {v:?}"));
+        }
+    }
+    for &(c, _, v) in rides {
+        if !w.citizens.contains_key(c) || v.is_some_and(|v| !w.vehicles.contains_key(v)) {
+            return bad(format!("ride of {c:?}"));
+        }
     }
     Ok(())
 }

@@ -79,6 +79,16 @@ pub fn base(kind: usize) -> World {
     }
     assert!(w.stats.population > 100, "{}", w.stats.population);
     w.economy.money = 5_000_000;
+    // A depot and a line, so road edits meet stops and routes.
+    assert!(scenarios::transit::ensure_depot(&mut w), "a depot");
+    w.cache_roads();
+    let stops = scenarios::transit::stop_places(&w, 60.0);
+    let line = scenarios::transit::draw_line(&mut w, &stops[..stops.len().min(5)]);
+    assert!(line.is_some(), "a line over {} places", stops.len());
+    for _ in 0..HOUR {
+        w.step();
+    }
+    w.economy.money = 5_000_000;
     w
 }
 
@@ -129,7 +139,7 @@ pub fn segment(w: &World, r: &mut ActionRng) -> Option<SegmentId> {
         .roads
         .segments
         .iter()
-        .filter(|(_, s)| s.kind != RoadKind::Highway)
+        .filter(|&(k, _)| !w.roads.is_stub(k))
         .map(|(k, _)| k)
         .collect();
     (!ss.is_empty()).then(|| ss[r.below(ss.len())])
@@ -177,10 +187,14 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
         } else {
             Curve::straight(a, b)
         };
-        let kind = match r.below(8) {
+        // (Now and then a ramp or the highway built on, #115: refused
+        // unless they meet the highway as they must.)
+        let kind = match r.below(10) {
             0 | 1 => RoadKind::Avenue,
             2 => RoadKind::Narrow,
             3 => RoadKind::Pedestrian,
+            8 => RoadKind::Ramp,
+            9 => RoadKind::Highway,
             _ => RoadKind::Street,
         };
         return Some(Command::Clearing(Box::new(Command::BuildCurve { curve, kind })));
@@ -230,8 +244,16 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
         .filter(|(_, n)| n.segments.len() >= 3)
         .map(|(k, _)| k)
         .collect();
-    if roll < 0.73 && !junctions.is_empty() {
-        let n = junctions[r.below(junctions.len())];
+    // Rings also where two roads join (#135).
+    let joints: Vec<NodeId> = w
+        .roads
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.segments.len() >= 2)
+        .map(|(k, _)| k)
+        .collect();
+    if roll < 0.73 && !joints.is_empty() {
+        let n = joints[r.below(joints.len())];
         let has = junction::junction(w, n).and_then(|j| j.ring);
         let size = if has.is_some() && r.chance(0.6) {
             None
@@ -248,6 +270,9 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
             JunctionSetting::Priority,
         ][r.below(3)];
         return Some(Command::SetNodeControl { node: n, control });
+    }
+    if (0.86..0.93).contains(&roll) {
+        return transit_command(w, r);
     }
     if roll < 0.86 {
         // A building of the catalogue placed where the tool would put it.
@@ -278,4 +303,86 @@ pub fn command(w: &World, r: &mut ActionRng) -> Option<Command> {
         quad: quad_around(p, r),
         zone,
     })
+}
+
+/// A line command: a new line over a few points, a line's route anew, its service, a bay, a line removed.
+pub fn transit_command(w: &World, r: &mut ActionRng) -> Option<Command> {
+    use citysim_sim::transit::{Fleet, PointRef, StopRef, TrackKind, TransitCommand as T};
+    let lines: Vec<LineId> = w.transit.lines.keys().collect();
+    let stops: Vec<StopId> = w.transit.stops.keys().collect();
+    let pick_line = |r: &mut ActionRng| (!lines.is_empty()).then(|| lines[r.below(lines.len())]);
+    let points = |r: &mut ActionRng| -> Vec<PointRef> {
+        (0..2 + r.below(3))
+            .map(|_| {
+                if !stops.is_empty() && r.chance(0.3) {
+                    PointRef::Stop(StopRef::At(stops[r.below(stops.len())]))
+                } else if r.chance(0.15) {
+                    PointRef::Via(point(w, r))
+                } else {
+                    let p = match segment(w, r) {
+                        Some(s) => {
+                            let seg = &w.roads.segments[s];
+                            seg.pose(seg.length * (0.25 + 0.5 * r.f()), 0.0).pos
+                        }
+                        None => point(w, r),
+                    };
+                    PointRef::Stop(StopRef::New {
+                        pos: p,
+                        bay: r.chance(0.5),
+                    })
+                }
+            })
+            .collect()
+    };
+    let road_points = |r: &mut ActionRng| -> Vec<[f32; 2]> {
+        (0..2 + r.below(2))
+            .map(|_| match segment(w, r) {
+                Some(s) => {
+                    let seg = &w.roads.segments[s];
+                    seg.pose(seg.length * r.f(), 0.0).pos
+                }
+                None => point(w, r),
+            })
+            .collect()
+    };
+    Some(Command::Transit(match r.below(8) {
+        0 | 1 => T::SetLine {
+            line: None,
+            points: points(r),
+            looped: r.chance(0.4),
+            fleet: Fleet::Bus,
+        },
+        2 => T::SetLine {
+            line: Some(pick_line(r)?),
+            points: points(r),
+            looped: r.chance(0.4),
+            fleet: Fleet::Bus,
+        },
+        6 => T::LayTrack {
+            points: road_points(r),
+            kind: match r.below(3) {
+                0 => None,
+                1 => Some(TrackKind::Street),
+                _ => Some(TrackKind::Reserved),
+            },
+        },
+        7 => T::SetLine {
+            line: None,
+            points: points(r),
+            looped: r.chance(0.4),
+            fleet: Fleet::Tram,
+        },
+        3 => T::SetService {
+            line: pick_line(r)?,
+            vehicles: r.below(6) as u8,
+            fare: (r.below(5) * 50) as u16,
+            fleet: if r.chance(0.5) { Fleet::Bus } else { Fleet::Articulated },
+            colour: r.below(12) as u8,
+        },
+        4 if !stops.is_empty() => T::SetBay {
+            stop: stops[r.below(stops.len())],
+            bay: r.chance(0.5),
+        },
+        _ => T::RemoveLine { line: pick_line(r)? },
+    }))
 }

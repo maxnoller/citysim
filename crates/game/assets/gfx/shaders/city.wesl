@@ -35,6 +35,18 @@ struct CityParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<storage, read> city: CityParams;
 
+// The brown-out grid after the people's colours (`city_material::BROWNOUT_AT`, 32 m cells, 64 a side, four to a
+// vec4): 1 where the street lamps and lit signs are dark for want of power.
+fn brownout_at(xz: vec2<f32>) -> f32 {
+    let c = vec2<i32>(floor(xz / 32.0));
+    if c.x < 0 || c.y < 0 || c.x >= 64 || c.y >= 64 {
+        return 0.0;
+    }
+    let i = u32(c.y * 64 + c.x);
+    let v = city.people[40u + i / 4u];
+    return v[i % 4u];
+}
+
 fn hash21(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));
     q = q + dot(q, q + 45.32);
@@ -589,6 +601,33 @@ fn fragment(
         glow = base * (2.2 * city.night);
     } else if kind == 6u {
         glow = base * 5.0;
+    } else if kind == 14u || kind == 16u {
+        // A service vehicle's lights (`Glow::Beacon`, `AmberBeacon`): coloured
+        // glass, flashing two by two (`uv.y` the lamp's phase) while its
+        // `MeshTag` has `TAG_SIREN` (bit 2), by day as by night.
+        let on = f32((get_tag(in.instance_index) >> 2u) & 1u);
+        let f = fract(globals.time * 1.7 + in.uv.y);
+        let flash = max(1.0 - smoothstep(0.0, 0.09, abs(f - 0.06)), 1.0 - smoothstep(0.0, 0.09, abs(f - 0.26)));
+        var hue = vec3<f32>(0.12, 0.32, 1.0);
+        if kind == 16u {
+            // Amber: a steady turning beacon rather than a double flash.
+            hue = vec3<f32>(1.0, 0.52, 0.08);
+        }
+        let lit = on * select(flash, 0.35 + 0.65 * smoothstep(0.2, 0.5, abs(fract(globals.time * 1.3 + in.uv.y) - 0.5) * 2.0), kind == 16u);
+        glow = hue * (16.0 * lit) + base * (0.25 * city.night * on);
+        pbr_input.material.base_color = vec4<f32>(mix(base, vec3<f32>(1.0), 0.6 * lit), 1.0);
+    } else if kind == 15u {
+        // Flames (`Glow::Flame`): their own colour, flickering in bands that
+        // rise through them.
+        let o = get_world_from_local(in.instance_index)[3].xyz;
+        let n = vnoise(vec2<f32>((wp.x + wp.z) * 0.9, wp.y * 1.3 - globals.time * 5.0) + o.xz);
+        let k = 0.55 + 0.9 * n;
+        glow = base * (6.0 * k);
+    } else if kind == 17u {
+        // A street lamp's light pool (`Glow::Pool`, additive): warm light by the night, none in a brown-out.
+        glow = base * vec3<f32>(1.0, 0.72, 0.4) * (0.42 * city.night * (1.0 - brownout_at(wp.xz)));
+        pbr_input.material.base_color = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        pbr_input.material.reflectance = vec3<f32>(0.0);
     } else if kind == 25u || kind == 26u {
         let col = asphalt_color(base, wp, cu, ca, kind == 26u, fcu, fca, near);
         pbr_input.material.base_color = vec4<f32>(col, 1.0);
@@ -661,6 +700,29 @@ fn fragment(
     // its windows, shop fronts, signs and lamps stay dark.
     if kind == 1u || kind == 2u || kind == 5u || kind == 7u || kind == 9u {
         glow = glow * (1.0 - f32((get_tag(in.instance_index) >> 1u) & 1u));
+    }
+    // Street lamps and lit signs in a brown-out (`city_material::BrownoutGrid`).
+    if kind == 2u || kind == 5u {
+        glow = glow * (1.0 - brownout_at(wp.xz));
+    }
+    // A building a fire damaged (`MeshTag` bit 20, `city_material::TAG_SCORCHED`): soot over its walls and roof,
+    // heavier higher up and in streaks above the windows, the windows black and never lit.
+    if (kind < 10u || kind > 16u) && ((get_tag(in.instance_index) >> 20u) & 1u) == 1u {
+        let o = get_world_from_local(in.instance_index)[3].xyz;
+        let up = clamp((wp.y - o.y - 1.0) / 7.0, 0.0, 1.0);
+        let streak = vnoise(vec2<f32>((wp.x + wp.z) * 1.7, wp.y * 0.25));
+        let blot = vnoise(wp.xz * 0.35 + vec2<f32>(wp.y * 0.2, 3.0));
+        let soot = clamp(0.25 + 0.6 * up + 0.5 * streak * up + 0.4 * blot - 0.2, 0.0, 0.92);
+        let charred = vec3<f32>(0.05, 0.045, 0.04);
+        let b = pbr_input.material.base_color.rgb;
+        var k = soot;
+        if kind == 1u || kind == 7u {
+            k = 0.95;
+        }
+        pbr_input.material.base_color = vec4<f32>(mix(b, charred, k), 1.0);
+        if kind == 1u || kind == 2u || kind == 5u || kind == 7u || kind == 9u {
+            glow = vec3<f32>(0.0);
+        }
     }
     pbr_input.material.emissive = vec4<f32>(glow, 0.0);
 

@@ -324,14 +324,17 @@ pub(crate) fn warm_tables(states: &crate::side::SideTable<NodeId, JunctionState>
 #[derive(Debug, Clone, Default)]
 pub struct Pairs {
     due: bool,
+    /// Which arms are a pedestrian street's way (`build_tables`).
+    ways: Vec<bool>,
     tables: [std::sync::OnceLock<TierTable>; 9],
 }
 
 impl Pairs {
     /// Tables to be worked out from the movements when asked for.
-    pub(crate) fn due() -> Pairs {
+    pub(crate) fn due(ways: Vec<bool>) -> Pairs {
         Pairs {
             due: true,
+            ways,
             tables: Default::default(),
         }
     }
@@ -351,7 +354,7 @@ impl Pairs {
         }
         let (ta, tb) = ((k / 3) as u8, (k % 3) as u8);
         let (lo, hi) = (ta.min(tb), ta.max(tb));
-        let (x, y) = tier_tables(movements, lo, hi);
+        let (x, y) = tier_tables(movements, &self.ways, lo, hi);
         let _ = self.tables[(hi * 3 + lo) as usize].set(y);
         let _ = self.tables[(lo * 3 + hi) as usize].set(x);
         self.tables[k].get()
@@ -413,7 +416,8 @@ impl JunctionState {
     pub(crate) fn ensure_clear(&mut self) {
         if self.clear_after.pairs.is_empty() && !self.movements.is_empty() && self.ring.is_none() {
             // The conflicts follow the movements (as built, not as saved).
-            self.clear_after.pairs = Pairs::due();
+            let ways: Vec<bool> = self.arms.iter().map(|a| a.kind.pedestrian()).collect();
+            self.clear_after.pairs = Pairs::due(ways);
             self.conflicts = Vec::new();
         }
         self.ensure_waits();

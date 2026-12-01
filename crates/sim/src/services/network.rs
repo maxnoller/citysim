@@ -46,7 +46,7 @@ pub(crate) struct Net {
     pub(crate) node_comp: Vec<u32>,
     entry_comp: u32,
     /// Road connection of each building (by slot).
-    pub(crate) links: BTreeMap<BuildingId, Link>,
+    pub(crate) links: crate::side::SideTable<BuildingId, Link>,
     /// Per networked service: road distance of each node (by slot) from the
     /// nearest provider.
     pub(crate) dist: [Vec<f32>; 3],
@@ -84,7 +84,7 @@ impl Net {
     /// Is `b`'s road connection on a network that has a provider of `s` (or
     /// the highway connection)?
     pub(crate) fn reaches(&self, b: BuildingId, s: Service) -> bool {
-        let Some(l) = self.links.get(&b) else {
+        let Some(l) = self.links.get(b) else {
             return false;
         };
         let k = s.index();
@@ -97,9 +97,18 @@ impl Net {
         self.node_comp.get(key_index(seg.a)).copied().filter(|&c| c != NONE)
     }
 
+    /// `b`'s road connection, when worked out for these roads and where
+    /// its drive is now (else `None`: find it).
+    pub(crate) fn fresh_link(&self, roads_version: u64, b: BuildingId, at: [f32; 2]) -> Option<(SegmentId, f32)> {
+        if !self.built || self.roads_version != roads_version {
+            return None;
+        }
+        self.links.get(b).filter(|l| l.at == at).map(|l| (l.segment, l.from_a))
+    }
+
     /// Does `b` have a road connection?
     pub(crate) fn linked(&self, b: BuildingId) -> bool {
-        self.links.contains_key(&b)
+        self.links.get(b).is_some()
     }
 }
 
@@ -276,7 +285,7 @@ impl Net {
     }
 
     fn drop_link(&mut self, id: BuildingId) {
-        let Some(l) = self.links.remove(&id) else { return };
+        let Some(l) = self.links.remove(id) else { return };
         let k = link_bucket(l.at);
         if let Some(v) = self.link_at.get_mut(&k) {
             v.retain(|&x| x != id);
@@ -299,7 +308,7 @@ impl Net {
         if !effects::consumes(b, Service::NETWORKED[k]) {
             return None;
         }
-        Some(match self.links.get(&id) {
+        Some(match self.links.get(id) {
             Some(l) => {
                 let d = ends(world, l.segment, l.from_a)
                     .into_iter()
@@ -320,7 +329,7 @@ impl Net {
             self.providers[k].clear();
             for &(id, f) in &self.placed {
                 if f.spec().provides.is_some_and(|p| p.0 == s)
-                    && let Some(l) = self.links.get(&id)
+                    && let Some(l) = self.links.get(id)
                 {
                     self.providers[k].push((id, l.comp));
                     sources.extend(ends(world, l.segment, l.from_a).into_iter().flatten());
@@ -459,7 +468,7 @@ fn local(world: &World, net: &mut Net, dirty: &[crate::changes::Dirty; 3]) -> bo
     }
     look.retain(|&id| {
         let p = world.buildings.get(id).map(super::drive_point);
-        let at = net.links.get(&id).map(|l| l.at);
+        let at = net.links.get(id).map(|l| l.at);
         let near = |p: [f32; 2]| {
             boxes
                 .iter()
@@ -604,12 +613,13 @@ pub(crate) fn check(world: &World) -> Result<(), String> {
         let diff = f
             .links
             .iter()
-            .find(|(k, v)| net.links.get(k) != Some(v))
+            .find(|&(k, v)| net.links.get(k) != Some(v))
             .map(|(k, v)| format!("{k:?}: kept {:?}, afresh {v:?}", net.links.get(k)))
             .or_else(|| {
                 net.links
-                    .keys()
-                    .find(|k| !f.links.contains_key(k))
+                    .iter()
+                    .map(|(k, _)| k)
+                    .find(|&k| f.links.get(k).is_none())
                     .map(|k| format!("{k:?} kept, none afresh"))
             });
         return Err(format!("services: links differ ({})", diff.unwrap_or_default()));
@@ -669,7 +679,7 @@ pub(crate) fn round(world: &mut World) {
         let mut by_comp: BTreeMap<u32, Vec<Source>> = BTreeMap::new();
         for &(id, comp) in &net.providers[k] {
             let b = &world.buildings[id];
-            let available = effects::available(world, b, s, hour, lack.get(&id).copied().unwrap_or_default());
+            let available = effects::available(world, id, b, s, hour, lack.get(&id).copied().unwrap_or_default());
             let spec = b.placed.map(|p| p.spec());
             let dirty = s == Service::Water
                 && spec.is_some_and(|sp| sp.site == super::Site::River)

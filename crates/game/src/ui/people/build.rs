@@ -16,6 +16,10 @@ pub fn person_position(world: &World, id: CitizenId) -> Option<[f32; 2]> {
     {
         return Some(p);
     }
+    // On a bus or at a stop.
+    if let Some(p) = citysim_sim::transit::where_is(world, id) {
+        return Some(p);
+    }
     let v = inspect::citizen(world, id)?;
     if let Some(t) = v.trip {
         return match t.vehicle.and_then(|c| world.vehicles.get(c)) {
@@ -41,6 +45,9 @@ pub(super) fn unseen_words(t: &inspect::TripView) -> &'static str {
              by now"
         }
         TravelMode::NoCar => "Without a car they go by lift or bus: the marker shows where they should be by now",
+        TravelMode::Transit => {
+            "Walking to or from a stop where the map shows nobody: the marker shows where they should be by now"
+        }
         _ => {
             "Off screen: the map shows up to 125 cars per 1,000 residents, the rest drive in the same traffic. The \
              marker shows where they should be by now"
@@ -81,6 +88,7 @@ pub(super) fn doing(world: &World, id: CitizenId) -> (String, String) {
                 TravelMode::Passenger => "Riding",
                 TravelMode::NoCar => "Getting a lift",
                 TravelMode::Walking => "Walking",
+                TravelMode::Transit => "By bus",
             };
             format!(
                 "{how} {} · {} so far",
@@ -158,6 +166,7 @@ pub(super) fn trip_bar(world: &World, t: &inspect::TripView, who: Option<Citizen
         TravelMode::Passenger => "Riding",
         TravelMode::NoCar => "Getting a lift",
         TravelMode::Walking => "Walking",
+        TravelMode::Transit => "By bus",
     };
     let done = now.saturating_sub(t.departed_tick);
     let late = now > t.expected_tick;
@@ -225,7 +234,10 @@ pub(super) fn route_section(
     let to = dest
         .building
         .map_or("The highway".to_string(), |b| building_name(world, b));
-    let km = (!r.points.is_empty()).then(|| crate::ui::readout::metres(crate::ui::route::path_length(&r.points)));
+    // (No length when nothing is drawn: a bus rider's way is the line's.)
+    let km = Some(crate::ui::route::path_length(&r.points))
+        .filter(|&m| m >= 1.0)
+        .map(crate::ui::readout::metres);
     let mut sec;
     match (trip, r.state) {
         (Some(t), _) => {
@@ -329,7 +341,8 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         ..Default::default()
     };
     // Now and next.
-    let (now, next) = doing(world, id);
+    // (A patient's call or ride comes before their day.)
+    let (now, next) = care_now(world, id).map_or_else(|| doing(world, id), |n| (n, String::new()));
     let mut sec = Section::new("Now");
     sec.line("", now, Tone::Normal);
     if !next.is_empty() {
@@ -339,7 +352,9 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
         // (On foot to or from their car, or about to pull out: on the map.)
         let car_steps = citysim_sim::parking::stage(world, id)
             .is_some_and(|s| s != citysim_sim::parking::CarStage::Driving)
-            || citysim_sim::walk::walker_of(world, id).is_some();
+            || citysim_sim::walk::walker_of(world, id).is_some()
+            // (On a bus, or waiting at a stop: on the map.)
+            || citysim_sim::transit::where_is(world, id).is_some();
         if trip_unseen(world, &t) && !car_steps {
             sec.line("", unseen_words(&t), Tone::Muted);
         }
@@ -355,7 +370,12 @@ pub fn person_sheet(world: &World, id: CitizenId, routes: &mut crate::ui::route:
     {
         sec.link("At", building_name(world, b), Target::Place(b));
     }
+    sick_lines(world, id, &mut sec);
     s.sections.push(sec);
+    // A trip by bus: its rides, the one under way.
+    if let Some(sec) = ride_section(world, id) {
+        s.sections.push(sec);
+    }
     // The trip on the map: where to, why, how far and how long.
     if let Some(sec) = route_section(world, id, v.trip.as_ref(), s.trip.as_ref(), routes) {
         s.sections.push(sec);
@@ -495,7 +515,10 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     let v = services::facility_view(world, id)?;
     let spec = v.spec;
     let amount = |s: Service, a: f32| crate::ui::readout::amount_text(s, a);
+    let station = spec.provides.map(|p| p.0).filter(|s| s.is_emergency());
     let headline = match spec.provides {
+        _ if let Some(sv) = station => station_headline(world, id, sv),
+        _ if is_refuse(v.placed.facility) => refuse_headline(world, id, &v),
         _ if v.placed.facility.is_parking() => format!("{} of {} spaces taken", v.spaces.0, v.spaces.1),
         _ if spec.store > 0.0 => format!("Holds {:.0} of {:.0} m³", v.stored, spec.store),
         Some((s, _)) => format!(
@@ -507,7 +530,7 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     };
     let group = spec.group.name();
     let mut s = Sheet {
-        kind: SheetKind::Workplace,
+        kind: SheetKind::Facility(v.placed.facility),
         title: spec.name.to_string(),
         headline,
         subtitle: format!("{group} · built by the town"),
@@ -515,8 +538,13 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         inside: Some(id),
         ..Default::default()
     };
+    let refuse = is_refuse(v.placed.facility);
     let mut sec = Section::new("Overview");
-    if let Some((sv, _)) = spec.provides {
+    if let Some(sv) = station {
+        station_overview(world, id, &v, sv, &mut sec);
+    } else if refuse && v.placed.facility != citysim_sim::Facility::Incinerator {
+        refuse_overview(world, id, &v, &mut sec);
+    } else if let Some((sv, _)) = spec.provides {
         if v.placed.facility.is_parking() {
             sec.bar(
                 "Spaces",
@@ -535,6 +563,10 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
                 format!("{} of {}", amount(sv, v.output.used), amount(sv, v.capacity)),
                 v.output.used / v.capacity.max(1e-3),
             );
+        }
+        if refuse {
+            // (The incinerator: its power above, its refuse here.)
+            refuse_overview(world, id, &v, &mut sec);
         }
     }
     for &(n, a) in spec.needs {
@@ -561,6 +593,12 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         );
     }
     s.sections.push(sec);
+    if let Some(sv) = station {
+        s.sections.push(station_record(world, id, sv));
+        s.sections.push(station_runs(world, id, sv));
+    } else if v.placed.facility.is_depot() {
+        s.sections.push(depot_rounds(world, id));
+    }
     let mut fund = Section::new("Budget");
     let f = v.placed.funding as f32;
     fund.bar(
@@ -575,7 +613,11 @@ pub fn facility_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         fund.link("Fund more", "+10%", Target::Funding(id, 10));
     }
     s.sections.push(fund);
-    if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
+    if let Some(sv) = station {
+        s.sections.push(station_town(world, sv));
+    } else if refuse {
+        s.sections.push(refuse_town(world));
+    } else if let Some((sv, _)) = spec.provides.filter(|_| !v.placed.facility.is_parking()) {
         let n = services::totals(world, sv);
         let mut net = Section::new(format!("{} in the town", sv.name()));
         net.line("Supply", amount(sv, n.supply), Tone::Normal);
@@ -605,7 +647,7 @@ fn lack_lines(world: &World, id: BuildingId, sec: &mut Section) {
             Service::Power => "No power: shops shut, lights out",
             Service::Water => "No water from the taps",
             Service::Sewage => "Sewage backing up",
-            Service::Parking => continue,
+            _ => continue,
         };
         sec.line(sv.name(), what, Tone::Bad);
     }
@@ -661,6 +703,12 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
         );
     }
     lack_lines(world, id, &mut sec);
+    if citysim_sim::services::damaged(world, id).is_some() {
+        sec.line("Fire", "Damaged by fire: being repaired", Tone::Bad);
+    }
+    if let Some(l) = refuse_line(world, id) {
+        sec.items.push(Item::Line(l));
+    }
     if b.has_homes() {
         let home = inspect::residents(world, id)
             .filter(|&c| world.citizens.get(c).is_some_and(|c| c.location.building() == Some(id)))
@@ -698,6 +746,9 @@ pub fn place_sheet(world: &World, id: BuildingId) -> Option<Sheet> {
     }
     s.sections.push(sec);
     if let Some(sec) = land_section(world, id) {
+        s.sections.push(sec);
+    }
+    if let Some(sec) = safety_section(world, id) {
         s.sections.push(sec);
     }
     if b.has_homes() {
@@ -803,11 +854,25 @@ fn land_section(world: &World, id: BuildingId) -> Option<Section> {
     if let Some(d) = &l.declining {
         sec.line("", d.clone(), Tone::Bad);
     }
-    for r in l.reasons.iter().take(6) {
+    let mut reasons: Vec<(String, bool)> = l.reasons.iter().take(6).map(|r| (r.text.clone(), r.good)).collect();
+    // (Overdue refuse nearby lowers the land: said here while the land's own reasons leave it out.)
+    let refuse = citysim_sim::services::waste::waste_at(world, b.center());
+    if refuse > 0.15 && !reasons.iter().any(|r| r.0.to_lowercase().contains("refuse")) {
+        reasons.push((
+            if refuse > 0.6 {
+                "Refuse piling up all around"
+            } else {
+                "Refuse piling up nearby"
+            }
+            .into(),
+            false,
+        ));
+    }
+    for (text, good) in reasons {
         sec.line(
-            r.text.clone(),
-            if r.good { "raises it" } else { "lowers it" },
-            if r.good { Tone::Good } else { Tone::Bad },
+            text,
+            if good { "raises it" } else { "lowers it" },
+            if good { Tone::Good } else { Tone::Bad },
         );
     }
     sec.line(
@@ -839,6 +904,12 @@ fn air_word(air: f32) -> String {
 
 /// A car or truck.
 pub fn vehicle_sheet(world: &World, id: VehicleId) -> Option<Sheet> {
+    if let Some(r) = citysim_sim::services::run_of(world, id) {
+        return service_vehicle_sheet(world, id, &r);
+    }
+    if let Some(r) = citysim_sim::services::waste::round_of_vehicle(world, id) {
+        return refuse_lorry_sheet(world, id, &r);
+    }
     let v = inspect::vehicle(world, id)?;
     let veh = world.vehicles.get(id)?;
     let truck = v.purpose == TripPurpose::Goods;

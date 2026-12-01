@@ -10,8 +10,17 @@ pub(super) fn lane_changes(world: &mut World) {
         vehicles,
         traffic,
         cache,
+        transit,
         ..
     } = world;
+    // Tram track (`transit::track`): a reserved strip's lane is the trams'.
+    let tracks = &transit.tracks;
+    let strip = |s: SegmentId| {
+        !tracks.is_empty()
+            && tracks
+                .get(&s)
+                .is_some_and(|t| t.kind == crate::transit::TrackKind::Reserved)
+    };
     let setbacks: &[[f32; 2]] = &cache.setbacks;
     let pockets: &[[f32; 2]] = &cache.pockets;
     // Cars on multi-lane roads, by lane, sorted by progress (rear first).
@@ -174,6 +183,29 @@ pub(super) fn lane_changes(world: &mut World) {
         if v.lane >= n && need.is_none() && allowed & (1 << v.lane.min(7)) == 0 {
             need = Some(n - 1);
         }
+        // A tram keeps to its lane (`tram_lane`) but for a turn that needs another; anyone else keeps out of a
+        // reserved strip's lane (and out of the one ahead, close to it) but to turn across it, and never moves
+        // into it of their own accord.
+        if n >= 2 && !tracks.is_empty() {
+            let tl = tram_lane(seg.kind);
+            if v.class.is_tram() {
+                // (Its stops are on its lane too: no pulling over to arrive.)
+                if allowed & (1 << tl) != 0 && v.lane < n {
+                    need = (v.lane != tl).then_some(tl);
+                }
+                if need.is_none() {
+                    continue;
+                }
+            } else {
+                let here = strip(s);
+                let ahead = d_line < 2.0 * balance::LANE_PREPARE_M && v.route.first().is_some_and(|&x| strip(x));
+                if need.is_none() && v.lane == tl && allowed & 1 != 0 && (here || ahead) {
+                    need = Some(0);
+                } else if need.is_none() && here {
+                    continue;
+                }
+            }
+        }
         if v.lane >= n && need.is_none() {
             continue;
         }
@@ -183,6 +215,13 @@ pub(super) fn lane_changes(world: &mut World) {
             std::cmp::Ordering::Less => v.lane - 1,
             std::cmp::Ordering::Equal => l,
         });
+        // A vehicle with its lights on close behind in this lane: make way
+        // where the lane beside has room.
+        let siren_behind = !v.siren
+            && i > 0
+            && lanes[i - 1].0 == key
+            && vehicles[lanes[i - 1].3].siren
+            && p - lanes[i - 1].1 < balance::SIREN_YIELD_M;
         let want = match need {
             Some(l) => l,
             None => {
@@ -191,6 +230,14 @@ pub(super) fn lane_changes(world: &mut World) {
                 }
                 let other = if v.lane == 0 { 1 } else { 0 };
                 if allowed & (1 << other) == 0 {
+                    continue;
+                }
+                if siren_behind {
+                    let okey = lane_key(s, v.forward, other) as u32;
+                    let (ga, _, gb, sb) = around(okey, p, id);
+                    if ga >= balance::BUMPER_GAP_M + 1.0 + 0.3 * speed && gb >= balance::BUMPER_GAP_M + 1.0 + 0.6 * sb {
+                        changes.push((id, other));
+                    }
                     continue;
                 }
                 // The car ahead in this lane is the next entry of the list.

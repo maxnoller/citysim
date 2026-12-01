@@ -19,6 +19,7 @@ mod bar;
 mod budget;
 mod chart;
 mod city;
+mod civic;
 mod context;
 mod controls;
 mod dev;
@@ -45,6 +46,7 @@ mod tools;
 mod tooltip;
 mod top;
 mod tray;
+mod waste;
 mod widgets;
 
 use bevy::camera::ClearColorConfig;
@@ -67,17 +69,29 @@ pub enum InfoTray {
 pub enum CityPage {
     Stats,
     People,
+    /// Fire, police and health.
+    Safety,
+    /// Refuse: collected, buried, burnt, sorted, taken out of town.
+    Waste,
     Budget,
 }
 
 impl CityPage {
     /// In the order of the window's side list.
-    pub const ALL: [CityPage; 3] = [CityPage::Stats, CityPage::People, CityPage::Budget];
+    pub const ALL: [CityPage; 5] = [
+        CityPage::Stats,
+        CityPage::People,
+        CityPage::Safety,
+        CityPage::Waste,
+        CityPage::Budget,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             CityPage::Stats => "Statistics",
             CityPage::People => "People",
+            CityPage::Safety => "Safety & health",
+            CityPage::Waste => "Refuse",
             CityPage::Budget => "Budget",
         }
     }
@@ -197,6 +211,8 @@ impl Plugin for UiPlugin {
             ))
             .add_plugins((
                 fiscal::FiscalPlugin,
+                civic::CivicPlugin,
+                waste::WastePlugin,
                 settings::SettingsPlugin,
                 loading::LoadingPlugin,
                 route::RoutePlugin,

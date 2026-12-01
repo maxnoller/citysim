@@ -14,9 +14,9 @@ use bevy::prelude::*;
 
 use bevy::render::storage::ShaderBuffer;
 
-use super::city_material::{DayParams, SkyMaterial};
+use super::city_material::{BrownoutGrid, DayParams, SkyMaterial};
 use super::palette::{self, mix};
-use super::roads::{LampPoolMesh, LampPools};
+use super::roads::LampPoolMesh;
 use super::scene::{Bounce, Sun, WorldMaterials, quality_settings};
 use crate::shared::{GameSet, GraphicsQuality, SimWorld, WorldCamera};
 
@@ -327,8 +327,7 @@ fn apply_materials(
     mats: Option<Res<WorldMaterials>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut sky: ResMut<Assets<SkyMaterial>>,
-    pools: Option<Res<LampPools>>,
-    mut std_mats: ResMut<Assets<StandardMaterial>>,
+    dark: Res<BrownoutGrid>,
     mut pool_meshes: Query<&mut Visibility, With<LampPoolMesh>>,
     mut last: Local<Option<(f32, f32, f32, f32, GraphicsQuality, f32)>>,
 ) {
@@ -364,16 +363,11 @@ fn apply_materials(
         && (prev.1 - now.1).abs() < 0.004
         && (prev.2 - now.2).abs() < 0.08
         && prev.3 == now.3
+        && !dark.is_changed()
     {
         return;
     }
     *last = Some(now);
-    if let Some(pools) = pools
-        && let Some(mut m) = std_mats.get_mut(&pools.material)
-    {
-        let k = light.night * 0.42;
-        m.base_color = Color::linear_rgb(1.0 * k, 0.72 * k, 0.4 * k);
-    }
     let day = DayParams {
         night: light.night,
         windows: light.windows,
@@ -383,7 +377,7 @@ fn apply_materials(
     };
     if let Some(mut b) = buffers.get_mut(&mats.day) {
         b.clear();
-        b.extend_from_slice(&day.to_buffer());
+        b.extend_from_slice(&day.to_buffer_with(&dark));
     }
     if let Some(mut m) = sky.get_mut(&mats.sky) {
         let p = &mut m.extension.params;

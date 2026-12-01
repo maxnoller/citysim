@@ -408,6 +408,7 @@ impl VehicleFrozen {
             destination: self.destination,
             household: self.household,
             seed: self.seed,
+            siren: false,
             lane: self.lane,
             lane_shift: self.lane_shift,
             junction: self.junction.map(|j| JunctionMove {

@@ -171,6 +171,95 @@ pub(crate) fn resolve(world: &World, place: Place) -> Option<Access> {
     }
 }
 
+/// May a car of this trip drive along a pedestrian street to reach its
+/// end there (#114)? Its residents always (a household's car to or from
+/// its home there) and people moving in or out; deliveries in the morning
+/// window (`balance::DELIVERY_WINDOW_H`); nobody else: at midday a
+/// pedestrian street is people.
+pub(crate) fn may_use_way(
+    world: &World,
+    purpose: TripPurpose,
+    household: Option<crate::HouseholdId>,
+    building: Option<crate::BuildingId>,
+) -> bool {
+    match purpose {
+        // (Fire engines, police cars, ambulances and refuse lorries: any
+        // time.)
+        TripPurpose::MoveIn | TripPurpose::MoveOut | TripPurpose::Service => true,
+        TripPurpose::Goods => {
+            let h = world.time.hour();
+            (balance::DELIVERY_WINDOW_H[0]..balance::DELIVERY_WINDOW_H[1]).contains(&h)
+        }
+        _ => household
+            .and_then(|h| world.households.get(h))
+            .is_some_and(|h| Some(h.home) == building),
+    }
+}
+
+/// [`resolve`] for one end of a car trip: a pedestrian street's end a car
+/// may not drive to (see [`may_use_way`]) moves to the nearest road at that
+/// street's end the car may use; the people walk the rest.
+pub(crate) fn resolve_end(
+    world: &World,
+    place: Place,
+    purpose: TripPurpose,
+    household: Option<crate::HouseholdId>,
+    building: Option<crate::BuildingId>,
+) -> Option<Access> {
+    let a = resolve(world, place)?;
+    end_for(world, a, purpose, household, building)
+}
+
+/// [`resolve_end`], the place's road access remembered ([`resolve_cached`]).
+pub(crate) fn resolve_end_cached(
+    world: &mut World,
+    place: Place,
+    purpose: TripPurpose,
+    household: Option<crate::HouseholdId>,
+    building: Option<crate::BuildingId>,
+) -> Option<Access> {
+    let a = resolve_cached(world, place)?;
+    end_for(world, a, purpose, household, building)
+}
+
+/// The end of a car trip at road access `a` (see [`resolve_end`]).
+fn end_for(
+    world: &World,
+    a: Access,
+    purpose: TripPurpose,
+    household: Option<crate::HouseholdId>,
+    building: Option<crate::BuildingId>,
+) -> Option<Access> {
+    let seg = world.roads.segments.get(a.segment)?;
+    if !seg.kind.pedestrian() || may_use_way(world, purpose, household, building) {
+        return Some(a);
+    }
+    // The ends of the pedestrian street, nearer first.
+    let ends = if a.from_a <= seg.length * 0.5 {
+        [seg.a, seg.b]
+    } else {
+        [seg.b, seg.a]
+    };
+    for n in ends {
+        let Some(node) = world.roads.nodes.get(n) else { continue };
+        let other = node
+            .segments
+            .iter()
+            .filter_map(|&t| Some((t, world.roads.segments.get(t)?)))
+            .find(|(_, t)| !t.kind.pedestrian() && t.kind != crate::RoadKind::Highway);
+        if let Some((t, ts)) = other {
+            let d = 12.0f32;
+            let from_a = if ts.a == n {
+                d.min(ts.length)
+            } else {
+                (ts.length - d).max(0.0)
+            };
+            return Some(Access { segment: t, from_a });
+        }
+    }
+    Some(a)
+}
+
 pub(super) fn replan_some(world: &mut World, budget: &mut i64, ended: &mut Vec<Ended>) {
     let mut tries = world.traffic.replan.len();
     while tries > 0 && *budget > 0 {
@@ -196,7 +285,13 @@ pub(super) fn replan_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
         let Some(s) = v.segment.filter(|&s| world.roads.segments.contains_key(s)) else {
             continue;
         };
-        let dest = resolve_cached(world, to);
+        let (purpose, to_building) = world
+            .traffic
+            .trips
+            .get(id)
+            .map_or((TripPurpose::ToWork, None), |t| (t.purpose, t.to_building));
+        let household = v.household;
+        let dest = resolve_end_cached(world, to, purpose, household, to_building);
         let Some(dest) = dest else {
             remove_vehicle(world, id, TripEnd::Vanished, ended);
             continue;

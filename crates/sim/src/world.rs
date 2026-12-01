@@ -82,7 +82,11 @@ pub struct World {
     /// 16).
     #[serde(skip)]
     pub services: crate::services::Services,
-    /// The map's size (travels in save extension block 20; the standard map
+    /// Public transport: stops, lines, their vehicles and riders (see
+    /// [`crate::transit`]; travels in save extension block 20).
+    #[serde(skip)]
+    pub transit: crate::transit::Transit,
+    /// The map's size (travels in save extension block 23; the standard map
     /// for every save before it). Set when the world is made, never changed.
     #[serde(skip)]
     pub map: MapSize,
@@ -124,6 +128,7 @@ impl World {
             parking: Default::default(),
             fields: Default::default(),
             services: Default::default(),
+            transit: Default::default(),
             map,
             cache: Derived::default(),
         };
@@ -138,6 +143,9 @@ impl World {
         traffic::sync_junctions(&mut world);
         stats::update(&mut world);
         demand::refresh(&mut world);
+        // A new town's first days: neighbours answer what it cannot yet.
+        world.services.civic.grace_until =
+            world.time.tick + balance::CIVIC_GRACE_DAYS as u64 * balance::TICKS_PER_DAY as u64;
         world
     }
 
@@ -226,6 +234,9 @@ impl World {
         w.traffic.junction_states = self.traffic.junction_states.clone();
         w.cache.junction_inputs = self.cache.junction_inputs.clone();
         w.traffic.junctions_version = self.traffic.junctions_version;
+        // Stops and lines (line commands read and change them; road edits move
+        // them), without the people and vehicles on them.
+        w.transit = self.transit.shapes();
         // Distinct from the fresh world's versions so its lazily built indices
         // are rebuilt for the copied roads and zoning.
         w.versions.roads += 1;
@@ -235,6 +246,11 @@ impl World {
         w.cache.forget_zoning();
         w.cache.buildings_ix.clear();
         w
+    }
+
+    /// Bring the road index and connectivity up to date (tools, tests).
+    pub fn cache_roads(&mut self) {
+        self.cache.ensure_roads(&self.roads, self.versions.roads);
     }
 
     /// Make the world's map `map` everywhere it is kept (a new world, a
@@ -305,11 +321,16 @@ impl World {
             command::plan(self, &cmd)?
         };
         self.cache.ring_resizes.clear();
+        let buildings_before = self.versions.buildings;
         let mut outcome = {
             let _p = crate::prof::span("edit.execute");
             command::execute(self, plan)
         };
         self.after_edit();
+        if self.versions.buildings != buildings_before {
+            // Placed buildings change only by commands (and loads).
+            crate::services::refresh_carers(self);
+        }
         if !matches!(cmd, Command::SetRoundabout { .. }) {
             outcome.rings = std::mem::take(&mut self.cache.ring_resizes);
         }
@@ -331,6 +352,9 @@ impl World {
             self.sync_blocks();
         }
         let new_day = self.time.advance();
+        // Stations' reach for these roads and stations (growth and the
+        // calls read it).
+        crate::services::ensure_cover(self);
         {
             let _p = span("step.demand");
             demand::tick(self);
@@ -350,6 +374,7 @@ impl World {
             // `services::ROUND_TICKS`).
             let _p = span("step.services");
             crate::services::tick(self);
+            crate::services::civic_tick(self);
         }
         {
             // Parking spaces and occupancy for these roads and buildings
@@ -372,6 +397,11 @@ impl World {
         {
             let _p = span("step.traffic");
             traffic::tick(self);
+        }
+        {
+            // Line vehicles at stops and leaving the depot, people giving up.
+            let _p = span("step.transit");
+            crate::transit::tick(self);
         }
         {
             let _p = span("step.walk");
@@ -472,6 +502,7 @@ impl World {
         crate::people::check(self)?;
         // Every car in one place, never two on a space.
         crate::parking::check(self)?;
+        crate::transit::check(self)?;
         for (cid, c) in self.citizens.iter() {
             if let Location::Travelling(j) = &c.location
                 && j.mode == crate::citizens::TravelMode::Passenger
@@ -565,7 +596,7 @@ impl World {
         self.cache.block_ix.check(&self.zoning, self.map)?;
         let net = &self.walking.net;
         if net.is_built() && net.roads_version == self.versions.roads {
-            net.same_as(&crate::walk::build(self))?;
+            net.same_as(&crate::walk::build(self, &net.squares))?;
         }
         Ok(())
     }

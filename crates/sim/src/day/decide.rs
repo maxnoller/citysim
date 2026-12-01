@@ -162,9 +162,15 @@ pub(super) fn at_home(world: &mut World, id: CitizenId) {
     if let Some((d, leave, _)) = next
         && leave <= now as i64
     {
-        commute(world, id, d);
-        return;
+        if crate::services::is_sick(world, id) {
+            // Ill: the shift is missed (`services::civic`).
+            world.citizens[id].worked_day = d;
+        } else {
+            commute(world, id, d);
+            return;
+        }
     }
+    let next = next_shift(world, id);
     let free_until = next.map_or(i64::MAX, |n| n.1);
     let free_h = (free_until - now as i64) as f32 / balance::TICKS_PER_HOUR as f32;
     let c = &world.citizens[id];

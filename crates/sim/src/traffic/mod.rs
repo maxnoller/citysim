@@ -96,6 +96,11 @@ pub struct Vehicle {
     /// What it is (chosen with the trip; saved in the extension block).
     #[serde(skip)]
     pub class: VehicleClass,
+    /// A service vehicle out to a call with its lights on: other cars make
+    /// way, signals give it the green (`drive`). Restored from the
+    /// services' runs on load.
+    #[serde(skip)]
+    pub siren: bool,
 }
 
 impl Vehicle {
@@ -129,6 +134,7 @@ pub struct JunctionMove {
 
 /// Why a car is on the road.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "PurposeBody", into = "PurposeBody")]
 pub enum TripPurpose {
     ToWork,
     ToHome,
@@ -143,9 +149,57 @@ pub enum TripPurpose {
     Goods,
     /// A night out: to a leisure venue (any commercial building) and back.
     Leisure,
+    /// A city service's vehicle on a run (`services::fleet`: a fire engine,
+    /// a police car, an ambulance out to a call or back to its station).
+    /// Not one of the people's purposes counted per purpose ([`Self::ALL`],
+    /// [`Self::COUNT`]). Saves write it as `MoveOut` (an older build reads
+    /// an anonymous car leaving town); the services' block says which trips
+    /// are runs.
+    Service,
+}
+
+/// [`TripPurpose`] as saves write it: the purposes of format 6 and 7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum PurposeBody {
+    ToWork,
+    ToHome,
+    MoveIn,
+    MoveOut,
+    Shopping,
+    Goods,
+    Leisure,
+}
+
+impl From<TripPurpose> for PurposeBody {
+    fn from(p: TripPurpose) -> PurposeBody {
+        match p {
+            TripPurpose::ToWork => PurposeBody::ToWork,
+            TripPurpose::ToHome => PurposeBody::ToHome,
+            TripPurpose::MoveIn => PurposeBody::MoveIn,
+            TripPurpose::MoveOut | TripPurpose::Service => PurposeBody::MoveOut,
+            TripPurpose::Shopping => PurposeBody::Shopping,
+            TripPurpose::Goods => PurposeBody::Goods,
+            TripPurpose::Leisure => PurposeBody::Leisure,
+        }
+    }
+}
+
+impl From<PurposeBody> for TripPurpose {
+    fn from(p: PurposeBody) -> TripPurpose {
+        match p {
+            PurposeBody::ToWork => TripPurpose::ToWork,
+            PurposeBody::ToHome => TripPurpose::ToHome,
+            PurposeBody::MoveIn => TripPurpose::MoveIn,
+            PurposeBody::MoveOut => TripPurpose::MoveOut,
+            PurposeBody::Shopping => TripPurpose::Shopping,
+            PurposeBody::Goods => TripPurpose::Goods,
+            PurposeBody::Leisure => TripPurpose::Leisure,
+        }
+    }
 }
 
 impl TripPurpose {
+    /// The people's and goods purposes (not `Service`).
     pub const ALL: [TripPurpose; 7] = [
         TripPurpose::ToWork,
         TripPurpose::ToHome,
@@ -157,9 +211,15 @@ impl TripPurpose {
     ];
     pub const COUNT: usize = 7;
 
-    /// Index into per-purpose arrays (`ALL` order).
+    /// Index into per-purpose arrays (`ALL` order). `Service` has none
+    /// (`COUNT`): check [`Self::is_service`] before indexing.
     pub fn index(self) -> usize {
         self as usize
+    }
+
+    /// A city service's run.
+    pub fn is_service(self) -> bool {
+        self == TripPurpose::Service
     }
 }
 
@@ -276,6 +336,11 @@ pub(crate) struct Ended {
     /// Where the car was when the trip ended (its people go on from there
     /// when it was taken off the road).
     pub at: Option<[f32; 2]>,
+    /// The vehicle, when it was on the road; where the trip began and when
+    /// it was asked for (a service run is found by them).
+    pub vehicle: Option<VehicleId>,
+    pub from_building: Option<BuildingId>,
+    pub requested_tick: u64,
 }
 
 /// All traffic state that is not on the vehicles themselves.

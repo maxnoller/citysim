@@ -398,8 +398,9 @@ pub(crate) fn day_place(world: &World, id: CitizenId) -> (Activity, Location, u6
 /// passed and that place still stands; `old` is the building's id in the
 /// record, `new` its id now), or where their day puts them now.
 fn place_back(world: &mut World, id: CitizenId, was: &Citizen, old: Option<BuildingId>, new: BuildingId, exact: bool) {
-    // Whatever car trip they were on is over.
+    // Whatever car trip or ride they were on is over.
     crate::day::drop_car_trip(world, id);
+    crate::transit::forget(world, id);
     let here = |b: BuildingId| if Some(b) == old { new } else { b };
     let at = match was.location {
         Location::In(b) if exact && was.activity != Activity::Travelling => Some(here(b)),

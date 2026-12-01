@@ -68,6 +68,8 @@ pub(crate) fn note_zone_cells(world: &mut crate::World, cells: impl IntoIterator
 
 /// Points of green or public land for the fields (`fields::sources`).
 pub(crate) type Statics = std::sync::Arc<Vec<crate::fields::Static>>;
+/// The cells of squares (`walk::squares_now`).
+pub(crate) type SquareCells = std::sync::Arc<Vec<crate::zoning::CellRef>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Derived {
@@ -165,6 +167,9 @@ pub(crate) struct Derived {
     /// pedestrian streets (for the roads and blocks): `fields::sources`.
     pub(crate) land_squares: Option<(u64, Statics)>,
     pub(crate) land_streets: Option<((u64, u64), Statics)>,
+    /// The cells of squares for the walking network (`walk::squares_now`),
+    /// for `(zoning.zones_version, zoning.roads_version)`.
+    pub(crate) walk_squares: Option<((u64, u64), SquareCells)>,
 
     /// Stop lines per segment slot (`drive::build_setbacks`), for
     /// `traffic.junctions_version` `setbacks_key`.
@@ -172,8 +177,11 @@ pub(crate) struct Derived {
     pub setbacks_key: Option<u64>,
     /// Turn pocket lengths per segment slot, `[travel a -> b (at b), b -> a
     /// (at a)]`, metres (0: none), built with `setbacks`
-    /// (`junction::pocket_lengths`).
+    /// (`junction::pocket_lengths`, short of tram islands:
+    /// `transit::island_pockets`), for `(junctions_version,
+    /// transit.version)` `pockets_key`.
     pub pockets: Vec<[f32; 2]>,
+    pub pockets_key: Option<(u64, u64)>,
     /// Expected junction wait per segment slot and direction, for routing
     /// (`drive::build_route_delays`), for `(junctions_version,
     /// control_version)` `route_delay_key`.
@@ -220,6 +228,11 @@ pub(crate) struct Derived {
     /// Shops on a square or a pedestrian street (`day::choose`): per shop its
     /// shape and the answer, for the zones, roads and buildings versions.
     pub(crate) plazas: Plazas,
+    /// The movement each vehicle (by slot) last left a junction box by:
+    /// while its tail is still in the box its body follows that path
+    /// (`drive::body_pose`, #28). A view: not saved, after a load the tail
+    /// is straight along the lane until the next box.
+    pub left_box: Vec<Option<(crate::VehicleId, NodeId, u16)>>,
     /// Debug counters: front cars at the stop line refused entry, by reason
     /// `[conflict in box, no room beyond, signal, yielding]`.
     pub denials: [u64; 4],
@@ -285,6 +298,12 @@ pub(crate) fn zone_index(z: Zone) -> usize {
 impl Derived {
     fn roads_key(roads: &RoadNetwork, version: u64) -> RoadsKey {
         (version, roads.nodes.slot_count(), roads.segments.len())
+    }
+
+    /// Is node `n` on the same connected piece of road as the highway entry
+    /// (as of the last `ensure_roads`)?
+    pub(crate) fn node_reached(&self, n: NodeId) -> bool {
+        self.node_connected.get(key_index(n)).copied().unwrap_or(false)
     }
 
     /// Rebuild the road index and connectivity if the road graph changed.

@@ -519,6 +519,8 @@ struct Ctx {
     cycle: u64,
     /// Untreated sewage let into the river: where, how much.
     river: Vec<([f32; 2], f32)>,
+    /// Public transport's cover (`land::Hooks`).
+    cover: std::sync::Arc<crate::transit::Cover>,
 }
 
 impl Ctx {
@@ -528,6 +530,7 @@ impl Ctx {
             shift: [v[0] * CYCLE_S / FIELD_M, v[1] * CYCLE_S / FIELD_M],
             cycle: world.time.tick / balance::FIELD_CYCLE_TICKS,
             river: world.services.river.clone(),
+            cover: crate::transit::cover(world),
         }
     }
 }
@@ -680,7 +683,7 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         foul: crate::land::foul_at(&ctx.river, pos),
         hooks: crate::land::Hooks {
             services: near[5],
-            ..crate::land::Hooks::at(pos)
+            ..crate::land::Hooks::at(&ctx.cover, pos)
         },
     };
     let was = one(Layer::Value);

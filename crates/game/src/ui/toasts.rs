@@ -1,12 +1,17 @@
 //! Toasts: short messages docked to the left edge under the city plate,
-//! sliding in from the edge and away again. (Refused commands go to the
-//! alert ribbon, `top.rs`.)
+//! sliding in from the edge and away again. A toast about a place (a fire)
+//! carries a "Show" button that moves the camera there and opens its panel
+//! (`UiAction::ShowPlace`). (Refused commands go to the alert ribbon,
+//! `top.rs`.)
 
 use bevy::prelude::*;
 
 use super::plate::{PlateCache, PlateMaterial, PlateStyle};
 use super::theme::{self as t, UiFonts, icon};
-use super::widgets::{approach, label, layout, plate_node, plate_shadow};
+use super::widgets::{
+    ButtonFg, ButtonKind, Tooltip, UiAction, UiButton, approach, caps, label, layout, plate_node, plate_shadow,
+    spawn_button,
+};
 use crate::shared::GameSet;
 
 pub struct ToastsPlugin;
@@ -15,7 +20,12 @@ impl Plugin for ToastsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Toast>()
             .add_systems(Startup, spawn_stack)
-            .add_systems(Update, (spawn_toasts, animate_toasts).chain().in_set(GameSet::Render));
+            .add_systems(
+                Update,
+                (transit_notices, spawn_toasts, animate_toasts)
+                    .chain()
+                    .in_set(GameSet::Render),
+            );
     }
 }
 
@@ -32,6 +42,8 @@ pub enum ToastKind {
 pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
+    /// The building it is about: a "Show" button takes the camera there.
+    pub place: Option<citysim_sim::BuildingId>,
 }
 
 impl Toast {
@@ -39,7 +51,13 @@ impl Toast {
         Toast {
             kind,
             text: text.into(),
+            place: None,
         }
+    }
+
+    /// About building `b` (it gets a "Show" button and stays a little longer).
+    pub fn show(self, b: citysim_sim::BuildingId) -> Toast {
+        Toast { place: Some(b), ..self }
     }
 }
 
@@ -109,7 +127,11 @@ fn spawn_toasts(
             alive[0].1.closing = true;
         }
         let (glyph, color) = kind_style(toast.kind);
-        let life = if toast.kind == ToastKind::Error { 4.5 } else { 3.2 };
+        let life = match (toast.kind, toast.place) {
+            (_, Some(_)) => 6.0,
+            (ToastKind::Error, None) => 4.5,
+            _ => 3.2,
+        };
         let mat = cache.get(&mut mats, PlateStyle::PANEL.slanted([0.0, 0.0, 0.0, 0.5]));
         commands.entity(stack).with_children(|s| {
             s.spawn((
@@ -123,7 +145,7 @@ fn spawn_toasts(
                 plate_node(
                     Node {
                         height: px(38),
-                        padding: UiRect::new(px(0), px(34), px(0), px(0)),
+                        padding: UiRect::new(px(0), px(if toast.place.is_some() { 22.0 } else { 34.0 }), px(0), px(0)),
                         align_items: AlignItems::Center,
                         column_gap: px(10),
                         ..default()
@@ -147,6 +169,37 @@ fn spawn_toasts(
                 ));
                 row.spawn(super::widgets::icon(&fonts, glyph, t::ICON_SM + 1.0, color));
                 row.spawn(label(&fonts, toast.text.clone(), t::FONT_BODY, t::W_SEMIBOLD, t::TEXT));
+                if let Some(b) = toast.place {
+                    spawn_button(
+                        row,
+                        UiButton::new(UiAction::ShowPlace(b), ButtonKind::Ghost),
+                        Node {
+                            height: px(26),
+                            padding: UiRect::horizontal(px(8)),
+                            margin: UiRect::left(px(4)),
+                            column_gap: px(6),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        Some(Tooltip::new("Show", "Move the camera there and open its panel.")),
+                        |b, id| {
+                            b.spawn((
+                                super::widgets::icon(&fonts, icon::MAP_PIN, t::ICON_SM, t::ACCENT_TEXT),
+                                ButtonFg {
+                                    owner: id,
+                                    base: t::ACCENT_TEXT,
+                                },
+                            ));
+                            b.spawn((
+                                caps(&fonts, "Show", t::FONT_CAP, t::ACCENT_TEXT),
+                                ButtonFg {
+                                    owner: id,
+                                    base: t::ACCENT_TEXT,
+                                },
+                            ));
+                        },
+                    );
+                }
             });
         });
     }
@@ -178,5 +231,48 @@ fn animate_toasts(
         // Slide out of the left edge and back into it.
         let x = -(1.0 - s) * if item.closing { 480.0 } else { 60.0 };
         tf.translation = Val2::px(x, 0.0);
+    }
+}
+
+/// What public transport has to tell the player (a line cut or rerouted by a road edit, a stop lost, no depot):
+/// each notice once, as a toast.
+fn transit_notices(sim: Res<crate::shared::SimWorld>, mut seen: Local<(u64, u64)>, mut out: MessageWriter<Toast>) {
+    use citysim_sim::transit::NoticeKind as K;
+    let w = &sim.world;
+    if seen.0 != sim.generation {
+        // A new or loaded world: what it already said is old news.
+        *seen = (sim.generation, w.transit.notices.last().map_or(0, |n| n.tick + 1));
+        return;
+    }
+    for n in w.transit.notices.iter().filter(|n| n.tick >= seen.1) {
+        let (kind, text) = match n.what {
+            K::Cut => (
+                ToastKind::Warning,
+                format!(
+                    "Line {} is cut by the road edit: it stops running until a road joins its stops again",
+                    n.number
+                ),
+            ),
+            K::Rerouted => (
+                ToastKind::Info,
+                format!("Line {} takes another way round the road edit", n.number),
+            ),
+            K::StopLost => (
+                ToastKind::Warning,
+                format!("Line {} lost a stop with its road", n.number),
+            ),
+            K::Mended => (ToastKind::Info, format!("Line {} is running again", n.number)),
+            K::NoDepot => (
+                ToastKind::Warning,
+                format!(
+                    "Line {} has no buses: build a bus depot (Services, Public transport)",
+                    n.number
+                ),
+            ),
+        };
+        out.write(Toast::new(kind, text));
+    }
+    if let Some(n) = w.transit.notices.last() {
+        seen.1 = seen.1.max(n.tick + 1);
     }
 }

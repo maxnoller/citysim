@@ -132,6 +132,10 @@ pub(super) fn publish(
     let mut stretch_hl: Option<Vec<[f32; 2]>> = None;
     match &plan.pending {
         Pending::None => {}
+        Pending::Line { .. } => {
+            tp.cost = plan.eval.cost;
+            tp.error = error;
+        }
         Pending::Road { .. } | Pending::Upgrade { .. } => {
             tp.kind = PreviewKind::Road;
             tp.error = error;
@@ -216,7 +220,7 @@ pub(super) fn publish(
         hover.0 = Some(key);
         hover.1 = cursor.and_then(|c| match *tool {
             ActiveTool::Inspect => target_at(w, c, state.radius),
-            _ => junction_near(w, c, state.radius.max(8.0)).map(|(node, pos)| WorldTarget::Junction { node, pos }),
+            _ => node_near(w, c, state.radius.max(8.0), true).map(|(node, pos)| WorldTarget::Junction { node, pos }),
         });
     }
     // The junction tool with a roundabout size: the ring it would build.
@@ -281,4 +285,16 @@ pub(super) fn publish(
     // A pinned thing that no longer exists is dropped.
     hl.selected = hl.selected.filter(|t| target_exists(w, t));
     highlight.set_if_neq(hl);
+}
+
+/// The line tool's view for gfx (only when it changes).
+pub(super) fn publish_line(
+    tool: Res<ActiveTool>,
+    state: Res<ToolState>,
+    ui: Res<UiState>,
+    mut view: ResMut<crate::shared::LineToolView>,
+) {
+    let on = matches!(*tool, ActiveTool::Line | ActiveTool::Track) && !ui.menu_open;
+    let v = line_view(&state, on, *tool == ActiveTool::Track);
+    view.set_if_neq(v);
 }

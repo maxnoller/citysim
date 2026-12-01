@@ -23,12 +23,24 @@ pub enum VehicleClass {
     Lorry,
     /// A long rigid lorry (imports and exports by the highway).
     LongLorry,
-    /// A bus (no trips use it yet).
+    /// A 12 m bus (a line's vehicle, `transit`).
     Bus,
+    /// An 18 m articulated bus.
+    ArticBus,
+    /// A 30 m tram (on track only, `transit::track`).
+    Tram,
+    /// A fire engine (`services::fleet`).
+    FireEngine,
+    /// A police patrol car.
+    PoliceCar,
+    /// An ambulance.
+    Ambulance,
+    /// A refuse collection lorry.
+    RefuseLorry,
 }
 
 impl VehicleClass {
-    pub const ALL: [VehicleClass; 7] = [
+    pub const ALL: [VehicleClass; 13] = [
         VehicleClass::Compact,
         VehicleClass::Car,
         VehicleClass::Estate,
@@ -36,7 +48,16 @@ impl VehicleClass {
         VehicleClass::Lorry,
         VehicleClass::LongLorry,
         VehicleClass::Bus,
+        VehicleClass::ArticBus,
+        VehicleClass::Tram,
+        VehicleClass::FireEngine,
+        VehicleClass::PoliceCar,
+        VehicleClass::Ambulance,
+        VehicleClass::RefuseLorry,
     ];
+    /// The classes older saves know (block 14 writes the others as one of
+    /// these: [`VehicleClass::in_old_saves`]).
+    pub const OLD: usize = 7;
 
     fn index(self) -> usize {
         self as usize
@@ -57,10 +78,43 @@ impl VehicleClass {
         balance::VEHICLE_TURN_SPEED[self.index()]
     }
 
-    /// A goods vehicle (lorries, and vans on deliveries are told by the
-    /// trip).
+    /// A city service's vehicle (`services::fleet`).
+    pub fn is_service(self) -> bool {
+        matches!(
+            self,
+            VehicleClass::FireEngine | VehicleClass::PoliceCar | VehicleClass::Ambulance | VehicleClass::RefuseLorry
+        )
+    }
+
+    /// The class an older build reads in its place (a save's block 14).
+    pub fn in_old_saves(self) -> VehicleClass {
+        match self {
+            VehicleClass::FireEngine | VehicleClass::RefuseLorry => VehicleClass::Lorry,
+            VehicleClass::PoliceCar => VehicleClass::Estate,
+            VehicleClass::Ambulance => VehicleClass::Van,
+            c => c,
+        }
+    }
+
+    /// A lorry-sized body: lorries, and the fire engine and refuse lorry
+    /// built on their chassis (no turn pockets: too wide beside the inner
+    /// lane; slow away from the line). Vans on deliveries are told by the
+    /// trip.
     pub fn is_lorry(self) -> bool {
-        matches!(self, VehicleClass::Lorry | VehicleClass::LongLorry)
+        matches!(
+            self,
+            VehicleClass::Lorry | VehicleClass::LongLorry | VehicleClass::FireEngine | VehicleClass::RefuseLorry
+        )
+    }
+
+    /// A line's vehicle (`transit`).
+    pub fn is_transit(self) -> bool {
+        matches!(self, VehicleClass::Bus | VehicleClass::ArticBus | VehicleClass::Tram)
+    }
+
+    /// A tram: it keeps to its track's lane (`drive::tram_lane`) and is given priority at signals.
+    pub fn is_tram(self) -> bool {
+        self == VehicleClass::Tram
     }
 
     /// Lower-case name for the interface.
@@ -73,6 +127,12 @@ impl VehicleClass {
             VehicleClass::Lorry => "lorry",
             VehicleClass::LongLorry => "long lorry",
             VehicleClass::Bus => "bus",
+            VehicleClass::ArticBus => "articulated bus",
+            VehicleClass::Tram => "tram",
+            VehicleClass::FireEngine => "fire engine",
+            VehicleClass::PoliceCar => "police car",
+            VehicleClass::Ambulance => "ambulance",
+            VehicleClass::RefuseLorry => "refuse lorry",
         }
     }
 }

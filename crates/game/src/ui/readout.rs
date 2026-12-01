@@ -105,6 +105,7 @@ pub fn kind_name(k: RoadKind) -> &'static str {
         RoadKind::Highway => "Highway",
         RoadKind::Narrow => "Narrow street",
         RoadKind::Pedestrian => "Pedestrian street",
+        RoadKind::Ramp => "Ramp",
     }
 }
 
@@ -632,6 +633,9 @@ pub fn place(plan: &ToolPlan, world: &World) -> Option<Readout> {
         };
         lines.push(Line::new(s.name(), what, Tone::Good));
     }
+    for (label, what) in super::waste::place_lines(spec) {
+        lines.push(Line::new(label, what, Tone::Good));
+    }
     for &(s, amount) in spec.needs {
         lines.push(Line::new(
             "Needs",
@@ -665,6 +669,10 @@ pub fn amount_text(s: citysim_sim::Service, amount: f32) -> String {
         citysim_sim::Service::Power => format!("{amount:.1} MW").replace(".0 MW", " MW"),
         citysim_sim::Service::Water | citysim_sim::Service::Sewage => format!("{amount:.0} m³/h"),
         citysim_sim::Service::Parking => format!("{amount:.0} spaces"),
+        citysim_sim::Service::Fire | citysim_sim::Service::Police | citysim_sim::Service::Health => {
+            format!("{amount:.0} vehicles")
+        }
+        citysim_sim::Service::Waste => format!("{amount:.0} lorries"),
     }
 }
 

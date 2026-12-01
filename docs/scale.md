@@ -244,7 +244,7 @@ first two can start now and in parallel; the rest follow in order.
    tolerances scale with the map (section 2). Goal: an 8 km map (1,024 cells) that loads, grows a yardstick city of
    1 million at today's densities and steps with per-tick costs per resident no higher than at 356,000; all saves of
    today load unchanged.
-   *Built (#95):* the map is `World::map` (block 20), positions keep `f32` with `geom::pos_eps`, a new game offers 2 to
+   *Built (#95):* the map is `World::map` (block 23), positions keep `f32` with `geom::pos_eps`, a new game offers 2 to
    12 km. Measured on the 8 km map (`CITYSIM_SCALE_MAP=1024`, release, 8-core sandbox): the yardstick grew to 306,000
    residents, not a million (about 30,000 a game day and a game day of 8-9 minutes of computing at that size: the
    million would have taken some ten hours more); a tick costs 32.9 ns per resident at 104,000 (a city still laying

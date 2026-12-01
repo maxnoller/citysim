@@ -414,12 +414,27 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
         .collect();
     // Movements.
     let mut movements = Vec::new();
+    let on_highway = arms.iter().any(|a| a.kind == RoadKind::Highway) && arms.iter().any(|a| a.kind.is_ramp());
     for i in 0..deg {
         for j in 0..deg {
             let (a, b) = (&arms[i], &arms[j]);
             let din = [-a.dir[0], -a.dir[1]];
             let dout = b.dir;
             let turn = if i == j { Turn::UTurn } else { classify(din, dout) };
+            // Where a ramp meets the highway (#115): off the highway onto a
+            // ramp on its right (diverge, from the kerb lane), from a ramp
+            // into the direction that has it on the right (merge, into the
+            // kerb lane), straight on along the highway. With no bridges, a
+            // ramp's traffic may also cross to the far carriageway and the
+            // far carriageway turn onto it, giving way like any minor road;
+            // nothing turns back and no ramp leads into another.
+            let ramp = |k: &Arm| k.kind.is_ramp();
+            let hw = |k: &Arm| k.kind == RoadKind::Highway;
+            if on_highway && (i == j || (ramp(a) && ramp(b))) {
+                continue;
+            }
+            let merge = on_highway && ramp(a) && hw(b) && geom::cross(dout, a.dir) > 0.0;
+            let diverge = on_highway && hw(a) && ramp(b) && geom::cross(din, b.dir) > 0.0;
             let (ni, no) = (a.lanes_in, b.lanes_out);
             // (from lane, to lane, preferred)
             // Turning lanes keep their order (a double turn: kerb lane to
@@ -437,6 +452,12 @@ pub(crate) fn build_geometry(roads: &RoadNetwork, n: NodeId) -> (Vec<Arm>, Vec<M
             // From the pocket: left turns into the inner out-lane, U-turns.
             if pocket[i] && matches!(turn, Turn::Left | Turn::UTurn) {
                 lanes.push((ni, no - 1, true));
+            }
+            // A merge joins the highway's kerb lane, a diverge leaves from it.
+            if merge {
+                lanes = (0..ni).map(|l| (l, 0, true)).collect();
+            } else if diverge {
+                lanes = vec![(0, 0, true)];
             }
             // Stop line and box edge on the arms' centre lines, and the
             // travel directions there (the arms may be curved).
@@ -808,12 +829,17 @@ pub(crate) fn table_body(tier: u8) -> crate::drive::Body {
 /// box, side by side round a tight bend). Movements from one lane share its
 /// queue and do not conflict. Only products, sums and square roots: the
 /// same on every machine.
+///
+/// `ways[arm]`: the arm is a pedestrian street's one way (#114). A car
+/// leaving it and one turning into it pass side by side on its 4 m as they
+/// do on the street itself: between those two the bodies are taken at their
+/// real size, without the table's margins.
 #[cfg(test)]
-pub(crate) fn build_tables(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)> {
+pub(crate) fn build_tables(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u128>, Vec<f32>)> {
     let mut out: Vec<Option<(Vec<u128>, Vec<f32>)>> = (0..9).map(|_| None).collect();
     for ta in 0..3u8 {
         for tb in ta..3u8 {
-            let (x, y) = tier_tables(movements, ta, tb);
+            let (x, y) = tier_tables(movements, ways, ta, tb);
             out[(tb * 3 + ta) as usize] = Some(y);
             out[(ta * 3 + tb) as usize] = Some(x);
         }
@@ -827,7 +853,7 @@ pub(crate) type TierTable = (Vec<u128>, Vec<f32>);
 /// The tables of [`build_tables`] for vehicles of tiers `ta` and `tb`
 /// (`ta * 3 + tb`, then `tb * 3 + ta`: the same one twice when the tiers
 /// are equal), worked out alone: each is what the whole build gives it.
-pub(crate) fn tier_tables(movements: &[Movement], ta: u8, tb: u8) -> (TierTable, TierTable) {
+pub(crate) fn tier_tables(movements: &[Movement], ways: &[bool], ta: u8, tb: u8) -> (TierTable, TierTable) {
     let n = movements.len().min(128);
     let bodies = [table_body(0), table_body(1), table_body(2)];
     let tiers: Vec<usize> = if ta == tb {
@@ -839,6 +865,21 @@ pub(crate) fn tier_tables(movements: &[Movement], ta: u8, tb: u8) -> (TierTable,
     for &t in &tiers {
         sweeps[t] = movements.iter().take(n).map(|m| Sweep::of(m, bodies[t])).collect();
     }
+    // Bodies at their real size where cars pass in and out of a pedestrian
+    // street's way (`ways`).
+    let raw_bodies = [
+        crate::drive::Body::CAR_TABLE,
+        crate::drive::Body::VAN_TABLE,
+        crate::drive::Body::LONG_TABLE,
+    ];
+    let any_way = ways.iter().any(|&w| w);
+    let mut raw: [Vec<Sweep>; 3] = Default::default();
+    if any_way {
+        for &t in &tiers {
+            raw[t] = movements.iter().take(n).map(|m| Sweep::of(m, raw_bodies[t])).collect();
+        }
+    }
+    let way = |arm: u8| ways.get(arm as usize).copied().unwrap_or(false);
     let fresh = || -> TierTable { (vec![0u128; n], vec![f32::INFINITY; n * n]) };
     // Index 0: tiers (ta, tb); 1: (tb, ta).
     let mut tables = [fresh(), fresh()];
@@ -860,9 +901,16 @@ pub(crate) fn tier_tables(movements: &[Movement], ta: u8, tb: u8) -> (TierTable,
             let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
             let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
+            // In and out of one pedestrian street's way.
+            let mouth = any_way
+                && !uturn
+                && ((a.to_arm == b.from_arm && way(a.to_arm)) || (a.from_arm == b.to_arm && way(a.from_arm)));
             for &(ti, tj) in &pairs {
-                let (si, sj) = (&sweeps[ti][i], &sweeps[tj][j]);
-                let (bi, bj) = (bodies[ti], bodies[tj]);
+                let (si, sj, bi, bj) = if mouth {
+                    (&raw[ti][i], &raw[tj][j], raw_bodies[ti], raw_bodies[tj])
+                } else {
+                    (&sweeps[ti][i], &sweeps[tj][j], bodies[ti], bodies[tj])
+                };
                 let (meet_ij, meet_ji, c) = meeting(si, bi, sj, bj, same_in, uturn, same_out, Sweep::last_meeting_with);
                 if !c {
                     continue;
@@ -917,7 +965,7 @@ fn meeting(
 /// The tables as they were built before they were split by tiers, trying
 /// every pair of poses (the reference [`build_tables`] is checked against).
 #[cfg(test)]
-pub(crate) fn build_tables_all(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f32>)> {
+pub(crate) fn build_tables_all(movements: &[Movement], ways: &[bool]) -> Vec<(Vec<u128>, Vec<f32>)> {
     let n = movements.len().min(128);
     let bodies = [table_body(0), table_body(1), table_body(2)];
     let sweeps: Vec<[Sweep; 3]> = movements
@@ -925,6 +973,19 @@ pub(crate) fn build_tables_all(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f3
         .take(n)
         .map(|m| bodies.map(|b| Sweep::of(m, b)))
         .collect();
+    let raw_bodies = [
+        crate::drive::Body::CAR_TABLE,
+        crate::drive::Body::VAN_TABLE,
+        crate::drive::Body::LONG_TABLE,
+    ];
+    let raw: Option<Vec<[Sweep; 3]>> = ways.iter().any(|&w| w).then(|| {
+        movements
+            .iter()
+            .take(n)
+            .map(|m| raw_bodies.map(|b| Sweep::of(m, b)))
+            .collect()
+    });
+    let way = |arm: u8| ways.get(arm as usize).copied().unwrap_or(false);
     let mut tables: Vec<(Vec<u128>, Vec<f32>)> = (0..9).map(|_| (vec![0u128; n], vec![f32::INFINITY; n * n])).collect();
     for i in 0..n {
         let a = &movements[i];
@@ -938,10 +999,15 @@ pub(crate) fn build_tables_all(movements: &[Movement]) -> Vec<(Vec<u128>, Vec<f3
             let same_in = a.from_arm == b.from_arm && a.from_lane == b.from_lane;
             let uturn = a.turn == Turn::UTurn || b.turn == Turn::UTurn;
             let same_out = a.to_arm == b.to_arm && a.to_lane == b.to_lane;
+            // In and out of one pedestrian street's way.
+            let mouth =
+                !uturn && ((a.to_arm == b.from_arm && way(a.to_arm)) || (a.from_arm == b.to_arm && way(a.from_arm)));
             for ta in 0..3 {
                 for tb in 0..3 {
-                    let (si, sj) = (&sweeps[i][ta], &sweeps[j][tb]);
-                    let (bi, bj) = (bodies[ta], bodies[tb]);
+                    let (si, sj, bi, bj) = match &raw {
+                        Some(r) if mouth => (&r[i][ta], &r[j][tb], raw_bodies[ta], raw_bodies[tb]),
+                        _ => (&sweeps[i][ta], &sweeps[j][tb], bodies[ta], bodies[tb]),
+                    };
                     let (meet_ij, meet_ji, c) =
                         meeting(si, bi, sj, bj, same_in, uturn, same_out, Sweep::last_meeting_with_all);
                     if !c {

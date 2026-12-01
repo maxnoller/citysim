@@ -301,6 +301,8 @@ pub(crate) struct Choice {
     /// The way along the pavements, when walked.
     pub walk: Option<crate::walk::Route>,
     pub free_s: f32,
+    /// The ride, by public transport.
+    pub ride: Option<Box<crate::transit::Offer>>,
 }
 
 /// One rule for how a citizen travels.
@@ -315,6 +317,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
             mode: TravelMode::Walking,
             walk: None,
             free_s: balance::DOWNSTAIRS_S,
+            ride: None,
         };
     }
     // On foot when the way is short enough; a worker's lunch may be walked
@@ -342,10 +345,33 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
             mode: TravelMode::Walking,
             free_s: r.len / pace,
             walk: Some(r),
+            ride: None,
         };
     }
-    // Public transport would be chosen here, between walking and the car.
     let (fp, tp) = (pos_of(world, a.from), pos_of(world, Some(a.to)));
+    // A ride, between walking and the car: alone (children travel with an
+    // adult by car or on foot), from a building.
+    if !world.transit.lines.is_empty()
+        && a.passengers.is_empty()
+        && a.from.is_some()
+        && world.citizens[a.id].stage != LifeStage::Child
+    {
+        let pace = crate::walk::pace(world, a.id);
+        let o = crate::transit::offer(world, fp, tp, pace);
+        if o.is_some() {
+            world.transit.today.offered += 1;
+        }
+        if let Some(o) = o
+            && crate::transit::takes(world, a.id, a.purpose, may_drive, &o, fp, tp, a.to)
+        {
+            return Choice {
+                mode: TravelMode::Transit,
+                walk: None,
+                free_s: o.time_s,
+                ride: Some(Box::new(o)),
+            };
+        }
+    }
     let mode = if may_drive {
         TravelMode::Driving
     } else {
@@ -355,6 +381,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
         mode,
         walk: None,
         free_s: free_s(mode, fp, tp, crate::walk::pace(world, a.id)),
+        ride: None,
     }
 }
 
@@ -363,7 +390,7 @@ pub(crate) fn mode(world: &mut World, a: &Ask<'_>) -> Choice {
 pub(crate) fn free_s(mode: TravelMode, from: [f32; 2], to: [f32; 2], pace: f32) -> f32 {
     match mode {
         TravelMode::Walking => geom::dist(from, to) * balance::OFFSCREEN_ROUTE_FACTOR / pace,
-        TravelMode::NoCar => estimate_s(from, to) * balance::CARLESS_TIME_FACTOR,
+        TravelMode::NoCar | TravelMode::Transit => estimate_s(from, to) * balance::CARLESS_TIME_FACTOR,
         TravelMode::Driving | TravelMode::Passenger => estimate_s(from, to),
     }
 }

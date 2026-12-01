@@ -103,7 +103,7 @@ pub fn current_page(tool: ActiveTool, modes: ToolModes, ui: &UiState) -> Option<
         // The bulldozer has no drawer: its two modes sit on its switch in
         // the bar, what a click does is at the cursor.
         ActiveTool::Bulldoze => None,
-        ActiveTool::Place(_) => Some(Page::Services),
+        ActiveTool::Place(_) | ActiveTool::Line | ActiveTool::Track => Some(Page::Services),
         ActiveTool::Inspect => ui.tray.map(|t| match t {
             InfoTray::Maps => Page::Maps,
         }),
@@ -138,7 +138,12 @@ enum ShowWhen {
     JunctionHovered,
     NoJunctionHovered,
     ServiceGroup(citysim_sim::services::Group),
+    /// A networked service's map (power, water, sewage).
     ServiceMap,
+    /// The fire, police or health map (any of them, or `Some` that one).
+    CoverMap(Option<citysim_sim::Service>),
+    /// The waste map.
+    WasteMap,
 }
 
 /// Disabled while a condition does not hold.
@@ -166,6 +171,16 @@ enum TrayLabel {
     Wind,
     /// A catalogue card's price, or the residents it waits for.
     FacilityPrice(citysim_sim::Facility),
+    /// The line tool's card: how many lines run.
+    LinePrice,
+    /// The track tool's card: how much track there is.
+    TrackLength,
+    /// The grace of fire, police and health while it lasts (empty after).
+    Grace,
+    /// The legend line of a fire, police or health map under its bands.
+    CoverNote,
+    /// The line under the waste map's legend: refuse taken out of town today, or how the map is worked out.
+    WasteNote,
 }
 
 #[derive(Component, Clone, Copy)]

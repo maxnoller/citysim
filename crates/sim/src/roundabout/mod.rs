@@ -287,12 +287,18 @@ fn move_back(world: &mut World, n: NodeId, s: SegmentId, id: crate::VehicleId) -
         let Some((lo, hi)) = crate::drive::drivable_range(world, t, fwd) else {
             continue;
         };
-        // Behind the last car of its kerb lane.
+        // Behind the last car of its kerb lane, or changing lanes there (a
+        // car halfway into or out of the kerb lane holds it too).
         // (Where the last car's rear bumper is.)
         let rear = world
             .vehicles
             .values()
-            .filter(|v| v.junction.is_none() && v.segment == Some(t) && v.forward == fwd && v.lane == 0)
+            .filter(|v| {
+                v.junction.is_none()
+                    && v.segment == Some(t)
+                    && v.forward == fwd
+                    && (v.lane == 0 || (v.lane == 1 && v.lane_shift != 0.0))
+            })
             .map(|v| v.progress - v.class.dims()[0] * 0.5)
             .fold(f32::INFINITY, f32::min);
         let at = if rear.is_finite() {

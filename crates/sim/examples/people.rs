@@ -141,7 +141,9 @@ fn main() {
             let a = inspect::activity_shares(&w);
             let mut v = [0u32; TripPurpose::COUNT];
             for t in w.traffic.trips.values() {
-                v[t.purpose.index()] += 1;
+                if let Some(x) = v.get_mut(t.purpose.index()) {
+                    *x += 1;
+                }
             }
             let _ = write!(activity, "{h:.3}");
             for x in a {
@@ -340,6 +342,7 @@ fn describe(w: &World, c: CitizenId) -> String {
                 (TravelMode::Passenger, None) => "riding along (off screen)".into(),
                 (TravelMode::NoCar, _) => "without a car".into(),
                 (TravelMode::Walking, _) => "walking".into(),
+                (TravelMode::Transit, _) => "by bus".into(),
             };
             format!(
                 "{:?} to {} ({how}), expected {}",

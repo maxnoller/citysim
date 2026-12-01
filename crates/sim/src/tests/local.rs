@@ -39,8 +39,9 @@ fn pruned_junction_tables_match_every_pair() {
             if j.movements.is_empty() {
                 continue;
             }
-            let a = crate::junction::build_tables(&j.movements);
-            let b = crate::junction::build_tables_all(&j.movements);
+            let ways: Vec<bool> = j.arms.iter().map(|a| a.kind.pedestrian()).collect();
+            let a = crate::junction::build_tables(&j.movements, &ways);
+            let b = crate::junction::build_tables_all(&j.movements, &ways);
             assert_eq!(a.len(), b.len());
             for (x, y) in a.iter().zip(&b) {
                 assert_eq!(x.0, y.0);

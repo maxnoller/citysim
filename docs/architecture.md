@@ -60,7 +60,8 @@ and entry points; its submodules hold one job each, and the old public paths sti
 | state | `world`, `idmap`, `side`, `rng`, `time`, `derived` | `World`, its entry points (`apply`, `preview`, `step`, the post-edit sequence `after_edit`, `command_scratch`) and invariant checks; generational id maps that save their free lists, side tables, the RNG, the clock, lazily rebuilt indices (`world.cache`, not saved) |
 | commands and roads | `command/` (`plan`, `execute`), `build/` (`clear`, `remove`, `distance`), `roads`, `curve`, `geom`, `grid`, `restore`, `undo` | the `Command` / `CommandError` / `Preview` API, its validation and execution, road planning, buildings in a road's way, removal; the road graph and Bézier pieces; putting buildings back, exact undo of an action (`EditRecord`, `Command::Undo`) |
 | land | `zoning/` (`strip`, `query`, `frontage`, `shape`, `check`), `blocks/` (`straight`, `strip`, `grids`, `index`, `polys`, `resolve`, `shape`), `faces/` (`perimeter`), `lots`, `growth`, `buildings`, `fields/` (`sources`), `land` | lattices of zone cells along road sides, their regeneration after road edits, one grid per enclosed block; lots (the one place that reads and writes which cells a building holds); buildings and their uses; growth deciding when and what to build; air, noise and ground pollution and land value on a 16 m grid in 512 m pieces, and what they do (`land::desirability`, the one place growth asks) |
-| services | `services/` (`catalogue`, `place`, `network`, `effects`) | buildings the player places, the one model of providers and consumers, what going without does |
+| services | `services/` (`catalogue`, `place`, `network`, `effects`, `civic`, `cover`, `incidents`, `fleet`, `waste`) | buildings the player places, the one model of providers and consumers, what going without does; fire, police and health: stations' reach, calls, service vehicles; refuse rounds and tips |
+| public transport | `transit/` (`lines`, `route`, `bus`, `ride`, `choose`, `table`, `undo`, `view`) | stops, lines and their plans, line vehicles, riders, the ride on offer, derived tables, undo of line commands, read functions |
 | people | `citizens`, `households/` (`members`, `leaving`, `arrivals`, `legacy`), `life/` (`money`, `jobs`, `night`, `homes`, `happiness`), `day/` (`schedule`, `estimate`, `choose`: where to go, how to travel, when an off-map trip arrives; `decide`, `trip`, `arrive`), `errands`, `people`, `demand`, `economy`, `stats` | residents and households, life events, each citizen's day and trips, goods trucks, bookkeeping, RCI demand, money |
 | movement | `traffic/` (`share`, `routing`, `sync`, `depart`, `loads`, `debug`), `drive/` (`queues`, `fronts`, `entry`, `boxes`, `motion`, `waits`; `tables`, `rules`, `signals`, `lanes`), `junction/` (`geometry`, `control`, `signal`, `pocket`, `view`, `shape`), `roundabout/` (`size`, `geometry`, `fit`, `rules`), `path`, `walk/` (`net`, `poly`, `walkers`, `crossings`) | trips and vehicles, per-tick car movement, junction geometry, control and signals, rings, A* routing, people on foot |
 | views | `inspect/` (`city`, `citizen`, `place`, `vehicle`, `lane_path`), `junction::junction_view`, `drive::vehicle_pose`, `drive::body_pose`, `walk::walker_of`, `demand::jobs_view`, `economy::budget_now` | read-only answers for the interface (`inspect::city` also gathers the city statistics each step) |
@@ -78,7 +79,7 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
 
 ```text
  0  roads edited directly since the last step?  -> blocks::sync, growth::remove_buildings
- 1  time.advance()                                   (new day? hour?)
+ 1  time.advance()                                   (new day? hour?); services::ensure_cover (stations' reach)
  2  demand::tick            every 20 ticks
  3  growth::tick            abandonment (hourly at half past); every 10 ticks, off by 5, spawn / upgrade (RNG)
  4  economy::end_of_day     only on a new day: stats, the day's budget, fiscal state (RNG); payday is in
@@ -86,6 +87,9 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  5  economy::hourly         a 24th of yesterday's net each hour
     services::tick          every ROUND_TICKS, half a round off the hour: service networks up to date, supply
                             shared out (nearest first)
+    services::civic_tick    every INCIDENT_CHECK_TICKS: calls drawn, deadlines, runs (work done, legs off the
+                            map), waiting calls sent, beds; refuse: rounds sent (WASTE_CHECK_TICKS), lorries
+                            on (every check), the hour's grid and fires
     parking::ensure         kerb spaces for these roads, lot spaces of changed buildings, occupancy
  6  households::tick        indices, legacy adoption, life::night, job matching, arrivals,
                             day::tick (each citizen's next step), inspect::gather (city stats)
@@ -93,6 +97,8 @@ access are in `src/tests/`; integration tests in `crates/sim/tests/` by topic (t
  8  walk::prepare           walking network up to date, crossing states gathered
  9  traffic::tick           sync with the road graph, drive::step (cars move), re-plans,
                             departures, segment loads, trips that ended
+    transit::tick           line vehicles leave the depot, running costs, the day's figures (vehicles at stops
+                            are handled at the end of drive::step: transit::arrived)
 10  walk::tick              walkers move, cross, arrive
     day::parking_tick       cars looked after (a sixteenth of the households every CAR_SWEEP_TICKS / 16, never on
                             the hour), drivers who turned back look for a space
@@ -136,7 +142,7 @@ The other derived state follows lazily, keyed on the version counters:
 | road index, cell sets, places, access fields (`world.cache`) | versions and lengths | `Derived::ensure_*` at use |
 | junction states (`traffic.junction_states`), per-node inputs (`cache.junction_inputs`) | `versions.roads`, per node | `traffic::sync_junctions`: only nodes whose inputs changed, every ring |
 | driving tables: setbacks, pockets, route delays, heuristic bound | junction and control versions | `drive::ensure_tables`: the slots of roads and junctions the edits touched |
-| walking network (`walking.net`) | `versions.roads` | `walk::ensure_net`: the parts of the roads and junctions the edits touched (the rest keep their slots), then the walkers near what changed (`Walking::redo`) re-routed |
+| walking network (`walking.net`) | `versions.roads`, the cells of squares | `walk::ensure_net`: the parts of the roads and junctions the edits touched (the rest keep their slots; everything when there are squares), then the walkers near what changed (`Walking::redo`) re-routed |
 | kerb spaces, lot spaces, occupancy (`world.parking`) | roads and buildings versions | `parking::ensure`: the streets and junctions touched, the lots near them, the cars on spaces that went |
 | service networks (`services.net`) | roads and buildings versions | `services::network::ensure` (at each sharing-out): links near changed roads and buildings, distances, the consumers whose key moved |
 
@@ -151,8 +157,8 @@ every structure kept this way with one made afresh.
 
 ```text
 "CSIM" | format version u32 LE (7) | postcard(World)            fields marked #[serde(skip)] are absent
-                                   | postcard((19, ExtensionV19)) optional; older readers ignore trailing bytes
-                                   | (postcard((20, ExtensionV20)) instead on a map larger than the standard one)
+                                   | postcard((22, ExtensionV22)) optional; older readers ignore trailing bytes
+                                   | (postcard((23, ExtensionV23)) instead on a map larger than the standard one)
 
 ExtensionV13 { v12: ExtensionV12 { v11: ExtensionV11 { v10: ExtensionV10 { v9: .. { v1: ExtensionV1 { .. } .. }, walk_redo }, forms, houses .. }, kinds, squares }, parking }
 ExtensionV14 { v13: ExtensionV13 { .. }, classes, walk_lanes, walk_boxed }
@@ -160,7 +166,10 @@ ExtensionV16 { v14: ExtensionV14 { .. }, services, service lines }   (15 is not 
 ExtensionV17 { v16: ExtensionV16 { .. }, fields, happiness (surroundings, health), statistics' extra parts }
 ExtensionV18 { v17: ExtensionV17 { .. }, face_lattices, band_links }
 ExtensionV19 { v18: ExtensionV18 { .. }, roads that keep the old reserve }
-ExtensionV20 { v19: ExtensionV19 { .. }, map_cells }   (written for larger maps only)
+ExtensionV20 { v19: ExtensionV19 { .. }, transit, rides, transit budget lines }
+ExtensionV21 { v20: ExtensionV20 { .. }, civic (fire, police, health), civic budget lines }
+ExtensionV22 { v21: ExtensionV21 { .. }, waste (refuse) }
+ExtensionV23 { v22: ExtensionV22 { .. }, map_cells }   (written for larger maps only)
   block 1 budgets, unreachable_since      block 6 walkers, crossing timers, walk stats
   block 2 junction minor-road counters    block 7 roundabouts and their upkeep
   block 3 traffic losses, trip times      block 8 buildings of several uses, each job's use
@@ -172,7 +181,10 @@ ExtensionV20 { v19: ExtensionV19 { .. }, map_cells }   (written for larger maps 
   block 17 the fields (air, noise, ground, land value), residents' surroundings and health
   block 18 which lattices are block grids and how their bands join
   block 19 the roads laid out under the reserve of saves from before road widths
-  block 20 the map's size (larger maps only)
+  block 20 public transport: stops, lines, line vehicles, riders, the rides' journeys, transit budget lines
+  block 21 fire, police and health: calls, runs, patients, damage, ruins, crime, stations' records
+  block 22 refuse: streets emptied, rounds, landfills, bunkers, the overdue grid
+  block 23 the map's size (larger maps only)
 ```
 
 #### The map's size

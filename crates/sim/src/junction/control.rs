@@ -202,8 +202,10 @@ fn build_state_with(
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
         // The tables (and with the car table the conflicts) are worked out
-        // from the movements when first asked for.
-        let pairs = super::Pairs::due();
+        // from the movements when first asked for (with the arms that are a
+        // pedestrian street's way, #114).
+        let ways: Vec<bool> = arms.iter().map(|a| a.kind.pedestrian()).collect();
+        let pairs = super::Pairs::due(ways);
         let conflicts = Vec::new();
         let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);

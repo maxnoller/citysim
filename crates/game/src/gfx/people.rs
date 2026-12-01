@@ -28,7 +28,7 @@ use super::road_geom::{ROAD_Y, WALK_Y};
 use super::scene::WorldMaterials;
 use super::vehicles::{DrawClock, DrawnSet, sample_vehicles};
 use crate::shared::{
-    CameraFollow, DrawnPoses, FollowOn, RouteView, SimStep, SimWorld, WorldCamera, WorldHighlight, WorldTarget,
+    CameraFollow, DrawnPoses, FollowOn, GameSet, RouteView, SimStep, SimWorld, WorldCamera, WorldHighlight, WorldTarget,
 };
 
 /// Camera distance beyond which people use the simple model, and beyond
@@ -100,13 +100,9 @@ fn sample(w: &Walker, slot: u8) -> ((Vec2, f32, f32, f32), bool, bool) {
     };
     let hidden = done < DOOR_HIDE_M || left < DOOR_HIDE_M;
     let standing = w.state == WalkState::Waiting;
-    // People waiting at a kerb stand back from it a little, each their own
-    // distance (not all on the corner's one point).
-    let p = if standing {
-        p - dir * (0.15 + 1.3 * (hash(w.seed ^ 0x51DE) % 100) as f32 / 100.0)
-    } else {
-        p
-    };
+    // (People waiting at a kerb stand where the simulation puts them, in
+    // rows behind it: drawn anywhere else they would hop forward when they
+    // step off, #120.)
     ((p, w.heading, w.walked_m, ground), standing, hidden)
 }
 
@@ -150,12 +146,17 @@ fn sample_people(
     entities: Res<PeopleEntities>,
     mut q: Query<&mut PersonVisual>,
     mut last: Local<u64>,
+    mut last_tick: Local<u64>,
 ) {
     if clock.newest() == *last || clock.generation() != sim.generation {
         *last = clock.newest();
+        *last_tick = sim.world.time.tick;
         return;
     }
     *last = clock.newest();
+    // Ticks since the last sample (several at the higher speeds).
+    let ticks = sim.world.time.tick.saturating_sub(*last_tick).clamp(1, 64) as f32;
+    *last_tick = sim.world.time.tick;
     let walkers = &sim.world.walking.walkers;
     for (&(id, slot), &e) in &entities.0 {
         if let Ok(mut vis) = q.get_mut(e)
@@ -165,10 +166,43 @@ fn sample_people(
             vis.poses = if vis.poses[2].0.0.distance(now.0.0) > TELEPORT_M {
                 [now; 3]
             } else {
-                [vis.poses[1], vis.poses[2], now]
+                [vis.poses[1], vis.poses[2], drawn_next(&vis.poses[2], now, ticks)]
             };
         }
     }
+}
+
+/// The next drawn sample of a figure on foot after `prev`, towards where the
+/// sim has them now (#120), `ticks` ticks later: it moves at most `STEP_M`
+/// and turns at most `TURN_PER_SAMPLE` a tick. Where the sim's point jumps (sideways at the
+/// joins of a corner's short legs, a queue at a kerb shuffled four ticks'
+/// worth at a time) the figure glides there and catches up: drawn, nobody
+/// hops or zigzags; walking it follows the sim's point exactly.
+fn drawn_next(prev: &Sample, mut now: Sample, ticks: f32) -> Sample {
+    let (turn, most) = (TURN_PER_SAMPLE * ticks, STEP_M * ticks);
+    let d = wrap_angle(now.0.1 - prev.0.1);
+    now.0.1 = prev.0.1 + d.clamp(-turn, turn);
+    let (from, to) = (prev.0.0, now.0.0);
+    let step = from.distance(to);
+    if step > most {
+        now.0.0 = from + (to - from) * (most / step);
+    }
+    now
+}
+
+/// Most a figure on foot is drawn moving in a tick, metres (a little over
+/// the fastest walking pace, 0.1 m a tick).
+const STEP_M: f32 = 0.13;
+
+/// Most a figure on foot turns from one sample (a tick) to the next,
+/// radians: a right angle in about four ticks.
+const TURN_PER_SAMPLE: f32 = 0.4;
+
+/// An angle in `-pi..=pi`.
+fn wrap_angle(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    let a = a.rem_euclid(t);
+    if a > std::f32::consts::PI { a - t } else { a }
 }
 
 /// Interpolate two samples at `t`.
@@ -346,6 +380,130 @@ fn publish_walkers(
     }
 }
 
+/// The people out on squares (`walk::people_on_squares`): one entity each,
+/// seated on the benches and café chairs the square is furnished with
+/// (`squares::seats`) or standing about on its cells.
+#[derive(Resource, Default)]
+struct SquarePeople {
+    entities: HashMap<CitizenId, Entity>,
+    /// The sim tick and world generation they were placed for.
+    at: Option<(u64, u64)>,
+}
+
+/// Their places are looked at again every this many ticks (they stay put
+/// while out).
+const SQUARE_EVERY_TICKS: u64 = 10;
+
+fn square_people(
+    mut commands: Commands,
+    sim: Res<SimWorld>,
+    models: Res<PeopleModels>,
+    mats: Res<WorldMaterials>,
+    mut state: ResMut<SquarePeople>,
+    cams: Query<&GlobalTransform, With<WorldCamera>>,
+) {
+    let world = &sim.world;
+    let key = (world.time.tick / SQUARE_EVERY_TICKS, sim.generation);
+    if state.at == Some(key) {
+        return;
+    }
+    state.at = Some(key);
+    let cam = cams.single().map_or(Vec3::ZERO, |c| c.translation());
+    let out = citysim_sim::walk::people_on_squares(world);
+    // Seats by cell, taken in turn (by the people's own numbers).
+    let mut by_cell: HashMap<citysim_sim::CellRef, Vec<&citysim_sim::walk::OnSquare>> = HashMap::new();
+    // (Cells in order, so who sits where does not follow the map's order.)
+    for o in &out {
+        by_cell.entry(o.cell).or_default().push(o);
+    }
+    let mut keep: HashMap<CitizenId, Entity> = HashMap::with_capacity(out.len());
+    // Seats by cell (worked out once an update), and how many are taken.
+    let mut seats: HashMap<citysim_sim::CellRef, (Vec<(Vec2, Vec2)>, usize)> = HashMap::new();
+    let mut squares: HashMap<citysim_sim::CellRef, std::rc::Rc<Vec<citysim_sim::CellRef>>> = HashMap::new();
+    let mut cells: Vec<_> = by_cell.into_iter().collect();
+    cells.sort_by_key(|(c, _)| *c);
+    for (cell, mut people) in cells {
+        people.sort_by_key(|o| (o.seed, o.citizen));
+        let Some(centre) = world.zoning.cell_center(cell) else {
+            continue;
+        };
+        let centre = Vec2::from(centre);
+        for (k, o) in people.iter().enumerate() {
+            // Seated: on this cell's bench or café chairs, else the nearest
+            // free seat on the same square.
+            let seat = o.sitting.then(|| {
+                let square = squares
+                    .entry(cell)
+                    .or_insert_with(|| std::rc::Rc::new(super::squares::square_of(world, cell)))
+                    .clone();
+                for &c in square.iter() {
+                    squares.entry(c).or_insert_with(|| square.clone());
+                }
+                let mut near: Vec<(f32, citysim_sim::CellRef)> = square
+                    .iter()
+                    .filter_map(|&c| Some((Vec2::from(world.zoning.cell_center(c)?).distance(centre), c)))
+                    .filter(|x| x.0 < 30.0)
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                near.into_iter().find_map(|(_, c)| {
+                    let e = seats.entry(c).or_insert_with(|| (super::squares::seats(world, c), 0));
+                    (e.1 < e.0.len()).then(|| {
+                        let s = e.0[(e.1 * 5 + o.seed as usize) % e.0.len()];
+                        e.1 += 1;
+                        s
+                    })
+                })
+            });
+            let (at, face, pose) = match seat.flatten() {
+                Some(s) => (s.0, s.1, person_gen::SIT),
+                None => {
+                    // Standing about in twos and threes round the cell.
+                    let a = (o.seed % 628) as f32 / 100.0 + k as f32 * 2.1;
+                    let r = 1.2 + (o.seed / 628 % 100) as f32 / 100.0 * 1.6;
+                    let p = centre + Vec2::from_angle(a) * r;
+                    (
+                        p,
+                        (centre - p).normalize_or(Vec2::X).rotate(Vec2::from_angle(0.5)),
+                        STAND,
+                    )
+                }
+            };
+            let pos = Vec3::new(at.x, 0.04, at.y);
+            let d = cam.distance(pos);
+            let (build, scale, tag) = looks(seed_of(world, o.citizen, o.seed), stage_of(world, o.citizen));
+            let t = Transform::from_translation(pos)
+                .with_rotation(Quat::from_rotation_y(-face.y.atan2(face.x)))
+                .with_scale(Vec3::splat(scale));
+            let mesh = models.mesh(build, pose, d > LOD_FAR);
+            let vis = if d < CUT_OFF_M {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            let e = match state.entities.remove(&o.citizen) {
+                Some(e) => {
+                    commands.entity(e).insert((t, Mesh3d(mesh), vis));
+                    e
+                }
+                None => commands
+                    .spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mats.lit.clone()),
+                        MeshTag::new(tag),
+                        t,
+                        vis,
+                    ))
+                    .id(),
+            };
+            keep.insert(o.citizen, e);
+        }
+    }
+    for (_, e) in state.entities.drain() {
+        commands.entity(e).despawn();
+    }
+    state.entities = keep;
+}
+
 pub struct PeoplePlugin;
 
 impl Plugin for PeoplePlugin {
@@ -353,7 +511,9 @@ impl Plugin for PeoplePlugin {
         app.init_resource::<PeopleEntities>()
             .add_systems(Startup, setup)
             .add_systems(FixedUpdate, sample_people.after(SimStep).after(sample_vehicles))
-            .add_systems(Update, (sync_people, publish_walkers).chain().in_set(DrawnSet::People));
+            .init_resource::<SquarePeople>()
+            .add_systems(Update, (sync_people, publish_walkers).chain().in_set(DrawnSet::People))
+            .add_systems(Update, square_people.in_set(GameSet::Render));
         if let Some(at) = std::env::var("CITYSIM_GFX_PEOPLE_SHOWCASE").ok().and_then(|s| {
             let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             (v.len() >= 2).then(|| Vec2::new(v[0], v[1]))
@@ -435,5 +595,64 @@ fn showcase(mut commands: Commands, models: Res<PeopleModels>, mats: Res<WorldMa
                     .with_scale(Vec3::splat(scale)),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A person is drawn where the simulation has them, walking, waiting at
+    /// a kerb and crossing alike (#120: those waiting were drawn up to
+    /// 1.45 m back from their place and hopped forward when they stepped
+    /// off), and where the sim's point jumps (the joins of a corner's short
+    /// legs, a queue at a kerb) the drawn one glides at most `STEP_M` a tick
+    /// and is never far behind.
+    #[test]
+    fn people_are_drawn_where_they_stand_and_move_smoothly() {
+        let mut w = World::new(31);
+        citysim_sim::scenarios::prebuilt(&mut w, |w| {
+            citysim_sim::scenarios::organic(w);
+        });
+        let ticks = citysim_sim::balance::TICKS_PER_DAY as u64 * 2 + 8 * citysim_sim::balance::TICKS_PER_HOUR as u64;
+        while w.time.tick < ticks - citysim_sim::balance::START_TICK_OF_DAY as u64 {
+            w.step();
+        }
+        let dt = 1.0 / citysim_sim::TICKS_PER_SECOND as f32;
+        let mut drawn: HashMap<CitizenId, (Sample, WalkState)> = HashMap::new();
+        let (mut waited, mut stepped_off, mut jumps, mut worst_lag) = (0, 0, 0, 0.0f32);
+        for _ in 0..2 * citysim_sim::balance::TICKS_PER_HOUR {
+            w.step();
+            let mut next = HashMap::new();
+            for (&id, wk) in w.walking.walkers.iter() {
+                let now = sample(wk, 0);
+                assert!(
+                    now.0.0.distance(Vec2::from(wk.pos)) < 1e-4,
+                    "{id:?} sampled away from where it is"
+                );
+                let d = match drawn.get(&id) {
+                    Some((prev, before)) => {
+                        // Where the sim's point jumps, the drawn one glides.
+                        jumps += usize::from(prev.0.0.distance(now.0.0) > wk.speed * dt * 1.5);
+                        let d = drawn_next(prev, now, 1.0);
+                        assert!(d.0.0.distance(prev.0.0) <= STEP_M + 1e-4, "{id:?} hops");
+                        waited += usize::from(now.1);
+                        stepped_off += usize::from(*before == WalkState::Waiting && wk.state == WalkState::Crossing);
+                        d
+                    }
+                    None => now,
+                };
+                worst_lag = worst_lag.max(d.0.0.distance(now.0.0));
+                next.insert(id, (d, wk.state));
+            }
+            drawn = next;
+        }
+        assert!(
+            waited > 100 && stepped_off > 2 && jumps > 0,
+            "{waited} waits, {stepped_off} stepped off, {jumps} jumps"
+        );
+        // Drawn never far behind where the sim has them.
+        assert!(worst_lag < 1.0, "drawn {worst_lag:.2} m behind");
+        assert!((wrap_angle(3.0 * std::f32::consts::PI) - std::f32::consts::PI).abs() < 1e-5);
     }
 }

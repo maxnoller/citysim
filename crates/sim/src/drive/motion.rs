@@ -155,7 +155,17 @@ pub(super) fn move_lanes(
                 } else {
                     balance::PARK_DWELL_S
                 }) as u32;
-                if trip.is_none_or(|t| t.wait_ticks >= dwell) {
+                // A line's vehicle stands at its stop until its time is up.
+                let held = net
+                    .transit
+                    .buses
+                    .get(id)
+                    .is_some_and(|b| b.state == crate::transit::BusState::AtStop && now < b.until);
+                if held {
+                    v.progress = a.max(v.progress);
+                    v.speed = 0.0;
+                    adv = 0.0;
+                } else if trip.is_none_or(|t| t.wait_ticks >= dwell) {
                     let secs = trip.map_or(0.0, |t| (now - t.requested_tick.min(now)) as f32 * DT);
                     finished = Some(TripEnd::Arrived(secs));
                 } else {
@@ -234,6 +244,10 @@ fn lane_target(
     // here too it slowed every car on a segment with a queue at its
     // far end).
     let mut target = seg.speed_limit * driver(v.seed);
+    if v.siren {
+        // Lights on: a little over the limit.
+        target = seg.speed_limit * balance::SIREN_SPEED_FACTOR;
+    }
     let hw = headway_of(seg.kind);
     let trip = traffic.trips.get(id);
     let class = v.class;

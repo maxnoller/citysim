@@ -27,6 +27,10 @@ pub enum WorldTarget {
     /// A person walking on the map (any of a walking party; gfx draws the
     /// ring and marker on the drawn figure, `citysim_sim::walk::walker_of`).
     Walker(citysim_sim::CitizenId),
+    /// A public transport stop (gfx rings it).
+    Stop(citysim_sim::StopId),
+    /// A public transport line (gfx draws its way over the map).
+    Line(citysim_sim::LineId),
 }
 
 /// What gfx should highlight in the world: the hovered and the

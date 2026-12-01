@@ -116,9 +116,18 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
         Plan::Place(p) => {
             crate::services::place(world, &p);
         }
+        Plan::Transit(t) => crate::transit::execute(world, t),
         Plan::Funding { building, percent } => {
-            if let Some(p) = world.buildings.get_mut(building).and_then(|b| b.placed.as_mut()) {
+            if let Some(b) = world.buildings.get_mut(building)
+                && let Some(p) = b.placed.as_mut()
+            {
                 p.funding = percent;
+                // Staff places follow the funding (nobody is let go: fewer
+                // places only as people leave).
+                let want = crate::services::staff_places(*p);
+                if let Some(s) = b.uses.iter_mut().find(|s| s.kind == crate::Use::Public) {
+                    s.capacity = want.max(s.occupied);
+                }
             }
         }
         Plan::Junction { change, .. } => {

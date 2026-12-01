@@ -391,6 +391,119 @@ fn add(a: [f32; 2], b: [f32; 2], k: f32) -> [f32; 2] {
     [a[0] + b[0] * k, a[1] + b[1] * k]
 }
 
+/// A new game with an avenue from the highway's end, the road tool in its
+/// junction mode with the grand ring picked over the joint (`built`: the
+/// ring built, the tool still over it).
+fn gateway_ring(w: &mut World, built: bool) {
+    reset(w);
+    stash_world(w);
+    let mut fresh = citysim_sim::World::new(1);
+    let end = fresh
+        .highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    let _ = fresh.apply(Command::BuildCurve {
+        curve: Curve::straight(end, add(end, [1.0, 0.0], 320.0)),
+        kind: RoadKind::Avenue,
+    });
+    let node = fresh.roads.node_at(end);
+    if built && let Some(node) = node {
+        let _ = fresh.apply(Command::SetRoundabout {
+            node,
+            size: Some(citysim_sim::RoundaboutSize::Grand),
+        });
+        for _ in 0..citysim_sim::balance::TICKS_PER_HOUR {
+            fresh.step();
+        }
+    }
+    w.resource_mut::<SimWorld>().replace(fresh);
+    *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+    w.resource_mut::<ToolModes>().road = RoadMode::Junction;
+    w.resource_mut::<crate::ui::tools::ToolOptions>().ring_brush = Some(citysim_sim::RoundaboutSize::Grand);
+    point(w, Some(end));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(add(end, [1.0, 0.0], 20.0), 0.0),
+        yaw: 0.5,
+        pitch: 0.95,
+        distance: 170.0,
+    });
+}
+
+/// A new town east of the highway's end: the highway built on 640 m, an
+/// avenue on from it into a grid of streets, a ramp off the highway 260 m
+/// on down to the grid's first street. `grown`: zoned, grown to its second
+/// morning rush and the ramp in use; else the road tool drawing the ramp.
+fn ramp_town(w: &mut World, grown: bool) {
+    reset(w);
+    stash_world(w);
+    let mut fresh = citysim_sim::World::new(4);
+    fresh.economy.money = 2_000_000;
+    let end = fresh
+        .highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0)
+        .center();
+    let at = |dx: f32, dy: f32| [end[0] + dx, end[1] + dy];
+    let road = |w: &mut citysim_sim::World, a: [f32; 2], b: [f32; 2], kind: RoadKind| {
+        let _ = w.apply(Command::BuildCurve {
+            curve: Curve::straight(a, b),
+            kind,
+        });
+    };
+    road(&mut fresh, end, at(640.0, 0.0), RoadKind::Highway);
+    road(&mut fresh, at(640.0, 0.0), at(1040.0, 0.0), RoadKind::Avenue);
+    // The grid south of the highway: streets 80 m apart.
+    for k in 0..5 {
+        let y = 64.0 + 80.0 * k as f32;
+        road(&mut fresh, at(460.0, y), at(1040.0, y), RoadKind::Street);
+    }
+    for k in 0..8 {
+        let x = 480.0 + 80.0 * k as f32;
+        road(
+            &mut fresh,
+            at(x, if k >= 2 { 0.0 } else { 64.0 }),
+            at(x, 384.0),
+            RoadKind::Street,
+        );
+    }
+    let ramp = (at(260.0, 0.0), at(480.0, 64.0));
+    if grown {
+        road(&mut fresh, ramp.0, ramp.1, RoadKind::Ramp);
+        let zone = |w: &mut citysim_sim::World, x0: f32, y0: f32, x1: f32, y1: f32, z: Zone| {
+            let _ = w.apply(Command::ZoneArea {
+                quad: [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)],
+                zone: Some(z),
+            });
+        };
+        zone(&mut fresh, 470.0, 70.0, 1040.0, 300.0, Zone::Residential);
+        zone(&mut fresh, 470.0, 300.0, 1040.0, 390.0, Zone::Houses);
+        zone(&mut fresh, 640.0, -60.0, 1040.0, -6.0, Zone::Industrial);
+        zone(&mut fresh, 640.0, 6.0, 1040.0, 60.0, Zone::Mixed);
+        let until = citysim_sim::balance::TICKS_PER_DAY as u64 * 5 + 8 * citysim_sim::balance::TICKS_PER_HOUR as u64;
+        while fresh.time.tick < until - citysim_sim::balance::START_TICK_OF_DAY as u64 {
+            fresh.step();
+        }
+    }
+    w.resource_mut::<SimWorld>().replace(fresh);
+    if grown {
+        w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+            focus: sim_to_world(at(420.0, 60.0), 0.0),
+            yaw: 0.0,
+            pitch: 1.1,
+            distance: 300.0,
+        });
+        return;
+    }
+    *w.resource_mut::<RoadChoice>() = RoadChoice::Ramp;
+    drawing(w, RoadMode::Straight, Shape::Straight, &[ramp.0], &[]);
+    point(w, Some(ramp.1));
+    w.resource_mut::<CameraOverride>().0 = Some(CameraPose {
+        focus: sim_to_world(at(360.0, 30.0), 0.0),
+        yaw: 0.35,
+        pitch: 0.95,
+        distance: 260.0,
+    });
+}
+
 /// A 3 x 3 grid of `kind` at 45 degrees on open land, 100 m apart, and the
 /// zone tool (rectangle) over its middle (`zone-grid-*`).
 fn zone_grid(w: &mut World, kind: RoadKind) {
@@ -988,6 +1101,70 @@ fn steps() -> Vec<Step> {
                 look_close(w, mid(a, b), 150.0);
             },
         },
+        // #135: the Roads tab in its junction mode with the ring sizes, a
+        // grand roundabout where the highway meets a new game's first road
+        // (being placed, then built), and a ring where two roads join.
+        Step {
+            name: "gateway-ring",
+            wait: 2.5,
+            setup: |w| gateway_ring(w, false),
+        },
+        Step {
+            name: "gateway-ring-built",
+            wait: 3.0,
+            setup: |w| gateway_ring(w, true),
+        },
+        Step {
+            name: "joint-ring",
+            wait: 3.0,
+            setup: |w| {
+                reset(w);
+                let Some(o) = open_land(w, 160.0) else { return };
+                let a = add(o, [-1.0, 0.0], 150.0);
+                let joint = o;
+                let b = add(o, rotate([1.0, 0.0], 35.0), 150.0);
+                build_now(
+                    w,
+                    &[
+                        Command::BuildCurve {
+                            curve: Curve::straight(a, joint),
+                            kind: RoadKind::Avenue,
+                        },
+                        Command::BuildCurve {
+                            curve: Curve::straight(joint, b),
+                            kind: RoadKind::Avenue,
+                        },
+                    ],
+                );
+                let node = sim(w).roads.node_at(joint);
+                if let Some(node) = node {
+                    let mut sim = w.resource_mut::<SimWorld>();
+                    let money = sim.world.economy.money;
+                    sim.world.economy.money = money.max(0) + 1_000_000;
+                    let _ = sim.world.apply(Command::SetRoundabout {
+                        node,
+                        size: Some(citysim_sim::RoundaboutSize::Medium),
+                    });
+                    sim.world.economy.money = money;
+                }
+                *w.resource_mut::<ActiveTool>() = ActiveTool::Road;
+                w.resource_mut::<ToolModes>().road = RoadMode::Junction;
+                point(w, Some(joint));
+                look_close(w, joint, 120.0);
+            },
+        },
+        // #115: a town on a highway built on from the stub, a ramp off it to
+        // the town's streets: the ramp being drawn, then the morning rush.
+        Step {
+            name: "ramp-tool",
+            wait: 2.5,
+            setup: |w| ramp_town(w, false),
+        },
+        Step {
+            name: "ramp-traffic",
+            wait: 3.0,
+            setup: |w| ramp_town(w, true),
+        },
         Step {
             name: "junction-tool",
             wait: 1.5,
@@ -1065,6 +1242,119 @@ fn steps() -> Vec<Step> {
             name: "water-foul",
             wait: 2.0,
             setup: |w| water_shot(w, 2),
+        },
+        // Fire, police and health: a fire station, police station, clinic and hospital near the middle of the town
+        // (placed if the town has none), a fire and a patient raised by hand; the station's panel with its engine
+        // out, the engine's and the ambulance's panels, the hospital's, the safety page, the three maps, a home's
+        // safety lines, the drawer's card, the budget's lines, the alarm's toast and the patient's panel.
+        Step {
+            name: "safety-station",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 0),
+        },
+        Step {
+            name: "safety-engine",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 1),
+        },
+        Step {
+            name: "safety-ambulance",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 2),
+        },
+        Step {
+            name: "safety-hospital",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 3),
+        },
+        Step {
+            name: "safety-page",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 4),
+        },
+        Step {
+            name: "safety-fire-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 5),
+        },
+        Step {
+            name: "safety-police-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 6),
+        },
+        Step {
+            name: "safety-health-map",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 7),
+        },
+        Step {
+            name: "safety-home",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 8),
+        },
+        Step {
+            name: "safety-drawer",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 9),
+        },
+        Step {
+            name: "safety-budget",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 10),
+        },
+        Step {
+            name: "safety-toast",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 11),
+        },
+        Step {
+            name: "safety-patient",
+            wait: 2.0,
+            setup: |w| safety_shot(w, 12),
+        },
+        // Refuse: a depot and a landfill near the town (placed if it has none), stepped until a lorry is on its
+        // round (and, for the landfill, the page and the budget, until refuse has been buried); the depot's panel,
+        // the landfill's, the waste map, the refuse page, a lorry followed, a building whose refuse is overdue, the
+        // drawer's landfill card and the budget's refuse line.
+        Step {
+            name: "waste-depot",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 0),
+        },
+        Step {
+            name: "waste-landfill",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 1),
+        },
+        Step {
+            name: "waste-map",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 2),
+        },
+        Step {
+            name: "waste-page",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 3),
+        },
+        Step {
+            name: "waste-lorry",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 4),
+        },
+        Step {
+            name: "waste-home",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 5),
+        },
+        Step {
+            name: "waste-drawer",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 6),
+        },
+        Step {
+            name: "waste-budget",
+            wait: 2.0,
+            setup: |w| waste_shot(w, 7),
         },
         Step {
             name: "carpark-before",
@@ -2508,6 +2798,297 @@ fn power_shot(w: &mut World, which: u8) {
         _ => {
             w.resource_mut::<UiState>().window = Some(crate::ui::CityPage::Budget);
         }
+    }
+}
+
+/// Fire, police and health pictures (`which`, the `safety-*` steps): the stations placed near the middle of the town
+/// if it has none, then a fire near the fire station and a patient near the hospital raised by hand
+/// (`services::raise`) and the town stepped until an engine is on the road (and, for the ambulance, until it drives
+/// back with its patient aboard).
+fn safety_shot(w: &mut World, which: u8) {
+    use citysim_sim::services::{self, IncidentKind};
+    use citysim_sim::{Facility, Service};
+    reset(w);
+    stash_world(w);
+    let f = town_focus(w);
+    let near = |s: &citysim_sim::World, at: [f32; 2], homes: bool| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| !b.is_placed() && !b.uses.is_empty() && (!homes || b.residents() > 0))
+            .map(|(id, b)| (dist(b.center(), at), id))
+            .filter(|x| x.0 > 60.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let station = |s: &citysim_sim::World, fac: Facility| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == fac))
+            .map(|(id, b)| (dist(b.center(), f), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let (fire_st, hospital) = {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(2_000_000);
+        for fac in [
+            Facility::FireStation,
+            Facility::PoliceStation,
+            Facility::Clinic,
+            Facility::Hospital,
+        ] {
+            if station(world, fac).is_none() {
+                let _ = citysim_sim::scenarios::place_near(world, fac, f, 700.0);
+            }
+        }
+        for _ in 0..(services::ROUND_TICKS * 2 + 1) {
+            world.step();
+        }
+        let fire_st = station(world, Facility::FireStation);
+        let hospital = station(world, Facility::Hospital).or_else(|| station(world, Facility::Clinic));
+        if let Some(at) = fire_st.and_then(|b| world.buildings.get(b)).map(|b| b.center())
+            && let Some(b) = near(world, at, false)
+        {
+            let _ = services::incidents::raise(world, IncidentKind::Fire, b);
+        }
+        if let Some(at) = hospital.and_then(|b| world.buildings.get(b)).map(|b| b.center())
+            && let Some(b) = near(world, at, true)
+        {
+            let _ = services::incidents::raise(world, IncidentKind::Illness, b);
+        }
+        // Until a fire engine drives (then a few seconds more), or the ambulance drives back with its patient.
+        let driving = |world: &citysim_sim::World, s: Service, patient: bool| {
+            world
+                .services
+                .civic
+                .runs
+                .values()
+                .any(|r| r.service == s && r.vehicle.is_some() && (!patient || r.patient.is_some()))
+        };
+        let mut extra = 0;
+        for _ in 0..12_000 {
+            world.step();
+            let done = if which == 2 || which == 12 {
+                driving(world, Service::Health, true)
+            } else {
+                driving(world, Service::Fire, false)
+            };
+            if done {
+                extra += 1;
+                if extra > 60 {
+                    break;
+                }
+            }
+        }
+        (fire_st, hospital)
+    };
+    let s = sim(w);
+    let vehicle_of = |sv: Service| {
+        s.services
+            .civic
+            .runs
+            .values()
+            .filter(|r| r.service == sv)
+            .find_map(|r| r.vehicle.filter(|v| s.vehicles.contains_key(*v)))
+    };
+    match which {
+        0 | 3 => {
+            let b = if which == 0 { fire_st } else { hospital };
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 170.0);
+            }
+        }
+        1 | 2 => {
+            let v = vehicle_of(if which == 1 { Service::Fire } else { Service::Health });
+            if let Some(v) = v {
+                w.write_message(UiAction::Vehicle(v));
+                w.write_message(UiAction::Follow);
+                w.resource_mut::<CameraOverride>().0 = None;
+                let at = citysim_sim::drive::vehicle_pose(sim(w), &sim(w).vehicles[v]).0;
+                w.write_message(crate::shared::CameraGoTo {
+                    focus: at,
+                    distance: Some(110.0),
+                });
+            }
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        4 => w.resource_mut::<UiState>().window = Some(CityPage::Safety),
+        5..=7 => {
+            let sv = Service::EMERGENCY[which as usize - 5];
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(sv);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            look(w, f, 900.0);
+        }
+        8 => {
+            let b = building_where(w, |b| b.residents() >= 2 && !b.is_placed());
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 160.0);
+            }
+        }
+        9 => {
+            *w.resource_mut::<ActiveTool>() = ActiveTool::Place(Facility::FireStation);
+            w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = Facility::FireStation.spec().group;
+            w.resource_mut::<Pointer>().target =
+                PointerTarget::Button(UiAction::Tool(ActiveTool::Place(Facility::FireStation)));
+        }
+        10 => w.resource_mut::<UiState>().window = Some(CityPage::Budget),
+        12 => {
+            // The patient aboard the ambulance (or anyone ill).
+            let who = s
+                .services
+                .civic
+                .runs
+                .values()
+                .find_map(|r| r.patient)
+                .or_else(|| s.services.civic.sick.keys().next().copied());
+            if let Some(c) = who {
+                w.write_message(UiAction::Person(c));
+            }
+        }
+        _ => {
+            // A fresh fire: its alarm comes in while the step settles.
+            let b = building_where(w, |b| !b.is_placed() && !b.uses.is_empty());
+            if let Some(b) = b {
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                let _ = services::incidents::raise(&mut w.resource_mut::<SimWorld>().world, IncidentKind::Fire, b);
+                look(w, p, 300.0);
+            }
+        }
+    }
+}
+
+/// Refuse pictures (`which`, the `waste-*` steps): a depot and a landfill placed near the middle of the town if it
+/// has none, then the town stepped until a lorry drives its round (for the landfill, the page and the budget, until
+/// a lorry has unloaded at a tip, or out of town).
+fn waste_shot(w: &mut World, which: u8) {
+    use citysim_sim::Facility;
+    use citysim_sim::services;
+    reset(w);
+    stash_world(w);
+    let f = town_focus(w);
+    let nearest = |s: &citysim_sim::World, fac: Facility| {
+        s.buildings
+            .iter()
+            .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == fac))
+            .map(|(id, b)| (dist(b.center(), f), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| x.1)
+    };
+    let (depot, landfill) = {
+        let mut sw = w.resource_mut::<SimWorld>();
+        let world = &mut sw.world;
+        world.economy.money = world.economy.money.max(2_000_000);
+        for (fac, reach) in [(Facility::WasteDepot, 700.0), (Facility::Landfill, 1_400.0)] {
+            if nearest(world, fac).is_none() {
+                let placed = citysim_sim::scenarios::place_near(world, fac, f, reach);
+                if !matches!(placed, Ok(true)) {
+                    let _ = citysim_sim::scenarios::place_near_highway(world, fac);
+                }
+            }
+        }
+        for _ in 0..(services::ROUND_TICKS * 2 + 1) {
+            world.step();
+        }
+        // Until a lorry drives (then a few seconds more), or until one has tipped its load.
+        let tipped = |world: &citysim_sim::World| {
+            let wst = &world.services.waste;
+            wst.filled.values().sum::<f32>() + wst.bunker.values().sum::<f32>() + wst.today.exported > 0.0
+        };
+        let driving = |world: &citysim_sim::World| world.services.waste.rounds.values().any(|r| r.vehicle.is_some());
+        let mut extra = 0;
+        for _ in 0..60_000 {
+            world.step();
+            // (The lorry followed: one on the road with refuse aboard, part way through its round.)
+            let laden = |world: &citysim_sim::World| {
+                world
+                    .services
+                    .waste
+                    .rounds
+                    .values()
+                    .any(|r| r.vehicle.is_some() && r.load > 1.0)
+            };
+            let done = match which {
+                1 | 3 | 7 => tipped(world) && driving(world),
+                4 => laden(world),
+                _ => driving(world),
+            };
+            if done {
+                extra += 1;
+                if extra > 60 {
+                    break;
+                }
+            }
+        }
+        (nearest(world, Facility::WasteDepot), nearest(world, Facility::Landfill))
+    };
+    let s = sim(w);
+    let lorry = s
+        .services
+        .waste
+        .rounds
+        .values()
+        .filter(|r| Some(r.depot) == depot || depot.is_none())
+        .filter(|r| r.vehicle.is_some_and(|v| s.vehicles.contains_key(v)))
+        .max_by(|a, b| a.load.total_cmp(&b.load))
+        .and_then(|r| r.vehicle);
+    match which {
+        0 | 1 => {
+            let b = if which == 0 { depot } else { landfill };
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, if which == 0 { 170.0 } else { 230.0 });
+            }
+        }
+        2 => {
+            *w.resource_mut::<OverlayMode>() = OverlayMode::Service(citysim_sim::Service::Waste);
+            w.resource_mut::<UiState>().tray = Some(InfoTray::Maps);
+            look(w, f, 900.0);
+        }
+        3 => w.resource_mut::<UiState>().window = Some(CityPage::Waste),
+        4 => {
+            if let Some(v) = lorry {
+                w.write_message(UiAction::Vehicle(v));
+                w.write_message(UiAction::Follow);
+                w.resource_mut::<CameraOverride>().0 = None;
+                let at = citysim_sim::drive::vehicle_pose(sim(w), &sim(w).vehicles[v]).0;
+                w.write_message(crate::shared::CameraGoTo {
+                    focus: at,
+                    distance: Some(110.0),
+                });
+            }
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        5 => {
+            // The building whose refuse has waited longest (overdue where the lorries have not come yet).
+            let s = sim(w);
+            let b = s
+                .buildings
+                .iter()
+                .filter(|(_, b)| !b.is_placed() && !b.uses.is_empty())
+                .map(|(id, _)| (services::waste::days_waiting(s, id), id))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|x| x.1);
+            if let Some(b) = b {
+                w.write_message(UiAction::Place(b));
+                let p = building_pos(w, Some(b)).unwrap_or(f);
+                look(w, p, 160.0);
+            }
+            // (Held: a lorry passing would empty its bins before the picture.)
+            w.resource_mut::<SimClock>().paused = true;
+        }
+        6 => {
+            *w.resource_mut::<ActiveTool>() = ActiveTool::Place(Facility::Landfill);
+            w.resource_mut::<crate::ui::tools::ToolOptions>().service_group = Facility::Landfill.spec().group;
+            w.resource_mut::<Pointer>().target =
+                PointerTarget::Button(UiAction::Tool(ActiveTool::Place(Facility::Landfill)));
+        }
+        _ => w.resource_mut::<UiState>().window = Some(CityPage::Budget),
     }
 }
 

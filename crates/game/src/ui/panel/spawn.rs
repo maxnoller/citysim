@@ -258,6 +258,11 @@ pub(super) fn spawn_panel_sheet(
                     (_, Target::Person(_)) => icon::USER,
                     (_, Target::Vehicle(_)) => icon::CAR,
                     (_, Target::Funding(..)) => icon::WALLET,
+                    (_, Target::Line(_)) => icon::BUS,
+                    (_, Target::Stop(_) | Target::StopBay(_)) => icon::SIGNPOST,
+                    (_, Target::LineEdit(_)) => icon::PENCIL,
+                    (_, Target::LineRemove(_)) => icon::DEMOLISH,
+                    (_, Target::LineSet(..)) => icon::BUS,
                 };
                 let first = i == 0 && !follow;
                 spawn_button(
@@ -789,18 +794,34 @@ pub(super) const CITY_COLUMNS: [&[usize]; 6] = [&[0], &[1, 6], &[2], &[3], &[4, 
 /// Width of a column of the city's people.
 pub(super) const CITY_COL: f32 = 236.0;
 
-pub(super) fn spawn_city_sheet(p: &mut ChildSpawnerCommands, fonts: &UiFonts, s: &Sheet, _compact: bool) {
+/// The town's safety and health (fire, police, health) and its refuse (collection, where it went, the tips) side by
+/// side, a little wider (their lines are longer).
+pub(super) const SAFETY_COLUMNS: [&[usize]; 3] = [&[0], &[1], &[2]];
+pub(super) const SAFETY_COL: f32 = 300.0;
+
+/// A city window page's sheet (the people page's, the safety page's) in its columns.
+pub(super) fn spawn_city_sheet(
+    p: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    s: &Sheet,
+    _compact: bool,
+    page: Option<CityPage>,
+) {
     let of = Of(Root::City);
     let folds = Folds::default();
-    for group in CITY_COLUMNS {
+    let (columns, width): (&[&[usize]], f32) = match page {
+        Some(CityPage::Safety | CityPage::Waste) => (&SAFETY_COLUMNS, SAFETY_COL),
+        _ => (&CITY_COLUMNS, CITY_COL),
+    };
+    for group in columns {
         p.spawn(layout(Node {
             flex_direction: FlexDirection::Column,
-            width: px(CITY_COL),
+            width: px(width),
             flex_shrink: 0.0,
             ..default()
         }))
         .with_children(|c| {
-            for &si in group {
+            for &si in *group {
                 if let Some(sec) = s.sections.get(si) {
                     section(c, fonts, si, sec, of, true, &folds);
                 }

@@ -41,9 +41,14 @@ pub struct JunctionView {
     pub peak_per_minute: u16,
 }
 
-/// State of the junction at node `n`, if it has one (three or more arms).
+/// State of the junction at node `n`, if it has one (three or more arms,
+/// or a roundabout where two roads join).
 pub fn junction(world: &World, n: NodeId) -> Option<&JunctionState> {
-    world.traffic.junction_states.get(n).filter(|j| j.arms.len() >= 3)
+    world
+        .traffic
+        .junction_states
+        .get(n)
+        .filter(|j| j.arms.len() >= 3 || j.ring.is_some())
 }
 
 /// Control of the junction at `n` (`None` for nodes with fewer than three

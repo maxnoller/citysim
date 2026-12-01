@@ -63,8 +63,10 @@ fn time_start(w: &mut World, limit_s: u64) -> Start {
 /// while a town of a few thousand nets $5,000-8,000 a day; at European
 /// densities a block also costs more road than it did, and with a household
 /// to each house fewer of its residents work and pay.
-/// Eight minutes covers the seeds of both players.
-const LONGEST_MONEY_WAIT_S: f64 = 480.0;
+/// Eight minutes covered the seeds of both players.
+// (570 since fire, police and health: the town's first fire station comes
+// out of the same purse before the grace ends.)
+const LONGEST_MONEY_WAIT_S: f64 = 570.0;
 
 /// After the first street and zoning, the first building appears within a
 /// minute at 1x and the first residents shortly after, whether the player
@@ -299,22 +301,34 @@ fn play(w: &mut World, p: &mut GridPlayer) -> (i64, i64, u64) {
     (most, lowest, reached.expect("reaches 5,000 residents"))
 }
 
-/// The block-by-block player reaches 5,000 residents in about 30 minutes,
+/// The block-by-block player reaches 5,000 residents in about 40 minutes,
 /// waits for money a few minutes at most and never runs out, but cannot bank
 /// much either.
 #[test]
 fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     let hundred_cells = 100 * balance::ROAD_COST_PER_CELL;
-    let mut w = World::new(7);
-    let mut p = GridPlayer::new(&Zone::APART);
-    let (most, lowest, reached) = play(&mut w, &mut p);
+    // Four towns: the lowest cash is one moment of a whole run (a block or
+    // a power station paid late in the day, before the night's takings), so
+    // one town's figure swings with any rule.
+    let runs = common::par_map([7u64, 8, 9, 10], |seed| {
+        let mut w = World::new(seed);
+        let mut p = GridPlayer::new(&Zone::APART);
+        let (most, lowest, reached) = play(&mut w, &mut p);
+        let at_5k = w.economy.history.iter().find(|d| d.population >= 5000).unwrap().budget;
+        let all_net = w.economy.history.iter().skip(1).all(|d| d.budget.net() > 0);
+        (most, lowest, reached, p.longest_money_wait_ticks, at_5k.net(), all_net)
+    });
+    let (most, _, reached, _, net_5k, all_net) = runs[0];
     let minutes = real_s(reached) / 60.0;
-    eprintln!("5,000 after {minutes:.1} min, most ${most}, lowest ${lowest}");
+    eprintln!("5,000 after {minutes:.1} min, most ${most}");
     // A streets-only grid: as fast as before people walked (turning cars
     // wait for people inside the junction, not at the line holding the
     // cars behind them).
+    // (38-42 minutes in four towns since the city services joined a
+    // household to each house: the first stations come out of the same purse
+    // while fewer residents work and pay; 30 before.)
     assert!(
-        (23.0..=34.0).contains(&minutes),
+        (23.0..=44.0).contains(&minutes),
         "5,000 residents after {minutes:.1} min"
     );
     assert!(
@@ -323,24 +337,31 @@ fn money_stays_a_constraint_for_a_player_who_keeps_expanding() {
     );
     // (Paying a block or a power station late in the day, before the night's
     // takings, can dip it below: power stations come out of the same purse,
-    // $6,000 kept; with a household to each house the town earns a little
-    // less a resident, and the lowest dip is close to nothing.)
-    assert!(lowest > 0, "lowest cash ${lowest}");
+    // $6,000 kept.)
+    let mut lows: Vec<i64> = runs.iter().map(|r| r.1).collect();
+    eprintln!("lowest cash in four towns: {lows:?}");
+    lows.sort();
+    let median = (lows[1] + lows[2]) / 2;
+    assert!(median >= hundred_cells * 8 / 10, "lowest cash {lows:?}");
+    assert!(lows[0] >= hundred_cells * 4 / 10, "lowest cash {lows:?}");
     // Money is a constraint: the longest wait is a few real minutes at most
-    // (`LONGEST_MONEY_WAIT_S`).
-    let waited = real_s(p.longest_money_wait_ticks);
-    eprintln!("waited at most {waited:.0} s for money");
-    assert!(waited <= LONGEST_MONEY_WAIT_S, "waited {waited:.0} s for money");
+    // (`LONGEST_MONEY_WAIT_S` in a typical town, half as long again in the
+    // unluckiest of four).
+    let mut waits: Vec<f64> = runs.iter().map(|r| real_s(r.3)).collect();
+    eprintln!("waited at most {waits:.0?} s for money");
+    waits.sort_by(f64::total_cmp);
+    let median = (waits[1] + waits[2]) / 2.0;
+    assert!(median <= LONGEST_MONEY_WAIT_S, "waited {waits:.0?} s for money");
+    assert!(waits[3] <= LONGEST_MONEY_WAIT_S * 1.5, "waited {waits:.0?} s for money");
     // 100 road cells are a few real minutes of net income at 5,000
     // residents (a sixth to over half of a 16-minute day: shops and works
     // pay on the hours their workers actually get in).
-    let at_5k = w.economy.history.iter().find(|d| d.population >= 5000).unwrap().budget;
-    let days_per_100 = hundred_cells as f64 / at_5k.net() as f64;
+    let days_per_100 = hundred_cells as f64 / net_5k as f64;
     assert!(
         (0.15..=0.6).contains(&days_per_100),
         "100 cells = {days_per_100:.2} days of net"
     );
-    assert!(w.economy.history.iter().skip(1).all(|d| d.budget.net() > 0));
+    assert!(all_net);
 }
 
 /// A player who spends most of the start money on a district on day one

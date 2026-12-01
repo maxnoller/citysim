@@ -18,8 +18,9 @@ modules are directories with submodules, re-exported at the old paths.
   without changing anything; it is `Ok` exactly when `apply` would be, and reports the same cost and cells
   (`Outcome` is `Preview`). A refused command changes nothing.
 - `World::step()` advances one tick, in this order: zone blocks follow roads edited directly, the clock advances,
-  demand, growth, midnight booking (on a new day), the hourly money, city services shared out (`services::tick`, every
-  `ROUND_TICKS`), parking spaces up to date (`parking::ensure`),
+  the stations' reach up to date (`services::ensure_cover`), demand, growth, midnight booking (on a new day), the hourly
+  money, city services shared out (`services::tick`, every `ROUND_TICKS`), fire, police and health
+  (`services::civic_tick`, every `INCIDENT_CHECK_TICKS`), parking spaces up to date (`parking::ensure`),
   households and citizens, goods errands, `walk::prepare`, traffic, `walk::tick`, cars looked after
   (`day::parking_tick`), the fields (`fields::tick`, a slice of the map), statistics.
 - `World::command_scratch()`: a copy of the parts commands read and change (roads, zoning, buildings, growth
@@ -49,7 +50,7 @@ modules are directories with submodules, re-exported at the old paths.
 - Traffic drives on the right. The right of a unit direction `d` is `(-d.y, d.x)` (`junction::right_of`). Headings
   are `atan2(dy, dx)` in sim axes.
 - A new world has a highway stub entering at the middle of the west edge (`World::highway_entry_cell`), cells
-  `(0, 128)..=(11, 128)` on the standard map (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt.
+  `(0, 128)..=(11, 128)` on the standard map (`balance::HIGHWAY_STUB_CELLS` 12); `roads.entry` is its outer node. It cannot be removed or rebuilt; the highway can be built on from it (#115).
 - One tick is 1/20 s (`TICKS_PER_SECOND` 20). Anything that moves (cars, people on foot) moves in real time: speeds
   are real m/s.
 - The calendar is compressed: a day is `balance::DAY_MINUTES` (16) real minutes at 1x, `TICKS_PER_DAY` 19,200,
@@ -137,12 +138,30 @@ half): always re-check ids held across frames.
   avenue costs the price difference; downgrading is free (no refund). `rank()`: street 0, avenue 1, highway 2 (higher
   wins priority). Variants are only ever appended (saves store the index).
 
+- The highway and ramps (#115). `RoadKind::Highway` is buildable (`HIGHWAY_COST_PER_CELL` 140): the player builds it
+  on from the stub. Only the stub (the highway piece at `roads.entry`, `RoadNetwork::is_stub`) can never be removed,
+  bulldozed or changed; highway built on can. `RoadKind::Ramp` (appended; written as `Street` in the body, block 12
+  keeps it as kind 5): a 3.5 m lane each way and a shoulder, 60 km/h, `RAMP_COST_PER_CELL` 90, priority rank 1,
+  nothing grows beside it, no pavements. A ramp may meet another road at `RAMP_MIN_ANGLE_DEG` (12°) where other kinds
+  need `MIN_ARM_ANGLE_DEG`. Where a ramp meets the highway (`junction::build_geometry`): no U-turns and no ramp into
+  another; a highway direction with the ramp on its right leaves onto it from its kerb lane only (diverge), and the
+  ramp's traffic joins that direction into its kerb lane (merge), giving way as a minor road; with no bridges, ramp
+  traffic may also cross to the far carriageway and the far carriageway turn onto the ramp, giving way. The highway
+  arms are the major road. Nothing assumes one stub: the stub's end is an ordinary node (a two-road joint takes a
+  grand ring, #135; three roads or more any control).
 - European street kinds (appended; the save body writes them as `Street`, block 12 keeps them):
   - `RoadKind::Narrow`, the narrow residential street: one 4.5 m carriageway shared by both directions (lane centre
     1.1 m), 30 km/h, 1.75 m pavements, $32 a cell, upkeep $3, tightest radius 10 m;
   - `RoadKind::Pedestrian`: paved wall to wall, a 4 m way in the middle for the cars that reach its buildings (3 m/s),
     2 m pavements, $55 a cell; routes pay `PEDESTRIAN_THROUGH_S` (240 s) for every pedestrian street they pass along
     (`drive::build_route_delays`), so through traffic goes round and only trips to and from its buildings use it.
+    Who may drive along it to its buildings is decided by a time window (#114, `traffic::routing::may_use_way`): a
+    household's car to or from its home there and people moving in or out always, deliveries from 06:00 to 11:00
+    (`DELIVERY_WINDOW_H`), nobody else. Any other car trip ending on it (`routing::resolve_end`, on departure and at
+    every replan) ends 12 m into the nearest other road at the end nearer its door, where it parks; its people walk
+    the rest. Where its way meets a junction a car turning in and one coming out are checked against each other at
+    their real size, without the conflict tables' margins (`junction::build_tables(movements, ways)`), so the two
+    right turns, whose paths do not cross, pass side by side as they do along the street.
   - Their reserves are their real widths (below). Priority rank 0, like a street.
   - Which zones grow fronting each kind: `RoadKind::grows(zone)`: streets and avenues every zone; narrow streets
     housing, houses, the town centre, shops and squares (no workshops); pedestrian streets the town centre, shops and
@@ -232,7 +251,8 @@ half): always re-check ids held across frames.
 
 - Every node has one arm per attached segment, in `node.segments` order: `Arm { segment, dir, kind, setback, lanes_in,
   lanes_out, major, opposite }`; `dir` is the curve's tangent at the node. Junction state is kept per node in
-  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms.
+  `traffic.junction_states`; `junction::junction(world, n)` returns it for nodes with three or more arms, and for a
+  roundabout where two roads join.
 - An arm's stop line sits `setback` metres from the node. At a junction (three or more arms) it lies
   `JUNCTION_MARGIN_M` (2.5 m) beyond the crossing carriageways, room for the zebra; at a bend `BEND_MARGIN_M` (0.5 m).
   Two pieces meeting at a kink of more than about 1.8° (`BEND_KINK_COS`) get a bend box sized to it. A degree-2 node
@@ -394,7 +414,8 @@ half): always re-check ids held across frames.
   class's turn factor (`VehicleClass::turn_factor`).
 - Which sizes fit: `roundabout::sizes(world, node)` (each size with `Ok` or its `RingProblem`), `plan_ring(world,
   node, size)` (the ring as it would be built, for the tool's preview). `RingProblem` (`Display`, `at()`):
-  `TooFewArms`, `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
+  `TooFewArms` (a road's end: a ring needs two arms or more; a bend, a straight joint of two kinds and the highway's
+  end with the first road take one, #135), `TooManyArms` (over `RING_MAX_ARMS` 6), `Highway` (only a grand ring takes the highway),
   `AvenueOnMini` (minis are for streets only),
   `ArmsTooClose { degrees, at }` (an arm's entry and the next arm's exit need room round the ring), `NeighbourTooClose
   { at }` (each arm keeps `RING_MIN_ARM_M` 10 m of road between its give-way line and the next junction's box),
@@ -462,7 +483,8 @@ half): always re-check ids held across frames.
   `segment` / `progress` then stay at the end of the segment it left.
 - Trips: `world.traffic.trips.get(id) -> Trip { purpose, from, to, dest, requested_tick, started_tick, citizen,
   owner, from_building, to_building, party, cargo, .. }`. `TripPurpose::{ToWork, ToHome, MoveIn, MoveOut, Shopping,
-  Goods, Leisure}`; `Goods` is a truck. `party` counts people aboard who are no longer citizens (a household leaving
+  Goods, Leisure, Service}`; `Goods` is a truck; `Service` a city service's vehicle on a run (outside `ALL` / `COUNT`,
+  the people's purposes the statistics count; saves write it as `MoveOut` and block 21 gives it back). `party` counts people aboard who are no longer citizens (a household leaving
   drives out); citizens aboard: `inspect::occupants`. `Place::{Entry, At(pos)}`.
 - Vehicle classes (`traffic::VehicleClass`, `Vehicle::class`, chosen at departure by `traffic::class_for`): a driver
   takes the household car they hold (`parking::car_of`; its class by the car's looks seed, `traffic::private_car`:
@@ -481,11 +503,18 @@ half): always re-check ids held across frames.
   | `Van` | 5.5 × 2.0 m | 3.0 | 0.95 |
   | `Lorry` | 6.6 × 2.35 m | 2.7 | 0.9 |
   | `LongLorry` | 7.6 × 2.45 m | 2.4 | 0.85 |
-  | `Bus` (no trips yet) | 12.0 × 2.55 m | 1.6 | 0.75 |
+  | `Bus` (a line's, `transit`) | 12.0 × 2.55 m | 1.3 | 0.75 |
+  | `ArticBus` (a line's, articulated) | 18.0 × 2.55 m | 1.1 | 0.7 |
+  | `FireEngine` | 7.4 × 2.5 m | 2.4 | 0.85 |
+  | `PoliceCar` | 4.9 × 1.86 m | 3.8 | 1.05 |
+  | `Ambulance` | 6.0 × 2.2 m | 3.0 | 0.95 |
+  | `RefuseLorry` (later) | 7.5 × 2.5 m | 2.2 | 0.8 |
 
   Renderers draw each class at its size. `drive::Body { half_len, half_w }` (`body_of(class)`, `vehicle_body(world,
-  id)`) is what the rules keep apart; `drive::body_pose(world, v)` is where a vehicle's body is: the chord between its
-  front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift).
+  id)`) is what the rules keep apart; `drive::body_pose(world, id, v)` is where a vehicle's body is: the chord between
+  its front and rear on its way (through a box, round a ring, across a lane change: the yaw follows the lateral shift;
+  just out of a box, its tail on the movement it left until the tail is out too, #28: the cache keeps the movement each
+  vehicle last left a box by, `Derived::left_box`, not saved).
   `traffic::car_bodies(world)` and `overlapping_bodies(..)` check them (`examples/overlap`, `tests/bodies.rs`).
 
 ### Routing
@@ -600,6 +629,16 @@ half): always re-check ids held across frames.
   arm where it fits, and mid-block zebras. `WalkNet { points, edges, crossings }`, `crossing(key)`, `on_segment(s)`,
   `at_arm(node, arm)`, `route(from, to, limit) -> Route { pts, marks, len }` (A*, each crossing costs
   `WALK_CROSSING_COST_M` 8 m extra; ends snap to the nearest pavement within 45 m).
+- Squares (`walk::squares`): the cells of squares (zoned `Square`, covered, not under a road) within 30 m of each
+  other are one square. From the pavement in front of each of its front-row cells (one entry every cell, at most 40) a
+  step leads just inside it, and between every two entries on different stretches of pavement a straight path where
+  it stays on the square or on open land beside it (no road, no building, no other zone); from the far pavement of a
+  pedestrian street in front, a path straight across onto it (no kerb). Pavement edges are split where the paths join
+  them (`EdgeKind::Square`, no crossing cost); the paths and the split pieces are ordered after every road's and
+  junction's parts. The network is made again when the cells of squares change (`WalkNet::squares`, compared once
+  `zoning.zones_version` or the blocks change); walkers under way keep their ways, walks set out from then on use the
+  new paths. A network with squares (before the edit or after) is always made afresh on a road edit, never in parts:
+  the paths split pavements of many roads.
 - Junction zebras: only on arms whose stop line stands at least `ZEBRA_WIDTH_M + 1` (2.75 m) from the node, not across
   the highway, not overlapping another arm's; centre line at `walk::zebra_line(setback)` = setback −
   `ZEBRA_INSET_M` (0.4) − half of `ZEBRA_WIDTH_M` (1.75). Mid-block zebras on stretches of at least `MIDBLOCK_MIN_M`
@@ -670,6 +709,115 @@ half): always re-check ids held across frames.
 - Junction-bench walkers: `capacity::Bench::walkers(per_min)` / `walk::bench_walk` (no citizen behind them, never
   saved, gone on arrival). Tests: `walk::people_on_crossings(world)`, `walk::debug_holds(world)`.
 
+## Public transport (`transit`)
+
+Lines the player draws over the roads, stops on the kerb, a depot, buses and trams that are real vehicles in traffic,
+tram track along the roads, and the people who ride them. All of it is `world.transit` (`Transit`), saved in
+extension block 20.
+
+- **Stops** (`Stop { pos, segment, from_a, bay, seed, queue }`, `StopId`): a point on a street or avenue (not the
+  highway; buses keep off pedestrian streets) at least `STOP_CLEAR_M` (14 m) beyond a junction's stop line
+  (`transit::stop_room`). A stop is served on the kerb of each direction a line calls at it in (`stop_sides`; traffic
+  drives on the right: `a -> b` travel uses the right-hand kerb of `a -> b`). Where the player asked for a bay and the
+  street has a parking lane past the stop (`bay_room`: half the vehicle and `BAY_EXTRA_M` either way), the bus pulls
+  into it out of the lane (`BAY_LANE`, drawn at `drive::bay_offset`); else it stops in its lane and the cars behind
+  wait (on an avenue they pass in the other lane). Kerb parking keeps clear of every stop (half the longest vehicle
+  calling and `STOP_KERB_CLEAR_M`; cars standing there park again nearby: `parking::ensure`). Names are invented
+  (`stop_name`).
+- **Lines** (`Line { number, colour, points, looped, vehicles, fare, fleet, plan, today, yesterday }`, `LineId`): the
+  stops and via points in the order drawn (`LinePoint::{Stop, Via}`), a loop or there and back, `Fleet::{Bus,
+  Articulated, Tram}` (capacity `FLEET_CAPACITY` 80 / 125 / 240), vehicles (`MAX_LINE_VEHICLES` 40) and the fare in cents. Its
+  plan (`LinePlan { calls, legs, cut, at_s, cycle_s }`) is worked out when the line is drawn or changed: the direction
+  each stop is served in (the round of least time over both directions at every point), the route of every leg along
+  the roads (`route::way_between`: quickest by the speed limits, off roads the fleet may not use, turning back only
+  where nothing else works) and the timetable (each leg's drive times `SCHEDULE_DRIVE_FACTOR` plus
+  `SCHEDULE_STOP_S` a stop). `headway_s` = round / vehicles. A new line starts with buses for about
+  `NEW_LINE_HEADWAY_S` (120 s).
+- **Commands** (`Command::Transit(TransitCommand)`; refusals `CommandError::Transit(LineProblem)`): `SetLine { line:
+  Option<LineId>, points: Vec<PointRef>, looped, fleet }` draws a new line of `fleet` or a line's route anew (it keeps
+  its fleet) (a point is an existing
+  stop, a new one where clicked, `StopRef::New { pos, bay }`, merged with a stop within `STOP_MERGE_M` on the same
+  road, or a via point); `SetService { line, vehicles, fare, fleet, colour }` (between bus sizes; a tram line stays
+  one: `OtherFleet`); `RemoveLine`; `SetBay { stop, bay }`; `LayTrack { points, kind: Option<TrackKind> }` (below).
+  Stops no line calls at go. Prices: `LINE_PRICE`, `STOP_PRICE`, `BAY_PRICE`, `FLEET_PRICE` a vehicle more.
+  `Preview::line` (`LinePreview { legs, stops, cycle_s, length_m, vehicles }`) is what the tool draws. Refusals say
+  where: `BadStop { point, at, why: StopWhy::{NoRoad, Highway, Pedestrian, Junction, NoTrack} }`, `NoWay { from, to,
+  at, pedestrian }` (only a pedestrian street joins them), `NoTrack { from, to, at }` (a tram line), `TooFewStops`,
+  `NothingToChange` (track already so), ...
+- **Track** (`transit::track`; `Transit::tracks: BTreeMap<SegmentId, Track { kind, length }>`): a property of a road
+  piece, `TrackKind::Street` (the tram shares its lane with cars: the only lane of a street, the inner lane of an
+  avenue: `drive::tram_lane`) or `Reserved` (on an avenue only: the strip is its two inner lanes and the median; cars
+  keep to the outer lanes there, `drive::lanes`, and cross the strip only to turn left at the junction ahead). Laid
+  with `LayTrack { points, kind }`: the shortest way along the roads from point to point (either direction, never the
+  highway; pedestrian streets too), each piece as `kind` fits it (`TrackKind::on`: a strip off an avenue is track in
+  the street), at `TRACK_PRICE_PER_M` (45 / 70 a metre); `kind: None` lifts it (free) and the tram lines over it are
+  planned again or cut. Upkeep `TRACK_UPKEEP_PER_M` a metre a day (`TransitLines::track`). Road edits
+  (`track::follow_roads`, from `roads_changed`, through the change log): track on a piece that went is gone, a strip
+  on a piece no longer an avenue becomes street track, and a split piece (shorter than when the track was laid; the
+  `a` half keeps the id) gives its track to the new pieces straight on from its new `b` end, as far as it was
+  shortened. `track::check_tracks` is part of `transit::check`.
+- **Trams** (`Fleet::Tram`, `VehicleClass::Tram`: 30 m × 2.65 m, `FLEET_COST_PER_HOUR` 6.6, `FLEET_PRICE` 3,400):
+  the same lines, stops, riders, figures and choice as buses; a tram line's stops and legs are on track only
+  (`Fleet::may_use`; `plan_holds` checks it), no bays. Trams come out of a tram depot (`Facility::TramDepot`, 5 × 4,
+  $14,000, $300 a day) reached by track. In drive they keep to `tram_lane` (also to arrive at a stop: on a strip the
+  stop is an island platform in the middle) and have priority at signals: a tram within detection holds the green
+  that serves it up to `TRAM_PRIORITY_EXTEND_S` past the phase's longest, and ends a red against it once the running
+  phase's shortest green is over (`junction::tick_signal`, `ArmDemand::tram`). No exhaust, a little noise.
+- **Road edits** (`roads_changed`, from `traffic::sync_network`): only the stops and lines on the pieces the edit
+  changed are looked at (`table::Cache` indexes them by road). A stop still on its road where it was stays as it is;
+  else it is found on the nearest road again, or lost (gone from its lines: `NoticeKind::StopLost`). A line whose plan
+  still runs keeps it (as a car keeps its route); a broken one is planned again (`Rerouted`), or cut until a road
+  joins its stops again (`Cut`, `Mended`; its vehicles go home meanwhile). `transit.notices` tell the player.
+- **Vehicles** (`Bus { line, call, state: BusState::{ToLine, Running, AtStop, ToDepot}, aboard, until, due, in_bay,
+  depot, left }`, `transit.buses` by `VehicleId`): ordinary vehicles of class `Bus` / `ArticBus` with a trip
+  (purpose `Goods`, no household) to the next call. A line short of vehicles sends one out of the nearest depot
+  every `DEPOT_SPACING_S`, heading for the call in the widest gap of the timetable; extra ones go home. At a call:
+  people off, then on (longest waiting first, up to the capacity: the rest are left behind), doors open
+  `DWELL_BASE_S` + `DWELL_PER_PERSON_S` each (at most `DWELL_MAX_S`; 0.5 s with nobody), longer when more than
+  `HOLD_EARLY_S` ahead of its time (`HOLD_MAX_S`). A vehicle at a stop is not counted as stuck. Out of a bay when the
+  lane behind is clear (`BAY_PULL_OUT_M`). Then the leg's route (or a way found from where it is). Taken off the road
+  by the traffic (stuck, road gone): its people go on off the map, the line sends another.
+- **Riders** (`Rider { to, legs: Vec<RideLeg { line, board, alight }>, leg, stage: RideStage::{ToStop, Waiting,
+  Riding, FromStop}, since }`, `transit.riders`): the travel choice (`day::mode`) asks `transit::offer` for the best
+  ride between the two doors: stops within `STOP_WALK_MAX_M` of each, the stop-to-stop table with one change at most
+  (`table::Rides`: felt time of half the headway's wait times `WAIT_WEIGHT`, the timetable's ride, a change's
+  `TRANSFER_PENALTY_S`), walks at the person's pace (`WALK_WEIGHT`). `transit::takes`: nobody rides longer than
+  `RIDE_MAX_S` door to door (the walks are in real time on a compressed day: a longer ride eats the day); someone with
+  a car to hand rides by a draw (a habit for commutes) against `TRANSIT_SHARE_MAX / (1 + e^((ride - car)/s))` over
+  `CHOICE_SPREAD_S`, the car's felt time being the drive in today's traffic, `CAR_PARK_S`, `CAR_COST_PER_KM` and the
+  destination's parking fee (`PARK_FEE` by zone) in `SECONDS_PER_DOLLAR`; someone without rides when it feels no
+  worse than `CARLESS_RIDE_FACTOR` times their way without a car. Children travel with an adult (not by bus). A
+  rider walks to the stop (on the map within the drawn share of walks, `day::walks_drawn`, else timed), waits in its
+  queue (`patience`: `GIVE_UP_HEADWAYS` headways, at least `GIVE_UP_MIN_S`; then they go on off the map, still a ride
+  judged by its timetable), boards a vehicle of their line at their call, gets off at theirs (a change: into the
+  queue there), walks on, and arrives. One ticket a trip (the household pays it). Workers who rode to work plan their
+  departure by the ride (`transit.commuters`; up to `RIDE_MAX_S`).
+- **What it does**: land within `STOP_VALUE_M` of a stop gains value (`land::Hooks::transit` from `transit::Cover`,
+  full near a stop with a bus every `GOOD_HEADWAY_S`); buses are loud (`fields::class_emission`). Money: fares are
+  income (`Budget::transit_fares`), vehicles in service cost `FLEET_COST_PER_HOUR` and the depots their upkeep
+  (`Budget::transit_costs`; `economy::TransitLines { fares, running, depots }`, `RunningCosts::transit`,
+  `DaySummary::transit`).
+- **The depot** is a placed building (`Facility::BusDepot`, `Group::Transit`, 4 × 4, $9,000, $220 a day): bus lines
+  need one to run, tram lines a tram depot (`NoticeKind::NoDepot`).
+- **Undo**: `EditRecord` holds the stops and lines an action changed and the track before and after
+  (`transit::TransitBack`): undo puts them back exactly (ids and the ids to come, points, plans, service, track by
+  piece), what lives on them (queues, the day's figures, vehicles)
+  stays; riders and vehicles whose calls are gone go on without (`transit::mend`). Refused with
+  `UndoProblem::LinesChanged` when the lines are not as the action left them.
+- **Read**: `stop_view` (name, lines, waiting by side, the next vehicles), `bus_view` (line, load, next stop,
+  lateness), `ride_view` (a rider's legs and stage), `line_path` / `leg_points` (a line's way along its roads),
+  `line_vehicles`, `coverage`, `kerb_point`, `where_is`; `Transit::{today, yesterday}` (`TransitDay { offered, trips,
+  boardings, fares, running, gave_up, ride_s, rides, missed }`) and each line's `LineDay` (riders, fares, cost, the
+  fullest load and where, lateness, left behind, gave up). `transit::check` is part of `check_sim_invariants`.
+- **Scripted player** (`scenarios::transit::TransitPlayer`): a depot near the highway, then lines across the town
+  through its centre (`radial_layouts`, stops every `STOP_GAP_M` on long legs: `densify`), laid out again (routes
+  anew, buses kept) when the town has grown by half; a bus more on lines that ran full, one less on nearly empty
+  ones. With `trams`, once it has `TRAM_MONEY` beyond its reserve, also a tram line (tried once a day until one runs:
+  `make_tram_line`: track along `tram_corridor`, the straightest long road run nearest the centre, stops about
+  `TRAM_STOP_GAP_M` apart; a tram depot near an end, joined by track). The `headless`
+  example runs it in `hierarchy` and `european` (from 2,500 residents, with trams); `*_no_transit` are the same towns
+  without.
+
 ## Parking (`parking`)
 
 Every household car is a real car (`world.parking.cars`, keyed `(household, number)`, `CarKey`): it stands on a
@@ -724,7 +872,10 @@ damaged-save searches check it). A resident leaving the city, or put back by und
   to the space held near where they are going, parks, and they walk to the door. The walks are drawn for everyone up
   to `CAR_WALK_FULL_POP` (5,000) residents and for a share falling to `CAR_WALK_SHARE_LARGE` (0.3) at
   `CAR_WALK_LARGE_POP` (20,000), the same people each time (the rest reach the car at once): a level of detail like
-  the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive.
+  the car share. A trip made off the map takes the car away when they set off and parks it near where they arrive;
+  so does a car trip that goes off the map on the way (its departure cancelled while the car still stood on its space,
+  its road taken away, the walk to the car finished off screen: `day::car::abandon_off_map`), except a car already
+  parked at the end of the drive.
   Back home, the car stays where it stands, free for the household. Parking's part of the mode choice
   (`day::mode`): someone who could drive (their car with them, or a free household car from home) and whose car
   stands within `CAR_AS_FAR_M` (40 m) of as far away as where they are going walks there instead, whatever the day's
@@ -815,7 +966,8 @@ for what going without does.
     0.003, works 0.012, times `services::water_curve` (homes: a breakfast peak of 1.7 around 6:30, the evening 1.3,
     0.3 at night; workplaces as for power). A 10,000-resident town draws about 100 m³/h, 170 at breakfast.
   - `Reach::Road(m)` and `Reach::Area(m)`: `services::coverage_by_road(world, from, p, reach)` and
-    `coverage_by_area(providers, p, reach)`, for fire, police, health, schools and parks to come.
+    `coverage_by_area(providers, p, reach)`, for schools and parks to come (fire, police and health use
+    `Reach::Response`: below).
   - `Reach::Spaces`: car parks and garages offer their spaces to everyone through `parking` (below).
   - Who needs what is `services::need(world, building, service, hour)`: placed buildings their `needs`; every other
     building with uses draws power by use (`POWER_KW_PER_RESIDENT` 0.5 kW per resident at home,
@@ -848,6 +1000,110 @@ for what going without does.
 - Saved in extension block 16 (`ServicesSave`): which buildings are placed (facility index, funding), every
   building's supply record, water in towers, providers' output, the networks, the day's bill, the river; and the
   budget's service lines. A save without it is a town with the highway connection and no placed buildings.
+- **Staff.** Every placed building gives jobs: a `Use::Public` slot of `Spec::staff` places at its funding
+  (`services::staff_places`; a lower funding takes places away only as people leave). Public jobs pay no business tax,
+  count in `Stats::jobs` (neither trade) and in residential demand as free jobs; tier skilled, office hours. In the
+  body a placed building is written empty (its staff travel in the blocks).
+
+### Fire, police and health (`services::civic`, `cover`, `incidents`, `fleet`)
+
+- **Stations** (`Group::Safety`, `Group::Health`; `Spec::vehicles`, `beds`, `care_m`, `staff`):
+
+  | Facility | Lot | Price / upkeep | Vehicles, beds | Unlock |
+  |---|---|---|---|---|
+  | `FireStation` | 3 × 3 | $9,000 / $1,400 | 2 fire engines | 0 |
+  | `FireHq` (main fire station) | 4 × 4 | $26,000 / $3,600 | 5 fire engines | 4,000 |
+  | `PoliceStation` | 3 × 2 | $8,000 / $1,300 | 3 police cars | 400 |
+  | `Clinic` | 2 × 2 | $6,000 / $900 | 1 ambulance, 8 beds, care 450 m | 300 |
+  | `Hospital` | 5 × 4 | $30,000 / $4,200 | 4 ambulances, 60 beds, care 1,000 m | 3,000 |
+
+  Vehicles at funding: `round(vehicles × share)`, at least one. Their upkeep is a budget line each
+  (`ServiceLines::civic` `[fire, police, health, waste, schools]`); `SERVICES_RUN_BY_PLAYER` (0.72) is the share of
+  the old per-resident services figure the placed services now stand for (power 20 %, water and sewage 15 %, fire
+  10 %, police 8 %, health 7 %, refuse 12 %).
+- **Cover** (`Reach::Response(s)`, `cover`): a station's reach is the road travel time from its drive to every
+  junction within `COVER_SEARCH_S` (600 s): each road at its limit times `SIREN_SPEED_FACTOR` (1.2), `COVER_NODE_S`
+  (2.5 s) a junction. A response estimate is that time times the station's measured slowdown (`StationLog::slowdown`:
+  a moving average of what its runs took over the free-flow estimate, `COVER_SLOWDOWN_WEIGHT` 0.2, starting at 1.25,
+  saved) plus `TURNOUT_S` (8 s): a jammed town's stations cover less. Covered: within `FIRE_COVER_S` 120 s,
+  `POLICE_COVER_S` 150, `HEALTH_COVER_S` 180. The free-flow reach is derived, never saved: worked out when a station
+  is placed, again for the stations whose reach box a road edit's area touched (the change log; all of them when the
+  log cannot say, the same answer), never on a whole-map pass. Read: `services::response_to(world, s, b)`,
+  `covered`, `segment_response(world, s, segment)`, `cover_s(s)`, `cover::reach_count`.
+- **Calls** (`incidents`): every `INCIDENT_CHECK_TICKS` (40) each kind owes draws at its rate times its highest risk;
+  each draw picks one building (fires) or citizen (the rest) at random and keeps it with its risk over the highest
+  (rejection sampling: a few draws a check, never a pass over the buildings). Rates: `FIRE_PER_BUILDING_DAY` 0.001,
+  `CRIME_PER_RESIDENT_DAY` 0.0004, `ILLNESS_PER_RESIDENT_DAY` 0.0007, `ACCIDENT_PER_WORKER_DAY` 0.0001 (at work). Risk:
+  a fire by age, level, a works, outside fire cover (×1.6), bad air, a brown-out (×2); a break-in at a citizen's home by
+  cheap land, a household out of work (×2), density, outside police cover (×1.8); illness by age (seniors ×3), air and
+  ground at home, dirty water (×1.8), less with care nearby; accidents four times as often at works. A town of
+  about 10,000 sees some 4 fires, 10 break-ins and 6 medical calls a day.
+- **Dispatch and runs** (`fleet`): the free vehicle with the best estimate (an ambulance only with a bed free at its
+  base) goes; a call nobody can take waits. A run is a real vehicle on a `TripPurpose::Service` trip from the station
+  to the building's road point (`Vehicle::siren` on), then `Working` off the road at the kerb (`services::at_work`:
+  `FIRE_WORK_S` 70, `POLICE_WORK_S` 45, `AMBULANCE_WORK_S` 35), then back with lights off. A leg the road cannot carry
+  (no route, stuck, its road removed, no start in time) is finished off the map in its expected time (`Away`). Runs
+  of a station that went drop; a call whose building went sends its vehicle home.
+- **Priority** (`drive`): a vehicle with its lights on drives at `SIREN_SPEED_FACTOR` over the limit; a car ahead
+  in its lane within `SIREN_YIELD_M` (60 m) moves to the lane beside where there is room; a signalled arm with it
+  within the detection range gets the green (the running phase ends after `SIREN_MIN_GREEN_S`, 3 s, if it may; a
+  green serving it is held).
+- **Outcomes**: in time within `FIRE_REACH_S` 200 s, `CRIME_REACH_S` 240, `MEDICAL_REACH_S` 300 from the call. A fire
+  not reached by then damages its building (`civic.damaged`: no levelling up, its residents unhappy, repaired after
+  `REPAIR_DAYS` 2); a second burns it out (taken down, its people leave; a `Ruin` stands until something is built there,
+  at most `RUIN_DAYS`). A break-in adds crime to its 64 m cell (`CRIME_WEIGHT` [0.5 caught, 1.0 got away], ×0.6 a day):
+  `services::crime_at` takes land value down by up to `VALUE_CRIME` (0.12) through `land::Hooks::crime`. A patient
+  reached in time goes to a bed (`TREAT_H` 8 h) and misses `SICK_TREATED_H` (14 h) of work; one not reached misses
+  `SICK_UNTREATED_H` (40 h) and, if old, dies in the night with `UNTREATED_FRAIL` (8) times the old-age chance (at
+  least `UNTREATED_DEATH_MIN`). The ill stay home (`services::is_sick`, `day::decide`). Everyday care: within a
+  clinic's or hospital's area (`care_at`, `land::health_care`) residents' health is better and illness rarer.
+- **Effects in one place** (`services::effects`): a damaged building does not level up; nothing grows to the third
+  level outside a fire station's cover.
+- **Grace**: a new town, and a town saved before these services, has `CIVIC_GRACE_DAYS` (3) of grace
+  (`civic.grace_until`): fires do no damage, crime no harm, the untreated do not die.
+- **Read**: `services::calls`, `at_work`, `run_of(world, vehicle) -> RunView`, `runs_of(world, station)`,
+  `civic_view(world) -> CivicView` (today and yesterday's `CivicDay`, open calls, stations, vehicles, beds, the ill,
+  cover shares of a sample), `beds`, `vehicles_of`, `vehicles_out`, `damaged`, `crime_at`, `care_at`, `is_sick`,
+  `world.services.civic.{incidents, runs, stations, sick, damaged, ruins, crime, notices, version}` (`notices`: what
+  the interface tells, not saved). `services::incidents::raise` raises a call by hand (tests and dev demos only).
+- Saved in extension block 21 (`civic::CivicSave`).
+
+### Refuse (`services::waste`)
+
+- **Facilities** (`Group::Waste`; `Spec::tip` tonnes a day taken in, `Spec::holds` tonnes held):
+
+  | Facility | Lot | Price / upkeep | What it does | Unlock |
+  |---|---|---|---|---|
+  | `WasteDepot` (refuse depot) | 3 × 3 | $7,000 / $900 | 4 refuse lorries | 600 |
+  | `Landfill` | 5 × 5 | $9,000 / $500 | takes 400 t a day, holds 2,500 t; fouls the ground, a bad neighbour | 0 |
+  | `RecyclingYard` | 3 × 3 | $10,000 / $700 | sorts up to 25 t a day off the burial (`RECYCLE_SHARE` 0.6 of each load) | 3,000 |
+  | `Incinerator` | 4 × 4 | $28,000 / $1,600 | burns 60 t a day, up to 4 MW while it burns, smoke 0.5 | 6,000 |
+
+  Every waste facility's upkeep, and what refuse taken out of town cost, is the refuse budget line (`civic[3]`).
+- **Piles, never swept**: a building puts out `waste::rate` tonnes a day (`WASTE_T_PER_RESIDENT_DAY` 0.0012 per
+  resident, per job place 0.002 shops, 0.0008 offices, 0.003 works, 0.0005 the city's staff; `WASTE_PER_LEVEL` 10 %
+  more a level). Its pile is that rate times the days since its street (the road segment of its front) was last
+  emptied (`waste.seg_last`), since it was built or since the service began (`waste.epoch`), at most
+  `WASTE_PILE_CAP_DAYS` (6): `waste::pile`, `days_waiting`. No pass over the buildings per tick.
+- **Rounds**: every `WASTE_CHECK_TICKS` (200) a depot with a free lorry looks at the streets its lorries reach within
+  `WASTE_ROUND_S` (240 s; its reach is worked out as the stations' are) and, when refuse waits there (at least
+  `WASTE_STOP_MIN_T` a street), sends a lorry (`VehicleClass::RefuseLorry`, real `TripPurpose::Service` legs) to up
+  to `WASTE_STOPS` (8) of the fullest, nearest next. At each stop the crew empties every street whose middle is within
+  `WASTE_STOP_AREA_M` (110 m) (`WASTE_STOP_S` 4 s, 0.3 s a building, at most 45 s); a lorry carries `LORRY_T` (10 t).
+  Full or done, it drives to the nearest incinerator with room in its day, else the nearest landfill not full, else
+  out to the highway, where a neighbour takes it at `WASTE_EXPORT_PRICE` ($45 a tonne); it unloads
+  (`WASTE_UNLOAD_S` 25 s; a recycling yard takes its share first) and drives home. A leg the road cannot carry is
+  made off the map in a minute. Incinerators burn a 24th of their day each hour.
+- **What uncollected refuse does** (from `WASTE_OVERDUE_DAYS`, 2 days): every hour, overdue tonnes are counted per
+  64 m cell (`waste.grid`, saved); `waste::waste_at` takes land value down by up to `VALUE_WASTE` (0.08) through
+  `land::Hooks::waste` and makes illness up to `WASTE_ILLNESS` (0.8) likelier; a home whose own refuse waits more than
+  `WASTE_HOME_DAYS` loses `WASTE_COMFORT` (0.25) of its comfort. Nothing during the town's grace. A landfill fouls the
+  ground (`GROUND_PER_LANDFILL`, more as it fills) and, like every waste facility, is a bad neighbour for land value
+  (stations of fire, police and health are not).
+- **Read**: `waste::rounds`, `round_of_vehicle`, `waste_view` (made a day, today's and yesterday's `WasteDay`,
+  overdue share, lorries, landfill held and room), `lorries`, `fill_share`, `pile`, `days_waiting`, `rate`,
+  `waste_at`; `world.services.waste.{filled, bunker, taken, version}`.
+- Saved in extension block 21 (`waste::WasteSave`). A save without it: its bins fill from its load.
 
 ## Zoning (`zoning`)
 
@@ -987,8 +1243,12 @@ for what going without does.
   and benches. A building facing a square or standing on a pedestrian street (`inspect::faces_a_plaza`, `day::on_a_plaza`:
   square land across the road in front or beside the lot, or a pedestrian street as its access) counts as
   `PLAZA_SHOP_M` (120 m) nearer when a shop is chosen and restores `PLAZA_VENUE_FACTOR` (1.5) times as well when a
-  venue is chosen. People reach squares along the pavements round them (no paths across them in the walking network
-  yet).
+  venue is chosen. People walk across squares (`walk::squares`, below); `walk::people_on_squares(world) ->
+  Vec<OnSquare { citizen, building, cell, sitting, seed }>` is who is out on one now (a view: between 10:30 and 16:30
+  the visitors of buildings whose front is within 40 m of a square, 70 % of them in the middle of the day, half that at
+  either end; their staff at lunch 11:45-13:45, 40 %; residents at home a little under a third as often as visitors;
+  the same people for the whole visit; two in three seated; on the 20 cells nearest the building). The rules count
+  them inside the building; the interface seats them on the square's benches and café chairs.
 - Density is the player's choice: two housing zones. `Zone::Houses` (houses, low density) grows detached houses, or
   semi-detached ones beside a detached or semi-detached house, each with its garden; they stay houses however full the
   district gets and level up by becoming better houses (more room, a wider lot), not taller ones. `Zone::Residential`
@@ -1110,7 +1370,7 @@ for what going without does.
   tier: JobTier::{Basic, Skilled, Professional}, wage, part_time, shift, since_day }`, `activity`, `location:
   Location::{In(building), Travelling(Journey)}`, leisure need, `happiness`, a journal of `LifeEvent`s
   (`JOURNAL_CAP` 12), last commute. Names and looks derive from `Citizen::seed`.
-- `Journey { purpose, from, to, mode: TravelMode::{Driving, Passenger, NoCar, Walking}, driver, vehicle,
+- `Journey { purpose, from, to, mode: TravelMode::{Driving, Passenger, NoCar, Walking, Transit}, driver, vehicle,
   departed_tick, arrive_tick, due_tick }`. People in a car stay in it from departure to arrival however long the
   drive takes (`arrive_tick: None`); off-screen trips have `arrive_tick: Some`. `due_tick` is the expected arrival for
   display.
@@ -1138,7 +1398,8 @@ for what going without does.
   - how to travel, `day::mode(world, &Ask) -> Choice { mode, walk, free_s }`: on foot when the walking rule accepts the
     pavement route (below; a lunch break may be walked though the car is at work), else by car with the car they
     have or a free one at home, else `NoCar`. The trip is made with the choice the checks before it used (shopping
-    before closing, a night out home in time, lunch near enough). Public transport and parking plug in here;
+    before closing, a night out home in time, lunch near enough). Public transport plugs in between walking and the
+    car (`transit::offer`, `transit::takes`: "Public transport" below), parking through the car's walk;
   - when an off-map trip arrives: the one rule under "How much traffic is drawn".
 - Work: shift starts per workplace `INDUSTRY_START_H` 6.5-8.5, `OFFICE_START_H` 8.5-9.5 (offices, and shops at level 3),
   `SHOP_START_H` 8-9.5; shifts of `SHIFT_H` 8.5 h (part-time 4), personal spread ±1.8 h, daily wobble ±0.4 h, two days
@@ -1383,10 +1644,9 @@ for what going without does.
     block 14), job uses (before 8), building forms (before 11), people (formats 3 and 4), a ring's geometry, faces'
     grids found from the blocks (before 18; a face an older build laid out from another of its streets is kept as
     laid, `FacePlans::as_laid`).
-- Format 7 is written (`FORMAT_VERSION`), with extension block 19 for the standard map and block 20
-  (`EXTENSION_VERSION`) for a larger one: 20 is 19 plus the map's size in cells; a save without it is of the standard
-  map, so a save of the standard map stays byte for byte what it was and older builds load it whole. The load reads
-  the size first (`save::map_of`), before anything is checked against the map. Blocks:
+- Format 7 is written (`FORMAT_VERSION`), with extension block 22 for the standard map and block 23
+  (`EXTENSION_VERSION`) for a larger one: 23 is 22 plus the map's size in cells; a save without it is of the standard
+  map. The load reads the size first (`save::map_of`), before anything is checked against the map. Blocks:
   1. `Economy::last_day`, every history day's budget, `BuildingMeta::unreachable_since`;
   2. the junctions' minor-road counters;
   3. today's and yesterday's traffic losses, journey times, commute moves;
@@ -1427,7 +1687,22 @@ for what going without does.
   19. Block 18 plus the roads that keep the reserve of saves from before road widths
       (`RoadSegment::legacy_reserve`, segment ids; checked: each a road of the save, once). A save without it is such a
       save: every road keeps `Reserve::LEGACY`, so it loads with the lots and zones it had.
-- What loads: format 7 with any block 1-14 or 16-19 (a block older than 6 leaves walks timed off screen); before block
+  20. Block 19 plus public transport (`transit::Transit`: stops, lines with their plans and figures, the tram
+      track by road piece, the line vehicles, riders and the queues at stops, the notices), every ride's journey as it is (the body writes a ride
+      as a trip without a car arriving when due, and a line's bus as a delivery van's trip to its next stop, so an
+      older build reads a city without lines; a tram's class is block 14's, read by no older build), and the
+      transit budget lines of yesterday and every booked day (with the track's upkeep).
+      Checked before it is put in (`save::check::transit`, `Damage::Transit`). A save without it is a city without
+      lines.
+  21. Block 20 plus fire, police and health (`services::civic::CivicSave`: calls, runs, the stations' records,
+      patients, damaged buildings, ruins, crime, the draws owed, the grace, today's and yesterday's calls) and the
+      later services' budget lines (`ServiceLines::civic`) of yesterday and every booked day; checked by
+      `save::check::civic`. A run's trips and departures get their purpose and their vehicles their class and lights
+      back from it. A save without it: no stations, a grace period from the load.
+  22. Block 21 plus refuse (`services::waste::WasteSave`: when each street was emptied, the service's start, rounds
+      under way, landfills' and bunkers' tonnes, today's intake per tip, the grid of overdue refuse, today's and
+      yesterday's figures); checked by `save::check::waste`. A save without it: its bins fill from its load.
+- What loads: format 7 with any block 1-14 or 16-22 (a block older than 6 leaves walks timed off screen); before block
   18 the block grids are found again (`blocks::derive_faces`; a face whose blocks are on the plan from any of its
   streets is as laid; a format-7 save from before block grids gets its faces' blocks remade: zones move onto the new
   cells, buildings onto the new lots). Format 6 loads with the same body; its zoning is remade (`blocks::renew_all`:
@@ -1501,7 +1776,13 @@ for what going without does.
   -> BenchResult` (cars per minute by arm, lane and turn, `mean_wait_s`), `run_traced`. Real trips on an empty map.
 - Tests: `cargo nextest run -p citysim_sim` (tiers in `.config/nextest.toml`); the pinned checksum in
   `tests/determinism.rs`.
-- Examples (`cargo run -p citysim_sim --release --example NAME`): `headless` (balance runs of the scripted cities,
+- Examples (`cargo run -p citysim_sim --release --example NAME`): `transit_trace` (a grown avenue city with the
+  transit player's lines: every bus's state, then each line's figures), `transit_points SAVE` (each line's stops and
+  road midpoints near a point; `LAYOUT=1` tries the player's layout, `OFFERS=1` samples rides on offer against the
+  car and the carless way; `AS_BLOCK19=path` writes the same world without its lines), `transit_share SAVE` (every
+  worker's commute weighed as the travel choice weighs it, `transit::ride_choice`: rides on offer, how long, the car
+  and the carless way as they feel, and the share that would ride with the door-to-door cap at other values),
+  `headless` (balance runs of the scripted cities,
   `--seeds n`, hourly and daily CSVs; plot with `plot_headless.py`, `plot_sweep.py`), `bench` (step time over a day
   in a big city), `planbench` (cost of checking a large road plan), `simint` (`build` a city to a population and save
   it; `day` replays a day: where trip time goes, worst junctions; `node`, `cross`, `flow` junction benches,

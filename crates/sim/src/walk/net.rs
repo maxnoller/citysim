@@ -66,6 +66,9 @@ pub enum EdgeKind {
     Corner,
     /// Across the road (index into `crossings`).
     Crossing(u32),
+    /// Across a square, onto it from a pavement, or across a pedestrian
+    /// street onto it (`walk::squares`).
+    Square,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +94,12 @@ pub struct Edge {
 #[derive(Debug, Clone, Default)]
 pub struct WalkNet {
     pub roads_version: u64,
+    /// The cells of squares it was made for (`walk::squares`): their
+    /// paths are made last, over the whole network (a network with
+    /// squares is always made afresh).
+    pub squares: std::sync::Arc<Vec<crate::zoning::CellRef>>,
+    /// Points and edges the squares' paths made so far (their order).
+    square_k: usize,
     /// Buckets a side of `grid` (`BUCKET_M`, the map's size).
     pub(crate) buckets: i32,
     /// By slot (free slots hold a point far away).
@@ -192,6 +201,15 @@ impl WalkNet {
             .collect();
         live.sort_unstable();
         live.into_iter().map(|(_, i)| (i, &self.crossings[i as usize]))
+    }
+
+    /// The edges there are (by slot; tests and tools).
+    pub fn edges(&self) -> impl Iterator<Item = &Edge> + '_ {
+        self.edges
+            .iter()
+            .zip(&self.ekey)
+            .filter(|(_, k)| **k != FREE)
+            .map(|(e, _)| e)
     }
 
     /// Crossing slots (some free): timers and states are kept by slot.
@@ -598,6 +616,7 @@ pub fn pavement_m(kind: RoadKind) -> f32 {
         RoadKind::Highway => 0.0,
         RoadKind::Narrow => balance::NARROW_PAVEMENT_M,
         RoadKind::Pedestrian => balance::PEDESTRIAN_PAVEMENT_M,
+        RoadKind::Ramp => 0.0,
     }
 }
 
@@ -653,7 +672,7 @@ pub fn midblock_positions(world: &World, s: SegmentId) -> Vec<f32> {
 }
 
 /// Build the network for the current roads.
-pub fn build(world: &World) -> WalkNet {
+pub fn build(world: &World, squares: &std::sync::Arc<Vec<crate::zoning::CellRef>>) -> WalkNet {
     let mut net = WalkNet {
         roads_version: world.versions.roads,
         built: true,
@@ -665,12 +684,43 @@ pub fn build(world: &World) -> WalkNet {
     let segs: Vec<SegmentId> = roads.segments.keys().collect();
     let nodes: Vec<NodeId> = roads.nodes.keys().collect();
     net.make(world, &segs, &nodes);
+    // The paths across squares, over everything else (pavements split
+    // where they join them).
+    net.squares = squares.clone();
+    if !squares.is_empty() {
+        super::squares::square_walks(world, &mut net, squares);
+    }
     net
 }
 
 impl WalkNet {
     pub(crate) fn is_built(&self) -> bool {
         self.built
+    }
+
+    /// A point of a square's path (ordered after every road and junction).
+    pub(super) fn square_point(&mut self, p: [f32; 2]) -> u32 {
+        self.square_k += 1;
+        self.add_point(p, order(2, 0, self.square_k))
+    }
+
+    /// An edge of a square's path, or a piece of a split pavement.
+    pub(super) fn square_edge(&mut self, a: u32, b: u32, kind: EdgeKind, pts: Vec<[f32; 2]>) {
+        self.square_k += 1;
+        self.add_edge(a, b, kind, pts, order(2, 0, self.square_k));
+    }
+
+    /// Edge `e` cut short to end at point `b` along `pts` (it keeps its slot
+    /// and its order).
+    pub(super) fn shorten_edge(&mut self, e: u32, b: u32, pts: Vec<[f32; 2]>) {
+        let (a, kind, key) = (
+            self.edges[e as usize].a,
+            self.edges[e as usize].kind,
+            self.ekey[e as usize],
+        );
+        self.free_edge(e);
+        let again = self.add_edge(a, b, kind, pts, key);
+        debug_assert_eq!(again, e);
     }
 
     /// Make again the parts of these roads and junctions (and of the

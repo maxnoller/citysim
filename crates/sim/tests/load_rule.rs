@@ -6,7 +6,7 @@
 //! and the loaded fixtures are checked too. A failure names the seed and
 //! the action.
 //!
-//! `LOAD_RULE_SEED=n` replays one sequence.
+//! `LOAD_RULE_SEED=n` replays one sequence, `LOAD_RULE_SEED=a-b` those seeds.
 
 mod common;
 
@@ -121,7 +121,10 @@ fn loaded_fixtures_load_as_they_were_saved() {
 
 fn seeds(default: std::ops::RangeInclusive<u64>) -> Vec<u64> {
     match std::env::var("LOAD_RULE_SEED") {
-        Ok(s) => vec![s.parse().expect("a seed")],
+        Ok(s) => match s.split_once('-') {
+            Some((a, b)) => (a.parse().expect("a seed")..=b.parse().expect("a seed")).collect(),
+            None => vec![s.parse().expect("a seed")],
+        },
         Err(_) => default.collect(),
     }
 }
@@ -135,13 +138,15 @@ fn edited_towns_load_as_they_were_saved() {
 /// seeds 4 and 10, a block grid a load laid out again (#118) or did not
 /// know (a grid whose roads had gone); 15, a car's stale destination node
 /// that made the loader refuse the town's own save; 57, a ring an edit next
-/// door would refuse now, dropped by the load; 7, a ring a street built
-/// close by left no room for, kept its ways round (`traffic::sync`).
+/// door would refuse now, dropped by the load; 41 and 7, a ring a new road
+/// took away (or left no room for) whose junction kept the ring's arms and
+/// turns until a reload built it again.
 #[test]
 fn searches_that_found_a_fault_load_as_saved() {
-    par_map([(4, 19), (10, 8), (15, 2), (57, 40), (7, 49)], |(seed, actions)| {
-        search(seed, actions)
-    });
+    par_map(
+        [(4, 19), (10, 8), (15, 2), (57, 40), (41, 50), (7, 49)],
+        |(seed, actions)| search(seed, actions),
+    );
 }
 
 /// The same search, longer and on many more seeds (weekly, with the long
