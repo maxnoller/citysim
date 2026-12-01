@@ -105,6 +105,7 @@ pub fn kind_name(k: RoadKind) -> &'static str {
         RoadKind::Highway => "Highway",
         RoadKind::Narrow => "Narrow street",
         RoadKind::Pedestrian => "Pedestrian street",
+        RoadKind::Ramp => "Ramp",
     }
 }
 

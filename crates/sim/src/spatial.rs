@@ -14,17 +14,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::MAP_SIZE_M;
-
 const TILE: f32 = 32.0;
 /// Tiles kept beyond each map edge (things near the edge reach off it).
 const BORDER: i32 = 4;
-const TILES: i32 = (MAP_SIZE_M / TILE) as i32 + 2 * BORDER;
+/// Tiles a side, for the largest map: what lies further off any map lands
+/// on the border tiles. Only tiles with something in them are kept, so a
+/// smaller map pays for none of the rest; every query is followed by an
+/// exact test, so how far the tiles reach changes no answer.
+const TILES: i32 = (crate::MapSize::MAX_CELLS as f32 * crate::CELL_SIZE / TILE) as i32 + 2 * BORDER;
 
 /// Slots by tile (see the module docs).
 #[derive(Debug, Default)]
 pub(crate) struct TileIndex {
-    tiles: Vec<Vec<u32>>,
+    tiles: std::collections::HashMap<i32, Vec<u32>>,
 }
 
 fn tile_of(v: f32) -> i32 {
@@ -41,11 +43,11 @@ impl TileIndex {
     /// An index of `(slot, lo, hi)` boxes; slots must come in ascending
     /// order.
     pub(crate) fn new(items: impl IntoIterator<Item = (u32, [f32; 2], [f32; 2])>) -> TileIndex {
-        let mut tiles = vec![Vec::new(); (TILES * TILES) as usize];
+        let mut tiles: std::collections::HashMap<i32, Vec<u32>> = Default::default();
         for (slot, lo, hi) in items {
             for ty in tile_of(lo[1])..=tile_of(hi[1]) {
                 for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-                    tiles[(ty * TILES + tx) as usize].push(slot);
+                    tiles.entry(ty * TILES + tx).or_default().push(slot);
                 }
             }
         }
@@ -57,7 +59,9 @@ impl TileIndex {
         out.clear();
         for ty in tile_of(lo[1])..=tile_of(hi[1]) {
             for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-                out.extend_from_slice(&self.tiles[(ty * TILES + tx) as usize]);
+                if let Some(v) = self.tiles.get(&(ty * TILES + tx)) {
+                    out.extend_from_slice(v);
+                }
             }
         }
         out.sort_unstable();
@@ -96,24 +100,190 @@ impl LazyIndex {
     }
 }
 
-/// The buildings by their corners' boxes (slots are building slots).
-pub(crate) fn buildings(world: &crate::World) -> Arc<TileIndex> {
-    let b = &world.buildings;
-    world
-        .cache
-        .buildings_ix
-        .get((world.versions.buildings, b.len(), b.slot_count()), || {
-            TileIndex::new(b.iter().map(|(id, b)| {
-                let poly = b.corners();
-                let lo = poly
-                    .iter()
-                    .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
-                let hi = poly
-                    .iter()
-                    .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
-                (crate::idmap::key_index(id) as u32, lo, hi)
-            }))
-        })
+/// A building's box (its corners').
+fn building_box(b: &crate::Building) -> ([f32; 2], [f32; 2]) {
+    let poly = b.corners();
+    let lo = poly
+        .iter()
+        .fold([f32::INFINITY; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+    let hi = poly
+        .iter()
+        .fold([f32::NEG_INFINITY; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+    (lo, hi)
+}
+
+/// The buildings by their corners' boxes (slots are building slots), kept
+/// slot by slot: whatever adds, removes or moves a building `touch`es its
+/// slot, and the next query puts those slots right (the first query after a
+/// load lists them all). Queries answer as a [`TileIndex`] of every building
+/// made now would.
+#[derive(Default)]
+pub(crate) struct BuildingIndex(Mutex<BuildingTiles>);
+
+#[derive(Debug, Clone, Default)]
+struct BuildingTiles {
+    made: bool,
+    /// Each tile's slots, ascending (tiles with none are not kept).
+    tiles: std::collections::HashMap<i32, Vec<u32>>,
+    /// The tiles each slot is listed in.
+    at: Vec<Option<(i32, i32, i32, i32)>>,
+    /// Slots touched since.
+    pending: Vec<u32>,
+    /// Buildings listed, and the map's slot count when last up to date (a
+    /// building added or taken away without a touch: made again).
+    listed: usize,
+    slots: usize,
+    /// The longest side of a footprint listed so far, cells.
+    largest: u8,
+}
+
+impl Clone for BuildingIndex {
+    fn clone(&self) -> Self {
+        let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        BuildingIndex(Mutex::new(held.clone()))
+    }
+}
+
+impl BuildingIndex {
+    /// The building in slot `slot` was added, removed or moved.
+    pub(crate) fn touch(&mut self, slot: usize) {
+        let held = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
+        if held.made {
+            held.pending.push(slot as u32);
+        }
+    }
+
+    /// Make it again from nothing at the next query.
+    pub(crate) fn clear(&mut self) {
+        *self.0.get_mut().unwrap_or_else(|e| e.into_inner()) = BuildingTiles::default();
+    }
+}
+
+impl BuildingTiles {
+    fn list(&mut self, slot: u32, b: Option<&crate::Building>) {
+        let k = slot as usize;
+        if self.at.len() <= k {
+            self.at.resize(k + 1, None);
+        }
+        if let Some((x0, y0, x1, y1)) = self.at[k].take() {
+            self.listed -= 1;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    let k = ty * TILES + tx;
+                    if let Some(t) = self.tiles.get_mut(&k) {
+                        if let Ok(i) = t.binary_search(&slot) {
+                            t.remove(i);
+                        }
+                        if t.is_empty() {
+                            self.tiles.remove(&k);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(b) = b {
+            self.largest = self.largest.max(b.footprint.size[0].max(b.footprint.size[1]));
+            let (lo, hi) = building_box(b);
+            let r = (tile_of(lo[0]), tile_of(lo[1]), tile_of(hi[0]), tile_of(hi[1]));
+            for ty in r.1..=r.3 {
+                for tx in r.0..=r.2 {
+                    let t = self.tiles.entry(ty * TILES + tx).or_default();
+                    if let Err(i) = t.binary_search(&slot) {
+                        t.insert(i, slot);
+                    }
+                }
+            }
+            self.at[k] = Some(r);
+            self.listed += 1;
+        }
+    }
+
+    /// Up to date for these buildings.
+    fn ready(&mut self, b: &crate::IdMap<crate::BuildingId, crate::Building>) {
+        if self.made && self.pending.is_empty() && self.listed == b.len() && self.slots == b.slot_count() {
+            return;
+        }
+        if self.made {
+            let mut pending = std::mem::take(&mut self.pending);
+            pending.sort_unstable();
+            pending.dedup();
+            for slot in pending {
+                let x = b.key_at(slot as usize).and_then(|id| b.get(id));
+                self.list(slot, x);
+            }
+        }
+        if !self.made || self.listed != b.len() {
+            self.made = true;
+            self.tiles = Default::default();
+            self.at.clear();
+            self.pending.clear();
+            self.listed = 0;
+            for (id, x) in b.iter() {
+                self.list(crate::idmap::key_index(id) as u32, Some(x));
+            }
+        }
+        self.slots = b.slot_count();
+    }
+}
+
+/// The building slots whose boxes may touch the box `lo..hi`, ascending,
+/// each once (as `TileIndex::query`).
+pub(crate) fn buildings_near(world: &crate::World, lo: [f32; 2], hi: [f32; 2], out: &mut Vec<u32>) {
+    let mut held = world.cache.buildings_ix.0.lock().unwrap_or_else(|e| e.into_inner());
+    held.ready(&world.buildings);
+    out.clear();
+    for ty in tile_of(lo[1])..=tile_of(hi[1]) {
+        for tx in tile_of(lo[0])..=tile_of(hi[0]) {
+            if let Some(v) = held.tiles.get(&(ty * TILES + tx)) {
+                out.extend_from_slice(v);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+}
+
+/// The building slots whose boxes may touch any of these boxes, ascending,
+/// each once.
+pub(crate) fn buildings_in(world: &crate::World, boxes: &[([f32; 2], [f32; 2])], out: &mut Vec<u32>) {
+    let mut held = world.cache.buildings_ix.0.lock().unwrap_or_else(|e| e.into_inner());
+    held.ready(&world.buildings);
+    out.clear();
+    for &(lo, hi) in boxes {
+        for ty in tile_of(lo[1])..=tile_of(hi[1]) {
+            for tx in tile_of(lo[0])..=tile_of(hi[0]) {
+                if let Some(v) = held.tiles.get(&(ty * TILES + tx)) {
+                    out.extend_from_slice(v);
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+}
+
+/// The longest side of any building's footprint there is (or was), cells.
+pub(crate) fn largest_lot(world: &crate::World) -> u8 {
+    let mut held = world.cache.buildings_ix.0.lock().unwrap_or_else(|e| e.into_inner());
+    held.ready(&world.buildings);
+    held.largest
+}
+
+/// The index kept against one made now (tests: `World::check_derived`).
+pub(crate) fn check_buildings(world: &crate::World) -> Result<(), String> {
+    let mut held = world.cache.buildings_ix.0.lock().unwrap_or_else(|e| e.into_inner());
+    if !held.made {
+        return Ok(());
+    }
+    held.ready(&world.buildings);
+    let fresh = TileIndex::new(world.buildings.iter().map(|(id, b)| {
+        let (lo, hi) = building_box(b);
+        (crate::idmap::key_index(id) as u32, lo, hi)
+    }));
+    if held.tiles != fresh.tiles {
+        return Err("the buildings' spatial index differs from one made now".into());
+    }
+    Ok(())
 }
 
 /// A [`LazyIndex`] that compares equal and prints nothing (for fields of

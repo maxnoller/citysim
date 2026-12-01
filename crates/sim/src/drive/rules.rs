@@ -287,11 +287,11 @@ pub(super) fn exit_room(
     roads: &RoadNetwork,
     f: &Front,
     movement_len: f32,
-    rear: &[f32],
-    rear_half: &[f32],
-    rear_speed: &[f32],
-    on_lane: &[u16],
-    inbox: &[f32],
+    rear: &LaneTable<f32>,
+    rear_half: &LaneTable<f32>,
+    rear_speed: &LaneTable<f32>,
+    on_lane: &LaneTable<u16>,
+    inbox: &LaneTable<f32>,
 ) -> bool {
     let room = rear[f.exit_key] - f.exit_start;
     // Room the cars in the box heading there take (body and bumper gap
@@ -325,7 +325,13 @@ pub(super) fn exit_room(
 /// bodies): may a vehicle `half_w` wide drive onto `to` (`to_forward`), or is
 /// an oncoming vehicle on it (or heading onto it) too wide to pass? It waits
 /// before the street, as drivers do at a narrowing.
-pub(super) fn passes_oncoming(roads: &RoadNetwork, wide: &[f32], to: SegmentId, to_forward: bool, half_w: f32) -> bool {
+pub(super) fn passes_oncoming(
+    roads: &RoadNetwork,
+    wide: &LaneTable<f32>,
+    to: SegmentId,
+    to_forward: bool,
+    half_w: f32,
+) -> bool {
     let Some(seg) = roads.segments.get(to) else {
         return true;
     };
@@ -343,7 +349,7 @@ pub(super) fn passes_oncoming(roads: &RoadNetwork, wide: &[f32], to: SegmentId, 
 
 /// A vehicle let onto `to` (`to_forward`): oncoming ones see it there
 /// (`passes_oncoming`).
-pub(super) fn claim_way(wide: &mut [f32], to: SegmentId, to_forward: bool, half_w: f32) {
+pub(super) fn claim_way(wide: &mut LaneTable<f32>, to: SegmentId, to_forward: bool, half_w: f32) {
     if let Some(x) = wide.get_mut(key_index(to) * 2 + RoadSegment::dir(to_forward)) {
         *x = x.max(half_w);
     }

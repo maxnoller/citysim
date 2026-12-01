@@ -48,6 +48,9 @@ pub const HOMES_PER_CELL: [[f32; 3]; 5] = [
     [1.0, 1.25, 4.5],
     [1.0, 1.25, 3.0],
 ];
+/// Residents a house on land zoned for houses has room for at least: a
+/// couple, however small its footprint.
+pub const HOUSE_MIN_RESIDENTS: u32 = 2;
 /// A town-centre building per footprint cell at levels 1, 2, 3, from the
 /// street up: the ground floor's shop jobs, the offices of level 3 (one
 /// floor), the flats above (residents: one floor at level 1, two at 2,

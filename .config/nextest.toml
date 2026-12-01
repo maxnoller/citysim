@@ -11,7 +11,7 @@ slow-timeout = { period = "60s" }
 # Tests with a wall-clock limit run alone, so a busy machine (every other test
 # at once) does not make them fail.
 [[profile.default.overrides]]
-filter = "test(=bulldoze_preview_and_apply_scale_on_a_dense_map)"
+filter = "test(=bulldoze_preview_and_apply_scale_on_a_dense_map) | test(=big_edits_cost_a_few_steps_not_the_whole_map)"
 threads-required = "num-test-threads"
 
 [profile.quick]
@@ -22,6 +22,7 @@ not (
     test(=a_jammed_town_is_unhappy_about_its_commutes_and_says_so)
   | test(=a_large_zoned_block_fills_with_lots_that_all_front_a_road)
   | test(=a_sensible_layout_built_all_at_once_stays_solvent)
+  | test(=a_town_of_streets_only_is_overloaded_where_the_avenue_city_is_not)
   | test(=a_town_short_of_work_land_says_what_is_missing_and_recovers_once_zoned)
   | test(=a_town_with_enough_work_has_no_jobless_problem)
   | test(=an_avenue_carries_more_than_twice_a_street_through_a_junction)
@@ -36,6 +37,7 @@ not (
   | test(=many_damaged_saves_load_or_are_refused)
   | test(=economy_books_taxes_and_upkeep_daily)
   | test(=edited_towns_load_as_they_were_saved)
+  | test(=the_market_square_is_crossed_and_people_sit_on_it_at_midday)
   | test(=searches_that_found_a_fault_load_as_saved)
   | test(=enormous_dead_end_tree)
   | test(=fuzz_a_busy_city_through_rush_hour)
@@ -63,6 +65,7 @@ not (
   | test(=traffic_costs_business_tax_and_the_budget_shows_it)
   | test(=turning_traffic_costs_capacity_but_never_blocks_a_junction)
   | test(=vehicle_bodies_never_overlap_in_grown_cities)
+  | test(=a_body_leaving_a_box_keeps_its_tail_on_the_way_it_came)
   | test(=zero_tax_is_no_growth_button_and_high_tax_slows_growth)
 )
 """

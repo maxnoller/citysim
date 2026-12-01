@@ -14,8 +14,8 @@ pub(super) fn decide(
     vehicles: &IdMap<VehicleId, traffic::Vehicle>,
     fronts: &mut [Front],
     queues: &mut Queues,
-) -> Vec<bool> {
-    let mut held_by_red = vec![false; queues.rear.len()];
+    mut held_by_red: LaneTable<bool>,
+) -> LaneTable<bool> {
     let boxed = std::mem::take(&mut queues.boxed);
     let mut b0 = 0;
     let mut k = 0;
@@ -117,7 +117,7 @@ fn sweeps_ring_neighbour(
 
 /// A car that could not reach its turning lane takes that lane's path: only
 /// while no car waits at that lane's stop line.
-fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_front: &[f32]) -> bool {
+fn borrows_busy_lane(j: &JunctionState, f: &Front, car: &traffic::Vehicle, lane_front: &LaneTable<f32>) -> bool {
     let mv_lane = j.movements[f.movement].from_lane;
     if mv_lane == car.lane {
         return false;
@@ -303,7 +303,7 @@ fn junction_entries(
     fronts: &mut [Front],
     boxed: &[(u32, u16, f32, VehicleId)],
     queues: &mut Queues,
-    held_by_red: &mut [bool],
+    held_by_red: &mut LaneTable<bool>,
 ) {
     let (roads, walking, now) = (net.roads, net.walking, net.now);
     j.ensure_clear();

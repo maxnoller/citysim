@@ -61,7 +61,9 @@ pub fn place_toward(w: &mut World, f: Facility, toward: f32) -> Result<bool, Com
                 (crate::geom::dist(p, end) - toward * (p[1] - end[1]) + town, c)
             })
         })
-        .filter(|(d, _)| *d < 900.0 + toward.abs() * 900.0 + TOWN_LAND_PENALTY_M)
+        // (Within 900 m of the highway's end on the standard map, as much
+        // further as the map is larger; town land counts as further.)
+        .filter(|(d, _)| *d < (900.0 + toward.abs() * 900.0) * reach_scale(w) + TOWN_LAND_PENALTY_M)
         .collect();
     cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut tried = std::collections::BTreeSet::new();
@@ -458,6 +460,12 @@ const SCHOOL_RESIDENTS: [usize; 3] = [3_500, 8_000, 30_000];
 /// Residents per refuse depot beyond the first the scripted player runs at
 /// most.
 const WASTE_RESIDENTS_PER_DEPOT: usize = 6_000;
+
+/// How much further than on the standard map the player looks for land for
+/// its works: as much as the map is larger (1 on the standard map).
+fn reach_scale(w: &World) -> f32 {
+    w.map.cells() as f32 / crate::MAP_CELLS as f32
+}
 
 /// What the player keeps back when a service is needed today rather than planned.
 const URGENT_RESERVE: i64 = 5_300;

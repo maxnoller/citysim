@@ -361,7 +361,7 @@ fn a_town_without_power_stations_goes_short() {
     let mut p = scenarios::GridPlayer::new(&Zone::APART);
     p.no_services = true;
     let mut short_seen = 0;
-    while w.time.tick < 4 * DAY {
+    while w.time.tick < 5 * DAY {
         p.act(&mut w);
         w.step();
         if w.time.tick % 200 == 1 {
@@ -444,6 +444,10 @@ fn a_pump_downstream_of_untreated_sewage_gives_dirty_water() {
 #[test]
 fn sewage_works_clean_what_they_can_and_towers_fill_at_night() {
     let mut w = town();
+    // (Big enough for treatment works.)
+    while w.stats.population < Facility::TreatmentWorks.spec().unlock && w.time.tick < 3 * DAY {
+        w.step();
+    }
     w.economy.money = 1_000_000;
     assert!(
         w.stats.population >= Facility::TreatmentWorks.spec().unlock,

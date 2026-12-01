@@ -37,7 +37,7 @@ impl Plugin for LandPlugin {
         app.init_resource::<RoadEdges>()
             .configure_sets(Update, LandUpdate.in_set(GameSet::Render))
             .init_resource::<FitCache>()
-            .add_systems(Update, update_edges.in_set(LandUpdate))
+            .add_systems(Update, (update_edges, follow_fits).chain().in_set(LandUpdate))
             // Last of what follows an edit: the frame's budget goes to what
             // shows first.
             .add_systems(
@@ -52,22 +52,7 @@ mod tests {
     use super::*;
 
     fn edges(lines: Vec<(Vec<Vec2>, f32)>) -> RoadEdges {
-        let mut buckets: HashMap<IVec2, Vec<u32>> = HashMap::new();
-        for i in 0..lines.len() {
-            for y in -5..5 {
-                for x in -5..5 {
-                    buckets.entry(IVec2::new(x, y)).or_default().push(i as u32);
-                }
-            }
-        }
-        RoadEdges {
-            key: None,
-            fits: vec![true; lines.len()],
-            lines,
-            buckets,
-            hashes: HashMap::new(),
-            changed: None,
-        }
+        RoadEdges::of_lines(lines)
     }
 
     #[test]
@@ -92,6 +77,112 @@ mod tests {
         // Far from the new road: unchanged; at it: changed.
         assert!(new.unchanged_in(Vec2::new(160.0, 160.0), Vec2::new(330.0, 165.0)));
         assert!(!new.unchanged_in(Vec2::new(1700.0, 1680.0), Vec2::new(1710.0, 1690.0)));
+    }
+
+    /// Every line, in the order a fresh index lists them, and the bucket
+    /// hashes.
+    type Snapshot = (Vec<(edges::LineKey, Vec<Vec2>, u32)>, Vec<(IVec2, u64)>);
+
+    fn snapshot(e: &RoadEdges) -> Snapshot {
+        let mut lines: Vec<(edges::LineKey, Vec<Vec2>, u32)> = e
+            .lines
+            .iter()
+            .flatten()
+            .map(|l| (l.2, l.0.clone(), l.1.to_bits()))
+            .collect();
+        lines.sort_by_key(|l| l.0);
+        let mut hashes: Vec<(IVec2, u64)> = e.hashes.iter().map(|(b, h)| (*b, *h)).collect();
+        hashes.sort_by_key(|(b, _)| (b.y, b.x));
+        (lines, hashes)
+    }
+
+    #[test]
+    fn road_edges_followed_edit_by_edit_are_a_fresh_index() {
+        use citysim_sim::{Command, Curve, RoadKind};
+        let mut w = World::new(5);
+        w.economy.money = i64::MAX / 4;
+        citysim_sim::scenarios::organic(&mut w);
+        let mut live = road_geom::LiveLayout::default();
+        live.update(&w);
+        let mut e = RoadEdges::new(&w);
+        let c = [1000.0f32, 1000.0];
+        let mut cmds = vec![Command::BulldozeArea {
+            quad: [
+                [c[0] - 90.0, c[1] - 60.0],
+                [c[0] + 90.0, c[1] - 60.0],
+                [c[0] + 90.0, c[1] + 60.0],
+                [c[0] - 90.0, c[1] + 60.0],
+            ],
+        }];
+        for i in 0..4 {
+            let x = c[0] - 80.0 + i as f32 * 40.0;
+            cmds.push(Command::Clearing(Box::new(Command::BuildCurve {
+                curve: Curve::straight([x, c[1] - 100.0], [x, c[1] + 100.0]),
+                kind: RoadKind::Street,
+            })));
+        }
+        for cmd in cmds {
+            let _ = w.apply(cmd);
+            let ch = live.update(&w);
+            e.follow(&w, &ch);
+            let fresh = RoadEdges::new(&w);
+            assert!(snapshot(&e) == snapshot(&fresh), "the followed index is a fresh one");
+            for p in [
+                Vec2::new(c[0], c[1]),
+                Vec2::new(c[0] + 40.0, c[1] - 20.0),
+                Vec2::new(c[0] - 64.0, c[1] + 64.0),
+            ] {
+                assert_eq!(e.clearance(p).to_bits(), fresh.clearance(p).to_bits());
+            }
+        }
+    }
+
+    /// The cells of a few chunks made alone are those of a whole-map pass
+    /// (the zone overlay and the lot markers redo only the chunks an edit
+    /// reached).
+    #[test]
+    fn cells_of_some_chunks_are_those_of_the_whole_map() {
+        use citysim_sim::{Command, Curve, RoadKind};
+        for build in [
+            citysim_sim::scenarios::european as fn(&mut World) -> _,
+            citysim_sim::scenarios::organic,
+        ] {
+            let mut w = World::new(5);
+            w.economy.money = i64::MAX / 4;
+            build(&mut w);
+            let _ = w.apply(Command::Clearing(Box::new(Command::BuildCurve {
+                curve: Curve::new([900.0, 950.0], [960.0, 940.0], [1020.0, 1000.0], [1040.0, 1080.0]),
+                kind: RoadKind::Street,
+            })));
+            for _ in 0..citysim_sim::balance::TICKS_PER_DAY {
+                w.step();
+            }
+            let e = RoadEdges::new(&w);
+            for (chunk, keep) in [
+                (
+                    256.0f32,
+                    (|z: &citysim_sim::zoning::ZoneCell| z.zone.is_some()) as fn(&_) -> bool,
+                ),
+                (128.0, |z| z.zone.is_some() && z.building.is_none()),
+            ] {
+                let mut fits = FitCache::default();
+                let all = cells_by_chunk(&w, &e, &mut fits, chunk, keep);
+                assert!(!all.is_empty());
+                let mut keys: Vec<IVec2> = all.keys().copied().collect();
+                keys.sort_by_key(|c| (c.x, c.y));
+                for pick in [keys.clone(), keys.iter().step_by(3).copied().collect()] {
+                    let mut fits = FitCache::default();
+                    let some = cells_by_chunk_in(&w, &e, &mut fits, chunk, keep, &pick);
+                    for c in &pick {
+                        let (a, b) = (&all[c], &some[c]);
+                        assert_eq!(a.len(), b.len(), "chunk {c}: cells");
+                        for (x, y) in a.iter().zip(b) {
+                            assert_eq!(x, y, "chunk {c}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

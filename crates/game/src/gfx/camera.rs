@@ -31,7 +31,7 @@ use bevy::camera::PerspectiveProjection;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use citysim_sim::{MAP_SIZE_M, World};
+use citysim_sim::World;
 
 use super::scene::camera_look;
 use super::vehicles::DrawnSet;
@@ -86,8 +86,10 @@ pub fn auto_pitch(distance: f32) -> f32 {
 }
 
 /// Starting pose: looking at the inner end of the highway stub.
-pub fn start_pose() -> CameraPose {
-    let stub_end = World::highway_entry_cell().offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0);
+pub fn start_pose(map: citysim_sim::MapSize) -> CameraPose {
+    let stub_end = map
+        .highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0);
     let distance = 300.0;
     CameraPose {
         focus: cell_center(stub_end, 0.0) + Vec3::new(60.0, 0.0, 0.0),
@@ -154,13 +156,18 @@ impl Plugin for CameraPlugin {
         app.insert_resource(GfxPose(gfx_pose_from_env()))
             .insert_resource(GfxTour(tour, slow))
             .add_systems(Startup, spawn_camera)
-            .add_systems(Update, (camera_controls, apply_rig).chain().in_set(GameSet::Tools))
+            .add_systems(
+                Update,
+                (home_on_new_map, camera_controls, apply_rig)
+                    .chain()
+                    .in_set(GameSet::Tools),
+            )
             .add_systems(Update, follow_drawn.in_set(GameSet::Render).after(DrawnSet::Traveller));
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
-    let pose = start_pose();
+fn spawn_camera(mut commands: Commands, sim: Option<Res<SimWorld>>) {
+    let pose = start_pose(sim.map_or(citysim_sim::MapSize::STANDARD, |s| s.world.map));
     commands.spawn((
         Name::new("World camera"),
         WorldCamera,
@@ -181,13 +188,20 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
+/// The farthest zoom on a map of `map_m` metres a side: [`MAX_DISTANCE`] on
+/// the standard map, as much further as the map is larger.
+pub fn max_distance(map_m: f32) -> f32 {
+    MAX_DISTANCE * (map_m / citysim_sim::MapSize::STANDARD.size_m()).max(1.0)
+}
+
 fn clamp_target(rig: &mut CameraRig) {
+    let m = super::scene::map_m();
     let p = &mut rig.target;
-    p.distance = p.distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
+    p.distance = p.distance.clamp(MIN_DISTANCE, max_distance(m));
     rig.tilt = rig.tilt.clamp(-MAX_TILT_OFFSET, MAX_TILT_OFFSET);
     p.pitch = (auto_pitch(p.distance) + rig.tilt).clamp(MIN_PITCH, MAX_PITCH);
-    p.focus.x = p.focus.x.clamp(-FOCUS_MARGIN, MAP_SIZE_M + FOCUS_MARGIN);
-    p.focus.z = p.focus.z.clamp(-FOCUS_MARGIN, MAP_SIZE_M + FOCUS_MARGIN);
+    p.focus.x = p.focus.x.clamp(-FOCUS_MARGIN, m + FOCUS_MARGIN);
+    p.focus.z = p.focus.z.clamp(-FOCUS_MARGIN, m + FOCUS_MARGIN);
     p.focus.y = 0.0;
 }
 
@@ -292,7 +306,7 @@ fn camera_controls(
             };
             if lines != 0.0 {
                 let old = rig.target.distance;
-                let new = (old * 0.85f32.powf(lines)).clamp(MIN_DISTANCE, MAX_DISTANCE);
+                let new = (old * 0.85f32.powf(lines)).clamp(MIN_DISTANCE, max_distance(super::scene::map_m()));
                 rig.target.distance = new;
                 // Keep the ground point under the cursor roughly in place.
                 if let Ok(w) = window.single()
@@ -514,10 +528,11 @@ fn follow_drawn(
             FollowOn::Walker(c) => drawn.walker(c).map_or((f, false), |p| (p, true)),
             FollowOn::Point => (f, false),
         };
+        let m = super::scene::map_m();
         let p = Vec3::new(
-            p[0].clamp(-FOCUS_MARGIN, MAP_SIZE_M + FOCUS_MARGIN),
+            p[0].clamp(-FOCUS_MARGIN, m + FOCUS_MARGIN),
             0.0,
-            p[1].clamp(-FOCUS_MARGIN, MAP_SIZE_M + FOCUS_MARGIN),
+            p[1].clamp(-FOCUS_MARGIN, m + FOCUS_MARGIN),
         );
         (p, (follow.on, drawn))
     });
@@ -655,6 +670,22 @@ fn follow_drawn(
         state.focus_vel = (focus - last) / dt;
     }
     state.focus = Some(focus);
+}
+
+/// A world on a map of another size arrived (a new game, a load): the
+/// camera goes to its highway, as at the start (on a map of the same size
+/// it stays where it was).
+fn home_on_new_map(sim: Res<SimWorld>, mut last: Local<Option<citysim_sim::MapSize>>, mut q: Query<&mut CameraRig>) {
+    let map = sim.world.map;
+    if last.replace(map).is_none_or(|was| was == map) {
+        return;
+    }
+    let pose = start_pose(map);
+    for mut rig in &mut q {
+        rig.target = pose;
+        rig.current = pose;
+        rig.tilt = 0.0;
+    }
 }
 
 fn apply_rig(mut q: Query<(&CameraRig, &mut Transform)>) {

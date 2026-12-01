@@ -15,6 +15,7 @@
 //! and `<scenario>_seed<k>_hours.csv` (per in-game hour: mean and peak cars
 //! on the road, the share of cars with an identified driver, trucks, cars
 //! given up, departures waiting). `--days N` overrides the length;
+//! `--first-seed k` runs seeds `k..k + n` instead (a sweep in pieces).
 //! `--seed-from K` starts the sweep at seed K (a sweep split over several
 //! runs).
 //! `CITYSIM_HEADLESS_SAVES=dir` also writes each run's final save and the
@@ -47,6 +48,11 @@ const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "hierarchy",
         about: "avenues as arterials, streets inside the blocks, grows to about 18,000",
+        days: 22,
+    },
+    Scenario {
+        name: "hierarchy_no_transit",
+        about: "the avenue city without public transport (the yardstick before lines)",
         days: 22,
     },
     Scenario {
@@ -142,6 +148,11 @@ const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "european",
         about: "a European town: a town centre of shops below flats, housing round it, workshops (pre-built)",
+        days: 8,
+    },
+    Scenario {
+        name: "european_no_transit",
+        about: "the European town without public transport",
         days: 8,
     },
     Scenario {
@@ -242,7 +253,18 @@ struct DayExtra {
     /// Lot land (hectares) of buildings with homes, and of all buildings.
     housing_ha: f32,
     lots_ha: f32,
+    /// Public transport today: trips decided, boardings, fares and running cost (dollars), lines, buses out.
+    transit: citysim_sim::transit::TransitDay,
+    lines: u32,
+    buses: u32,
+    /// Trams out, and riders today on tram lines.
+    trams: u32,
+    tram_riders: u32,
 }
+
+/// Residents from which the transit player opens lines, and what it keeps back.
+const TRANSIT_FROM_POP: u32 = 2_500;
+const TRANSIT_RESERVE: i64 = 15_000;
 
 /// Household cars, and those out of sight for want of a space (away, their holder not travelling).
 fn unseen_cars(w: &World) -> (u32, u32) {
@@ -336,7 +358,7 @@ fn sample(w: &World, a: &mut HourAcc) {
 fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
     match sc.name {
         "grid" | "streets" | "rescue" | "bypass" => Some(GridPlayer::new(&Zone::APART)),
-        "hierarchy" | "rings" | "minis" => Some(GridPlayer::hierarchy()),
+        "hierarchy" | "hierarchy_no_transit" | "rings" | "minis" => Some(GridPlayer::hierarchy()),
         "hierarchy_unserved" => {
             let mut p = GridPlayer::hierarchy();
             p.no_services = true;
@@ -366,7 +388,7 @@ fn start(sc: &Scenario, w: &mut World) -> Option<GridPlayer> {
             scenarios::prebuilt(w, scenarios::overbuilt);
             None
         }
-        "european" => {
+        "european" | "european_no_transit" => {
             scenarios::prebuilt(w, |w| {
                 let refused = scenarios::european(w);
                 assert!(refused.is_empty(), "european layout refused: {refused:?}");
@@ -493,8 +515,19 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let mut parked_before = [0u32; 4];
     let mut unseen_acc = (0.0f32, 0u32, 0.0f32);
     let mut worst_short = 0u32;
+    // (With trams: the first line across the centre becomes a tram line once there is money for it.)
+    let mut transit = matches!(sc.name, "hierarchy" | "european").then(|| {
+        let mut t = scenarios::transit::TransitPlayer::default();
+        t.trams = true;
+        t
+    });
     let mut civic = CivicTotals::default();
     while w.time.tick < total {
+        if let Some(t) = transit.as_mut()
+            && w.time.tick_of_day.is_multiple_of(balance::TICKS_PER_HOUR / 4)
+        {
+            t.act(&mut w, TRANSIT_FROM_POP, TRANSIT_RESERVE);
+        }
         if let Some(p) = player.as_mut() {
             p.act(&mut w);
         } else {
@@ -589,6 +622,22 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
                     (sum / n.max(1) as f64) as f32
                 },
                 walked: w.walking.stats.walked_today,
+                transit: w.transit.today,
+                lines: w.transit.lines.len() as u32,
+                buses: w.transit.buses.values().count() as u32,
+                trams: w
+                    .transit
+                    .buses
+                    .iter()
+                    .filter(|(v, _)| w.vehicles.get(*v).is_some_and(|x| x.class.is_tram()))
+                    .count() as u32,
+                tram_riders: w
+                    .transit
+                    .lines
+                    .values()
+                    .filter(|l| l.fleet.is_tram())
+                    .map(|l| l.today.riders)
+                    .sum(),
                 modes: w.people.modes_today,
                 other: w.walking.stats.other_today,
             });
@@ -611,7 +660,8 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
          given_up,trips,happiness,avg_commute_s,step_mean_us,delay_factor,worked_share,\
          journeys,journey_mean_h,journey_over3h,journey_over4h,journey_over8h,journey_max_h,journey_max_purpose,journey_max_offscreen,commute_over4h,\
          unhappy_commute_share,commute_happiness,traffic_lost_tax,traffic_lost_per_commute_s,walked,other_trips,roundabouts,roundabout_spend,usable_cells,by_car,as_passenger,no_car,on_foot,\
-         parked_lot,parked_kerb,parked_far,parked_gave_up,cars,unseen_mean,unseen_peak,housing_ha,lots_ha\n",
+         parked_lot,parked_kerb,parked_far,parked_gave_up,cars,unseen_mean,unseen_peak,housing_ha,lots_ha,\
+         transit_offered,by_transit,boardings,fares,transit_running,transit_gave_up,lines,buses,trams,tram_riders\n",
     );
     for (i, h) in w.economy.history.iter().enumerate() {
         let b = h.budget;
@@ -694,6 +744,13 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
             e.housing_ha,
             e.lots_ha
         );
+        daily.pop();
+        let t = e.transit;
+        let _ = writeln!(
+            daily,
+            ",{},{},{},{:.0},{:.0},{},{},{},{},{}",
+            t.offered, t.trips, t.boardings, t.fares, t.running, t.gave_up, e.lines, e.buses, e.trams, e.tram_riders
+        );
     }
     std::fs::write(format!("{out_dir}/{}_seed{seed}_days.csv", sc.name), daily).expect("write csv");
     std::fs::write(format!("{out_dir}/{}_seed{seed}_hours.csv", sc.name), hours).expect("write csv");
@@ -723,8 +780,20 @@ fn run_seed(sc: &Scenario, seed: u64, days: u32, out_dir: &str) -> String {
     let last = w.economy.history.last().map(|d| d.budget).unwrap_or_default();
     let lines = w.economy.last_day_costs.lines;
     let placed = w.buildings.values().filter(|b| b.is_placed()).count();
+    let modes = extra.iter().rev().nth(1).map(|e| {
+        let all = (e.modes.iter().sum::<u32>() + e.transit.trips).max(1) as f32;
+        format!(
+            "; modes car {:.1} % lift {:.1} % no car {:.1} % foot {:.1} % transit {:.1} %",
+            100.0 * e.modes[0] as f32 / all,
+            100.0 * e.modes[1] as f32 / all,
+            100.0 * e.modes[2] as f32 / all,
+            100.0 * e.modes[3] as f32 / all,
+            100.0 * e.transit.trips as f32 / all
+        )
+    });
     let svc = format!(
-        "; delay {:.2}, given up {:.2} % of trips; placed {placed}, power short now {} worst {worst_short}, import {:.1} MW, power ${}/day, other services ${}/day, net ${}/day",
+        "{}; delay {:.2}, given up {:.2} % of trips; placed {placed}, power short now {} worst {worst_short}, import {:.1} MW, power ${}/day, other services ${}/day, net ${}/day",
+        modes.unwrap_or_default(),
         w.traffic.delay_factor,
         100.0 * w.traffic.stuck_removed as f64 / trips.max(1) as f64,
         citysim_sim::services::totals(&w, citysim_sim::Service::Power).short,
@@ -1033,11 +1102,20 @@ fn main() {
     let seeds = flag("--seeds");
     let seed_from = flag("--seed-from").unwrap_or(1) as u64;
     let days = flag("--days");
+    let first = flag("--first-seed").unwrap_or(1) as u64;
     if let Some(seeds) = seeds {
         let jobs: Vec<(&Scenario, u64)> = SCENARIOS
             .iter()
             .filter(|sc| args.is_empty() || args.iter().any(|a| a == sc.name))
-            .flat_map(|sc| (seed_from..=seeds as u64).map(move |k| (sc, k)))
+            .flat_map(|sc| {
+                // (`--seed-from K`: seeds K to n; `--first-seed k`: n seeds from k.)
+                let (lo, hi) = if seed_from > 1 {
+                    (seed_from, seeds as u64)
+                } else {
+                    (first, first + seeds as u64 - 1)
+                };
+                (lo..=hi).map(move |k| (sc, k))
+            })
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         // One run per core (`CITYSIM_HEADLESS_THREADS=n` caps it).

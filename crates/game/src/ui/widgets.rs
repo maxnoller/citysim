@@ -57,6 +57,12 @@ pub enum UiAction {
     CloseMenu,
     Save,
     Load,
+    /// Open / close the new-game card (pause menu).
+    NewGame,
+    /// Choose the new game's map size (index into `MapSize::CHOICES`).
+    MapSize(usize),
+    /// Start a new city on the chosen map.
+    StartNewGame,
     Quality(GraphicsQuality),
     Quit,
     DismissHint,
@@ -112,6 +118,22 @@ pub enum UiAction {
     Demolish,
     /// Move the camera to where the selected trip goes.
     JumpToDestination,
+    /// Public transport: the line tool (L), its switches; a line's and a stop's view; a line's service step,
+    /// changing its route, removing it; a stop's bay on or off.
+    LineTool,
+    LineLooped(bool),
+    LineBays(bool),
+    /// A new line's vehicles: trams (else buses).
+    LineTram(bool),
+    /// The track tool (Y) and what it lays (`None`: lift).
+    TrackTool,
+    TrackKind(Option<citysim_sim::transit::TrackKind>),
+    Line(citysim_sim::LineId),
+    Stop(citysim_sim::StopId),
+    LineSet(citysim_sim::LineId, super::people::LineKnob, i32),
+    LineEdit(citysim_sim::LineId),
+    LineRemove(citysim_sim::LineId),
+    StopBay(citysim_sim::StopId),
     /// Move the camera to a building and open its panel (a toast's "Show").
     ShowPlace(citysim_sim::BuildingId),
     /// Does nothing (a locked item).
@@ -720,7 +742,7 @@ pub struct ActiveCtx<'a> {
 pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
     use super::{CityPage, InfoTray};
     match action {
-        UiAction::Tool(ActiveTool::Road) => *cx.tool == ActiveTool::Road && cx.modes.road != RoadMode::Junction,
+        UiAction::Tool(ActiveTool::Road) => *cx.tool == ActiveTool::Road,
         UiAction::Tool(ActiveTool::Inspect) => {
             *cx.tool == ActiveTool::Inspect && cx.state.tray.is_none() && cx.state.window.is_none()
         }
@@ -728,6 +750,12 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         UiAction::ZoneTool => matches!(cx.tool, ActiveTool::Zone(_)),
         UiAction::ServiceTool => matches!(cx.tool, ActiveTool::Place(_)),
         UiAction::ServiceGroup(g) => cx.opts.service_group == g,
+        UiAction::LineTool => *cx.tool == ActiveTool::Line,
+        UiAction::LineLooped(on) => cx.opts.line_looped == on,
+        UiAction::LineBays(on) => cx.opts.line_bays == on,
+        UiAction::LineTram(on) => cx.opts.line_tram == on,
+        UiAction::TrackTool => *cx.tool == ActiveTool::Track,
+        UiAction::TrackKind(k) => cx.opts.track_kind == k,
         UiAction::Overlay(o) => *cx.overlay == o,
         UiAction::SafetyMaps => matches!(*cx.overlay, OverlayMode::Service(s) if s.is_emergency()),
         UiAction::TogglePause => cx.clock.paused,
@@ -753,6 +781,8 @@ pub fn is_active(action: UiAction, cx: &ActiveCtx<'_>) -> bool {
         UiAction::RingBrush(s) => cx.opts.ring_brush == Some(s),
         UiAction::Follow => cx.state.following,
         UiAction::Keys => cx.state.keys_open,
+        UiAction::NewGame => cx.state.new_game_open,
+        UiAction::MapSize(i) => cx.state.new_map == i,
         UiAction::OpenSettings => cx.state.settings_open,
         _ => false,
     }

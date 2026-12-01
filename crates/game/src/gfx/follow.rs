@@ -160,6 +160,11 @@ impl RebuildBudget {
         }
     }
 
+    /// No limit this frame (a new world, or nothing shown yet).
+    pub fn unlimited(&self) -> bool {
+        self.unlimited
+    }
+
     /// Milliseconds used this frame by the caches that have finished.
     pub fn used_ms(&self) -> f64 {
         self.used_us.load(Ordering::Relaxed) as f64 / 1000.0
@@ -167,6 +172,11 @@ impl RebuildBudget {
 }
 
 impl Share<'_> {
+    /// Milliseconds since this share started.
+    pub fn elapsed_ms(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
     /// The frame's budget is used up (counting this cache's work so far).
     pub fn spent(&self) -> bool {
         !self.budget.unlimited && self.budget.used_ms() + self.start.elapsed().as_secs_f64() * 1000.0 > REBUILD_MS

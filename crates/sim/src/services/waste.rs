@@ -337,9 +337,14 @@ pub fn lorries(world: &World, depot: BuildingId) -> (u32, u32) {
 /// grid, the incinerators' fires.
 pub(crate) fn tick(world: &mut World) {
     let now = world.time.tick;
+    // (Every tick, not only when rounds are sent: a lorry at its stop after a
+    // load reads the streets' bins too; nothing to do unless the roads or
+    // buildings changed.)
+    if !world.services.waste.rounds.is_empty() || now % balance::WASTE_CHECK_TICKS == 13 {
+        ensure_streets(world);
+    }
     if now % balance::WASTE_CHECK_TICKS == 13 {
         let _p = crate::prof::span("services.waste");
-        ensure_streets(world);
         send_rounds(world);
     }
     if now % balance::INCIDENT_CHECK_TICKS == 9 {

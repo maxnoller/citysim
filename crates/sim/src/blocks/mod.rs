@@ -13,7 +13,7 @@ use crate::curve::{self, Curve, right_of, unit};
 use crate::faces::{self, Half, Plan};
 use crate::roads::{RoadNetwork, SegmentId};
 use crate::zoning::{Block, Blocked, CellRef, Lattice, LatticeId, Side, Strip, Zoning, facing_bit};
-use crate::{BuildingId, CELL_SIZE, Facing, MAP_SIZE_M, World, balance, geom};
+use crate::{BuildingId, CELL_SIZE, Facing, World, balance, geom};
 
 mod grids;
 mod index;
@@ -38,7 +38,6 @@ pub(crate) const REFRESH_REACH_M: f32 = 2.0 * crate::CELL_SIZE + TILE;
 /// Tiles kept beyond each map edge (blocks of roads along the edge reach
 /// off the map).
 const BORDER: i64 = 3;
-const TILES: usize = (MAP_SIZE_M / TILE) as usize + 2 * BORDER as usize;
 /// Cells are shrunk by this much per side before overlap tests (touching
 /// or rounding-level overlaps do not count).
 const SHRINK: f32 = 0.5;
@@ -81,6 +80,7 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     if world.zoning.roads_version == world.versions.roads {
         return Vec::new();
     }
+    let from = world.zoning.roads_version;
     world.zoning.roads_version = world.versions.roads;
     let _p = crate::prof::span("blocks.sync");
     let roads: &RoadNetwork = &world.roads;
@@ -102,6 +102,8 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
     record_change(world, &changed);
     let roads: &RoadNetwork = &world.roads;
     if changed.is_empty() {
+        let to = world.zoning.roads_version;
+        world.cache.block_log.push((from, to, Vec::new()));
         return Vec::new();
     }
     let depth = balance::BLOCK_DEPTH.min(balance::MAX_BLOCK_DEPTH) as i32;
@@ -213,6 +215,11 @@ pub(crate) fn sync(world: &mut World) -> Vec<BuildingId> {
             .then(a.side.cmp(&b.side))
             .then(a.priority.cmp(&b.priority))
     });
+    let to = z.roads_version;
+    world
+        .cache
+        .block_log
+        .push((from, to, changed.iter().copied().collect()));
     let m = 2.0 * CELL_SIZE;
     let boxes: Vec<([f32; 2], [f32; 2])> = boxes
         .into_iter()

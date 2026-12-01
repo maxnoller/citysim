@@ -159,7 +159,7 @@ const FEATURE_CELLS: usize = 6;
 const FOUNTAIN_CELLS: usize = 24;
 
 /// The whole square `c` belongs to: the square cells joined to it side by side in its lattice (in any chunk).
-fn square_of(world: &World, c: CellRef) -> Vec<CellRef> {
+pub(super) fn square_of(world: &World, c: CellRef) -> Vec<CellRef> {
     let is_square = |c: CellRef| {
         world
             .zoning
@@ -382,4 +382,52 @@ pub fn market_cross(m: &mut MeshBuilder, p: Vec3) {
     let head = top + Vec3::Y * 3.9;
     m.box_yaw(head, Vec3::new(0.14, 1.0, 0.14), 0.0, stone, stone);
     m.box_yaw(head + Vec3::Y * 0.55, Vec3::new(0.62, 0.14, 0.14), 0.0, stone, stone);
+}
+
+/// The seats of square cell `c` as `square_mesh` furnishes it: (point on the
+/// ground under the seat, the way a seated person looks), for the people out
+/// on the square (`people::square_people`). A bench seats two; café tables
+/// four each; other cells none.
+pub(super) fn seats(world: &World, c: CellRef) -> Vec<(Vec2, Vec2)> {
+    use citysim_sim::Facing;
+    let Some((_, centre, _)) = square_cell(world, c) else {
+        return Vec::new();
+    };
+    // Not the cell of a fountain or a market cross.
+    let square = square_of(world, c);
+    if feature_cell(world, &square) == Some(c) {
+        return Vec::new();
+    }
+    let ground = Vec2::new(centre.x, centre.z);
+    let h = noise::hash2(c.i, c.j, 0x5A0A);
+    let face = Vec2::from_angle((h % 628) as f32 / 100.0);
+    let by_road = world.zoning.cell(c).is_some_and(|cell| {
+        [Facing::MinusY, Facing::PlusX, Facing::PlusY, Facing::MinusX]
+            .into_iter()
+            .any(|f| cell.fronts_on(f))
+    });
+    if !by_road && (c.i * 2 + c.j).rem_euclid(3) != 0 && h % 5 < 3 {
+        // `cafe`: two rows of tables (`lot_props::cafe_seating`, open), four
+        // chairs round each.
+        let (x0, x1, z, step) = (-3.4f32, 3.4f32, -2.3f32, 2.3f32);
+        let n = (((x1 - x0) - 0.6) / step).floor().max(1.0) as usize;
+        let lead = (x1 - x0 - step * n as f32) * 0.5 + step * 0.5;
+        let mut out = Vec::new();
+        for (ri, dz) in [0.9f32, 2.4].into_iter().enumerate() {
+            for k in 0..n {
+                let x = x0 + lead + step * k as f32 + if ri == 1 { step * 0.15 } else { 0.0 };
+                let table = ground + Vec2::new(x, z + dz);
+                for q in 0..4 {
+                    let d = Vec2::from_angle(q as f32 * std::f32::consts::FRAC_PI_2);
+                    out.push((table + d * 0.62, -d));
+                }
+            }
+        }
+        return out;
+    }
+    if (c.i * 2 + c.j).rem_euclid(3) == 1 && h % 4 < 2 {
+        let along = face.perp();
+        return vec![(ground - along * 0.4, face), (ground + along * 0.4, face)];
+    }
+    Vec::new()
 }

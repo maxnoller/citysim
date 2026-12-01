@@ -214,6 +214,9 @@ pub fn actions_frames(kind: ScriptKind) -> u32 {
 pub struct Street {
     pub a: [f32; 2],
     pub b: [f32; 2],
+    /// Built through what stands in its way (a city that fills the map has
+    /// no free land to build on).
+    pub clearing: bool,
 }
 
 impl Street {
@@ -222,9 +225,14 @@ impl Street {
     }
 
     pub fn build(&self) -> Command {
-        Command::BuildCurve {
+        let c = Command::BuildCurve {
             curve: Curve::straight(self.a, self.b),
             kind: RoadKind::Street,
+        };
+        if self.clearing {
+            Command::Clearing(Box::new(c))
+        } else {
+            c
         }
     }
 
@@ -253,8 +261,13 @@ impl Street {
 }
 
 /// A buildable street of 160 m leading out of the city from one of its
-/// nodes (dead ends first, then the outermost nodes).
+/// nodes (dead ends first, then the outermost nodes); in a city that fills
+/// the map, one built through what stands in its way.
 pub fn find_street(w: &World, centre: Vec2) -> Option<Street> {
+    find_street_by(w, centre, false).or_else(|| find_street_by(w, centre, true))
+}
+
+fn find_street_by(w: &World, centre: Vec2, clearing: bool) -> Option<Street> {
     let mut nodes: Vec<(f32, [f32; 2], usize)> = w
         .roads
         .nodes
@@ -271,6 +284,7 @@ pub fn find_street(w: &World, centre: Vec2) -> Option<Street> {
             let street = Street {
                 a: *pos,
                 b: (p + d * 160.0).into(),
+                clearing,
             };
             if w.preview(&street.build()).is_ok() {
                 return Some(street);
@@ -312,11 +326,11 @@ pub fn find_car(w: &World, centre: Vec2) -> Option<WorldTarget> {
 
 /// The fast zoom at `t` in 0..1: from street level over `focus` out to the
 /// whole map and back.
-pub fn zoom_pose(t: f32, focus: Vec2, start: &CameraPose) -> CameraPose {
+pub fn zoom_pose(t: f32, focus: Vec2, start: &CameraPose, map_m: f32) -> CameraPose {
     let k = 1.0 - (2.0 * t - 1.0).abs();
     let k = k * k * (3.0 - 2.0 * k);
     let near = 60.0f32;
-    let far = citysim_sim::MAP_SIZE_M * 1.1;
+    let far = map_m * 1.1;
     CameraPose {
         focus: Vec3::new(focus.x, 0.0, focus.y),
         yaw: start.yaw,
@@ -428,6 +442,9 @@ pub struct ToolSite {
     pub zone_to: Vec2,
     /// The district the bulldozer is dragged over (corners).
     pub district: (Vec2, Vec2),
+    /// The grid is built through the city (no free land beside it: a city
+    /// that fills the map), clearing what stands in its way.
+    pub clearing: bool,
 }
 
 impl ToolSite {
@@ -449,6 +466,24 @@ impl ToolSite {
             pitch: 0.95,
             distance: extent * 2.1,
         }
+    }
+
+    /// The commands that build the grid's streets.
+    pub fn street_commands(&self) -> Vec<Command> {
+        self.streets()
+            .into_iter()
+            .map(|curve| {
+                let c = Command::BuildCurve {
+                    curve,
+                    kind: RoadKind::Street,
+                };
+                if self.clearing {
+                    Command::Clearing(Box::new(c))
+                } else {
+                    c
+                }
+            })
+            .collect()
     }
 
     pub fn streets(&self) -> Vec<Curve> {
@@ -482,7 +517,7 @@ pub fn find_site(w: &World, centre: Vec2, nu: u32, nv: u32) -> Option<ToolSite> 
         lo = lo.min(Vec2::from(n.pos));
         hi = hi.max(Vec2::from(n.pos));
     }
-    let map = citysim_sim::MAP_SIZE_M;
+    let map = w.map.size_m();
     let (wu, wv) = (nu as f32 * GRID_BLOCK_M, nv as f32 * GRID_BLOCK_M);
     // (corner, u, v): the grid's first street runs along the city's edge.
     let mid = centre;
@@ -493,8 +528,21 @@ pub fn find_site(w: &World, centre: Vec2, nu: u32, nv: u32) -> Option<ToolSite> 
         (Vec2::new(lo.x, mid.y - wu * 0.5), Vec2::Y, Vec2::NEG_X),
     ];
     let snap = |p: Vec2| (p / citysim_sim::CELL_SIZE).round() * citysim_sim::CELL_SIZE;
-    for (a, u, v) in sides {
-        for step in [1.0f32, 2.0, 4.0, 8.0] {
+    // Beside the city; failing that (a city that fills the map), through it,
+    // east of the centre, clearing what stands in the way (shifted a cell at
+    // a time until no new street comes too close to one that stays).
+    let through = (0..6).flat_map(move |k| {
+        (0..6).map(move |m| {
+            let at = mid + Vec2::new(150.0 + k as f32 * citysim_sim::CELL_SIZE, -wv * 0.5 + m as f32 * 8.0);
+            (at, Vec2::X, Vec2::Y, 0.0, true)
+        })
+    });
+    let tries = sides
+        .into_iter()
+        .flat_map(|(a, u, v)| [1.0f32, 2.0, 4.0, 8.0].map(|step| (a, u, v, step, false)))
+        .chain(through);
+    for (a, u, v, step, clearing) in tries {
+        {
             let a = snap(a + v * step * citysim_sim::CELL_SIZE);
             let far = a + u * wu + v * wv;
             let inside = |p: Vec2| p.x > 16.0 && p.y > 16.0 && p.x < map - 16.0 && p.y < map - 16.0;
@@ -511,15 +559,10 @@ pub fn find_site(w: &World, centre: Vec2, nu: u32, nv: u32) -> Option<ToolSite> 
                 zone_at: centre,
                 zone_to: centre,
                 district: (centre, centre),
+                clearing,
             };
             let mut s = scratch(w);
-            let ok = site.streets().into_iter().all(|curve| {
-                s.apply(Command::BuildCurve {
-                    curve,
-                    kind: RoadKind::Street,
-                })
-                .is_ok()
-            });
+            let ok = site.street_commands().into_iter().all(|c| s.apply(c).is_ok());
             if !ok {
                 continue;
             }

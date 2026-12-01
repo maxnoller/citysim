@@ -11,7 +11,6 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::prelude::*;
-use citysim_sim::MAP_SIZE_M;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,6 +27,54 @@ use super::noise;
 use super::palette::{self, lin, mix};
 use crate::shared::{GameSet, GraphicsQuality, SceneReady, WorldCamera};
 use bevy::render::storage::ShaderBuffer;
+
+/// Edge length of the map being drawn, metres (`World::map`), as `f32`
+/// bits: the ground, the boundary, the river and the countryside's colours
+/// follow it ([`follow_map_size`] sets it when a world of another size
+/// arrives). The standard map until then.
+static DRAWN_MAP_M: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(f32::to_bits(2048.0));
+
+/// Edge length of the map being drawn, metres.
+pub fn map_m() -> f32 {
+    f32::from_bits(DRAWN_MAP_M.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The ground and the map's boundary (made again for a map of another size).
+#[derive(Component)]
+pub struct MapGround;
+#[derive(Component)]
+pub struct MapBoundary;
+
+type GroundOnly = (With<MapGround>, Without<MapBoundary>, Without<super::water::River>);
+type BoundaryOnly = (With<MapBoundary>, Without<MapGround>, Without<super::water::River>);
+type RiverOnly = (With<super::water::River>, Without<MapGround>, Without<MapBoundary>);
+
+/// A world of another size arrived: the drawn map's edge follows it, and the
+/// ground, its boundary and the river are made again (before anything is
+/// drawn for the new world: the caches that follow a new world read
+/// [`map_m`]).
+pub fn follow_map_size(
+    sim: Res<crate::shared::SimWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut ground: Query<&mut Mesh3d, GroundOnly>,
+    mut boundary: Query<&mut Mesh3d, BoundaryOnly>,
+    mut river: Query<&mut Mesh3d, RiverOnly>,
+) {
+    let m = sim.world.map.size_m();
+    if m == map_m() {
+        return;
+    }
+    DRAWN_MAP_M.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    for mut h in &mut ground {
+        h.0 = meshes.add(ground_mesh());
+    }
+    for mut h in &mut boundary {
+        h.0 = meshes.add(boundary_mesh());
+    }
+    for mut h in &mut river {
+        h.0 = meshes.add(super::water::river_mesh().build());
+    }
+}
 
 /// How far the countryside extends beyond each map edge, metres.
 pub const OUTSIDE: f32 = 9000.0;
@@ -98,6 +145,7 @@ impl Plugin for ScenePlugin {
             .init_resource::<QualityApplied>()
             .add_systems(PreStartup, init_materials)
             .add_systems(Startup, setup_scene)
+            .add_systems(Update, follow_map_size.after(GameSet::Sim).before(GameSet::Render))
             .add_systems(
                 Update,
                 (apply_quality, follow_camera, tune_fog_and_shadows)
@@ -158,6 +206,7 @@ fn init_materials(
 fn setup_scene(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, world_mats: Res<WorldMaterials>) {
     commands.spawn((
         Name::new("Ground"),
+        MapGround,
         Mesh3d(meshes.add(ground_mesh())),
         MeshMaterial3d(world_mats.ground.clone()),
         Transform::default(),
@@ -165,6 +214,7 @@ fn setup_scene(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, world_m
     ));
     commands.spawn((
         Name::new("Map boundary"),
+        MapBoundary,
         Mesh3d(meshes.add(boundary_mesh())),
         MeshMaterial3d(world_mats.lit.clone()),
         Transform::default(),
@@ -218,7 +268,8 @@ pub fn grass_color(x: f32, z: f32) -> Color {
         mix(palette::GRASS, palette::GRASS_LIGHT, (t - 0.5) * 2.0)
     };
     // Outside the map: a little drier and duller.
-    let out = (-x).max(z - MAP_SIZE_M).max(x - MAP_SIZE_M).max(-z);
+    let m = map_m();
+    let out = (-x).max(z - m).max(x - m).max(-z);
     let k = (out / 60.0).clamp(0.0, 1.0);
     mix(base, mix(palette::GRASS_OUTSIDE, base, 0.35), k * 0.8)
 }
@@ -237,13 +288,14 @@ pub(super) fn ground_axis() -> Vec<f32> {
     for &o in outside.iter().rev() {
         v.push(-o);
     }
+    let m = map_m();
     let mut x = 0.0;
-    while x <= MAP_SIZE_M {
+    while x <= m {
         v.push(x);
         x += 32.0;
     }
     for &o in &outside {
-        v.push(MAP_SIZE_M + o);
+        v.push(m + o);
     }
     v
 }
@@ -284,7 +336,7 @@ fn ground_mesh() -> Mesh {
 /// A faint pale dashed line marking the edge of the playable map.
 fn boundary_mesh() -> Mesh {
     let mut b = MeshBuilder::new();
-    let s = MAP_SIZE_M;
+    let s = map_m();
     let y = 0.02;
     let w = 0.7;
     let dash = 6.0;

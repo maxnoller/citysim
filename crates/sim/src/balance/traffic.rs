@@ -36,10 +36,11 @@ pub const ACCELERATION: f32 = 3.5;
 /// Acceleration by vehicle class (`traffic::VehicleClass` order), m/s²
 /// (lorries about three quarters of a car's, a long lorry two thirds: town
 /// distribution lorries, mostly part loaded).
-/// Fire engines, police cars, ambulances and refuse lorries follow.
-pub const VEHICLE_ACCELERATION: [f32; 11] = [3.5, 3.5, 3.3, 3.0, 2.7, 2.4, 1.6, 2.4, 3.8, 3.0, 2.2];
+/// Fire engines, police cars, ambulances and refuse lorries follow the buses
+/// and trams.
+pub const VEHICLE_ACCELERATION: [f32; 13] = [3.5, 3.5, 3.3, 3.0, 2.7, 2.4, 1.3, 1.1, 1.2, 2.4, 3.8, 3.0, 2.2];
 /// Speed through turns and round rings by class, as a share of a car's.
-pub const VEHICLE_TURN_SPEED: [f32; 11] = [1.0, 1.0, 1.0, 0.95, 0.9, 0.85, 0.75, 0.85, 1.05, 0.95, 0.8];
+pub const VEHICLE_TURN_SPEED: [f32; 13] = [1.0, 1.0, 1.0, 0.95, 0.9, 0.85, 0.75, 0.7, 0.7, 0.85, 1.05, 0.95, 0.8];
 /// Room between a standing vehicle's front bumper and the rear of the one
 /// ahead, metres (cars queue `MIN_GAP_M` centre to centre).
 pub const BUMPER_GAP_M: f32 = 1.0;

@@ -12,7 +12,7 @@ use std::fmt;
 use crate::citizens::Location;
 use crate::geom;
 use crate::zoning::LatticeId;
-use crate::{MAP_SIZE_M, World, balance};
+use crate::{World, balance};
 
 /// Why a save is refused as damaged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +58,8 @@ pub enum Damage {
     Fields,
     /// City services and placed buildings (block 16).
     Services,
+    /// Public transport: stops, lines, their vehicles and riders (block 18).
+    Transit,
 }
 
 impl Corruption {
@@ -84,6 +86,7 @@ impl fmt::Display for Damage {
             Damage::Economy => "the money or the clock",
             Damage::Fields => "the air, noise and land values",
             Damage::Services => "the city services",
+            Damage::Transit => "the public transport",
         })
     }
 }
@@ -112,9 +115,10 @@ const BLOCK_COLUMNS: i32 = 2048;
 /// The most cells a lot may span either way.
 const LOT_CELLS: i32 = 16;
 
-fn near_map(p: [f32; 2]) -> bool {
+fn near_map(map: crate::MapSize, p: [f32; 2]) -> bool {
+    let m = map.size_m();
     p.iter()
-        .all(|x| x.is_finite() && (-MARGIN_M..=MAP_SIZE_M + MARGIN_M).contains(x))
+        .all(|x| x.is_finite() && (-MARGIN_M..=m + MARGIN_M).contains(x))
 }
 
 fn unit(d: [f32; 2]) -> bool {
@@ -134,7 +138,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
     let bad = |kind: Damage, detail: String| Err(Corruption::new(SavePart::Body, kind, detail));
     // Roads.
     for (n, node) in w.roads.nodes.iter() {
-        if !near_map(node.pos) {
+        if !near_map(w.map, node.pos) {
             return bad(Damage::Roads, format!("{n:?} lies off the map"));
         }
     }
@@ -153,7 +157,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
         if !seg.load.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return bad(Damage::Roads, format!("{s:?} has a bad load"));
         }
-        if !seg.curve.p.iter().all(|&p| near_map(p)) || seg.length > 4.0 * MAP_SIZE_M {
+        if !seg.curve.p.iter().all(|&p| near_map(w.map, p)) || seg.length > 4.0 * w.map.size_m() {
             return bad(Damage::Roads, format!("{s:?} has a curve off the map"));
         }
     }
@@ -169,7 +173,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
         return bad(Damage::Zoning, "too many lattices".into());
     }
     for (id, l) in z.lattices() {
-        if !near_map(l.origin) || !unit(l.u) {
+        if !near_map(w.map, l.origin) || !unit(l.u) {
             return bad(Damage::Zoning, format!("{id:?} has a bad origin or direction"));
         }
         if let Some((&(i, j), _)) = l.cells.iter().find(|((i, j), _)| !cell_ok(*i, *j)) {
@@ -215,7 +219,7 @@ pub(crate) fn structure(w: &World, version: u32) -> Result<(), Corruption> {
                 format!("{id:?} has a lot of {:?}..{:?}", fp.min, fp.max),
             );
         }
-        if !near_map(fp.center) || !fp.rotation.is_finite() {
+        if !near_map(w.map, fp.center) || !fp.rotation.is_finite() {
             return bad(Damage::Buildings, format!("{id:?} stands off the map"));
         }
         let max_level = balance::MAX_LEVEL[crate::derived::zone_index(b.zone)];
@@ -396,7 +400,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
         let Some(seg) = on else {
             return bad(format!("{id:?} is on no road"));
         };
-        if !near_map(v.pos)
+        if !near_map(w.map, v.pos)
             || !v.heading.is_finite()
             || !(0.0..=60.0).contains(&v.speed)
             || !(-8.0..=8.0).contains(&v.lane_shift)
@@ -443,7 +447,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
                 !arm_ok(m.from_arm)
                     || !arm_ok(m.to_arm)
                     || !(0.0..=1000.0).contains(&m.length)
-                    || !m.curve.p.iter().all(|&p| near_map(p))
+                    || !m.curve.p.iter().all(|&p| near_map(w.map, p))
             })
             || j.arms
                 .iter()
@@ -466,7 +470,7 @@ fn traffic(w: &World) -> Result<(), Corruption> {
     }
     let place_ok = |p: &crate::traffic::Place| match p {
         crate::traffic::Place::Entry => true,
-        crate::traffic::Place::At(p) => near_map(*p),
+        crate::traffic::Place::At(p) => near_map(w.map, *p),
     };
     for (v, t) in w.traffic.trips.iter() {
         let access_ok = t.dest.is_none_or(|a| {
@@ -549,13 +553,13 @@ pub(crate) fn strips(w: &World, strips: &[(u16, crate::zoning::Strip)], part: Sa
         }
         // (A block grid's rows are stretched: its directions are not unit.)
         let direction = |d: [f32; 2]| d.iter().all(|x| x.is_finite()) && (0.01..100.0).contains(&geom::dot(d, d));
-        if st.frames.iter().any(|(p, d)| !near_map(*p) || !direction(*d)) {
+        if st.frames.iter().any(|(p, d)| !near_map(w.map, *p) || !direction(*d)) {
             return bad("a frame off the map or not a direction");
         }
         if st.frames.windows(2).any(|f| geom::dist(f[0].0, f[1].0) < 0.01) {
             return bad("a column of no width");
         }
-        if !near_map(st.lo) || !near_map(st.hi) {
+        if !near_map(w.map, st.lo) || !near_map(w.map, st.hi) {
             return bad("bounds off the map");
         }
     }
@@ -579,8 +583,8 @@ pub(crate) fn legacy_reserve(w: &World, ids: &[crate::SegmentId], part: SavePart
     Ok(())
 }
 
-pub(crate) fn fields(_w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
-    if let Some(why) = f.damage() {
+pub(crate) fn fields(w: &World, f: &crate::fields::Fields, part: SavePart) -> Result<(), Corruption> {
+    if let Some(why) = f.damage(w.map) {
         return Err(Corruption::new(part, Damage::Fields, why));
     }
     Ok(())
@@ -593,7 +597,8 @@ pub(crate) fn rings(
     part: SavePart,
 ) -> Result<(), Corruption> {
     for &(n, _) in rings {
-        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 3) || w.traffic.junction_states.get(n).is_none() {
+        // (A ring fits where two roads join, #135.)
+        if w.roads.nodes.get(n).is_none_or(|x| x.segments.len() < 2) || w.traffic.junction_states.get(n).is_none() {
             return Err(Corruption::new(part, Damage::Roundabouts, format!("a ring at {n:?}")));
         }
     }
@@ -647,7 +652,7 @@ pub(crate) fn services(w: &World, s: &crate::services::ServicesSave, part: SaveP
     Ok(())
 }
 
-/// Fire, police and health of extension block 20: references to buildings
+/// Fire, police and health of extension block 21: references to buildings
 /// and citizens that exist (calls at buildings gone since are dropped by
 /// the step; runs' stations and targets are looked up), numbers in range,
 /// no more records than the town could hold.
@@ -751,7 +756,7 @@ pub(crate) fn waste(w: &World, x: &crate::services::waste::WasteSave, part: Save
     Ok(())
 }
 
-/// Schools of extension block 22: sane counts and levels.
+/// Schools of extension block 24: sane counts and levels.
 pub(crate) fn schools(
     w: &World,
     x: &crate::services::education::SchoolsSave,
@@ -800,9 +805,9 @@ pub(crate) fn walkers(
         if !(0.0..=10.0).contains(&wk.speed)
             || pts.len() < 2
             || pts.len() > 1 << 16
-            || pts.iter().any(|&p| !near_map(p))
-            || !near_map(wk.pos)
-            || !near_map(wk.leg_a)
+            || pts.iter().any(|&p| !near_map(w.map, p))
+            || !near_map(w.map, wk.pos)
+            || !near_map(w.map, wk.leg_a)
             || !unit_or_zero(wk.leg_d)
             || numbers.iter().any(|x| !x.is_finite())
         {
@@ -863,6 +868,7 @@ pub(crate) fn settled(w: &World) -> Result<(), Corruption> {
 /// The walkers' pending re-route areas of extension block 10: finite boxes
 /// near the map, no more of them than a long stretch of edits leaves.
 pub(crate) fn redo(
+    w: &World,
     redo: &Option<Vec<([f32; 2], [f32; 2])>>,
     walkers: &[(crate::CitizenId, crate::walk::Walker)],
     part: SavePart,
@@ -872,8 +878,144 @@ pub(crate) fn redo(
     if boxes.len() > 4096 + walkers.len() {
         return bad("too many");
     }
-    if boxes.iter().any(|(lo, hi)| !near_map(*lo) || !near_map(*hi)) {
+    if boxes
+        .iter()
+        .any(|(lo, hi)| !near_map(w.map, *lo) || !near_map(w.map, *hi))
+    {
         return bad("off the map");
+    }
+    Ok(())
+}
+
+/// Public transport as block 18 holds it, before it is put in: every stop on a road, every line's stops and plan
+/// consistent, its numbers in range, every line vehicle a vehicle, every rider a citizen on the way, every queue and
+/// load naming riders.
+pub(crate) fn transit(
+    w: &World,
+    t: &crate::transit::Transit,
+    rides: &[(crate::CitizenId, Option<u64>, Option<crate::VehicleId>)],
+    part: SavePart,
+) -> Result<(), Corruption> {
+    let bad = |d: String| Err(Corruption::new(part, Damage::Transit, d));
+    let near = |p: [f32; 2]| {
+        p.iter()
+            .all(|v| v.is_finite() && (-1000.0..=w.map.size_m() + 1000.0).contains(v))
+    };
+    if t.stops.len() > crate::balance::MAX_STOPS * 2 || t.lines.len() > 4096 {
+        return bad(format!("{} stops, {} lines", t.stops.len(), t.lines.len()));
+    }
+    for (id, s) in t.stops.iter() {
+        let Some(seg) = w.roads.segments.get(s.segment) else {
+            return bad(format!("stop {id:?} on a road that is not there"));
+        };
+        if !near(s.pos) || !s.from_a.is_finite() || s.from_a < -1.0 || s.from_a > seg.length + 1.0 {
+            return bad(format!("stop {id:?} at {:?} / {}", s.pos, s.from_a));
+        }
+        if s.queue.len() > 100_000 {
+            return bad(format!("stop {id:?}: {} waiting", s.queue.len()));
+        }
+        for q in &s.queue {
+            if !t
+                .riders
+                .get(q.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Waiting && r.at == Some(id))
+            {
+                return bad(format!("stop {id:?}: {:?} waits but is not a rider waiting", q.who));
+            }
+        }
+    }
+    for (id, l) in t.lines.iter() {
+        let p = &l.plan;
+        if l.vehicles > crate::balance::MAX_LINE_VEHICLES
+            || l.fare > crate::balance::MAX_FARE_CENTS
+            || l.colour >= crate::transit::LINE_COLOURS
+            || l.points.len() > crate::balance::MAX_LINE_STOPS * 2
+        {
+            return bad(format!("line {id:?}: out of range"));
+        }
+        if p.legs.len() != p.calls.len() || p.at_s.len() != p.calls.len() || !p.cycle_s.is_finite() || p.cycle_s < 0.0 {
+            return bad(format!(
+                "line {id:?}: plan of {} calls, {} legs",
+                p.calls.len(),
+                p.legs.len()
+            ));
+        }
+        if p.cut.iter().any(|&c| c as usize >= p.legs.len().max(1)) {
+            return bad(format!("line {id:?}: cut leg out of range"));
+        }
+        for pt in &l.points {
+            match *pt {
+                crate::transit::LinePoint::Stop(s) if !t.stops.contains_key(s) => {
+                    return bad(format!("line {id:?} calls at a stop that is not there"));
+                }
+                crate::transit::LinePoint::Via(v) if !near(v) => return bad(format!("line {id:?}: via {v:?}")),
+                _ => {}
+            }
+        }
+        // (A cut line keeps the plan it had, calls at stops lost with their
+        // road included, until it can be planned again.)
+        for c in &p.calls {
+            if !t.stops.contains_key(c.stop) && p.cut.is_empty() {
+                return bad(format!("line {id:?}: a call at a stop that is not there"));
+            }
+        }
+        for (k, leg) in p.legs.iter().enumerate() {
+            if !p.cut.contains(&(k as u16)) && leg.route.iter().any(|s| !w.roads.segments.contains_key(*s)) {
+                return bad(format!("line {id:?}: leg {k} over a road that is not there"));
+            }
+            if !leg.length.is_finite() || !leg.run_s.is_finite() || leg.route.len() > w.roads.segments.len() + 1 {
+                return bad(format!("line {id:?}: leg {k}"));
+            }
+        }
+        if p.at_s.iter().any(|x| !x.is_finite()) {
+            return bad(format!("line {id:?}: timetable"));
+        }
+    }
+    for (v, b) in t.buses.iter() {
+        if !w.vehicles.contains_key(v) || !w.traffic.trips.get(v).is_some() {
+            return bad(format!("line vehicle {v:?} is not on the road"));
+        }
+        match t.lines.get(b.line) {
+            Some(l) if (b.call as usize) < l.plan.calls.len().max(1) => {}
+            None if b.state == crate::transit::BusState::ToDepot => {}
+            _ => return bad(format!("line vehicle {v:?}: line or call")),
+        }
+        for a in &b.aboard {
+            if !t
+                .riders
+                .get(a.who)
+                .is_some_and(|r| r.stage == crate::transit::RideStage::Riding(v))
+            {
+                return bad(format!("line vehicle {v:?}: {:?} aboard is not riding it", a.who));
+            }
+        }
+    }
+    for (c, r) in t.riders.iter() {
+        // (The destination may be gone, demolished under way: on arrival they go home, as from any journey.)
+        if !w.citizens.contains_key(c) {
+            return bad(format!("rider {c:?}: no such citizen"));
+        }
+        if r.legs.is_empty() || r.legs.len() > 2 || r.leg as usize >= r.legs.len() {
+            return bad(format!("rider {c:?}: legs"));
+        }
+        for l in &r.legs {
+            let Some(line) = t.lines.get(l.line) else {
+                return bad(format!("rider {c:?}: a line that is not there"));
+            };
+            if l.board as usize >= line.plan.calls.len() || l.alight as usize >= line.plan.calls.len() {
+                return bad(format!("rider {c:?}: a call that is not there"));
+            }
+        }
+        if let crate::transit::RideStage::Riding(v) = r.stage
+            && !t.buses.get(v).is_some_and(|b| b.aboard.iter().any(|a| a.who == c))
+        {
+            return bad(format!("rider {c:?}: not aboard {v:?}"));
+        }
+    }
+    for &(c, _, v) in rides {
+        if !w.citizens.contains_key(c) || v.is_some_and(|v| !w.vehicles.contains_key(v)) {
+            return bad(format!("ride of {c:?}"));
+        }
     }
     Ok(())
 }

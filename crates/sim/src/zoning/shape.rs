@@ -24,7 +24,7 @@ pub struct LandShapes {
 impl LandShapes {
     pub fn new(world: &World) -> LandShapes {
         LandShapes {
-            idx: crate::blocks::BlockIndex::new(&world.zoning),
+            idx: crate::blocks::BlockIndex::new(&world.zoning, world.map),
         }
     }
 
@@ -41,7 +41,7 @@ pub fn cell_shapes(world: &World) -> BTreeMap<CellRef, Vec<[f32; 2]>> {
     if z.lattices().nth(1).is_none() {
         return out;
     }
-    let idx = crate::blocks::BlockIndex::new(z);
+    let idx = crate::blocks::BlockIndex::new(z, world.map);
     let mut scratch = Vec::new();
     for (c, x) in z.cells() {
         if x.usable()
@@ -51,4 +51,61 @@ pub fn cell_shapes(world: &World) -> BTreeMap<CellRef, Vec<[f32; 2]>> {
         }
     }
     out
+}
+
+/// The cells whose centre lies in the box `lo..hi` (sim metres), lattice by
+/// lattice in id order and in `(i, j)` order within one: the order
+/// [`Zoning::cells`] gives them in. Found through the lattices' spatial
+/// index, so the cost follows the box, not the map (renderers redoing the
+/// area an edit reached).
+pub fn cells_in_box(world: &World, lo: [f32; 2], hi: [f32; 2]) -> Vec<CellRef> {
+    let z = &world.zoning;
+    let mut ids = Vec::new();
+    crate::spatial::lattices(z).query(lo, hi, &mut ids);
+    ids.push(LatticeId::WORLD.0 as u32);
+    ids.sort_unstable();
+    ids.dedup();
+    let inside = |p: [f32; 2]| p[0] >= lo[0] && p[0] < hi[0] && p[1] >= lo[1] && p[1] < hi[1];
+    let mut out = Vec::new();
+    for k in ids {
+        let id = LatticeId(k as u16);
+        let Some(l) = z.lattice(id) else { continue };
+        if l.is_strip() {
+            for &(i, j) in l.cells.keys() {
+                if inside(l.cell_center(i, j)) {
+                    out.push(CellRef::new(id, i, j));
+                }
+            }
+            continue;
+        }
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| l.local(p));
+        let (mut i0, mut i1, mut j0, mut j1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for q in corners {
+            i0 = i0.min(libm::floorf(q[0]) as i32 - 1);
+            i1 = i1.max(libm::ceilf(q[0]) as i32 + 1);
+            j0 = j0.min(libm::floorf(q[1]) as i32 - 1);
+            j1 = j1.max(libm::ceilf(q[1]) as i32 + 1);
+        }
+        for i in i0..=i1 {
+            for (&(ci, cj), _) in l.cells.range((i, j0)..=(i, j1)) {
+                if inside(l.cell_center(ci, cj)) {
+                    out.push(CellRef::new(id, ci, cj));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The buildings whose footprint's box may touch the box `lo..hi` (sim
+/// metres), in id (slot) order, found through the buildings' spatial index
+/// (renderers redoing the area an edit reached; filter by position for an
+/// exact answer).
+pub fn buildings_in_box(world: &World, lo: [f32; 2], hi: [f32; 2]) -> Vec<BuildingId> {
+    let mut slots = Vec::new();
+    crate::spatial::buildings_near(world, lo, hi, &mut slots);
+    slots
+        .into_iter()
+        .filter_map(|k| world.buildings.key_at(k as usize))
+        .collect()
 }

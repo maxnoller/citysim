@@ -34,6 +34,7 @@ pub(super) fn move_boxed(
                 net,
                 traffic,
                 vehicles,
+                &mut cache.left_box,
                 node,
                 &ring,
                 &ids,
@@ -80,8 +81,8 @@ fn leave_box(
     jm: &JunctionMove,
     m_length: f32,
     exit_start: f32,
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let ek = lane_key(jm.to, jm.to_forward, jm.to_lane);
     let half = v.class.dims()[0] * 0.5;
@@ -107,19 +108,29 @@ fn leave_box(
     }
 }
 
+/// Note the movement vehicle `id` just left a box by (`drive::body_pose`).
+fn remember_box(left: &mut Vec<Option<(VehicleId, NodeId, u16)>>, id: VehicleId, jm: &JunctionMove) {
+    let k = key_index(id);
+    if left.len() <= k {
+        left.resize(k + 1, None);
+    }
+    left[k] = Some((id, jm.node, jm.movement));
+}
+
 /// The cars of one ring, all at once.
 #[allow(clippy::too_many_arguments)]
 fn move_ring(
     net: &Net<'_>,
     traffic: &TrafficState,
     vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
+    left: &mut Vec<Option<(VehicleId, NodeId, u16)>>,
     node: NodeId,
     ring: &crate::roundabout::Ring,
     ids: &[VehicleId],
     cars: &[(u32, f32, VehicleId)],
-    queues_rear_id: &[VehicleId],
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    queues_rear_id: &LaneTable<VehicleId>,
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
     let j = traffic.junction_states.get(node).expect("ring junction");
@@ -231,6 +242,7 @@ fn move_ring(
         jm.distance += speed * DT;
         if jm.distance >= m.length {
             leave_box(roads, v, &jm, m.length, exit_start, rear, rear_half);
+            remember_box(left, id, &jm);
         } else {
             let (p, d) = m.pose_at(jm.distance);
             v.pos = p;
@@ -255,8 +267,8 @@ fn move_movement(
     vehicles: &mut IdMap<VehicleId, traffic::Vehicle>,
     on_movement: &[(u32, u16, f32, VehicleId)],
     in_box: &[(usize, usize, f32, VehicleClass)],
-    rear: &mut [f32],
-    rear_half: &mut [f32],
+    rear: &mut LaneTable<f32>,
+    rear_half: &mut LaneTable<f32>,
 ) {
     let (roads, walking, setbacks) = (net.roads, net.walking, net.setbacks);
     // The car ahead on this movement: distance in, half its body.
@@ -319,6 +331,7 @@ fn move_movement(
         jm.distance += speed * DT;
         if jm.distance >= m.length {
             leave_box(roads, v, &jm, m.length, exit_start, rear, rear_half);
+            remember_box(&mut cache.left_box, id, &jm);
             lead = None;
         } else {
             let (p, d) = m.pose_at(jm.distance);

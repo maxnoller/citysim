@@ -69,6 +69,7 @@ pub(super) fn tick_signals(
                     d.through = true;
                     d.hold_through |= near;
                     d.near = d.near.saturating_add(near_cars[kk]);
+                    d.tram |= f.class.is_tram();
                 }
                 d.discharging |= near && f.speed < balance::SIGNAL_DISCHARGE_SPEED;
                 d.wait_s = d.wait_s.max(f.wait as f32 / crate::TICKS_PER_SECOND as f32);

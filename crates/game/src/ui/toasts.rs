@@ -20,7 +20,12 @@ impl Plugin for ToastsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Toast>()
             .add_systems(Startup, spawn_stack)
-            .add_systems(Update, (spawn_toasts, animate_toasts).chain().in_set(GameSet::Render));
+            .add_systems(
+                Update,
+                (transit_notices, spawn_toasts, animate_toasts)
+                    .chain()
+                    .in_set(GameSet::Render),
+            );
     }
 }
 
@@ -226,5 +231,48 @@ fn animate_toasts(
         // Slide out of the left edge and back into it.
         let x = -(1.0 - s) * if item.closing { 480.0 } else { 60.0 };
         tf.translation = Val2::px(x, 0.0);
+    }
+}
+
+/// What public transport has to tell the player (a line cut or rerouted by a road edit, a stop lost, no depot):
+/// each notice once, as a toast.
+fn transit_notices(sim: Res<crate::shared::SimWorld>, mut seen: Local<(u64, u64)>, mut out: MessageWriter<Toast>) {
+    use citysim_sim::transit::NoticeKind as K;
+    let w = &sim.world;
+    if seen.0 != sim.generation {
+        // A new or loaded world: what it already said is old news.
+        *seen = (sim.generation, w.transit.notices.last().map_or(0, |n| n.tick + 1));
+        return;
+    }
+    for n in w.transit.notices.iter().filter(|n| n.tick >= seen.1) {
+        let (kind, text) = match n.what {
+            K::Cut => (
+                ToastKind::Warning,
+                format!(
+                    "Line {} is cut by the road edit: it stops running until a road joins its stops again",
+                    n.number
+                ),
+            ),
+            K::Rerouted => (
+                ToastKind::Info,
+                format!("Line {} takes another way round the road edit", n.number),
+            ),
+            K::StopLost => (
+                ToastKind::Warning,
+                format!("Line {} lost a stop with its road", n.number),
+            ),
+            K::Mended => (ToastKind::Info, format!("Line {} is running again", n.number)),
+            K::NoDepot => (
+                ToastKind::Warning,
+                format!(
+                    "Line {} has no buses: build a bus depot (Services, Public transport)",
+                    n.number
+                ),
+            ),
+        };
+        out.write(Toast::new(kind, text));
+    }
+    if let Some(n) = w.transit.notices.last() {
+        seen.1 = seen.1.max(n.tick + 1);
     }
 }

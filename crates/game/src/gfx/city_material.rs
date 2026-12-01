@@ -30,6 +30,8 @@ pub struct DayParams {
     pub clouds: f32,
     /// Cloud drift (m/s, x and z), cloud size (m).
     pub wind: Vec3,
+    /// Edge of the playable map, metres (the farmland starts beyond it).
+    pub map_m: f32,
 }
 
 impl Default for DayParams {
@@ -39,6 +41,7 @@ impl Default for DayParams {
             windows: 0.0,
             clouds: 0.0,
             wind: Vec3::new(7.0, 3.0, 420.0),
+            map_m: citysim_sim::MapSize::STANDARD.size_m(),
         }
     }
 }
@@ -54,7 +57,7 @@ impl DayParams {
     /// The buffer contents with the brown-out grid `dark`.
     pub fn to_buffer_with(self, dark: &BrownoutGrid) -> Vec<[f32; 4]> {
         let mut out = vec![
-            [self.night, self.windows, self.clouds, 0.0],
+            [self.night, self.windows, self.clouds, self.map_m],
             [self.wind.x, self.wind.y, self.wind.z, 0.0],
         ];
         out.extend(person_colours());

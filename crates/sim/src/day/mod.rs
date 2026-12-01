@@ -43,7 +43,7 @@ mod trip;
 pub(crate) use arrive::*;
 #[cfg(test)]
 pub(crate) use car::arrived as car_arrived;
-pub(crate) use car::{abandon as drop_car_trip, boarded, parking_tick};
+pub(crate) use car::{abandon as drop_car_trip, boarded, parking_tick, walks_drawn};
 pub(crate) use choose::*;
 pub(crate) use decide::*;
 pub(crate) use estimate::*;
@@ -86,7 +86,7 @@ pub(crate) fn pos_of(world: &World, b: Option<BuildingId>) -> [f32; 2] {
             .roads
             .entry
             .and_then(|e| world.roads.nodes.get(e))
-            .map_or([0.0, crate::MAP_SIZE_M / 2.0], |n| n.pos),
+            .map_or([0.0, world.map.size_m() / 2.0], |n| n.pos),
     }
 }
 
@@ -136,6 +136,12 @@ pub(crate) fn decide(world: &mut World, id: CitizenId) {
                 } else {
                     people::set_until(world, id, t);
                 }
+                return;
+            }
+            // On a ride: the stage's time is up (a timed walk over, waited
+            // too long), or a look in case the vehicle is lost.
+            if j.mode == TravelMode::Transit {
+                crate::transit::advance(world, id);
                 return;
             }
             // On the road or waiting for the car: the traffic callback

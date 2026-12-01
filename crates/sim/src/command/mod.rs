@@ -150,6 +150,8 @@ pub enum Command {
     /// (`services::FUNDING_MIN..=FUNDING_MAX`): its capacity and upkeep
     /// scale with it.
     SetFunding { building: BuildingId, percent: u8 },
+    /// Lines and stops (`transit::TransitCommand`).
+    Transit(crate::transit::TransitCommand),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +235,7 @@ pub enum CommandError {
     CannotUndo(crate::undo::UndoProblem),
     /// `Place`, `SetFunding`: why not.
     CannotPlace(crate::services::PlaceProblem),
+    Transit(crate::transit::LineProblem),
 }
 
 impl CommandError {
@@ -252,6 +255,7 @@ impl CommandError {
             | CommandError::TooManyArms { at, .. } => Some(at),
             CommandError::Roundabout(p) => p.at(),
             CommandError::CannotPlace(p) => p.at(),
+            CommandError::Transit(p) => p.at(),
             _ => None,
         }
     }
@@ -291,6 +295,7 @@ impl fmt::Display for CommandError {
             CommandError::NoSuchReceipt => write!(f, "nothing to refund"),
             CommandError::CannotUndo(p) => write!(f, "cannot undo: {p}"),
             CommandError::CannotPlace(p) => write!(f, "{p}"),
+            CommandError::Transit(p) => write!(f, "{p}"),
         }
     }
 }
@@ -350,6 +355,9 @@ pub struct Preview {
     /// `Place`: the footprint of the building placed.
     #[serde(default)]
     pub placed: Option<crate::Footprint>,
+    /// A line drawn (`TransitCommand::SetLine`): its way and stops.
+    #[serde(default)]
+    pub line: Option<crate::transit::LinePreview>,
 }
 
 /// One road piece of a [`Preview`].

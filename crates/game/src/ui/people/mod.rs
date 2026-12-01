@@ -16,12 +16,14 @@ mod build;
 mod civic;
 mod education;
 mod names;
+mod transit;
 mod waste;
 mod words;
 pub use build::*;
 pub use civic::*;
 pub use education::*;
 pub use names::*;
+pub use transit::*;
 pub use waste::*;
 pub use words::*;
 
@@ -41,6 +43,25 @@ pub enum Target {
     Vehicle(VehicleId),
     /// Not a view: a step of a placed building's funding, percent.
     Funding(BuildingId, i32),
+    /// A public transport line, a stop.
+    Line(citysim_sim::LineId),
+    Stop(citysim_sim::StopId),
+    /// Not views: a step of a line's service, changing its route, removing it, a stop's bay on or off.
+    LineSet(citysim_sim::LineId, LineKnob, i32),
+    LineEdit(citysim_sim::LineId),
+    LineRemove(citysim_sim::LineId),
+    StopBay(citysim_sim::StopId),
+}
+
+impl Target {
+    /// The view an action target belongs to (a step of a line: the line).
+    pub fn view(self) -> Target {
+        match self {
+            Target::LineSet(l, ..) | Target::LineEdit(l) | Target::LineRemove(l) => Target::Line(l),
+            Target::StopBay(s) => Target::Stop(s),
+            t => t,
+        }
+    }
 }
 
 /// What a link leads to, where the panel draws it apart (an action button's icon).
@@ -188,6 +209,9 @@ pub enum SheetKind {
     Road,
     Junction,
     City,
+    Line,
+    Stop,
+    Bus,
     /// A building the player placed (its catalogue icon).
     Facility(citysim_sim::Facility),
     /// A fire engine, police car or ambulance on a call.

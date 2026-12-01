@@ -96,6 +96,12 @@ Nothing here is game state: it is what the interface is showing right now.
 
   It is written only when it changes.
 
+- `ActiveTool::Line`, `ActiveTool::Track` and `LineToolView { active, legs, stops, points, live, error_at, ok,
+  colour, track }` (ui writes it while the line or the track tool is on, `track` for the latter; gfx's `transit.rs`
+  draws it).
+- `OverlayMode::Transit` (the buses map) and `LINE_COLOURS` / `line_colour(c)`: the lines' colours, the same in the
+  map and the interface's chips.
+
 ## Selection (`selection`)
 
 **`WorldHighlight { hovered, selected, doomed_buildings, doomed_roads, shortened_lots }`** is written by ui's tools and panel.
@@ -131,6 +137,8 @@ or the car 2.5 m further on), and gfx draws it.
 - Every mark on a car hangs on it: gfx's ring and diamond, and ui's leader line (placed with the camera's `Transform`
   of the same frame, on whole pixels with hysteresis).
 - It is empty without gfx; ui then falls back to `drive::vehicle_pose`.
+
+- `WorldTarget::Stop(StopId)` (gfx rings it) and `WorldTarget::Line(LineId)` (gfx draws the line's way over the map).
 
 ## The camera (`camera`)
 

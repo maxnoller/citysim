@@ -41,13 +41,13 @@ fn long_scripted_run_has_a_pinned_checksum() {
 /// any rule change, any change in the order of random draws or float
 /// operations, and any change to the save layout: update it only together
 /// with such a deliberate change (the history is in git).
-/// (0x7f9b58ef759e3df1: roads keep their real width and blocks that are no
-/// grid are built along every side, #35 and #21, with save block 19.
-/// 0x09164bdfdcaa4a4c: fire, police and health, save block 20.
-/// 0x43a307334feb2835: refuse, save block 21, and the services the player
-/// runs at 72 % of the old figure. 0xd1af0b0bae998804: schools and
-/// education, save block 22, the services at 92 %.)
-const PINNED_CHECKSUM: u64 = 0xd1af0b0bae998804;
+/// (0xd0e9422e475f23cd: save blocks 20 public transport, 21 fire, police and health, 22
+/// refuse and the services the player runs at 72 % of the old figure, on
+/// the joined rules; services-5-waste alone on #138's rules sums to
+/// 0x43a307334feb2835, transit-2-tram alone to 0xef8b69d39ba656eb.
+/// 0x6ce64fe847a7f2df: schools and education, save block 24, the services
+/// the player runs at 92 % of the old figure.)
+const PINNED_CHECKSUM: u64 = 0x6ce64fe847a7f2df;
 
 /// A world and its own reload step alike (the power and water networks, the
 /// land fields and everything else): growing towns are saved, loaded and

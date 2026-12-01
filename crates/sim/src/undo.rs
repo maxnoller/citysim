@@ -43,6 +43,8 @@ use crate::{BuildingId, BuildingMeta, Footprint, World};
 pub enum UndoProblem {
     /// The roads are no longer as the action left them.
     RoadsChanged,
+    /// The lines and stops are no longer as the action left them.
+    LinesChanged,
     /// The record holds no change.
     Nothing,
 }
@@ -51,6 +53,7 @@ impl fmt::Display for UndoProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             UndoProblem::RoadsChanged => "the roads have changed since",
+            UndoProblem::LinesChanged => "the lines have changed since",
             UndoProblem::Nothing => "nothing to take back",
         })
     }
@@ -136,6 +139,8 @@ pub struct EditRecord {
     cost: i64,
     /// Receipts the action's road payments left (redeemed by the undo).
     receipts: Vec<(u64, i64)>,
+    /// Stops and lines the action changed (`transit`).
+    transit: Option<Box<crate::transit::TransitBack>>,
 }
 
 fn same_segment(a: &RoadSegment, b: &RoadSegment) -> bool {
@@ -250,6 +255,7 @@ impl EditRecord {
             added,
             cost: before.economy.money - after.economy.money,
             receipts: after.economy.receipts.issued_since(&before.economy.receipts),
+            transit: crate::transit::back_of(&before.transit, &after.transit).map(Box::new),
         }
     }
 
@@ -262,6 +268,7 @@ impl EditRecord {
             && self.buildings.is_empty()
             && self.lots.is_empty()
             && self.added.is_empty()
+            && self.transit.is_none()
             && self.cost == 0
     }
 
@@ -383,6 +390,9 @@ pub(crate) fn plan(world: &World, rec: &EditRecord) -> Result<UndoPlan, UndoProb
     {
         return Err(UndoProblem::RoadsChanged);
     }
+    if rec.transit.as_ref().is_some_and(|t| !crate::transit::holds(world, t)) {
+        return Err(UndoProblem::LinesChanged);
+    }
     let mut doomed = Vec::new();
     let mut keep = std::collections::BTreeSet::new();
     let land = rec.land();
@@ -417,7 +427,28 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     let same_day = world.time.day == rec.day;
     let hired_today = world.people.events_today.hired;
     crate::growth::remove_buildings(world, &p.doomed);
-    // Roads.
+    // Roads. (The roads and nodes the record's slots hold now, which
+    // putting back replaces: part of what the undo changes.)
+    let mut replaced = crate::derived::RoadChange::default();
+    for (k, _, _, _) in rec.segments.entries::<SegmentId>() {
+        if let Some(cur) = world.roads.segments.key_at(crate::idmap::key_index(k))
+            && cur != k
+        {
+            let seg = &world.roads.segments[cur];
+            replaced.segments.insert(cur);
+            replaced.nodes.extend([seg.a, seg.b]);
+            replaced.boxes.push(seg.curve.bounds());
+        }
+    }
+    for (k, _, _, _) in rec.nodes.entries::<NodeId>() {
+        if let Some(cur) = world.roads.nodes.key_at(crate::idmap::key_index(k))
+            && cur != k
+        {
+            replaced.nodes.insert(cur);
+            let p = world.roads.nodes[cur].pos;
+            replaced.boxes.push((p, p));
+        }
+    }
     if rec.changes_roads() || !rec.nodes.is_empty() || !rec.segments.is_empty() {
         world.roads.nodes.put_back(&rec.nodes);
         world.roads.segments.put_back(&rec.segments);
@@ -467,8 +498,14 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         // The land is back as it was, so the zoning is not made again;
         // what changed is noted here instead (cars and walkers near it
         // find their way again).
+        let from = world.zoning.roads_version;
         world.zoning.roads_version = world.versions.roads;
-        note_road_change(world, rec);
+        let segs = rec.zoning.blocks.iter().map(|b| b.0).collect();
+        world.cache.block_log.push((from, world.zoning.roads_version, segs));
+        note_road_change(world, rec, replaced);
+    } else if !rec.zoning.blocks.is_empty() {
+        // (Blocks put back without a road edit: counted again.)
+        world.cache.forget_zoning();
     }
     world.zoning.zones_version += 1;
     world.versions.grid += 1;
@@ -481,7 +518,7 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
             .get(*id)
             .is_some_and(|x| x.placed == b.placed && x.footprint == b.footprint)
         {
-            world.cache.buildings_ix.clear();
+            world.cache.buildings_ix.touch(crate::idmap::key_index(*id));
             let gone = world.buildings.take_back(*id).or_else(|| world.buildings.remove(*id));
             world.growth.meta.remove(*id);
             world.services.forget(*id);
@@ -501,9 +538,16 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
     crate::households::buildings_removed(world, &gone_staffed);
     for &(id, before, _) in &rec.lots {
         if let Some(b) = world.buildings.get_mut(id) {
-            b.footprint = before;
+            let now = std::mem::replace(&mut b.footprint, before);
             world.versions.buildings += 1;
-            world.cache.buildings_ix.clear();
+            world.cache.buildings_ix.touch(crate::idmap::key_index(id));
+            for fp in [now, before] {
+                crate::changes::note(
+                    world,
+                    crate::changes::Kind::Buildings,
+                    crate::changes::footprint_area(&fp),
+                );
+            }
         }
     }
     // Buildings and their people.
@@ -548,6 +592,10 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
         let doomed = crate::blocks::refresh_boxes(world, &boxes);
         crate::growth::remove_buildings(world, &doomed);
     }
+    // Stops and lines (after the roads: they are found on the roads put back).
+    if let Some(t) = &rec.transit {
+        crate::transit::put_back(world, t);
+    }
     // Money, and the day's counts of what did not happen after all.
     world.economy.money += rec.cost;
     for &(t, a) in &rec.receipts {
@@ -569,10 +617,10 @@ pub(crate) fn execute(world: &mut World, rec: &EditRecord, p: &UndoPlan) {
 /// What taking `rec` back changed in the roads, as a road edit notes it
 /// (`derived::RoadChange` for the cars, `Walking::redo` for the walkers):
 /// every segment and node it put back or took away, both their shapes.
-fn note_road_change(world: &mut World, rec: &EditRecord) {
+fn note_road_change(world: &mut World, rec: &EditRecord, replaced: crate::derived::RoadChange) {
     let mut ch = crate::derived::RoadChange {
         version: world.versions.roads,
-        ..Default::default()
+        ..replaced
     };
     for (k, b, a, _) in rec.segments.entries::<SegmentId>() {
         for seg in [b, a].into_iter().flatten() {
@@ -594,6 +642,9 @@ fn note_road_change(world: &mut World, rec: &EditRecord) {
     if let Some(redo) = &mut world.walking.redo {
         redo.extend(ch.boxes.iter().copied());
     }
+    // (In the change log too: the land is not made again, so `blocks::sync`
+    // does not note it.)
+    crate::changes::note_all(world, crate::changes::Kind::Roads, &ch.boxes);
     world.cache.road_change = Some(ch);
 }
 

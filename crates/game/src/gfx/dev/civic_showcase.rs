@@ -564,7 +564,9 @@ fn alarm(mut sim: ResMut<SimWorld>, ready: Res<crate::shared::SceneReady>, mut a
     let s = w.time.tick.saturating_sub(raised) as f32 / tps as f32;
     let civic = &w.services.civic;
     let call = civic.incidents.get(&id);
-    let run = call.and_then(|c| c.run).and_then(|r| civic.runs.get(&r).map(|x| (r, x)));
+    let run = call
+        .and_then(|c| c.run)
+        .and_then(|r| civic.runs.get(&r).map(|x| (r, x)));
     let vehicle = run.and_then(|(_, r)| r.vehicle).and_then(|v| w.vehicles.get(v));
     let line = match (call, run) {
         (None, _) => "the call is over (the fire is out)".to_string(),

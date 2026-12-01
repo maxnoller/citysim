@@ -42,7 +42,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MAP_SIZE_M, TICKS_PER_SECOND, World, balance};
+use crate::{TICKS_PER_SECOND, World, balance};
 
 mod sources;
 
@@ -230,13 +230,16 @@ fn dequantise(l: Layer, q: u16) -> f32 {
 pub struct Fields {
     /// Pieces per side (0 until the first tick sets the grid up).
     pub(crate) side: u32,
+    /// The map's size (`World::map`; not saved here).
+    #[serde(skip)]
+    pub(crate) map: crate::MapSize,
     /// By piece, row by row; `None` where nothing has been yet.
     pub(crate) pieces: Vec<Option<Piece>>,
 }
 
-/// Pieces per side of the map.
-fn pieces_per_side() -> u32 {
-    libm::ceilf(MAP_SIZE_M / (FIELD_M * PIECE as f32)) as u32
+/// Pieces per side of a map.
+fn pieces_per_side(map: crate::MapSize) -> u32 {
+    libm::ceilf(map.size_m() / (FIELD_M * PIECE as f32)) as u32
 }
 
 impl Fields {
@@ -247,7 +250,7 @@ impl Fields {
 
     fn ready(&mut self) {
         if self.side == 0 {
-            self.side = pieces_per_side();
+            self.side = pieces_per_side(self.map);
             self.pieces = vec![None; (self.side * self.side) as usize];
         }
     }
@@ -318,11 +321,11 @@ impl Fields {
     }
 
     /// What is wrong with fields read from a save, if anything.
-    pub(crate) fn damage(&self) -> Option<&'static str> {
+    pub(crate) fn damage(&self, map: crate::MapSize) -> Option<&'static str> {
         if self.side == 0 {
             return (!self.pieces.is_empty()).then_some("pieces without a grid");
         }
-        if self.side != pieces_per_side() || self.pieces.len() != (self.side * self.side) as usize {
+        if self.side != pieces_per_side(map) || self.pieces.len() != (self.side * self.side) as usize {
             return Some("a grid of another size");
         }
         self.pieces
@@ -516,6 +519,8 @@ struct Ctx {
     cycle: u64,
     /// Untreated sewage let into the river: where, how much.
     river: Vec<([f32; 2], f32)>,
+    /// Public transport's cover (`land::Hooks`).
+    cover: std::sync::Arc<crate::transit::Cover>,
 }
 
 impl Ctx {
@@ -525,6 +530,7 @@ impl Ctx {
             shift: [v[0] * CYCLE_S / FIELD_M, v[1] * CYCLE_S / FIELD_M],
             cycle: world.time.tick / balance::FIELD_CYCLE_TICKS,
             river: world.services.river.clone(),
+            cover: crate::transit::cover(world),
         }
     }
 }
@@ -677,7 +683,7 @@ fn update_cell(f: &Fields, ctx: &Ctx, piece: usize, i: usize) -> CellOut {
         foul: crate::land::foul_at(&ctx.river, pos),
         hooks: crate::land::Hooks {
             services: near[5],
-            ..crate::land::Hooks::at(pos)
+            ..crate::land::Hooks::at(&ctx.cover, pos)
         },
     };
     let was = one(Layer::Value);

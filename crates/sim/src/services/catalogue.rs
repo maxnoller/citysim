@@ -156,6 +156,7 @@ pub enum Group {
     Power,
     Water,
     Parking,
+    Transit,
     Safety,
     Health,
     Waste,
@@ -163,10 +164,11 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 7] = [
+    pub const ALL: [Group; 8] = [
         Group::Power,
         Group::Water,
         Group::Parking,
+        Group::Transit,
         Group::Safety,
         Group::Health,
         Group::Waste,
@@ -178,6 +180,7 @@ impl Group {
             Group::Power => "Power",
             Group::Water => "Water & sewage",
             Group::Parking => "Parking",
+            Group::Transit => "Public transport",
             Group::Safety => "Fire & police",
             Group::Health => "Health",
             Group::Waste => "Waste",
@@ -200,6 +203,10 @@ pub enum Facility {
     Outfall,
     CarPark,
     Garage,
+    /// Where a town's buses start and end their day (`transit`): a city needs one before its first line runs.
+    BusDepot,
+    /// Where the trams start and end their day: a shed over tracks, reached by track (`transit::track`).
+    TramDepot,
     FireStation,
     FireHq,
     PoliceStation,
@@ -275,11 +282,12 @@ pub struct Spec {
 const POWER_SMALL: &[(Service, f32)] = &[(Service::Power, 0.05)];
 const POWER_PUMP: &[(Service, f32)] = &[(Service::Power, 0.4)];
 const POWER_WORKS: &[(Service, f32)] = &[(Service::Power, 0.6)];
+const POWER_DEPOT: &[(Service, f32)] = &[(Service::Power, 0.15)];
 const POWER_HOSPITAL: &[(Service, f32)] = &[(Service::Power, 0.3)];
 const NOTHING: &[(Service, f32)] = &[];
 
 /// The catalogue, in drawer order.
-pub const CATALOGUE: [Spec; 23] = [
+pub const CATALOGUE: [Spec; 25] = [
     Spec {
         facility: Facility::GasPlant,
         name: "Gas power station",
@@ -562,6 +570,60 @@ pub const CATALOGUE: [Spec; 23] = [
         beds: 0,
         care_m: 0.0,
         staff: 4,
+        tip: 0.0,
+        holds: 0.0,
+        places: 0,
+    },
+    Spec {
+        facility: Facility::BusDepot,
+        name: "Bus depot",
+        blurb: "Garages and a yard for the buses: lines send their vehicles out from here",
+        group: Group::Transit,
+        size: [4, 4],
+        door: 0.15,
+        access: 0.6,
+        price: 9_000,
+        upkeep: 220,
+        provides: None,
+        needs: POWER_DEPOT,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        // (Drivers and fitters.)
+        staff: 30,
+        tip: 0.0,
+        holds: 0.0,
+        places: 0,
+    },
+    Spec {
+        facility: Facility::TramDepot,
+        name: "Tram depot",
+        blurb: "A shed over tracks for the trams: tram lines send their trams out from here, by track",
+        group: Group::Transit,
+        size: [5, 4],
+        door: 0.15,
+        access: 0.5,
+        price: 14_000,
+        upkeep: 300,
+        provides: None,
+        needs: POWER_DEPOT,
+        store: 0.0,
+        fuel_per_unit: 0.0,
+        pollution: 0.0,
+        site: Site::Road,
+        unlock: 0,
+        storeys: 1,
+        vehicles: 0,
+        beds: 0,
+        care_m: 0.0,
+        // (Drivers and fitters.)
+        staff: 40,
         tip: 0.0,
         holds: 0.0,
         places: 0,
@@ -881,7 +943,7 @@ pub const CATALOGUE: [Spec; 23] = [
 ];
 
 impl Facility {
-    pub const ALL: [Facility; 23] = [
+    pub const ALL: [Facility; 25] = [
         Facility::GasPlant,
         Facility::WindTurbine,
         Facility::SolarField,
@@ -893,6 +955,8 @@ impl Facility {
         Facility::Outfall,
         Facility::CarPark,
         Facility::Garage,
+        Facility::BusDepot,
+        Facility::TramDepot,
         Facility::FireStation,
         Facility::FireHq,
         Facility::PoliceStation,

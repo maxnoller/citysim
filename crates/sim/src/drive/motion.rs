@@ -112,6 +112,9 @@ pub(super) fn move_lanes(
         let key = cars[i].0;
         // The car ahead on the lane once it moved: progress, half its body.
         let mut leader: Option<(f32, f32, f32)> = None;
+        // This lane's ghosts (found once for all its cars).
+        let g0 = ghosts.partition_point(|g| g.0 < key);
+        let lane_ghosts = &ghosts[g0..g0 + ghosts[g0..].partition_point(|g| g.0 == key)];
         while i < cars.len() && cars[i].0 == key {
             let id = cars[i].2;
             let front = fronts.get(front_of[i]).copied();
@@ -122,7 +125,7 @@ pub(super) fn move_lanes(
             let (_, stop) = lane_range(setbacks, s, v.forward, len);
             let trip = traffic.trips.get(id);
             let (target, arrive_at, enter) =
-                lane_target(net, traffic, cache, v, id, key, front, leader, queues, ghosts);
+                lane_target(net, traffic, cache, v, id, key, front, leader, queues, lane_ghosts);
             let half = v.class.dims()[0] * 0.5;
             let speed = (v.speed + v.class.acceleration() * DT).min(target).max(0.0);
             v.braking = speed + 0.01 < v.speed;
@@ -152,7 +155,17 @@ pub(super) fn move_lanes(
                 } else {
                     balance::PARK_DWELL_S
                 }) as u32;
-                if trip.is_none_or(|t| t.wait_ticks >= dwell) {
+                // A line's vehicle stands at its stop until its time is up.
+                let held = net
+                    .transit
+                    .buses
+                    .get(id)
+                    .is_some_and(|b| b.state == crate::transit::BusState::AtStop && now < b.until);
+                if held {
+                    v.progress = a.max(v.progress);
+                    v.speed = 0.0;
+                    adv = 0.0;
+                } else if trip.is_none_or(|t| t.wait_ticks >= dwell) {
                     let secs = trip.map_or(0.0, |t| (now - t.requested_tick.min(now)) as f32 * DT);
                     finished = Some(TripEnd::Arrived(secs));
                 } else {
@@ -217,6 +230,7 @@ fn lane_target(
     front: Option<Front>,
     leader: Option<(f32, f32, f32)>,
     queues: &Queues,
+    // The ghosts on this car's lane (`key`), by progress.
     ghosts: &[(u32, f32, f32)],
 ) -> (f32, Option<f32>, Option<Front>) {
     let (roads, walking, setbacks, pockets) = (net.roads, net.walking, net.setbacks, net.pockets);
@@ -272,10 +286,8 @@ fn lane_target(
         }
     }
     {
-        let lo = ghosts.partition_point(|g| g.0 < key || (g.0 == key && g.1 <= v.progress));
-        if let Some(&(gk, gp, gh)) = ghosts.get(lo)
-            && gk == key
-        {
+        let lo = ghosts.partition_point(|g| g.1 <= v.progress);
+        if let Some(&(_, gp, gh)) = ghosts.get(lo) {
             target = target.min(follow_speed(gp - gh - v.progress - half, hw));
         }
     }

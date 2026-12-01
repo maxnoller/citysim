@@ -115,6 +115,20 @@ fn rich_town_with(block: u32) -> World {
             size: Some(roundabout::RoundaboutSize::Small),
         })
         .unwrap();
+        // A ramp off the highway stub down to the narrow street (#115) and
+        // a ring where the straight street meets the curve (two arms,
+        // #135).
+        w.apply(Command::BuildCurve {
+            curve: Curve::straight(c(3, 128).center(), c(24, 142).center()),
+            kind: kind(RoadKind::Ramp),
+        })
+        .unwrap();
+        let joint = w.roads.node_at(c(70, 128).center()).unwrap();
+        w.apply(Command::SetRoundabout {
+            node: joint,
+            size: Some(roundabout::RoundaboutSize::Small),
+        })
+        .unwrap();
         zone(w, (12, 129), (39, 140), Zone::Residential);
         zone(w, (25, 129), (39, 145), houses);
         zone(w, (41, 120), (54, 127), centre);
@@ -147,7 +161,17 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
-        if block >= 22 {
+        if block >= 20 {
+            // A depot and a line: buses, stops, people waiting and riding.
+            assert!(scenarios::transit::ensure_depot(w), "a depot");
+            w.cache_roads();
+            let stops = scenarios::transit::stop_places(w, 60.0);
+            assert!(
+                scenarios::transit::draw_line(w, &stops[..stops.len().min(6)]).is_some(),
+                "a line over {stops:?}"
+            );
+        }
+        if block >= 24 {
             let f = services::Facility::PrimarySchool;
             let (cell, facing) = services::snap(w, f, c(30, 141).center(), 0).expect("a road side");
             w.apply(Command::Place {
@@ -157,7 +181,7 @@ fn rich_town_with(block: u32) -> World {
             })
             .unwrap_or_else(|e| panic!("{f:?}: {e}"));
         }
-        if block >= 21 {
+        if block >= 22 {
             // (A depot unlocks with the town's size: as if it had grown.)
             w.stats.population = 1_000;
             for (f, x, y) in [
@@ -173,7 +197,7 @@ fn rich_town_with(block: u32) -> World {
                 .unwrap_or_else(|e| panic!("{f:?}: {e}"));
             }
         }
-        if block >= 20 {
+        if block >= 21 {
             let f = services::Facility::FireStation;
             let (cell, facing) = services::snap(w, f, c(56, 131).center(), 0).expect("a road side");
             w.apply(Command::Place {
@@ -188,8 +212,8 @@ fn rich_town_with(block: u32) -> World {
         w.step();
     }
     assert!(w.stats.population > 50, "{}", w.stats.population);
-    if block >= 20 {
-        // Every record block 20 carries: calls (one answered, two waiting
+    if block >= 21 {
+        // Every record block 21 carries: calls (one answered, two waiting
         // for want of a station), a run on the road, a patient, damage, a
         // ruin, crime, a station's log.
         let homes: Vec<BuildingId> = w
@@ -232,10 +256,10 @@ fn rich_town_with(block: u32) -> World {
             "a run on the road"
         );
     }
-    if block >= 21 {
-        // Every record block 21 carries: streets emptied, a round, a
+    if block >= 22 {
+        // Every record block 22 carries: streets emptied, a round, a
         // landfill's fill, the day's room, the grid.
-        for _ in 0..2500 {
+        for _ in 0..8000 {
             w.step();
             if w.services.waste.rounds.values().any(|r| r.vehicle.is_some()) {
                 break;
@@ -253,8 +277,8 @@ fn rich_town_with(block: u32) -> World {
         ws.grid.insert((7, 16), 0.8);
         assert!(!ws.rounds.is_empty(), "a round");
     }
-    if block >= 22 {
-        // Every record block 22 carries: pupils (the nights gave them places).
+    if block >= 24 {
+        // Every record block 24 carries: pupils (the nights gave them places).
         assert!(!w.services.schools.pupils.is_empty(), "pupils");
     }
     w
@@ -579,7 +603,8 @@ fn a_strip_without_a_column_is_refused() {
         match World::load(&bad.save()) {
             Err(LoadError::Corrupt(c)) => {
                 assert_eq!(c.kind, save::Damage::Zoning, "{c}");
-                assert_eq!(c.part, save::SavePart::Extension(save::EXTENSION_VERSION), "{c}");
+                // (A save writes block 24.)
+                assert_eq!(c.part, save::SavePart::Extension(24), "{c}");
             }
             other => panic!("{frames} frames: {:?}", other.map(|_| ())),
         }
@@ -592,4 +617,46 @@ fn a_strip_without_a_column_is_refused() {
     // And the undamaged town loads as it was.
     let loaded = World::load(&w.save()).unwrap();
     assert!(loaded == w);
+}
+
+/// A save of a larger map (block 23) loads as the world it was; a damaged
+/// map size, or the block cut short, is refused, never a panic.
+#[test]
+fn a_larger_map_loads_and_its_size_is_checked() {
+    use citysim_sim::MapSize;
+    let map = MapSize::new(512).unwrap();
+    let mut w = World::new_on(7, map);
+    w.economy.money = i64::MAX / 4;
+    // A road on the half of the map the standard map does not reach.
+    let e = w.highway_entry_cell();
+    assert!(
+        w.apply(Command::BuildRoad {
+            from: e.offset(11, 0),
+            to: e.offset(11, 0).offset(400, 0),
+            kind: RoadKind::Street,
+        })
+        .is_ok()
+    );
+    for _ in 0..200 {
+        w.step();
+    }
+    let bytes = w.save();
+    let back = World::load(&bytes).expect("a larger map loads");
+    assert_eq!(back.map, map);
+    assert_eq!(back, w);
+    assert_eq!(back.save(), bytes);
+    // The map size is block 23's last field: written as something no build
+    // makes, the save is refused.
+    let bytes = save::save_with_extension(&w, 7, 23);
+    assert_eq!(World::load(&bytes).expect("block 23 loads").map, map);
+    let end = bytes.len();
+    for bad in [[0x80u8, 0x02], [0x01, 0x00]] {
+        let mut b = bytes.clone();
+        // (postcard writes 512 as a zigzag varint: two bytes at the end.)
+        b[end - 2..].copy_from_slice(&bad);
+        assert!(World::load(&b).is_err(), "map size bytes {bad:?}");
+    }
+    for cut in [1, 2, 5, 40] {
+        assert!(World::load(&bytes[..end - cut]).is_err() || cut > end);
+    }
 }

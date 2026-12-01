@@ -310,6 +310,14 @@ pub mod icon {
     pub const CYLINDER: char = '\u{e525}';
     pub const RECYCLE: char = '\u{e2e9}';
     pub const CONTAINER: char = '\u{e4d5}';
+    pub const BUS: char = '\u{e1d4}';
+    pub const WAREHOUSE: char = '\u{e3e6}';
+    pub const TRAIN: char = '\u{e506}'; // train-front (a tram)
+    pub const TRACK: char = '\u{e508}'; // train-track
+    pub const PENCIL: char = '\u{e1f9}';
+    pub const SIGNPOST: char = '\u{e540}';
+    pub const REPEAT: char = '\u{e146}';
+    pub const BACK_AND_FORTH: char = '\u{e24a}'; // arrow-left-right
     pub const SIREN: char = '\u{e2ef}';
     pub const SHIELD: char = '\u{e158}';
     pub const HOSPITAL: char = '\u{e5d8}';
@@ -320,7 +328,6 @@ pub mod icon {
     // (Kept for the services still to come: beds, waste and schools.)
     #[allow(dead_code)]
     pub const BED: char = '\u{e2c1}';
-    #[allow(dead_code)]
     pub const TRASH: char = '\u{e18e}';
     #[allow(dead_code)]
     pub const SCHOOL: char = '\u{e3e3}';
@@ -355,6 +362,8 @@ pub mod icon {
             F::Outfall => CONTAINER,
             F::CarPark => PARKING,
             F::Garage => PARKING,
+            F::BusDepot => WAREHOUSE,
+            F::TramDepot => TRAIN,
             F::FireStation => EXTINGUISHER,
             F::FireHq => SIREN,
             F::PoliceStation => SHIELD,

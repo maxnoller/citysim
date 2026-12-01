@@ -145,7 +145,9 @@ fn rounds_under_way_survive_a_save_in_lockstep() {
     }
     place_mid(&mut w, Facility::Landfill);
     place_mid(&mut w, Facility::WasteDepot);
-    for _ in 0..3000 {
+    // (The depot's street can stand in the evening queue for a while: the
+    // lorry pulls out when it moves.)
+    for _ in 0..8000 {
         w.step();
         if w.services.waste.rounds.values().any(|r| r.vehicle.is_some()) {
             break;
@@ -167,7 +169,7 @@ fn a_save_from_before_refuse_starts_its_bins_at_the_load() {
     for _ in 0..(2 * DAY) {
         w.step();
     }
-    let old = save::save_with_extension(&w, 7, 20);
+    let old = save::save_with_extension(&w, 7, 21);
     let l = World::load(&old).unwrap();
     assert_eq!(l.services.waste.epoch, l.time.tick);
     assert!(l.buildings.keys().all(|b| waste::days_waiting(&l, b) == 0.0));

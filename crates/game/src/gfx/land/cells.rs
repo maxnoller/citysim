@@ -92,85 +92,98 @@ const SHAPE_PAD_M: f32 = 60.0;
 pub(super) const WARM_MS: f64 = 1.5;
 
 impl FitCache {
-    /// Forget everything when the roads changed.
+    /// Forget what the roads changed: the fits of the cells near road edges
+    /// that changed (everything for a new world), and the cells' land
+    /// shapes' index (made again the first time a shape is wanted). The
+    /// cells dropped are fitted again in the background; cells of new
+    /// blocks when they are first drawn.
     pub(super) fn follow(&mut self, world: &World, edges: &RoadEdges) {
-        if self.key != edges.key {
-            self.key = edges.key;
-            // A cell's fit changes only with the road edges near it (and
-            // its lattice: a lattice made again for a changed road lies
-            // there too): only the cells of changed buckets go.
-            match &edges.changed {
-                Some(changed) => {
-                    for b in changed {
-                        for c in self.by_bucket.remove(b).unwrap_or_default() {
-                            self.quads.remove(&c);
-                            self.shape_of.remove(&c);
+        if self.key == edges.key {
+            return;
+        }
+        self.key = edges.key;
+        // A cell's fit changes only with the road edges near it (and
+        // its lattice: a lattice made again for a changed road lies
+        // there too): only the cells of changed buckets go.
+        let mut again: Vec<CellRef> = Vec::new();
+        match &edges.changed {
+            Some(changed) => {
+                for b in changed {
+                    for c in self.by_bucket.remove(b).unwrap_or_default() {
+                        if self.quads.remove(&c).is_some() {
+                            again.push(c);
                         }
-                        for c in self.shape_by_bucket.remove(b).unwrap_or_default() {
-                            self.shape_of.remove(&c);
-                        }
+                        self.shape_of.remove(&c);
                     }
-                }
-                None => {
-                    self.quads.clear();
-                    self.shape_of.clear();
-                    self.by_bucket.clear();
-                    self.shape_by_bucket.clear();
-                }
-            }
-            // Cells of lattices made again elsewhere (an id reused).
-            let now: HashMap<citysim_sim::LatticeId, u64> =
-                world.zoning.lattices().map(|(id, l)| (id, lattice_sig(l))).collect();
-            if now != self.lattices {
-                // Land near a lattice made, moved or gone is cut anew: the
-                // buckets round its cells (and round the cells it had).
-                let mut near: std::collections::HashSet<IVec2> = std::collections::HashSet::new();
-                let mut mark = |q: [Vec2; 4]| {
-                    let pad = Vec2::splat(SHAPE_PAD_M);
-                    let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - pad;
-                    let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + pad;
-                    let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
-                    for y in b0.y..=b1.y {
-                        for x in b0.x..=b1.x {
-                            near.insert(IVec2::new(x, y));
-                        }
-                    }
-                };
-                for (id, l) in world.zoning.lattices() {
-                    if self.lattices.get(&id) != now.get(&id) {
-                        for &(i, j) in l.cells.keys() {
-                            mark(l.cell_corners(i, j).map(Vec2::from));
-                        }
-                    }
-                }
-                for (c, q) in &self.quads {
-                    if self.lattices.get(&c.lattice) != now.get(&c.lattice)
-                        && let Some(q) = q
-                    {
-                        mark(*q);
-                    }
-                }
-                for b in near {
-                    for c in self.shape_by_bucket.remove(&b).unwrap_or_default() {
+                    for c in self.shape_by_bucket.remove(b).unwrap_or_default() {
                         self.shape_of.remove(&c);
                     }
                 }
-                let same = |c: &CellRef| self.lattices.get(&c.lattice) == now.get(&c.lattice);
-                let gone: Vec<CellRef> = self.quads.keys().filter(|c| !same(c)).copied().collect();
-                for c in gone {
-                    self.quads.remove(&c);
+            }
+            None => {
+                self.quads.clear();
+                self.shape_of.clear();
+                self.by_bucket.clear();
+                self.shape_by_bucket.clear();
+                self.pending = None;
+            }
+        }
+        // Cells of lattices made again elsewhere (an id reused).
+        let now: HashMap<citysim_sim::LatticeId, u64> =
+            world.zoning.lattices().map(|(id, l)| (id, lattice_sig(l))).collect();
+        if now != self.lattices {
+            // Land near a lattice made, moved or gone is cut anew: the
+            // buckets round its cells (and round the cells it had).
+            let mut near: std::collections::HashSet<IVec2> = std::collections::HashSet::new();
+            let mut mark = |q: [Vec2; 4]| {
+                let pad = Vec2::splat(SHAPE_PAD_M);
+                let lo = q.iter().fold(Vec2::INFINITY, |a, p| a.min(*p)) - pad;
+                let hi = q.iter().fold(Vec2::NEG_INFINITY, |a, p| a.max(*p)) + pad;
+                let (b0, b1) = (super::edges::bucket(lo), super::edges::bucket(hi));
+                for y in b0.y..=b1.y {
+                    for x in b0.x..=b1.x {
+                        near.insert(IVec2::new(x, y));
+                    }
                 }
-                let gone: Vec<CellRef> = self.shape_of.keys().filter(|c| !same(c)).copied().collect();
-                for c in gone {
+            };
+            for (id, l) in world.zoning.lattices() {
+                if self.lattices.get(&id) != now.get(&id) {
+                    for &(i, j) in l.cells.keys() {
+                        mark(l.cell_corners(i, j).map(Vec2::from));
+                        // (Fitted again in the background.)
+                        again.push(CellRef::new(id, i, j));
+                    }
+                }
+            }
+            for (c, q) in &self.quads {
+                if self.lattices.get(&c.lattice) != now.get(&c.lattice)
+                    && let Some(q) = q
+                {
+                    mark(*q);
+                }
+            }
+            for b in near {
+                for c in self.shape_by_bucket.remove(&b).unwrap_or_default() {
                     self.shape_of.remove(&c);
                 }
-                self.lattices = now;
             }
-            self.shapes = None;
-            self.pending = None;
+            let same = |c: &CellRef| self.lattices.get(&c.lattice) == now.get(&c.lattice);
+            let gone: Vec<CellRef> = self.quads.keys().filter(|c| !same(c)).copied().collect();
+            for c in gone {
+                self.quads.remove(&c);
+            }
+            let gone: Vec<CellRef> = self.shape_of.keys().filter(|c| !same(c)).copied().collect();
+            for c in gone {
+                self.shape_of.remove(&c);
+            }
+            self.lattices = now;
         }
-        if self.shapes.is_none() && world.zoning.lattices().nth(1).is_some() {
-            self.shapes = Some(citysim_sim::zoning::LandShapes::new(world));
+        self.shapes = None;
+        if let Some(p) = &mut self.pending {
+            again.retain(|c| world.zoning.cell(*c).is_some_and(|x| x.usable()));
+            p.extend(again);
+            p.sort_by_key(|c| std::cmp::Reverse((c.lattice, c.i, c.j)));
+            p.dedup();
         }
     }
 
@@ -203,6 +216,13 @@ impl FitCache {
 
     /// The cell's land where it differs from its quad (`zoning::cell_shape`).
     pub(super) fn shape(&mut self, world: &World, cell: CellRef) -> Option<Vec<Vec2>> {
+        if let Some(s) = self.shape_of.get(&cell) {
+            return s.clone();
+        }
+        if self.shapes.is_none() && world.zoning.lattices().nth(1).is_some() {
+            let _t = crate::gfx::dev::systimes::time("cells::land_shapes");
+            self.shapes = Some(citysim_sim::zoning::LandShapes::new(world));
+        }
         let ls = self.shapes.as_ref()?;
         if !self.shape_of.contains_key(&cell)
             && let Some(q) = world.zoning.cell_corners(cell)
@@ -225,6 +245,16 @@ impl FitCache {
     }
 }
 
+/// The [`FitCache`] follows the road edges as soon as they changed (before
+/// anything reads it).
+pub(super) fn follow_fits(sim: Res<SimWorld>, edges: Res<RoadEdges>, mut cache: ResMut<FitCache>) {
+    if cache.key == edges.key {
+        return;
+    }
+    let _t = crate::gfx::dev::systimes::time("cells::follow_fits");
+    cache.bypass_change_detection().follow(&sim.world, &edges);
+}
+
 /// Fill the [`FitCache`] for every usable cell, [`WARM_MS`] a frame.
 pub(super) fn warm_fits(
     sim: Res<SimWorld>,
@@ -239,7 +269,6 @@ pub(super) fn warm_fits(
     }
     let budget = FrameBudget::start(WARM_MS);
     let c = cache.bypass_change_detection();
-    c.follow(world, &edges);
     let cached = &c.quads;
     let listed = c.pending.take();
     let mut pending = listed.unwrap_or_else(|| {
@@ -323,16 +352,62 @@ pub fn cells_by_chunk(
     chunk: f32,
     keep: impl Fn(&ZoneCell) -> bool,
 ) -> HashMap<IVec2, Vec<CellView>> {
-    cache.follow(world, edges);
+    let all = world
+        .zoning
+        .lattices()
+        .flat_map(|(id, l)| l.cells.keys().map(move |&(i, j)| CellRef::new(id, i, j)));
+    views_by_chunk(world, edges, cache, chunk, keep, all)
+}
+
+/// How far beyond a chunk the cells drawn beside its cells are looked at
+/// (their neighbours across an edge), metres.
+const NEIGHBOUR_M: f32 = 24.0;
+
+/// [`cells_by_chunk`] for the chunks `only`: the same cells and views for
+/// those chunks, found through the zoning's spatial index, so redoing the
+/// chunks an edit reached costs what they hold, not the whole map. The
+/// cells within [`NEIGHBOUR_M`] around them are made too (they are the
+/// neighbours across their edges): other chunks' lists hold only those.
+pub fn cells_by_chunk_in(
+    world: &World,
+    edges: &RoadEdges,
+    cache: &mut FitCache,
+    chunk: f32,
+    keep: impl Fn(&ZoneCell) -> bool,
+    only: &[IVec2],
+) -> HashMap<IVec2, Vec<CellView>> {
+    let mut cand: Vec<CellRef> = Vec::new();
+    for c in only {
+        let lo = c.as_vec2() * chunk - NEIGHBOUR_M;
+        let hi = (c.as_vec2() + 1.0) * chunk + NEIGHBOUR_M;
+        cand.extend(citysim_sim::zoning::cells_in_box(world, lo.into(), hi.into()));
+    }
+    cand.sort_by_key(|c| (c.lattice, c.i, c.j));
+    cand.dedup();
+    views_by_chunk(world, edges, cache, chunk, keep, cand.into_iter())
+}
+
+fn views_by_chunk(
+    world: &World,
+    edges: &RoadEdges,
+    cache: &mut FitCache,
+    chunk: f32,
+    keep: impl Fn(&ZoneCell) -> bool,
+    cells: impl Iterator<Item = CellRef>,
+) -> HashMap<IVec2, Vec<CellView>> {
     let mut out: HashMap<IVec2, Vec<CellView>> = HashMap::new();
     let mut shaped: Vec<(IVec2, usize)> = Vec::new();
-    for (id, l) in world.zoning.lattices() {
-        for (&(i, j), zc) in &l.cells {
+    for cell in cells {
+        let Some(l) = world.zoning.lattice(cell.lattice) else {
+            continue;
+        };
+        let (i, j) = (cell.i, cell.j);
+        {
+            let Some(zc) = l.cells.get(&(i, j)) else { continue };
             if !zc.usable() || !keep(zc) {
                 continue;
             }
             let lot = cell_lot(l, i, j);
-            let cell = CellRef::new(id, i, j);
             // Cells a road runs through, or that only a sliver of is left
             // of, are not drawn as land.
             let Some(quad) = cache.quad(l, cell, edges) else {

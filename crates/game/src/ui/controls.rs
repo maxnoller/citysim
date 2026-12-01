@@ -67,6 +67,8 @@ pub(super) fn control_keys(
             out.write(UiAction::CloseSettings);
         } else if ui.menu_open && ui.keys_open {
             out.write(UiAction::Keys);
+        } else if ui.menu_open && ui.new_game_open {
+            out.write(UiAction::NewGame);
         } else if ui.menu_open {
             out.write(UiAction::CloseMenu);
         } else if ui.window.is_some() {
@@ -119,6 +121,12 @@ pub(super) fn control_keys(
     if keys.just_pressed(KeyCode::KeyO) {
         out.write(UiAction::MapKey(None));
     }
+    if keys.just_pressed(KeyCode::KeyX) {
+        out.write(UiAction::LineTool);
+    }
+    if keys.just_pressed(KeyCode::KeyY) {
+        out.write(UiAction::TrackTool);
+    }
     if keys.just_pressed(KeyCode::KeyU) && !super::tools::ctrl(&keys) {
         out.write(UiAction::ToggleBudget);
     }
@@ -153,11 +161,99 @@ fn handle_actions(
     sim: Res<SimWorld>,
     mut cmds: MessageWriter<SimCommand>,
     mut exit: MessageWriter<AppExit>,
+    mut tools: ResMut<super::tools::ToolState>,
 ) {
     for action in actions.read() {
         match *action {
-            UiAction::Tool(ActiveTool::Road) if *tool == ActiveTool::Road && modes.road == RoadMode::Junction => {
-                modes.road = RoadMode::Straight;
+            UiAction::LineTool => {
+                let new = if *tool == ActiveTool::Line {
+                    ActiveTool::Inspect
+                } else {
+                    ActiveTool::Line
+                };
+                tool.set_if_neq(new);
+                opts.service_group = citysim_sim::services::Group::Transit;
+                ui.tray = None;
+                ui.window = None;
+            }
+            UiAction::TrackTool => {
+                let new = if *tool == ActiveTool::Track {
+                    ActiveTool::Inspect
+                } else {
+                    ActiveTool::Track
+                };
+                tool.set_if_neq(new);
+                opts.service_group = citysim_sim::services::Group::Transit;
+                ui.tray = None;
+                ui.window = None;
+            }
+            UiAction::LineLooped(on) => opts.line_looped = on,
+            UiAction::LineBays(on) => opts.line_bays = on,
+            UiAction::LineTram(on) => opts.line_tram = on,
+            UiAction::TrackKind(k) => opts.track_kind = k,
+            UiAction::LineSet(l, knob, d) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    use super::people::LineKnob as K;
+                    use citysim_sim::transit::Fleet;
+                    let (mut vehicles, mut fare, mut fleet, mut colour) =
+                        (line.vehicles, line.fare, line.fleet, line.colour);
+                    let what = match knob {
+                        K::Vehicles => {
+                            vehicles =
+                                (vehicles as i32 + d).clamp(0, citysim_sim::balance::MAX_LINE_VEHICLES as i32) as u8;
+                            "buses"
+                        }
+                        K::Fare => {
+                            fare = (fare as i32 + d).clamp(0, citysim_sim::balance::MAX_FARE_CENTS as i32) as u16;
+                            "fare"
+                        }
+                        K::Fleet => {
+                            fleet = match fleet {
+                                Fleet::Bus => Fleet::Articulated,
+                                Fleet::Articulated => Fleet::Bus,
+                                Fleet::Tram => Fleet::Tram,
+                            };
+                            "vehicles"
+                        }
+                        K::Colour => {
+                            colour = (colour + 1) % citysim_sim::transit::LINE_COLOURS;
+                            "colour"
+                        }
+                    };
+                    tools.send_line(
+                        format!("line {}'s {what}", line.number),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::SetService {
+                            line: l,
+                            vehicles,
+                            fare,
+                            fleet,
+                            colour,
+                        }),
+                    );
+                }
+            }
+            UiAction::LineEdit(l) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    opts.line_looped = line.looped;
+                    tool.set_if_neq(ActiveTool::Line);
+                    tools.edit_line(&sim.world, l);
+                }
+            }
+            UiAction::LineRemove(l) => {
+                if let Some(line) = sim.world.transit.lines.get(l) {
+                    tools.send_line(
+                        format!("removal of line {}", line.number),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::RemoveLine { line: l }),
+                    );
+                }
+            }
+            UiAction::StopBay(s) => {
+                if let Some(st) = sim.world.transit.stops.get(s) {
+                    tools.send_line(
+                        if st.bay { "stop's bay taken out" } else { "stop's bay" }.into(),
+                        citysim_sim::Command::Transit(citysim_sim::TransitCommand::SetBay { stop: s, bay: !st.bay }),
+                    );
+                }
             }
             UiAction::Tool(t) => {
                 // A bar slot clicked again puts the tool away; the zone
@@ -258,7 +354,8 @@ fn handle_actions(
                         OverlayMode::Service(citysim_sim::Service::Waste) => {
                             OverlayMode::Service(citysim_sim::Service::Education)
                         }
-                        OverlayMode::Service(_) => OverlayMode::None,
+                        OverlayMode::Service(_) => OverlayMode::Transit,
+                        OverlayMode::Transit => OverlayMode::None,
                     },
                 };
                 overlay.set_if_neq(next);
@@ -316,6 +413,7 @@ fn handle_actions(
                     ui.menu_open = false;
                     ui.settings_open = false;
                     ui.keys_open = false;
+                    ui.new_game_open = false;
                     clock.paused = ui.paused_before_menu;
                 }
             }
@@ -325,15 +423,10 @@ fn handle_actions(
             }
             UiAction::DismissHint => ui.hint_visible = false,
             UiAction::RoadMode(m) => {
-                // The toolbar's Junctions button toggles like a tool.
-                if m == RoadMode::Junction && *tool == ActiveTool::Road && modes.road == m {
-                    tool.set_if_neq(ActiveTool::Inspect);
-                } else {
-                    modes.road = m;
-                    tool.set_if_neq(ActiveTool::Road);
-                    ui.tray = None;
-                    ui.window = None;
-                }
+                modes.road = m;
+                tool.set_if_neq(ActiveTool::Road);
+                ui.tray = None;
+                ui.window = None;
             }
             UiAction::ZoneMode(m) => modes.zone = m,
             UiAction::BulldozeMode(m) => modes.bulldoze = m,
@@ -355,11 +448,19 @@ fn handle_actions(
             UiAction::OpenSettings => {
                 ui.settings_open = true;
                 ui.keys_open = false;
+                ui.new_game_open = false;
             }
+            UiAction::NewGame => {
+                ui.new_game_open = !ui.new_game_open;
+                ui.settings_open = false;
+                ui.keys_open = false;
+            }
+            UiAction::MapSize(i) => ui.new_map = i.min(citysim_sim::MapSize::CHOICES.len() - 1),
             UiAction::CloseSettings => ui.settings_open = false,
             UiAction::Keys => {
                 ui.keys_open = !ui.keys_open;
                 ui.settings_open = false;
+                ui.new_game_open = false;
             }
             UiAction::UiScale(i) => ui.ui_scale = i,
             UiAction::EdgeScroll(on) => display.edge_scroll = on,
@@ -373,6 +474,8 @@ fn handle_actions(
             | UiAction::Person(_)
             | UiAction::Place(_)
             | UiAction::Vehicle(_)
+            | UiAction::Line(_)
+            | UiAction::Stop(_)
             | UiAction::Follow
             | UiAction::StopFollow
             | UiAction::PeopleBack
@@ -383,7 +486,7 @@ fn handle_actions(
             | UiAction::ShowPlace(_)
             | UiAction::None => {}
             // Handled in save_load.rs.
-            UiAction::Save | UiAction::Load => {}
+            UiAction::Save | UiAction::Load | UiAction::StartNewGame => {}
         }
     }
 }

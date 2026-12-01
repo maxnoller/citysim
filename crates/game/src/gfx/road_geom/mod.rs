@@ -30,12 +30,14 @@ use super::palette::{self, lin, shade};
 mod furniture;
 mod junction_mesh;
 mod layout;
+mod live;
 mod segment_mesh;
 pub mod signs;
 pub mod surface;
 pub use furniture::*;
 pub use junction_mesh::*;
 pub use layout::*;
+pub use live::*;
 pub use segment_mesh::*;
 
 /// Top of the asphalt.
@@ -131,6 +133,17 @@ pub fn style(kind: RoadKind) -> Style {
             paved: false,
             centre_line: true,
             cycle: citysim_sim::balance::AVENUE_CYCLE_M,
+        },
+        // A lane each way and a shoulder, the highway's markings (#115).
+        RoadKind::Ramp => Style {
+            h: RoadKind::Ramp.half_width_m(),
+            walk: 0.0,
+            highway: true,
+            median: 0.0,
+            lanes: 1,
+            paved: false,
+            centre_line: true,
+            cycle: 0.0,
         },
         RoadKind::Highway => Style {
             h: RoadKind::Highway.half_width_m(),

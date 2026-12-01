@@ -103,6 +103,46 @@ pub(crate) fn labour(world: &World) -> (u32, u32, u32) {
     )
 }
 
+/// What `stats::update` counts over the buildings (derived, kept in
+/// `world.cache` by the buildings version).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct BuildingSums {
+    placed: u32,
+    /// The placed buildings (their staff places follow their funding: summed
+    /// each time).
+    placed_ids: Vec<crate::BuildingId>,
+    mixed: u32,
+    houses: u32,
+    by_kind: [u32; 3],
+    homes: u32,
+    commercial: u32,
+    industrial: u32,
+}
+
+fn building_sums(world: &World) -> BuildingSums {
+    let mut s = BuildingSums::default();
+    for (id, b) in world.buildings.iter() {
+        if b.is_placed() {
+            s.placed += 1;
+            s.placed_ids.push(id);
+            continue;
+        }
+        match b.zone {
+            Zone::Mixed => s.mixed += 1,
+            Zone::Houses => s.houses += 1,
+            z => s.by_kind[crate::derived::zone_index(z)] += 1,
+        }
+        for u in b.uses.iter() {
+            match u.kind.business() {
+                None => s.homes += u.capacity,
+                Some(Business::Commercial) => s.commercial += u.capacity,
+                Some(Business::Industrial) => s.industrial += u.capacity,
+            }
+        }
+    }
+    s
+}
+
 /// Recompute what can be derived cheaply from state.
 pub(crate) fn update(world: &mut World) {
     let road_cells = world.cache.road_cells(&world.roads, world.versions.roads);
@@ -118,27 +158,30 @@ pub(crate) fn update(world: &mut World) {
         waiting_departures: world.traffic.pending.len() as u32,
         ..Stats::default()
     };
-    // The city's own staff (placed buildings): jobs, neither trade.
-    let mut public = 0;
-    for b in world.buildings.values() {
-        if b.is_placed() {
-            s.buildings_placed += 1;
-            public += b.uses.jobs();
-            continue;
-        }
-        match b.zone {
-            Zone::Mixed => s.buildings_mixed += 1,
-            Zone::Houses => s.buildings_houses += 1,
-            z => s.buildings_by_kind[crate::derived::zone_index(z)] += 1,
-        }
-        for u in b.uses.iter() {
-            match u.kind.business() {
-                None => s.residential_capacity += u.capacity,
-                Some(Business::Commercial) => s.commercial_jobs += u.capacity,
-                Some(Business::Industrial) => s.industrial_jobs += u.capacity,
-            }
-        }
+    // (Counted again only when the buildings changed.)
+    if world
+        .cache
+        .building_sums
+        .as_ref()
+        .is_none_or(|(v, _)| *v != world.versions.buildings)
+    {
+        world.cache.building_sums = Some((world.versions.buildings, building_sums(world)));
     }
+    let sums = &world.cache.building_sums.as_ref().expect("just counted").1;
+    s.buildings_placed = sums.placed;
+    s.buildings_mixed = sums.mixed;
+    s.buildings_houses = sums.houses;
+    s.buildings_by_kind = sums.by_kind;
+    s.residential_capacity = sums.homes;
+    s.commercial_jobs = sums.commercial;
+    s.industrial_jobs = sums.industrial;
+    // The city's own staff (placed buildings): jobs, neither trade.
+    let public: u32 = sums
+        .placed_ids
+        .iter()
+        .filter_map(|&id| world.buildings.get(id))
+        .map(|b| b.uses.jobs())
+        .sum();
     s.jobs = s.commercial_jobs + s.industrial_jobs + public;
     (s.population, s.employed, s.workforce) = labour(world);
     s.unemployed = s.workforce.saturating_sub(s.employed);

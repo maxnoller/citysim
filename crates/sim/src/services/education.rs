@@ -60,7 +60,7 @@ pub struct SchoolDay {
     pub without_place: u32,
 }
 
-/// All schooling state (`world.services.schools`; save block 22).
+/// All schooling state (`world.services.schools`; save block 24).
 #[derive(Debug, Clone, Default)]
 pub struct Schools {
     pub pupils: BTreeMap<CitizenId, Pupil>,
@@ -463,7 +463,7 @@ pub fn schools_at(world: &World, home: BuildingId) -> f32 {
     n as f32 * 0.5
 }
 
-/// Save block 22's part.
+/// Save block 24's part.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SchoolsSave {
     pub(crate) pupils: Vec<(CitizenId, Pupil)>,

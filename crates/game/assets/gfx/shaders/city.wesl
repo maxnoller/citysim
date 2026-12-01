@@ -23,7 +23,8 @@ struct CityParams {
     windows: f32,
     // Cloud shadow strength (0 = off).
     clouds: f32,
-    unused: f32,
+    // Edge of the playable map, metres (the world's size).
+    map_m: f32,
     // Cloud drift speed, m/s (x, y), cloud size, m (z), unused (w).
     wind: vec4<f32>,
     // People's colours: skin from 0, hair from 8, clothes on top from 16,
@@ -113,9 +114,10 @@ fn ground_color(base: vec3<f32>, wp: vec3<f32>, mode: f32, a: f32, fw: vec3<f32>
     // Drier, yellower patches.
     let dry = smoothstep(0.62, 0.86, vnoise(p / 57.0 + vec2<f32>(7.0, 3.0)));
     c = mix(c, c * vec3<f32>(1.12, 1.04, 0.74), dry * 0.45);
-    // Farmland patchwork beyond the playable map (2048 m square): fields in
+    // Farmland patchwork beyond the playable map (`map_m` square): fields in
     // regions of their own lie and size, hedgerows round them.
-    let out = max(max(-p.x, p.x - 2048.0), max(-p.y, p.y - 2048.0));
+    let m = city.map_m;
+    let out = max(max(-p.x, p.x - m), max(-p.y, p.y - m));
     let farm = smoothstep(70.0, 260.0, out);
     if farm > 0.0 {
         let rid = floor(p / 760.0);

@@ -37,7 +37,9 @@ fn fit_with(
 ) -> Result<Vec<RingArm>, RingProblem> {
     let node = roads.nodes.get(n).ok_or(RingProblem::TooFewArms)?;
     let deg = node.segments.len();
-    if deg < 3 {
+    // Two roads joining (a bend, a straight joint, where the highway meets
+    // the town) take a ring too (#135): a turning circle, traffic calming.
+    if deg < 2 {
         return Err(RingProblem::TooFewArms);
     }
     if deg > balance::RING_MAX_ARMS {
@@ -46,7 +48,7 @@ fn fit_with(
     let dims = size.dims();
     let c = node.pos;
     let reserve = dims.reserve_r();
-    let map = crate::MAP_CELLS as f32 * crate::CELL_SIZE;
+    let map = roads.map.size_m();
     if c[0] - reserve < 0.0 || c[1] - reserve < 0.0 || c[0] + reserve > map || c[1] + reserve > map {
         return Err(RingProblem::OffMap);
     }
@@ -115,7 +117,7 @@ fn fit_with(
         let next = (0..deg)
             .filter(|&j| j != i)
             .min_by(|&x, &y| sweep(angles[i], angles[x]).total_cmp(&sweep(angles[i], angles[y])))
-            .expect("three or more arms");
+            .expect("two or more arms");
         let (a, b) = (&arms[i], &arms[next]);
         let gap = sweep(a.angle, b.angle);
         let need = entry_angle(&dims, a, 0, 0) + exit_angle(&dims, b, 0, 0) + balance::RING_MIN_SWEEP;

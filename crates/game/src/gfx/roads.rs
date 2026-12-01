@@ -1,28 +1,34 @@
 //! Draws `world.roads` (the graph only — never the grid) with the geometry
-//! from `road_geom`. The network is split into square chunks; when
-//! `versions.roads` changes only chunks whose pieces changed are re-meshed.
+//! from `road_geom`. The network is split into square chunks; after a road
+//! edit only the chunks whose pieces the live layout redid
+//! ([`road_geom::LiveLayout`]) or whose driveway mouths moved are hashed
+//! again, and only those whose hash changed are re-meshed.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hasher;
 
 use bevy::prelude::*;
 
 use super::buildings::DrivewayMouths;
 use super::mesh_util::MeshBuilder;
-use super::road_geom::{self, chunk_of};
+use super::road_geom::{self, LAYOUT_CHUNK_M, SegLayout, chunk_of};
 use super::scene::{QUALITY_REMESH_MS, QualityApplied, WorldMaterials, drawn_quality};
 use crate::shared::{GameSet, GraphicsQuality, SimWorld};
 
-const CHUNK: f32 = 128.0;
+const CHUNK: f32 = LAYOUT_CHUNK_M;
 
 #[derive(Default)]
 struct RoadChunks {
-    key: Option<((u64, u64), u64)>,
-    /// Layout of the roads key it was made for.
-    layout: Option<((u64, u64), road_geom::RoadLayout)>,
+    /// The world (generation), layout serial and driveway mouths version
+    /// the chunks follow.
+    generation: Option<u64>,
+    serial: Option<u64>,
+    mouths: Option<u64>,
     quality: Option<GraphicsQuality>,
-    /// Chunk -> (content hash, road entity, lamp light pools entity).
+    /// Chunks to hash again (and re-mesh where the hash changed), as
+    /// `(y, x)` so they are done row by row.
+    dirty: BTreeSet<(i32, i32)>,
     /// Per chunk: hash of its pieces, the road mesh and the lamp-light
     /// mesh entities (`None` while that mesh would be empty: Bevy warns
     /// about meshes without vertices).
@@ -36,37 +42,27 @@ pub struct LampPoolMesh;
 /// Radius of a lamp's light pool on the ground, m.
 const POOL_R: f32 = 7.5;
 
-/// Give each segment the driveway mouths along its sides.
-fn assign_driveways(layout: &mut road_geom::RoadLayout, points: &[Vec2]) {
-    const B: f32 = 32.0;
-    let mut buckets: HashMap<IVec2, Vec<Vec2>> = HashMap::new();
-    for &p in points {
-        buckets.entry(chunk_of(p, B)).or_default().push(p);
+/// The driveway mouths along a segment's sides (sorted), which its
+/// pavement keeps clear.
+fn avoid_of(s: &SegLayout, mouths: &DrivewayMouths) -> Vec<Vec2> {
+    if s.style.walk <= 0.0 {
+        return Vec::new();
     }
-    for s in &mut layout.segs {
-        if s.style.walk <= 0.0 {
-            continue;
-        }
-        let reach = s.style.outer() + 2.0;
-        let pts: Vec<Vec2> = s.frame.pts.iter().map(|p| p.1).collect();
-        let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p)) - reach;
-        let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p)) + reach;
-        let (b0, b1) = (chunk_of(lo, B), chunk_of(hi, B));
-        for y in b0.y..=b1.y {
-            for x in b0.x..=b1.x {
-                for &p in buckets.get(&IVec2::new(x, y)).map(Vec::as_slice).unwrap_or(&[]) {
-                    let d = pts
-                        .windows(2)
-                        .map(|w| super::land::point_seg(p, w[0], w[1]))
-                        .fold(f32::MAX, f32::min);
-                    if d < reach {
-                        s.avoid.push(p);
-                    }
-                }
-            }
-        }
-        s.avoid.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    }
+    let reach = s.style.outer() + 2.0;
+    let pts: Vec<Vec2> = s.frame.pts.iter().map(|p| p.1).collect();
+    let lo = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p)) - reach;
+    let hi = pts.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p)) + reach;
+    let mut avoid: Vec<Vec2> = mouths
+        .within(lo, hi)
+        .filter(|&p| {
+            pts.windows(2)
+                .map(|w| super::land::point_seg(p, w[0], w[1]))
+                .fold(f32::MAX, f32::min)
+                < reach
+        })
+        .collect();
+    avoid.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    avoid
 }
 
 pub struct RoadsPlugin;
@@ -87,23 +83,48 @@ impl Plugin for RoadsPlugin {
     }
 }
 
-/// The road layout of the current roads (`road_geom::layout`: junction
-/// shapes and arm cuts of the whole network), worked out once per road edit
-/// for everything drawn along the roads (roads, junction furniture, the
-/// traffic overlay), before `GameSet::Render`.
+/// The road layout of the current roads (`road_geom::LiveLayout`: junction
+/// shapes and arm cuts), brought up to date once per road edit for
+/// everything drawn along the roads (roads, junction furniture, the
+/// overlays, the quays), before `GameSet::Render`. Only what an edit changed
+/// is laid out again; `change` says what that was, `serial` counts the
+/// updates (a reader that missed one redoes everything).
 #[derive(Resource, Default)]
 pub struct SharedLayout {
     pub key: Option<(u64, u64)>,
-    pub layout: std::sync::Arc<road_geom::RoadLayout>,
+    pub live: road_geom::LiveLayout,
+    pub serial: u64,
+    pub change: road_geom::LayoutChange,
 }
+
+impl SharedLayout {
+    /// What changed since a reader saw update `seen`: `None` when it must
+    /// redo everything (a new world, or it missed an update).
+    pub fn change_since(&self, seen: Option<u64>) -> Option<&road_geom::LayoutChange> {
+        match seen {
+            Some(s) if s == self.serial => Some(&EMPTY_CHANGE),
+            Some(s) if s + 1 == self.serial && !self.change.all => Some(&self.change),
+            _ => None,
+        }
+    }
+}
+
+static EMPTY_CHANGE: std::sync::LazyLock<road_geom::LayoutChange> = std::sync::LazyLock::new(Default::default);
 
 fn update_layout(sim: Res<SimWorld>, mut shared: ResMut<SharedLayout>) {
     let _t = crate::gfx::dev::systimes::time("roads::update_layout");
     let key = sim.key(sim.world.versions.roads);
-    if shared.key != Some(key) {
-        shared.layout = std::sync::Arc::new(road_geom::layout(&sim.world));
-        shared.key = Some(key);
+    if shared.key == Some(key) {
+        return;
     }
+    if shared.key.is_none_or(|k| k.0 != key.0) {
+        // Another world: laid out from nothing.
+        shared.live = road_geom::LiveLayout::default();
+    }
+    shared.key = Some(key);
+    let change = shared.live.update(&sim.world);
+    shared.change = change;
+    shared.serial += 1;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,115 +144,137 @@ fn rebuild_roads(
     ),
 ) {
     let _t = crate::gfx::dev::systimes::time("roads::rebuild_roads");
-    let quality = drawn_quality(applied.as_deref(), *requested);
-    let roads_key = sim.key(sim.world.versions.roads);
-    let key = (roads_key, mouths.version);
-    if state.key == Some(key) && state.quality == Some(quality) {
+    if shared.key != Some(sim.key(sim.world.versions.roads)) {
         return;
     }
-    // Only the quality changed (street furniture): a few chunks per frame.
-    let whole = state.chunks.is_empty() || state.key.is_none_or(|k| k.0.0 != roads_key.0);
-    state.key = Some(key);
-    state.quality = Some(quality);
+    let live = &shared.live;
+    let quality = drawn_quality(applied.as_deref(), *requested);
+    let st = &mut *state;
+    // Another world: everything at once (behind the loading card).
+    let new_world = st.generation != Some(sim.generation);
+    let mut all = new_world;
+    if new_world {
+        st.generation = Some(sim.generation);
+    }
+    // Chunks whose pieces the layout redid (where they were and are).
+    if st.serial != Some(shared.serial) {
+        match shared.change_since(st.serial) {
+            Some(ch) => {
+                for &a in &ch.anchors {
+                    let c = chunk_of(a, CHUNK);
+                    st.dirty.insert((c.y, c.x));
+                }
+            }
+            None => all = true,
+        }
+        st.serial = Some(shared.serial);
+    }
+    // Chunks of the segments beside driveway mouths that came or went.
+    if st.mouths != Some(mouths.version) {
+        match st.mouths.and_then(|v| mouths.changed_since(v)) {
+            Some(points) => {
+                for p in points {
+                    for s in live.segs_near(p) {
+                        let c = chunk_of(road_geom::seg_anchor(s), CHUNK);
+                        st.dirty.insert((c.y, c.x));
+                    }
+                }
+            }
+            None => all = true,
+        }
+        st.mouths = Some(mouths.version);
+    }
+    // Street furniture follows the quality: every chunk, a few a frame.
+    if st.quality != Some(quality) {
+        st.quality = Some(quality);
+        all = true;
+    }
+    if all {
+        for c in live.chunks().into_iter().chain(st.chunks.keys().copied()) {
+            st.dirty.insert((c.y, c.x));
+        }
+    }
+    if st.dirty.is_empty() {
+        return;
+    }
+    let whole = new_world || st.chunks.is_empty();
     let furniture: f32 = match quality {
         GraphicsQuality::Low => 0.0,
         GraphicsQuality::Medium => 0.5,
         GraphicsQuality::High => 1.0,
     };
-    // The layout changes only with the roads; driveways only move what
-    // the sidewalks keep clear.
-    if state.layout.as_ref().is_none_or(|(k, _)| *k != roads_key) {
-        state.layout = Some((roads_key, layout_of(&shared, &sim)));
-    }
-    // Borrowed out of the state while the chunks are updated.
-    let (layout_key, mut layout) = state.layout.take().expect("layout");
-    for seg in &mut layout.segs {
-        seg.avoid.clear();
-    }
-    assign_driveways(&mut layout, &mouths.points);
-    // Bucket pieces and hash each chunk's content.
-    let mut nodes: HashMap<IVec2, Vec<usize>> = HashMap::new();
-    let mut segs: HashMap<IVec2, Vec<usize>> = HashMap::new();
-    let mut hashers: HashMap<IVec2, DefaultHasher> = HashMap::new();
-    for (i, n) in layout.nodes.iter().enumerate() {
-        let c = chunk_of(n.pos, CHUNK);
-        nodes.entry(c).or_default().push(i);
-        let h = hashers.entry(c).or_default();
-        h.write_u8(1);
-        road_geom::hash_node(n, h);
-    }
-    for (i, s) in layout.segs.iter().enumerate() {
-        // The off-map highway goes in the chunk of its map end.
-        let c = chunk_of(if s.id.is_none() { s.b() } else { s.mid() }, CHUNK);
-        segs.entry(c).or_default().push(i);
-        let h = hashers.entry(c).or_default();
-        h.write_u8(2);
-        road_geom::hash_seg(s, h);
-    }
-    let hashes: HashMap<IVec2, u64> = hashers
-        .into_iter()
-        .map(|(c, mut h)| {
-            h.write_u32(furniture.to_bits());
-            (c, h.finish())
-        })
-        .collect();
     let mut rebuilt = 0;
-    // Drop chunks that no longer have roads.
-    let gone: HashSet<IVec2> = state
-        .chunks
-        .keys()
-        .filter(|c| !hashes.contains_key(c))
-        .copied()
-        .collect();
-    for c in gone {
-        if let Some((_, e, g)) = state.chunks.remove(&c) {
-            for e in e.into_iter().chain(g) {
-                commands.entity(e).despawn();
-            }
-        }
-    }
     // A quality switch shares the frame's re-mesh budget with the trees;
     // an edit's chunks share the frame's rebuild budget with the other
     // caches.
     let budget = remesh.begin(frame.as_deref(), QUALITY_REMESH_MS);
     let share = rebuild.share();
-    // In a fixed order, so a quality change spread over frames finishes.
-    let mut order: Vec<(IVec2, u64)> = hashes.iter().map(|(c, h)| (*c, *h)).collect();
-    order.sort_by_key(|(c, _)| (c.y, c.x));
-    for (c, hash) in order {
-        if state.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
+    let order: Vec<(i32, i32)> = st.dirty.iter().copied().collect();
+    for (y, x) in order {
+        let c = IVec2::new(x, y);
+        let (nodes, segs) = live.chunk(c);
+        if nodes.is_empty() && segs.is_empty() {
+            // No roads there any more.
+            st.dirty.remove(&(y, x));
+            if let Some((_, e, g)) = st.chunks.remove(&c) {
+                for e in e.into_iter().chain(g) {
+                    commands.entity(e).despawn();
+                }
+            }
+            continue;
+        }
+        // The chunk's pieces with their driveway mouths, hashed.
+        let segs: Vec<SegLayout> = segs
+            .into_iter()
+            .map(|s| SegLayout {
+                avoid: avoid_of(s, &mouths),
+                ..s.clone()
+            })
+            .collect();
+        let mut h = DefaultHasher::new();
+        for n in &nodes {
+            h.write_u8(1);
+            road_geom::hash_node(n, &mut h);
+        }
+        for s in &segs {
+            h.write_u8(2);
+            road_geom::hash_seg(s, &mut h);
+        }
+        h.write_u32(furniture.to_bits());
+        let hash = h.finish();
+        if st.chunks.get(&c).is_some_and(|(h, _, _)| *h == hash) {
+            st.dirty.remove(&(y, x));
             continue;
         }
         // A quality change or a road edit: a few chunks a frame (the rest
         // next frame; a plan built in parts appears piece by piece anyway).
-        // A new world (no chunks yet, or another one loaded): all at once.
+        // A new world: all at once.
         if !whole && ((rebuilt > 0 && budget.spent()) || !share.may_start(rebuilt)) {
-            // The rest next frame.
-            state.quality = None;
             break;
         }
+        st.dirty.remove(&(y, x));
         let mut m = MeshBuilder::new();
         // The lamps' light pools: their own additive material (`WorldMaterials::pools`), lit by the night and
         // dark in a brown-out (`Glow::Pool`).
         let mut glow = MeshBuilder::new();
         glow.tag = [super::mesh_util::Glow::Pool as u32 as f32, 0.0];
-        for &i in nodes.get(&c).map(Vec::as_slice).unwrap_or(&[]) {
-            road_geom::mesh_node(&mut m, &layout.nodes[i]);
-            if let Some(r) = &layout.nodes[i].ring {
-                for (_, tip) in super::ring_geom::lamp_spots(&layout.nodes[i], r) {
+        for n in &nodes {
+            road_geom::mesh_node(&mut m, n);
+            if let Some(r) = &n.ring {
+                for (_, tip) in super::ring_geom::lamp_spots(n, r) {
                     road_geom::light_pool(&mut glow, tip, POOL_R, road_geom::WALK_Y + 0.025, Color::WHITE);
                 }
             }
         }
-        for &i in segs.get(&c).map(Vec::as_slice).unwrap_or(&[]) {
-            road_geom::mesh_segment(&mut m, &layout.segs[i]);
-            road_geom::road_detail(&mut m, &layout.segs[i], furniture);
-            for (_, tip) in road_geom::lamp_spots(&layout.segs[i]) {
+        for s in &segs {
+            road_geom::mesh_segment(&mut m, s);
+            road_geom::road_detail(&mut m, s, furniture);
+            for (_, tip) in road_geom::lamp_spots(s) {
                 road_geom::light_pool(&mut glow, tip, POOL_R, road_geom::WALK_Y + 0.025, Color::WHITE);
             }
         }
         rebuilt += 1;
-        let (h, e, g) = state.chunks.entry(c).or_insert((hash, None, None));
+        let (h, e, g) = st.chunks.entry(c).or_insert((hash, None, None));
         *h = hash;
         // A chunk can hold a node without a surface of its own, and most
         // chunks hold no lamps: empty meshes get no entity at all.
@@ -284,15 +327,5 @@ fn rebuild_roads(
         }
     }
     remesh.end(&budget);
-    debug!("roads: rebuilt {rebuilt} of {} chunks", state.chunks.len());
-    state.layout = Some((layout_key, layout));
-}
-
-/// The shared layout if it is for the current roads, else made here.
-pub fn layout_of(shared: &SharedLayout, sim: &SimWorld) -> road_geom::RoadLayout {
-    if shared.key == Some(sim.key(sim.world.versions.roads)) {
-        (*shared.layout).clone()
-    } else {
-        road_geom::layout(&sim.world)
-    }
+    debug!("roads: rebuilt {rebuilt} of {} chunks", st.chunks.len());
 }

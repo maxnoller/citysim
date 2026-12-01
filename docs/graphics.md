@@ -103,7 +103,17 @@ z-fight. Tests live in files of their own:
   cross-section, kerb bays, turn pockets, zebras, dropped kerbs and driveways; each node's arms with their kinds),
   squares (128 m), the refuse bins (128 m; they re-mesh in a sweep of their own, `refuse`), and the land fits
   (`FitCache` drops only the cells of
-  the road-edge buckets that changed).
+  the road-edge buckets that changed). The road layout itself is kept piece by piece (`road_geom::LiveLayout`: each
+  segment and node laid out again only when its own inputs changed, `SharedLayout::change_since` tells readers
+  which); road edges, junction furniture, quays and driveway mouths follow it. Zones and lot markers redo the chunks
+  the zoning and road changes reached (`cells_by_chunk_in`, through `zoning::cells_in_box`). Greens keep their faces
+  by segment (`FaceBook`) and walk again the faces round the roads a frame touched, 16 roads at a time for at most
+  `greens::WALK_MS` (1.5 ms) a frame; the roads a frame's zoning changes reach are found in one query over all its
+  boxes (`LiveLayout::segs_in_any`). Buildings take the frame's chunks nearest the camera first, working out each
+  chunk's fits as they go and stopping when the frame's share is spent (at most 12 chunks and 16 models not made yet a
+  frame).
+- The change log merges a note into one of the last few of its kind when both fit in 128 m, so an edit that clears a
+  district (hundreds of lots) stays a few dozen boxes and readers do not fall more than the log's length behind.
 - **One budget for what edits change**: `follow::RebuildBudget`, `follow::REBUILD_MS` (3 ms) a frame shared by those
   caches, which run in one order (`follow::Rebuild`: buildings, roads, yards, trees, squares, land fits), each seeing what the
   ones before spent. The frame's first piece of work always runs (so everything finishes), the rest while the budget
@@ -115,8 +125,9 @@ z-fight. Tests live in files of their own:
   a square laid out, a pedestrian street and a street made narrow.
   `a_street_made_narrow_between_avenues_is_redrawn_with_its_kerb_bays` makes a street narrow whose cuts the avenues
   at its ends hold in place (#108: its chunk kept a street's drawing and bays until something else redrew it).
-- The other caches are still keyed on `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation,
-  version)`. `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
+- The other caches (signals, the overlays, water, the road tool, the route, highlights) are still keyed on
+  `SimWorld::key(world.versions.{roads, grid, buildings})`, the pair `(generation, version)`; each is cheap after an
+  edit (under 3 ms at 77,000 residents). `generation` changes when the world is replaced (new game, load), so a cache notices a reload even when
   the counters match. Modules with per-world state (the draw clock, people, trees) also compare `generation` and
   start over.
 - Roads are drawn from `world.roads` (the graph) only, never from the grid.
@@ -318,8 +329,8 @@ drawn on the road like any vehicle, standing at stops and tips by `refuse`). Blu
   lamps at the back corners, flashers in the grille near. They are coloured glass until the vehicle's `MeshTag` has
   `TAG_SIREN` (`Vehicle::siren`: on its way to a call; always for a vehicle at work), then flash two by two
   (`city.wesl`, `uv.y` the lamp's phase), by day as by night.
-- **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 9 poses (8 walk phases, `WALK_POSES`, then
-  standing). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
+- **People** (`person_gen`): tapered boxes in 8 builds (`BUILDS`) × 10 poses (8 walk phases, `WALK_POSES`, then
+  standing, `STAND`, and sitting, `SIT`). A walker swaps its entity's mesh to the pose of its phase: no skeleton, a few shared meshes, instanced.
   Colours are per person through `MeshTag` (below). Children and the old are the same models, scaled and slowed.
   Local frame: facing `+x`, feet on `y = 0`, about 1.75 m tall.
 - Small things: `props` (trees, bushes, crates); `lot_props` (driveways with a parked car, sheds, patios, washing
@@ -628,10 +639,11 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   clock's overstep) at the pace of real time, so bodies move evenly whatever the frame times. After a stall it
   catches up a little faster. Paused, it glides to the newest sample and stops (no jump); resumed, it runs on.
   It starts over with a new world. `gfx/motion.rs` holds what both use (`lerp_angle`).
-- **Placement.** Bodies are where the sim's rules keep them: `drive::body_pose(world, v)` gives the centre and
+- **Placement.** Bodies are where the sim's rules keep them: `drive::body_pose(world, id, v)` gives the centre and
   direction of the chord between the vehicle's front and rear on its way (on a lane at `progress`, offset to `lane`
   plus what is left of a lane change, the nose turned the way it is moving over; in a box along the movement, the
-  rear on the approach lane until it is in; round a ring on its path). gfx draws the model there and adds nothing of
+  rear on the approach lane until it is in; round a ring on its path; out of a box, the rear on the movement it left
+  until it is out). gfx draws the model there and adds nothing of
   its own. A vehicle that moved over 30 m in a tick teleported and is not interpolated.
 - **The model follows the sim's class** (`vehicles::model_for` on `Vehicle::class`): a compact is a hatchback; a car
   a saloon, a liftback or (a few) a compact crossover; an estate an estate or a people carrier (`car_for(class, seed)`:
@@ -649,8 +661,14 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   whose place changed are touched, when `world.parking.version` moves. A car pulling into a kerb space stops for
   `KERB_PARK_DWELL_S` and then becomes a parked car in the same place.
 - **People**: one entity per person on foot (each walker in `world.walking.walkers` is a leader and the children with
-  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand; children walk
-  beside the adult. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
+  them). The walk cycle follows the metres walked (no sliding feet); people waiting at a kerb stand where the sim
+  puts them (in rows behind it, so they step off from there without a hop); drawn, a figure moves at most `STEP_M`
+  (0.13 m, a little over the fastest pace) and turns at most `TURN_PER_SAMPLE` (0.4 rad) a tick (`drawn_next`): where
+  the sim's point jumps (sideways at the joins of a corner's short legs, a queue at a kerb shuffled four ticks' worth at
+  a time) the figure glides and catches up; children walk
+  beside the adult. People out on a square (`walk::people_on_squares`, looked at every 10 ticks, `people::square_people`)
+  sit on the bench seats and café chairs the square is drawn with (`squares::seats`: their own cell's, else the
+  nearest free one within 30 m) or stand in twos and threes on their cell. At a door they step in and out, hidden close to it, on the lot's ground along the door path.
 - **Order in `GameSet::Render`.** `vehicles::DrawnSet::{Vehicles, People, Traveller}` run chained: cars placed and
   `DrawnPoses::vehicles` published, then people and `DrawnPoses::walkers`, then the route's off-map traveller
   (`DrawnPoses::traveller`). What needs this frame's drawn poses runs after `DrawnSet::Traveller`: the selection
@@ -686,11 +704,41 @@ map), `GROUND_MOWN` (lawns: mowing stripes), `GROUND_VERGE` (alpha 0 at the road
   300 m starts gently. After the glide in, the clamp never acted in those sixteen towns (closest: 17.46 m from a car
   in its 17.5 m box).
 
+### Public transport (`transit.rs`, `bus_gen.rs`, `track.rs`, `tram_gen.rs`)
+
+- `bus_gen::bus_model(artic, number, lod)`: a low-floor 12 m bus and an 18 m articulated one (sections, bellows) in
+  the town's invented livery (ivory, a green skirt, a yellow line), doors on the kerb side, the line number lit on
+  the front display and beside the front door (near model only; `VModel::Bus { artic, number }`, the middle and far
+  meshes shared by number 0). The depot (`building_svc::bus_depot`): a brick hall with four doors on the yard, the
+  office by the gate, buses standing in the yard.
+- `transit.rs`: the stops' mesh (made again on `Transit::version` or `versions.roads`): on each kerb a line calls
+  at, the round "H" sign and a timetable case at the kerb (`signs::bus_stop`) and a glass shelter at the back of the
+  pavement (not on narrow streets), the yellow zigzag in the parking lane where a bay is used. People waiting: up to
+  14 a side at the stops within `SHOW_M` of the camera, each drawn as themselves (`people::looks` of the citizen in
+  the queue) standing in a loose group by the shelter, from a reused pool of 240 figures. Ribbons: the buses map
+  (every line's way in its colour beside its lanes, the stops as discs by how many wait), the selected line, and the
+  line tool's view, one unlit mesh made again at most once a second or on change (the track tool's view adds the
+  track there is). Road furniture no longer draws stops of its own.
+- `tram_gen::tram_model(number, lod)`: a 30 m low-floor tram of five sections (cabs at both ends, bellows between,
+  bogies under the cabs and the middle), the pantograph up to the wire, doors on both sides, the line number on
+  the display (`VModel::Tram { number }`). One rigid mesh at the body's pose (`drive::body_pose`): on tight curves
+  it cuts the inside. The tram depot (`building_svc::tram_depot`): a brick shed with a saw-tooth roof, tracks across
+  the yard, two trams on them.
+- `track.rs`: the track's mesh (made again with the stops'): two grooved steel rails at standard gauge along the
+  lane trams use (`drive::tram_lane`), between the stop lines; on a reserved strip, grass over both inner lanes
+  between low kerbs; masts every 32 m (in an avenue's middle with an arm over both tracks, at both kerbs of a
+  street with an arm out) and the contact wire at `TRAM_WIRE_HEIGHT_M` over each track; through a junction, rails
+  and wire on a curve to the tracked piece straight on (or the only other one). A tram stop on a strip is an island
+  platform in the middle (a raised slab with tactile edges and back-to-back shelters; waiting people stand on it:
+  `transit::kerb_of`); in the street the tram stops at the kerb stop.
+
 ## Camera
 
 An orbit round a focus on the ground. WASD / arrows pan (faster zoomed out), Q / E rotate, the wheel zooms towards
 the point under the cursor, middle drag rotates and tilts. Input moves a target pose; the shown pose eases towards it.
-The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map. With
+The tilt follows the zoom (low close up, more top-down far out). The focus is clamped to the map, and the farthest zoom
+grows with the map's size (`camera::max_distance`); a world of another size (a new game, a load) moves the camera to
+its highway. With
 `DisplaySettings::edge_scroll` the view pans while the cursor rests at a window edge. All input is ignored while
 `CameraInputBlocked`; `CameraOverride` shows an exact pose and beats following.
 
@@ -735,6 +783,11 @@ gfx only draws what ui publishes.
   ui republishes.
 
 ## Scene, quality and loading
+
+- The map's size is the world's (`World::map`): `scene::map_m` is the edge being drawn, set by
+  `scene::follow_map_size` when a world of another size arrives (the ground, its boundary and the river are made
+  again); the field maps' textures and quads (`fields::follow_map`), the countryside trees (keyed on the map) and the
+  overlays follow it.
 
 - `daynight` moves the sun (warm at dawn and dusk), lights the night with a cool moon, drives sky, fog, ambient and
   stars, and feeds the night inputs (lamps, headlights, share of lit windows).

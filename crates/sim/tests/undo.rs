@@ -96,6 +96,75 @@ fn differences(a: &World, b: &World) -> Vec<String> {
             first.and_then(|(n, _)| jb.get(n))
         ));
     }
+    // Stops and lines (what lives on them, people waiting and the day's figures, is not the action's).
+    let stops = |w: &World| -> Vec<(StopId, [f32; 2], SegmentId, f32, bool, u32)> {
+        w.transit
+            .stops
+            .iter()
+            .map(|(k, s)| (k, s.pos, s.segment, s.from_a, s.bay, s.seed))
+            .collect()
+    };
+    if stops(a) != stops(b) {
+        d(format!("stops ({} / {})", a.transit.stops.len(), b.transit.stops.len()));
+    }
+    type LineShape = (
+        LineId,
+        u16,
+        u8,
+        Vec<citysim_sim::transit::LinePoint>,
+        bool,
+        u8,
+        u16,
+        citysim_sim::transit::Fleet,
+        citysim_sim::transit::LinePlan,
+    );
+    let lines = |w: &World| -> Vec<LineShape> {
+        w.transit
+            .lines
+            .iter()
+            .map(|(k, l)| {
+                (
+                    k,
+                    l.number,
+                    l.colour,
+                    l.points.clone(),
+                    l.looped,
+                    l.vehicles,
+                    l.fare,
+                    l.fleet,
+                    l.plan.clone(),
+                )
+            })
+            .collect()
+    };
+    if lines(a) != lines(b) {
+        let (la, lb) = (lines(a), lines(b));
+        let first = la.iter().zip(lb.iter()).find(|(x, y)| x != y).map(|(x, y)| {
+            if x.8 != y.8 {
+                format!(
+                    "plan: calls {:?} / {:?}, cut {:?} / {:?}",
+                    x.8.calls, y.8.calls, x.8.cut, y.8.cut
+                )
+            } else {
+                format!("{:?} / {:?}", (x.0, x.1, x.3.len(), x.5), (y.0, y.1, y.3.len(), y.5))
+            }
+        });
+        d(format!(
+            "lines ({} / {}): {first:?}",
+            a.transit.lines.len(),
+            b.transit.lines.len()
+        ));
+    }
+    if let Some(l) = a.transit.lines.values().next()
+        && next_keys(&a.transit.lines, l.clone()) != next_keys(&b.transit.lines, l.clone())
+    {
+        d("line ids to come".into());
+    }
+    if let Some(s) = a.transit.stops.values().next()
+        && next_keys(&a.transit.stops, s.clone()) != next_keys(&b.transit.stops, s.clone())
+    {
+        d("stop ids to come".into());
+    }
     // Land.
     if a.zoning.lattices != b.zoning.lattices {
         let k = (0..a.zoning.lattices.len().max(b.zoning.lattices.len()))
@@ -229,6 +298,7 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
     let mut log = Vec::new();
     let trace = std::env::var("UNDO_TRACE").is_ok();
     let mut befores = Vec::new();
+    let mut problems = Vec::new();
     for _ in 0..actions {
         let w_before = trace.then(|| (w.clone(), log.len()));
         let rec = if mode == Mode::Scratch {
@@ -259,9 +329,12 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
             for _ in 0..r.below(600) {
                 w.step();
             }
+            // What is kept up to date where edits changed it is what making it again gives.
+            if let Err(e) = w.check_derived() {
+                problems.push(format!("derived state after {:?}: {e}", log.last()));
+            }
         }
     }
-    let mut problems = Vec::new();
     for rec in recs.into_iter().rev() {
         if let Err(e) = w.apply(Command::Undo(Box::new(rec))) {
             problems.push(format!("undo refused: {e}"));
@@ -276,6 +349,9 @@ fn replay(w0: &World, seed: u64, actions: usize, mode: Mode) -> (Vec<Command>, V
         if mode == Mode::Time {
             for _ in 0..r.below(200) {
                 w.step();
+            }
+            if let Err(e) = w.check_derived() {
+                problems.push(format!("derived state after an undo: {e}"));
             }
         }
     }

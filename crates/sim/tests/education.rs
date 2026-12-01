@@ -184,7 +184,7 @@ fn a_save_from_before_schools_loads_with_an_educated_town_and_no_pupils() {
     for c in w.citizens.values_mut() {
         c.education = Education::None;
     }
-    let old = save::save_with_extension(&w, 7, 21);
+    let old = save::save_with_extension(&w, 7, 23);
     let l = World::load(&old).unwrap();
     assert!(l.services.schools.pupils.is_empty());
     let educated = l

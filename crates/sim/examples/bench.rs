@@ -3,13 +3,17 @@
 //! with extra trips through the rush if fewer than 2,500 cars are on the
 //! road at the peak (a city this size draws `CAR_SHARE_LARGE`, 40 %, of its
 //! car trips: `traffic::car_share`, up to the vehicle budget). Each slow step is re-timed on clones (best of 5) to
-//! separate real cost from OS noise (other processes on the machine).
+//! separate real cost from OS noise (other processes on the machine). Beside the day's average it reports the rush
+//! hours (07:00-09:00 and 16:00-18:00), where a player at top speed spends the day's busiest steps.
 //!
 //! cargo run -p citysim_sim --release --example bench [population] [cars]
 use std::time::Instant;
 
 use citysim_sim::scenarios::GridPlayer;
 use citysim_sim::*;
+
+/// The rush hours reported beside the day's average (in-game hours).
+const RUSH_H: [[f32; 2]; 2] = [[7.0, 9.0], [16.0, 18.0]];
 
 fn main() {
     let args: Vec<u32> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
@@ -62,6 +66,9 @@ fn main() {
         w.stats.population, w.stats.households, w.stats.employed, w.time.day
     );
     let mut times = Vec::new();
+    // The steps of the rush hours (`RUSH_H`), what a player at top speed
+    // sits in: more cars than the day's average.
+    let mut rush_times: Vec<u128> = Vec::new();
     let mut worst: Vec<(u128, World)> = Vec::new();
     let mut peak = 0;
     let homes: Vec<[f32; 2]> = w
@@ -84,6 +91,7 @@ fn main() {
             }
         }
         let keep = w.time.tick_of_day + 1 == balance::TICKS_PER_DAY || w.time.tick.is_multiple_of(37);
+        let rush = RUSH_H.iter().any(|r| (r[0]..r[1]).contains(&w.time.hour()));
         let before = keep.then(|| w.clone());
         let t = Instant::now();
         w.step();
@@ -104,6 +112,9 @@ fn main() {
             );
         }
         times.push(dt);
+        if rush {
+            rush_times.push(dt);
+        }
         if w.time.tick_of_day == 0
             && let Some(b) = &before
         {
@@ -141,6 +152,21 @@ fn main() {
         times[n / 2] as f64 / 1e3,
         times[n * 99 / 100] as f64 / 1e3,
         times[n - 1] as f64 / 1e6
+    );
+    rush_times.sort();
+    let rn = rush_times.len().max(1);
+    let rmean = rush_times.iter().sum::<u128>() as f64 / rn as f64;
+    println!(
+        "rush hours {} (steps {}): mean {:.1} us ({:.2} times the day's), p99 {:.1} us, max {:.2} ms, {} steps of 4 ms or more",
+        RUSH_H
+            .map(|r| format!("{:02}:00-{:02}:00", r[0] as u32, r[1] as u32))
+            .join(" and "),
+        rush_times.len(),
+        rmean / 1e3,
+        rmean / mean,
+        rush_times.get(rn * 99 / 100).copied().unwrap_or(0) as f64 / 1e3,
+        rush_times.last().copied().unwrap_or(0) as f64 / 1e6,
+        rush_times.iter().filter(|&&t| t >= 4_000_000).count()
     );
     if let Some((dt, before)) = midnight {
         let mut best = u128::MAX;

@@ -58,6 +58,11 @@ pub fn target(world: &World) -> (Demand, f32) {
                 continue;
             }
             match u.kind.business() {
+                // An occupied house is not vacant, whatever its spare room.
+                None if b.one_household() && u.occupied > 0 => {
+                    pop += u.occupied as f32;
+                    res_cap += u.occupied as f32;
+                }
                 None => {
                     pop += u.occupied as f32;
                     res_cap += u.capacity as f32;

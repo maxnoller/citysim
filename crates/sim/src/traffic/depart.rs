@@ -40,22 +40,36 @@ pub(super) fn depart_some(world: &mut World, budget: &mut i64, ended: &mut Vec<E
             ended.push(gone(TripEnd::Cancelled));
             continue;
         }
-        let (Some(from), Some(to)) = (resolve(world, dep.from), resolve(world, dep.to)) else {
+        let (Some(from), Some(to)) = (
+            super::routing::resolve_end_cached(world, dep.from, dep.purpose, dep.household, dep.from_building),
+            super::routing::resolve_end_cached(world, dep.to, dep.purpose, dep.household, dep.to_building),
+        ) else {
             ended.push(gone(TripEnd::NoRoute));
             continue;
         };
         let from_seg = world.roads.segments[from.segment].clone();
         // Cars per lane, for the driveway check (built on first use).
-        let lanes = lanes.get_or_insert_with(|| {
+        if lanes.is_none() {
             // Only the segments this tick's departures start on (the first
             // `tries` in the queue; blocked ones go to its back).
-            marks.resize(world.roads.segments.slot_count(), false);
-            marked.push(key_index(from.segment));
-            for d in world.traffic.pending.iter().take(tries) {
-                if let Some(a) = resolve(world, d.from) {
+            // (Where each really starts: a pedestrian street's end moved to
+            // the road beside it, `resolve_end`.)
+            let starts: Vec<_> = world
+                .traffic
+                .pending
+                .iter()
+                .take(tries)
+                .map(|d| (d.from, d.purpose, d.household, d.from_building))
+                .collect();
+            for (p, purpose, household, building) in starts {
+                if let Some(a) = super::routing::resolve_end_cached(world, p, purpose, household, building) {
                     marked.push(key_index(a.segment));
                 }
             }
+        }
+        let lanes = lanes.get_or_insert_with(|| {
+            marks.resize(world.roads.segments.slot_count(), false);
+            marked.push(key_index(from.segment));
             for &i in &marked {
                 marks[i] = true;
             }

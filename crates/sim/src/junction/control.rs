@@ -201,12 +201,17 @@ fn build_state_with(
     let (conflicts, clear_after) = if ring.is_some() {
         (vec![0; movements.len().min(128)], ClearTable::default())
     } else {
-        let pairs = build_tables(&movements);
+        // The tables (and with the car table the conflicts) are worked out
+        // from the movements when first asked for (with the arms that are a
+        // pedestrian street's way, #114).
+        let ways: Vec<bool> = arms.iter().map(|a| a.kind.pedestrian()).collect();
+        let pairs = super::Pairs::due(ways);
+        let conflicts = Vec::new();
         let (wait_lanes, wait_limits, makes) = build_wait_limits(&movements, &arms);
         let lane_holds = lane_holds(&wait_lanes, &wait_limits, &makes);
         let sweep_holds = super::sweeps_beyond(&wait_lanes, &wait_limits, &lane_holds, &makes);
         (
-            pairs[0].0.clone(),
+            conflicts,
             ClearTable {
                 pairs,
                 wait_lanes,

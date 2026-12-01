@@ -102,6 +102,14 @@ pub(super) fn leader(
         },
         Some(Target::Place(b) | Target::Funding(b, _)) => w.buildings.get(b).map(|b| b.center()),
         Some(Target::Vehicle(v)) => car(v),
+        Some(
+            t @ (Target::Line(_)
+            | Target::Stop(_)
+            | Target::LineSet(..)
+            | Target::LineEdit(_)
+            | Target::LineRemove(_)
+            | Target::StopBay(_)),
+        ) => transit_point(w, t),
         None => match &hl.selected {
             Some(WorldTarget::Junction { pos, .. }) => Some(*pos),
             Some(WorldTarget::Road(s)) => s.points.get(s.points.len() / 2).copied(),
@@ -156,5 +164,20 @@ pub(super) fn leader(
                 node.top = px(q.y - 5.0);
             }
         }
+    }
+}
+
+/// Where a line (its first stop) or a stop is.
+pub(super) fn transit_point(w: &citysim_sim::World, t: Target) -> Option<[f32; 2]> {
+    match t.view() {
+        Target::Stop(s) => w.transit.stops.get(s).map(|x| x.pos),
+        Target::Line(l) => w
+            .transit
+            .lines
+            .get(l)
+            .and_then(|x| x.stops().next())
+            .and_then(|s| w.transit.stops.get(s))
+            .map(|x| x.pos),
+        _ => None,
     }
 }

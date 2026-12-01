@@ -140,6 +140,19 @@ pub(super) fn update_figures(
                 (word.to_uppercase(), c)
             }
             TrayLabel::ZoneHint => (String::new(), t::TEXT_MUTED),
+            TrayLabel::LinePrice => match w.transit.lines.len() {
+                0 => ("no lines".into(), t::TEXT_MUTED),
+                1 => ("1 line".into(), t::TEXT_MUTED),
+                n => (format!("{n} lines"), t::TEXT_MUTED),
+            },
+            TrayLabel::TrackLength => {
+                let m: f32 = w.transit.tracks.values().map(|t| t.length).sum();
+                if m < 1.0 {
+                    ("no track".into(), t::TEXT_MUTED)
+                } else {
+                    (format!("{:.1} km", m / 1000.0), t::TEXT_MUTED)
+                }
+            }
             TrayLabel::Grace => {
                 let days = w.services.civic.grace_until.saturating_sub(w.time.tick) as f32
                     / citysim_sim::balance::TICKS_PER_DAY as f32;
@@ -620,6 +633,24 @@ pub(super) fn update_maps(
             (delay.0, delay.1),
             ("Busy roads", pct(s.congestion_share)),
         ],
+        OverlayMode::Transit => {
+            let t = &sim.world.transit;
+            let (today, yesterday) = (t.today, t.yesterday);
+            let rides = if yesterday.boardings > 0 {
+                yesterday.boardings
+            } else {
+                today.boardings
+            };
+            [
+                ("Lines", format::group(t.lines.len() as u64)),
+                ("Buses out", format::group(t.buses.values().count() as u64)),
+                (
+                    "Waiting",
+                    format::group(t.stops.values().map(|s| s.queue.len() as u64).sum()),
+                ),
+                ("Rides a day", format::group(rides as u64)),
+            ]
+        }
         OverlayMode::Parking => {
             let p = citysim_sim::parking::totals(&sim.world);
             let share = |(a, b): (u32, u32)| {

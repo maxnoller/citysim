@@ -258,6 +258,11 @@ pub(super) fn spawn_panel_sheet(
                     (_, Target::Person(_)) => icon::USER,
                     (_, Target::Vehicle(_)) => icon::CAR,
                     (_, Target::Funding(..)) => icon::WALLET,
+                    (_, Target::Line(_)) => icon::BUS,
+                    (_, Target::Stop(_) | Target::StopBay(_)) => icon::SIGNPOST,
+                    (_, Target::LineEdit(_)) => icon::PENCIL,
+                    (_, Target::LineRemove(_)) => icon::DEMOLISH,
+                    (_, Target::LineSet(..)) => icon::BUS,
                 };
                 let first = i == 0 && !follow;
                 spawn_button(

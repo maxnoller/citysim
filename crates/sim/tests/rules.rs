@@ -64,8 +64,8 @@ fn new_world_has_highway_stub() {
     assert_eq!(seg.kind, RoadKind::Highway);
     assert_eq!(seg.length, (balance::HIGHWAY_STUB_CELLS - 1) as f32 * CELL_SIZE);
     let entry = w.roads.entry.unwrap();
-    assert_eq!(w.roads.nodes[entry].pos, World::highway_entry_cell().center());
-    assert_eq!(World::highway_entry_cell().x, 0);
+    assert_eq!(w.roads.nodes[entry].pos, w.highway_entry_cell().center());
+    assert_eq!(w.highway_entry_cell().x, 0);
     assert!(
         w.grid_view().is_road(c(0, 128)) && w.grid_view().is_road(c(11, 128)) && !w.grid_view().is_road(c(12, 128))
     );

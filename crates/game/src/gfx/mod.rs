@@ -16,6 +16,7 @@ mod building_town;
 mod building_waste;
 mod building_work;
 mod buildings;
+mod bus_gen;
 mod camera;
 mod city_material;
 mod cursor;
@@ -55,6 +56,9 @@ mod service_gen;
 mod signals;
 mod smoke;
 mod squares;
+mod track;
+mod tram_gen;
+mod transit;
 mod trees;
 mod vehicle_gen;
 mod vehicles;
@@ -110,6 +114,8 @@ impl Plugin for GfxPlugin {
         ));
         app.add_plugins((
             water::WaterPlugin,
+            transit::TransitGfxPlugin,
+            track::TrackGfxPlugin,
             emergency::EmergencyPlugin,
             refuse::RefusePlugin,
             dev::civic_showcase::CivicShowcasePlugin,

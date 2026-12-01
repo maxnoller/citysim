@@ -386,10 +386,13 @@ pub(crate) fn events(world: &mut World, hid: HouseholdId) {
     if !everyone_home {
         return;
     }
-    // A grown-up child moves out (only when a home is free).
+    // A grown-up child moves out (only when a home is free; one left alone
+    // at home, their parents gone, already has a home of their own: moving
+    // would leave a household of nobody behind).
     for &m in &members {
         let c = &world.citizens[m];
-        if c.role != HouseholdRole::Dependant
+        if members.len() < 2
+            || c.role != HouseholdRole::Dependant
             || c.stage != LifeStage::Adult
             || c.age_years() < balance::MOVE_OUT_MIN_YEARS
             || world.rng.next_f32() >= balance::MOVE_OUT_CHANCE_PER_DAY

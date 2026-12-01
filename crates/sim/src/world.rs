@@ -12,8 +12,8 @@ use crate::people::People;
 use crate::roads::RoadKind;
 use crate::traffic::TrafficState;
 use crate::{
-    Building, BuildingId, Demand, Economy, Household, HouseholdId, MAP_CELLS, Rng, RoadNetwork, SimTime, Stats,
-    Vehicle, VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
+    Building, BuildingId, Demand, Economy, Household, HouseholdId, MapSize, Rng, RoadNetwork, SimTime, Stats, Vehicle,
+    VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
 };
 
 /// Change counters. Each is bumped whenever that part of the state changes,
@@ -82,6 +82,14 @@ pub struct World {
     /// 16).
     #[serde(skip)]
     pub services: crate::services::Services,
+    /// Public transport: stops, lines, their vehicles and riders (see
+    /// [`crate::transit`]; travels in save extension block 20).
+    #[serde(skip)]
+    pub transit: crate::transit::Transit,
+    /// The map's size (travels in save extension block 23; the standard map
+    /// for every save before it). Set when the world is made, never changed.
+    #[serde(skip)]
+    pub map: MapSize,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -93,6 +101,12 @@ impl World {
     /// west edge (cells `(0, 128)..=(11, 128)`); its outer node is
     /// `roads.entry`.
     pub fn new(seed: u64) -> World {
+        World::new_on(seed, MapSize::STANDARD)
+    }
+
+    /// [`World::new`] on a map of size `map` (the highway enters at the
+    /// middle of its west edge).
+    pub fn new_on(seed: u64, map: MapSize) -> World {
         let mut world = World {
             seed,
             rng: Rng::new(seed),
@@ -114,9 +128,12 @@ impl World {
             parking: Default::default(),
             fields: Default::default(),
             services: Default::default(),
+            transit: Default::default(),
+            map,
             cache: Derived::default(),
         };
-        let start = World::highway_entry_cell();
+        world.set_map(map);
+        let start = world.highway_entry_cell();
         let end = start.offset(balance::HIGHWAY_STUB_CELLS - 1, 0);
         let a = world.roads.add_node(start.center());
         let b = world.roads.add_node(end.center());
@@ -163,6 +180,8 @@ impl World {
     /// graph (trips that cannot go on end), then the HUD figures.
     fn after_edit(&mut self) {
         let _p = crate::prof::span("edit.after");
+        // Cells may have come free (growth looks through its lists again).
+        self.cache.none_free = [None; 6];
         {
             let _p = crate::prof::span("edit.blocks");
             self.sync_blocks();
@@ -196,7 +215,7 @@ impl World {
     /// result on the copy are what they would be on this world. A field that
     /// commands start to read must be copied here too.
     pub fn command_scratch(&self) -> World {
-        let mut w = World::new(self.seed);
+        let mut w = World::new_on(self.seed, self.map);
         w.roads = self.roads.clone();
         w.zoning = self.zoning.clone();
         w.buildings = self.buildings.clone();
@@ -215,17 +234,37 @@ impl World {
         w.traffic.junction_states = self.traffic.junction_states.clone();
         w.cache.junction_inputs = self.cache.junction_inputs.clone();
         w.traffic.junctions_version = self.traffic.junctions_version;
+        // Stops and lines (line commands read and change them; road edits move
+        // them), without the people and vehicles on them.
+        w.transit = self.transit.shapes();
         // Distinct from the fresh world's versions so its lazily built indices
         // are rebuilt for the copied roads and zoning.
         w.versions.roads += 1;
         w.versions.grid += 1;
         w.versions.buildings += 1;
+        // (The zoning it was given is not the one its indices followed.)
+        w.cache.forget_zoning();
+        w.cache.buildings_ix.clear();
         w
     }
 
+    /// Bring the road index and connectivity up to date (tools, tests).
+    pub fn cache_roads(&mut self) {
+        self.cache.ensure_roads(&self.roads, self.versions.roads);
+    }
+
+    /// Make the world's map `map` everywhere it is kept (a new world, a
+    /// load before anything is checked).
+    pub(crate) fn set_map(&mut self, map: MapSize) {
+        self.map = map;
+        self.roads.map = map;
+        self.fields.map = map;
+        self.cache.map = map;
+    }
+
     /// Map-edge cell where the highway stub starts.
-    pub fn highway_entry_cell() -> Cell {
-        Cell::new(0, MAP_CELLS / 2)
+    pub fn highway_entry_cell(&self) -> Cell {
+        self.map.highway_entry_cell()
     }
 
     /// Validate `cmd` and report its cost and affected cells, without
@@ -360,6 +399,11 @@ impl World {
             traffic::tick(self);
         }
         {
+            // Line vehicles at stops and leaving the depot, people giving up.
+            let _p = span("step.transit");
+            crate::transit::tick(self);
+        }
+        {
             let _p = span("step.walk");
             crate::walk::tick(self);
         }
@@ -458,6 +502,7 @@ impl World {
         crate::people::check(self)?;
         // Every car in one place, never two on a space.
         crate::parking::check(self)?;
+        crate::transit::check(self)?;
         for (cid, c) in self.citizens.iter() {
             if let Location::Travelling(j) = &c.location
                 && j.mode == crate::citizens::TravelMode::Passenger
@@ -535,6 +580,23 @@ impl World {
     pub fn check_invariants(&self) -> Result<(), String> {
         self.roads.validate()?;
         crate::zoning::check(self)
+    }
+
+    /// Check that the state kept up to date where edits changed it (rather
+    /// than made again after each) is what making it again gives: the kerb
+    /// spaces, lot spaces and occupancy, the land on connected roads, the
+    /// walking network. For tests; costly.
+    pub fn check_derived(&self) -> Result<(), String> {
+        crate::parking::check_index(self)?;
+        self.cache.check_zoning(&self.zoning)?;
+        crate::drive::check_tables(self)?;
+        crate::spatial::check_buildings(self)?;
+        crate::services::check_networks(self)?;
+        let net = &self.walking.net;
+        if net.is_built() && net.roads_version == self.versions.roads {
+            net.same_as(&crate::walk::build(self, &net.squares))?;
+        }
+        Ok(())
     }
 
     /// The world-grid cell `c` as zoning sees it (for tools and tests).

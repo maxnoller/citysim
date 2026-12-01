@@ -61,6 +61,7 @@ mod services;
 mod signals;
 mod time;
 mod traffic;
+mod transit;
 
 pub use civic::*;
 pub use day::*;
@@ -81,3 +82,4 @@ pub use services::*;
 pub use signals::*;
 pub use time::*;
 pub use traffic::*;
+pub use transit::*;

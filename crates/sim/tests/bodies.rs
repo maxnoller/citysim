@@ -106,3 +106,46 @@ fn vehicle_bodies_never_overlap_in_grown_cities() {
         );
     }
 }
+
+/// A body leaving a junction box does not jump (#28): while its tail is
+/// still in the box it stays on the way the vehicle came (the movement it
+/// just left), so from the last tick in the box to the first on the lane
+/// the body turns no more than it does from tick to tick on its way. Round
+/// rings, where lorries leave on a tight curve, through the evening rush.
+#[test]
+fn a_body_leaving_a_box_keeps_its_tail_on_the_way_it_came() {
+    let mut w = World::new(2);
+    scenarios::prebuilt(&mut w, |w| {
+        scenarios::rings(w);
+    });
+    let start = 2 * DAY + 16 * HOUR - balance::START_TICK_OF_DAY as u64;
+    while w.time.tick < start {
+        w.step();
+    }
+    let mut last: std::collections::HashMap<VehicleId, ([f32; 2], bool)> = Default::default();
+    let (mut exits, mut worst_exit, mut worst_box) = (0u32, 0.0f32, 0.0f32);
+    while w.time.tick < start + HOUR {
+        w.step();
+        let mut now = std::collections::HashMap::new();
+        for (id, v) in w.vehicles.iter() {
+            let (_, d) = drive::body_pose(&w, id, v);
+            if let Some(&(pd, in_box)) = last.get(&id) {
+                let turn = libm::acosf((pd[0] * d[0] + pd[1] * d[1]).clamp(-1.0, 1.0)).to_degrees();
+                if in_box && v.junction.is_none() {
+                    exits += 1;
+                    worst_exit = worst_exit.max(turn);
+                } else if in_box {
+                    worst_box = worst_box.max(turn);
+                }
+            }
+            now.insert(id, (d, v.junction.is_some()));
+        }
+        last = now;
+    }
+    eprintln!("{exits} box exits, the body turned at most {worst_exit:.1} deg leaving, {worst_box:.1} deg in a box");
+    assert!(exits > 150, "{exits} exits");
+    assert!(
+        worst_exit <= worst_box.max(3.0),
+        "{worst_exit:.1} deg leaving a box, {worst_box:.1} in one"
+    );
+}

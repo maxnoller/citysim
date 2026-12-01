@@ -23,6 +23,13 @@ pub fn money(v: i64) -> String {
     }
 }
 
+/// Cents as "$1.50".
+pub fn cents(c: i64) -> String {
+    let sign = if c < 0 { "\u{2212}" } else { "" };
+    let c = c.unsigned_abs();
+    format!("{sign}${}.{:02}", group(c / 100), c % 100)
+}
+
 /// "+$1,234" / "−$1,234" / "$0".
 pub fn signed_money(v: i64) -> String {
     match v {

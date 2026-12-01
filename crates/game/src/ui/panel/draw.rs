@@ -191,6 +191,12 @@ pub(super) fn action_of(t: Target) -> UiAction {
         Target::Place(b) => UiAction::Place(b),
         Target::Vehicle(v) => UiAction::Vehicle(v),
         Target::Funding(b, step) => UiAction::Funding(b, step),
+        Target::Line(l) => UiAction::Line(l),
+        Target::Stop(s) => UiAction::Stop(s),
+        Target::LineSet(l, k, d) => UiAction::LineSet(l, k, d),
+        Target::LineEdit(l) => UiAction::LineEdit(l),
+        Target::LineRemove(l) => UiAction::LineRemove(l),
+        Target::StopBay(s) => UiAction::StopBay(s),
     }
 }
 
@@ -202,6 +208,8 @@ pub(super) fn kind_icon(k: SheetKind) -> char {
         SheetKind::Vehicle => icon::CAR,
         SheetKind::Road => icon::ROAD,
         SheetKind::Junction => icon::WAYPOINTS,
+        SheetKind::Line | SheetKind::Bus => icon::BUS,
+        SheetKind::Stop => icon::SIGNPOST,
         SheetKind::Facility(f) => icon::facility(f),
         SheetKind::ServiceVehicle(s) => icon::service_vehicle(s),
     }

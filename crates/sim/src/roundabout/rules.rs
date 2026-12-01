@@ -156,7 +156,19 @@ pub(crate) fn may_enter(
                 };
                 let lo = y.d + y.speed * (t - balance::RING_SAFETY_S).max(0.0) - 1.0;
                 let hi = y.d + y.speed * (t + balance::RING_SAFETY_S) + 1.0;
+                // Its body moves no further than its way along the path
+                // (with a margin for the path's curvature): points too near
+                // where it is now to come within 8 m of this one's body are
+                // skipped (on the same half-metre steps).
+                let far = geom::dist(y.pos, c);
+                if far > 10.0 + 1.5 * (hi - y.d).max(0.0) {
+                    continue;
+                }
                 let mut u = lo.max(y.d);
+                let from = y.d + (far - 10.0) / 1.5;
+                if from > u {
+                    u += 0.5 * ((from - u) / 0.5).floor();
+                }
                 while u <= hi {
                     let (q, e) = my.chord_at(u, y.half);
                     let d = geom::sub(q, c);
@@ -258,24 +270,40 @@ pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: 
     let n = cars.len();
     let look = balance::RING_LOOKAHEAD_M
         .min(0.45 * std::f32::consts::TAU * ring.dims.lane_radius(ring.dims.lanes.saturating_sub(1)));
+    // Each car's body ahead of it, from just ahead of the car to `look`
+    // beyond, straight on past the end of its path (onto its exit lane):
+    // its first sample and the chords (worked out once, for every other car).
+    type Chord = ([f32; 2], [f32; 2]);
+    let bodies: Vec<(usize, Vec<Chord>)> = cars
+        .iter()
+        .map(|x| {
+            let start = (x.d.max(0.0) / SAMPLE_M).round() as usize + 1;
+            let Some(mx) = j.movements.get(x.movement).filter(|m| m.ring_path().is_some()) else {
+                return (start, Vec::new());
+            };
+            let near = cars
+                .iter()
+                .any(|y| !std::ptr::eq(x, y) && geom::dist(x.pos, y.pos) <= look + 8.0);
+            if !near {
+                return (start, Vec::new());
+            }
+            let steps = (look / SAMPLE_M) as usize;
+            (
+                start,
+                (start..start + steps)
+                    .map(|k| mx.chord_at(k as f32 * SAMPLE_M, x.half))
+                    .collect(),
+            )
+        })
+        .collect();
     // How far car `xi` may go before touching car `yi` with margins
     // `ahead` / `side`.
     let hit = |xi: usize, yi: usize, ahead: f32, side: f32| -> f32 {
         let (x, y) = (&cars[xi], &cars[yi]);
-        let Some(px) = j.movements.get(x.movement).and_then(|m| m.ring_path()) else {
-            return f32::INFINITY;
-        };
-        // From just ahead of the car to `look` beyond, straight on past
-        // the end of its path (onto its exit lane): its body there.
-        let Some(mx) = j.movements.get(x.movement) else {
-            return f32::INFINITY;
-        };
-        let start = (x.d.max(0.0) / SAMPLE_M).round() as usize + 1;
-        let steps = (look / SAMPLE_M) as usize;
-        let _ = px;
-        (start..start + steps)
-            .find(|&k| {
-                let (c, d) = mx.chord_at(k as f32 * SAMPLE_M, x.half);
+        let (start, chords) = &bodies[xi];
+        chords
+            .iter()
+            .position(|&(c, d)| {
                 // A car behind this one (its centre behind this one's rear
                 // at that point) is not in the way.
                 if geom::dot(geom::sub(y.pos, c), d) < -x.half && geom::dot(y.dir, d) > 0.0 {
@@ -292,7 +320,7 @@ pub(crate) fn free_ahead(ring: &Ring, j: &crate::junction::JunctionState, cars: 
                     (y.pos, y.dir, y.half, y.half_w),
                 )
             })
-            .map_or(f32::INFINITY, |k| ((k - 1) as f32 * SAMPLE_M - x.d).max(0.0))
+            .map_or(f32::INFINITY, |i| ((start + i - 1) as f32 * SAMPLE_M - x.d).max(0.0))
     };
     // Every car in the way of every car: (free distance, which).
     let mut ways: Vec<Vec<(f32, usize)>> = vec![Vec::new(); n];

@@ -6,7 +6,7 @@
 use crate::command::{CommandError, NodeChange, PieceChange, PlannedNode, PlannedPiece};
 use crate::curve::{self, Curve};
 use crate::roads::{NodeId, RoadKind, RoadNetwork, SegmentId};
-use crate::{BuildingId, MAP_SIZE_M, World, balance, geom};
+use crate::{BuildingId, World, balance, geom};
 
 mod clear;
 mod distance;
@@ -118,10 +118,6 @@ pub(crate) fn price(m: f32, per_cell: i64) -> i64 {
     (m as f64 * per_cell as f64 / crate::CELL_SIZE as f64).round() as i64
 }
 
-fn in_map(p: [f32; 2]) -> bool {
-    (0.0..MAP_SIZE_M).contains(&p[0]) && (0.0..MAP_SIZE_M).contains(&p[1])
-}
-
 /// Plan a road of `kind` along `curve`. `clear`: buildings in its way that
 /// give way to roads are taken down with it (`RoadPlan::clears`) instead
 /// of refusing it.
@@ -189,7 +185,7 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
     }
     curve = curve.with_ends(snapped[0], snapped[1]);
     let flat = curve.flatten(0.1);
-    if let Some(&p) = flat.iter().find(|&&p| !in_map(p)) {
+    if let Some(&p) = flat.iter().find(|&&p| !world.map.contains_pos(p)) {
         return Err(CommandError::OffMap { at: p });
     }
     let len = curve.length();
@@ -497,11 +493,17 @@ pub(crate) fn plan_road(world: &World, curve: Curve, kind: RoadKind, clear: bool
                 min_angle = min_angle.min(angle_deg(a, b));
             }
         }
-        if min_angle < balance::MIN_ARM_ANGLE_DEG {
+        // A ramp joins the highway at a shallow angle (#115).
+        let min_allowed = if kind.is_ramp() {
+            balance::RAMP_MIN_ANGLE_DEG
+        } else {
+            balance::MIN_ARM_ANGLE_DEG
+        };
+        if min_angle < min_allowed {
             return Err(CommandError::SharpAngle {
                 at: st.pos,
                 degrees: min_angle,
-                min: balance::MIN_ARM_ANGLE_DEG,
+                min: min_allowed,
             });
         }
         if st.node != StopNode::New {

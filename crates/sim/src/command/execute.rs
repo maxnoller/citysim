@@ -115,6 +115,7 @@ pub(crate) fn execute(world: &mut World, plan: Plan) -> Outcome {
         Plan::Place(p) => {
             crate::services::place(world, &p);
         }
+        Plan::Transit(t) => crate::transit::execute(world, t),
         Plan::Funding { building, percent } => {
             if let Some(b) = world.buildings.get_mut(building)
                 && let Some(p) = b.placed.as_mut()

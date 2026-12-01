@@ -207,16 +207,16 @@ fn loudest(world: &World, spot: [f32; 2]) -> String {
             continue;
         }
         let name = match seg.kind {
-            RoadKind::Highway => "the highway",
+            RoadKind::Highway | RoadKind::Ramp => "the highway",
             RoadKind::Avenue => "the avenue",
             RoadKind::Pedestrian => "the pedestrian street",
             RoadKind::Street | RoadKind::Narrow => "the street",
         };
         consider(f.at(Layer::NoiseDay, at) - d * balance::NOISE_DB_PER_M, name);
     }
-    let ix = crate::spatial::buildings(world);
     let mut slots = Vec::new();
-    ix.query(
+    crate::spatial::buildings_near(
+        world,
         [spot[0] - NEAR_M, spot[1] - NEAR_M],
         [spot[0] + NEAR_M, spot[1] + NEAR_M],
         &mut slots,
