@@ -460,12 +460,11 @@ fn arrive(world: &mut World, id: u32, stage: RoundStage) {
             for x in area {
                 collect(world, id, x);
             }
-            if let Some(s) = s {
-                if let Some(p) = street_point(world, s)
-                    && let Some(r) = world.services.waste.rounds.get_mut(&id)
-                {
-                    r.at = p;
-                }
+            if let Some(s) = s
+                && let Some(p) = street_point(world, s)
+                && let Some(r) = world.services.waste.rounds.get_mut(&id)
+            {
+                r.at = p;
             }
             if let Some(r) = world.services.waste.rounds.get_mut(&id) {
                 r.stage = RoundStage::Collecting {

@@ -314,10 +314,12 @@ pub fn keep_waste(w: &mut World, reserve: i64) -> u32 {
         .filter(|(_, b)| b.placed.is_some_and(|p| p.facility == Facility::Landfill))
         .any(|(id, _)| services::waste::fill_share(w, id) < 0.85);
     let f = Facility::Landfill;
-    if !room && pop >= 1_000 && w.economy.money >= f.spec().price + reserve.min(URGENT_RESERVE) {
-        if matches!(place_toward(w, f, 0.6), Ok(true)) {
-            placed += 1;
-        }
+    if !room
+        && pop >= 1_000
+        && w.economy.money >= f.spec().price + reserve.min(URGENT_RESERVE)
+        && matches!(place_toward(w, f, 0.6), Ok(true))
+    {
+        placed += 1;
     }
     // Depots by reach.
     let f = Facility::WasteDepot;
@@ -367,10 +369,12 @@ pub fn keep_waste(w: &mut World, reserve: i64) -> u32 {
     }
     // Less to bury, then less to bury at all.
     for (f, from) in [(Facility::RecyclingYard, 4_000), (Facility::Incinerator, 9_000)] {
-        if pop >= from.max(f.spec().unlock) && count(w, f) == 0 && w.economy.money >= f.spec().price + 4 * reserve {
-            if matches!(place_toward(w, f, 0.6), Ok(true)) {
-                placed += 1;
-            }
+        if pop >= from.max(f.spec().unlock)
+            && count(w, f) == 0
+            && w.economy.money >= f.spec().price + 4 * reserve
+            && matches!(place_toward(w, f, 0.6), Ok(true))
+        {
+            placed += 1;
         }
     }
     placed
