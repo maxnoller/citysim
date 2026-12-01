@@ -86,7 +86,7 @@ pub(crate) fn pos_of(world: &World, b: Option<BuildingId>) -> [f32; 2] {
             .roads
             .entry
             .and_then(|e| world.roads.nodes.get(e))
-            .map_or([0.0, crate::MAP_SIZE_M / 2.0], |n| n.pos),
+            .map_or([0.0, world.map.size_m() / 2.0], |n| n.pos),
     }
 }
 

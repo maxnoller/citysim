@@ -49,7 +49,6 @@ pub use walkers::*;
 const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
 /// Spatial buckets of pavement edges (door snapping), metres.
 const BUCKET_M: f32 = 32.0;
-const BUCKETS: i32 = (crate::MAP_SIZE_M / BUCKET_M) as i32;
 
 // ------------------------------------------------------------ walkers ----
 

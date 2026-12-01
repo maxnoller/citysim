@@ -474,7 +474,8 @@ fn a_strip_without_a_column_is_refused() {
         match World::load(&bad.save()) {
             Err(LoadError::Corrupt(c)) => {
                 assert_eq!(c.kind, save::Damage::Zoning, "{c}");
-                assert_eq!(c.part, save::SavePart::Extension(save::EXTENSION_VERSION), "{c}");
+                // (A save of the standard map writes block 19.)
+                assert_eq!(c.part, save::SavePart::Extension(19), "{c}");
             }
             other => panic!("{frames} frames: {:?}", other.map(|_| ())),
         }
@@ -486,4 +487,44 @@ fn a_strip_without_a_column_is_refused() {
     assert!(matches!(World::load(&bad.save()), Err(LoadError::Corrupt(_))));
     // And the undamaged town loads as it was.
     assert!(World::load(&w.save()).unwrap() == w);
+}
+
+/// A save of a larger map (block 20) loads as the world it was; a damaged
+/// map size, or the block cut short, is refused, never a panic.
+#[test]
+fn a_larger_map_loads_and_its_size_is_checked() {
+    use citysim_sim::MapSize;
+    let map = MapSize::new(512).unwrap();
+    let mut w = World::new_on(7, map);
+    w.economy.money = i64::MAX / 4;
+    // A road on the half of the map the standard map does not reach.
+    let e = w.highway_entry_cell();
+    assert!(
+        w.apply(Command::BuildRoad {
+            from: e.offset(11, 0),
+            to: e.offset(11, 0).offset(400, 0),
+            kind: RoadKind::Street,
+        })
+        .is_ok()
+    );
+    for _ in 0..200 {
+        w.step();
+    }
+    let bytes = w.save();
+    let back = World::load(&bytes).expect("a larger map loads");
+    assert_eq!(back.map, map);
+    assert_eq!(back, w);
+    assert_eq!(back.save(), bytes);
+    // The map size is the block's last field: written as something no build
+    // makes, the save is refused.
+    let end = bytes.len();
+    for bad in [[0x80u8, 0x02], [0x01, 0x00]] {
+        let mut b = bytes.clone();
+        // (postcard writes 512 as a zigzag varint: two bytes at the end.)
+        b[end - 2..].copy_from_slice(&bad);
+        assert!(World::load(&b).is_err(), "map size bytes {bad:?}");
+    }
+    for cut in [1, 2, 5, 40] {
+        assert!(World::load(&bytes[..end - cut]).is_err() || cut > end);
+    }
 }

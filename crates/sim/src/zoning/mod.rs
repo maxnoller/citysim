@@ -730,7 +730,7 @@ pub(crate) fn adopt_grid(world: &mut World, zones: &[(Cell, Zone)]) {
     }
     // Other lattices (diagonal roads) give way to the buildings.
     if world.zoning.lattices().nth(1).is_some() {
-        let doomed = crate::blocks::refresh_boxes(world, &[([0.0, 0.0], [crate::MAP_SIZE_M, crate::MAP_SIZE_M])]);
+        let doomed = crate::blocks::refresh_boxes(world, &[([0.0, 0.0], [world.map.size_m(), world.map.size_m()])]);
         if !doomed.is_empty() {
             crate::growth::remove_buildings(world, &doomed);
         }

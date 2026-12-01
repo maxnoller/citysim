@@ -46,7 +46,7 @@ fn fit_with(
     let dims = size.dims();
     let c = node.pos;
     let reserve = dims.reserve_r();
-    let map = crate::MAP_CELLS as f32 * crate::CELL_SIZE;
+    let map = roads.map.size_m();
     if c[0] - reserve < 0.0 || c[1] - reserve < 0.0 || c[0] + reserve > map || c[1] + reserve > map {
         return Err(RingProblem::OffMap);
     }

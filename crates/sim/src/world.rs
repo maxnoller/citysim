@@ -12,8 +12,8 @@ use crate::people::People;
 use crate::roads::RoadKind;
 use crate::traffic::TrafficState;
 use crate::{
-    Building, BuildingId, Demand, Economy, Household, HouseholdId, MAP_CELLS, Rng, RoadNetwork, SimTime, Stats,
-    Vehicle, VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
+    Building, BuildingId, Demand, Economy, Household, HouseholdId, MapSize, Rng, RoadNetwork, SimTime, Stats, Vehicle,
+    VehicleId, balance, demand, economy, growth, households, save, stats, traffic,
 };
 
 /// Change counters. Each is bumped whenever that part of the state changes,
@@ -82,6 +82,10 @@ pub struct World {
     /// 16).
     #[serde(skip)]
     pub services: crate::services::Services,
+    /// The map's size (travels in save extension block 20; the standard map
+    /// for every save before it). Set when the world is made, never changed.
+    #[serde(skip)]
+    pub map: MapSize,
     /// Lazily rebuilt indices derived from the state above. Not saved,
     /// ignored by `==`.
     #[serde(skip)]
@@ -93,6 +97,12 @@ impl World {
     /// west edge (cells `(0, 128)..=(11, 128)`); its outer node is
     /// `roads.entry`.
     pub fn new(seed: u64) -> World {
+        World::new_on(seed, MapSize::STANDARD)
+    }
+
+    /// [`World::new`] on a map of size `map` (the highway enters at the
+    /// middle of its west edge).
+    pub fn new_on(seed: u64, map: MapSize) -> World {
         let mut world = World {
             seed,
             rng: Rng::new(seed),
@@ -114,9 +124,11 @@ impl World {
             parking: Default::default(),
             fields: Default::default(),
             services: Default::default(),
+            map,
             cache: Derived::default(),
         };
-        let start = World::highway_entry_cell();
+        world.set_map(map);
+        let start = world.highway_entry_cell();
         let end = start.offset(balance::HIGHWAY_STUB_CELLS - 1, 0);
         let a = world.roads.add_node(start.center());
         let b = world.roads.add_node(end.center());
@@ -193,7 +205,7 @@ impl World {
     /// result on the copy are what they would be on this world. A field that
     /// commands start to read must be copied here too.
     pub fn command_scratch(&self) -> World {
-        let mut w = World::new(self.seed);
+        let mut w = World::new_on(self.seed, self.map);
         w.roads = self.roads.clone();
         w.zoning = self.zoning.clone();
         w.buildings = self.buildings.clone();
@@ -223,9 +235,18 @@ impl World {
         w
     }
 
+    /// Make the world's map `map` everywhere it is kept (a new world, a
+    /// load before anything is checked).
+    pub(crate) fn set_map(&mut self, map: MapSize) {
+        self.map = map;
+        self.roads.map = map;
+        self.fields.map = map;
+        self.cache.map = map;
+    }
+
     /// Map-edge cell where the highway stub starts.
-    pub fn highway_entry_cell() -> Cell {
-        Cell::new(0, MAP_CELLS / 2)
+    pub fn highway_entry_cell(&self) -> Cell {
+        self.map.highway_entry_cell()
     }
 
     /// Validate `cmd` and report its cost and affected cells, without

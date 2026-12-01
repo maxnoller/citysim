@@ -34,8 +34,8 @@ pub(crate) struct BlockIndex {
 }
 
 impl BlockIndex {
-    pub(crate) fn new(z: &Zoning) -> BlockIndex {
-        let mut tiles = Tiles::new();
+    pub(crate) fn new(z: &Zoning, map: crate::MapSize) -> BlockIndex {
+        let mut tiles = Tiles::new(map);
         let mut bounds = Vec::with_capacity(z.blocks.len());
         for (k, b) in z.blocks.iter().enumerate() {
             let (lo, hi) = block_bounds(z, b);

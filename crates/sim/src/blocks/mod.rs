@@ -13,7 +13,7 @@ use crate::curve::{self, Curve, right_of, unit};
 use crate::faces::{self, Half, Plan};
 use crate::roads::{RoadNetwork, SegmentId};
 use crate::zoning::{Block, Blocked, CellRef, Lattice, LatticeId, Side, Strip, Zoning, facing_bit};
-use crate::{BuildingId, CELL_SIZE, Facing, MAP_SIZE_M, World, balance, geom};
+use crate::{BuildingId, CELL_SIZE, Facing, World, balance, geom};
 
 mod grids;
 mod index;
@@ -38,7 +38,6 @@ pub(crate) const REFRESH_REACH_M: f32 = 2.0 * crate::CELL_SIZE + TILE;
 /// Tiles kept beyond each map edge (blocks of roads along the edge reach
 /// off the map).
 const BORDER: i64 = 3;
-const TILES: usize = (MAP_SIZE_M / TILE) as usize + 2 * BORDER as usize;
 /// Cells are shrunk by this much per side before overlap tests (touching
 /// or rounding-level overlaps do not count).
 const SHRINK: f32 = 0.5;

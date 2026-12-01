@@ -15,7 +15,7 @@ use crate::idmap::key_index;
 use crate::path::PathScratch;
 use crate::roads::{NodeId, RoadNetwork, SegmentId};
 use crate::zoning::{CellRef, Zone, Zoning};
-use crate::{CELL_SIZE, MAP_CELLS, balance};
+use crate::{CELL_SIZE, MapSize, balance};
 
 /// A point on the road network: `from_a` metres along `segment` from its
 /// `a` node.
@@ -71,13 +71,15 @@ pub(crate) struct Derived {
     /// Segments whose `a` node, kind or connection to the entry changed
     /// since the connected land last looked (`ensure_roads`).
     roads_dirty: Vec<SegmentId>,
-    /// Cell -> segments passing through it (CSR layout over all map cells).
-    cell_start: Vec<u32>,
-    cell_segs: Vec<SegmentId>,
+    /// The map these indices are made for (the world's size).
+    pub(crate) map: MapSize,
+    /// Cell -> segments passing through it, in slot order: only cells with
+    /// a road have a list (a road edit moves only the changed segments).
+    cell_segs: std::collections::HashMap<u32, Vec<SegmentId>>,
     /// The cells each segment slot's 2 m samples fall in (sorted, without
-    /// repeats), for the curve they were taken from: a road edit samples
-    /// only the segments it changed.
-    seg_cells: Vec<Option<(crate::Curve, Vec<u32>)>>,
+    /// repeats), for the segment and curve they were taken from: a road
+    /// edit samples only the segments it changed.
+    seg_cells: Vec<Option<(SegmentId, crate::Curve, Vec<u32>)>>,
     /// By node slot: in the same connected piece of road as the entry.
     node_connected: Vec<bool>,
     /// By segment slot: its `a` node.
@@ -218,8 +220,8 @@ impl fmt::Debug for Derived {
     }
 }
 
-fn cell_index(c: Cell) -> Option<usize> {
-    c.in_bounds().then(|| (c.y * MAP_CELLS + c.x) as usize)
+fn cell_index(map: MapSize, c: Cell) -> Option<usize> {
+    c.in_map(map).then(|| (c.y * map.cells() + c.x) as usize)
 }
 
 pub(crate) fn zone_index(z: Zone) -> usize {
@@ -245,7 +247,7 @@ impl Derived {
             return;
         }
         self.roads_key = Some(key);
-        let ncells = (MAP_CELLS * MAP_CELLS) as usize;
+        let map = self.map;
 
         // Connectivity from the entry (BFS over nodes).
         let was_connected = std::mem::take(&mut self.node_connected);
@@ -266,52 +268,45 @@ impl Derived {
         }
 
         // Cell index: sample each segment every 2 m (again only where its
-        // curve changed), then list each cell's segments in slot order.
+        // curve changed); a changed segment leaves its old cells' lists and
+        // joins its new ones at its slot's place.
         self.seg_cells.resize(roads.segments.slot_count(), None);
         for (k, cached) in self.seg_cells.iter_mut().enumerate() {
-            let live = roads.segments.key_at(k).and_then(|s| roads.segments.get(s));
-            match (live, &*cached) {
-                (Some(seg), Some((curve, _))) if *curve == seg.curve => {}
-                (Some(seg), _) => {
-                    let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
-                    let mut cells: Vec<u32> = (0..=steps)
-                        .filter_map(|k| {
-                            let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
-                            cell_index(Cell::from_pos(p)).map(|i| i as u32)
-                        })
-                        .collect();
-                    cells.sort_unstable();
-                    cells.dedup();
-                    *cached = Some((seg.curve, cells));
-                }
-                (None, _) => *cached = None,
+            let live = roads.segments.key_at(k).and_then(|s| Some((s, roads.segments.get(s)?)));
+            if let (Some((id, seg)), Some((was, curve, _))) = (live, &*cached)
+                && *was == id
+                && *curve == seg.curve
+            {
+                continue;
             }
-        }
-        self.cell_start.clear();
-        self.cell_start.resize(ncells + 2, 0);
-        for (_, cells) in self.seg_cells.iter().flatten() {
-            for &i in cells {
-                self.cell_start[i as usize + 2] += 1;
-            }
-        }
-        for i in 0..ncells {
-            self.cell_start[i + 2] += self.cell_start[i + 1];
-        }
-        // Filled in slot order, so each cell's list is ascending as a
-        // sorted list of (cell, segment) pairs would be.
-        self.cell_segs.clear();
-        self.cell_segs
-            .resize(self.cell_start[ncells + 1] as usize, SegmentId::default());
-        for (s, _) in roads.segments.iter() {
-            if let Some((_, cells)) = &self.seg_cells[key_index(s)] {
-                for &i in cells {
-                    let at = &mut self.cell_start[i as usize + 1];
-                    self.cell_segs[*at as usize] = s;
-                    *at += 1;
+            if let Some((was, _, cells)) = cached.take() {
+                for i in cells {
+                    if let Some(v) = self.cell_segs.get_mut(&i) {
+                        v.retain(|&x| x != was);
+                        if v.is_empty() {
+                            self.cell_segs.remove(&i);
+                        }
+                    }
                 }
             }
+            if let Some((id, seg)) = live {
+                let steps = (seg.length / 2.0).ceil().max(1.0) as usize;
+                let mut cells: Vec<u32> = (0..=steps)
+                    .filter_map(|k| {
+                        let p = seg.pose(seg.length * k as f32 / steps as f32, 0.0).pos;
+                        cell_index(map, Cell::from_pos(p)).map(|i| i as u32)
+                    })
+                    .collect();
+                cells.sort_unstable();
+                cells.dedup();
+                for &i in &cells {
+                    let v = self.cell_segs.entry(i).or_default();
+                    let at = v.partition_point(|&x| key_index(x) < k);
+                    v.insert(at, id);
+                }
+                *cached = Some((id, seg.curve, cells));
+            }
         }
-        self.cell_start.truncate(ncells + 1);
 
         // What each segment slot's connected land depends on: noted where it
         // changed (`ensure_zoning` looks at those segments again).
@@ -343,11 +338,9 @@ impl Derived {
 
     /// Segments passing through cell `c`. Requires `ensure_roads`.
     pub fn segments_in(&self, c: Cell) -> &[SegmentId] {
-        match cell_index(c) {
-            Some(i) if i + 1 < self.cell_start.len() => {
-                &self.cell_segs[self.cell_start[i] as usize..self.cell_start[i + 1] as usize]
-            }
-            _ => &[],
+        match cell_index(self.map, c) {
+            Some(i) => self.cell_segs.get(&(i as u32)).map_or(&[], Vec::as_slice),
+            None => &[],
         }
     }
 
@@ -360,7 +353,7 @@ impl Derived {
     /// entry. Requires `ensure_roads`.
     pub fn access_near(&self, roads: &RoadNetwork, pos: [f32; 2]) -> Option<Access> {
         // Nothing to find far off the map (a damaged save's positions).
-        let m = crate::MAP_SIZE_M * 2.0;
+        let m = self.map.size_m() * 2.0;
         if !pos.iter().all(|v| v.is_finite() && (-m..=m).contains(v)) {
             return None;
         }
@@ -449,6 +442,8 @@ impl Derived {
         self.block_log.clear();
         self.roads_dirty.clear();
         self.zoning_key = Some(key);
+        // (Counted for another map: everything again.)
+        let dirty = dirty.filter(|_| self.conn.map() == self.map);
         match dirty {
             Some(segs) => {
                 for s in segs {
@@ -457,7 +452,7 @@ impl Derived {
                 }
             }
             None => {
-                self.conn.clear();
+                self.conn.clear(self.map);
                 let mut by_seg: BTreeMap<SegmentId, Vec<crate::zoning::Block>> = BTreeMap::new();
                 for b in &zoning.blocks {
                     by_seg.entry(b.segment).or_default().push(b.clone());
@@ -615,7 +610,8 @@ impl Derived {
             return;
         }
         self.access_key = Some(key);
-        let n = ACCESS_TILES * ACCESS_TILES;
+        let tiles = access_tiles(self.map);
+        let n = tiles * tiles;
         let tile_m = (ACCESS_TILE as f32) * CELL_SIZE;
         const FAR: f32 = 1.0e7;
         self.access_shop.clear();
@@ -628,10 +624,10 @@ impl Derived {
             }
             let c = Cell::from_pos(rect_center(b.footprint));
             let (tx, ty) = (c.x / ACCESS_TILE, c.y / ACCESS_TILE);
-            if !(0..ACCESS_TILES as i32).contains(&tx) || !(0..ACCESS_TILES as i32).contains(&ty) {
+            if !(0..tiles as i32).contains(&tx) || !(0..tiles as i32).contains(&ty) {
                 continue;
             }
-            let i = ty as usize * ACCESS_TILES + tx as usize;
+            let i = ty as usize * tiles + tx as usize;
             self.access_shop[i] = 0.0;
             let venue = if b.level >= 2 {
                 0.0
@@ -641,7 +637,7 @@ impl Derived {
             self.access_venue[i] = self.access_venue[i].min(venue);
         }
         for f in [&mut self.access_shop, &mut self.access_venue] {
-            chamfer(f, ACCESS_TILES, tile_m);
+            chamfer(f, tiles, tile_m);
         }
     }
 
@@ -651,10 +647,11 @@ impl Derived {
         let Some(r) = r else { return (1.0e7, 1.0e7) };
         let c = Cell::from_pos(r.center);
         let (tx, ty) = (c.x / ACCESS_TILE, c.y / ACCESS_TILE);
-        if !(0..ACCESS_TILES as i32).contains(&tx) || !(0..ACCESS_TILES as i32).contains(&ty) {
+        let tiles = access_tiles(self.map);
+        if !(0..tiles as i32).contains(&tx) || !(0..tiles as i32).contains(&ty) {
             return (1.0e7, 1.0e7);
         }
-        let i = ty as usize * ACCESS_TILES + tx as usize;
+        let i = ty as usize * tiles + tx as usize;
         (
             self.access_shop.get(i).copied().unwrap_or(1.0e7),
             self.access_venue.get(i).copied().unwrap_or(1.0e7),
@@ -676,7 +673,10 @@ impl Derived {
 
 /// Cells per side of an access tile.
 const ACCESS_TILE: i32 = 4;
-const ACCESS_TILES: usize = (MAP_CELLS / ACCESS_TILE) as usize;
+/// Access tiles per side of a map.
+fn access_tiles(map: MapSize) -> usize {
+    (map.cells() / ACCESS_TILE) as usize
+}
 
 /// Two-pass chamfer distance transform (3-4 weights scaled to metres) over
 /// a square grid of `n` tiles of `tile_m` metres, in place.

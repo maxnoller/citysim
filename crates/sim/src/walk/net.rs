@@ -91,6 +91,8 @@ pub struct Edge {
 #[derive(Debug, Clone, Default)]
 pub struct WalkNet {
     pub roads_version: u64,
+    /// Buckets a side of `grid` (`BUCKET_M`, the map's size).
+    pub(crate) buckets: i32,
     /// By slot (free slots hold a point far away).
     pub(crate) points: Vec<[f32; 2]>,
     /// The order of each point slot (`u64::MAX`: free).
@@ -261,14 +263,14 @@ impl WalkNet {
     fn edge_buckets(&self, e: u32) -> Vec<usize> {
         let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
         for &p in &self.edges[e as usize].pts {
-            let b = bucket(p);
+            let b = bucket(self.buckets, p);
             lo = (lo.0.min(b.0), lo.1.min(b.1));
             hi = (hi.0.max(b.0), hi.1.max(b.1));
         }
         let mut out = Vec::new();
         for y in lo.1..=hi.1 {
             for x in lo.0..=hi.0 {
-                out.push((y * BUCKETS + x) as usize);
+                out.push((y * self.buckets + x) as usize);
             }
         }
         out
@@ -352,11 +354,12 @@ impl WalkNet {
     /// metres along it, point).
     pub fn snap(&self, p: [f32; 2], max: f32) -> Option<(u32, f32, [f32; 2])> {
         let r = (max / BUCKET_M).ceil() as i32;
-        let (bx, by) = bucket(p);
+        let n = self.buckets;
+        let (bx, by) = bucket(n, p);
         let mut best: Option<(f32, u32, f32, [f32; 2])> = None;
-        for y in (by - r).max(0)..=(by + r).min(BUCKETS - 1) {
-            for x in (bx - r).max(0)..=(bx + r).min(BUCKETS - 1) {
-                for &e in &self.grid[(y * BUCKETS + x) as usize] {
+        for y in (by - r).max(0)..=(by + r).min(n - 1) {
+            for x in (bx - r).max(0)..=(bx + r).min(n - 1) {
+                for &e in &self.grid[(y * n + x) as usize] {
                     // A lower bound from the edge's box (less a margin for
                     // rounding): an edge that cannot reach `max`, or come
                     // as near as the best so far, cannot win.
@@ -575,11 +578,16 @@ impl Route {
     }
 }
 
-pub(super) fn bucket(p: [f32; 2]) -> (i32, i32) {
+pub(super) fn bucket(n: i32, p: [f32; 2]) -> (i32, i32) {
     (
-        ((p[0] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
-        ((p[1] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
+        ((p[0] / BUCKET_M) as i32).clamp(0, n - 1),
+        ((p[1] / BUCKET_M) as i32).clamp(0, n - 1),
     )
+}
+
+/// Buckets a side of the walking network's grid on a map.
+pub(super) fn buckets_of(map: crate::MapSize) -> i32 {
+    (map.size_m() / BUCKET_M) as i32
 }
 
 /// Pavement width beside a road of this kind (0: none).
@@ -649,7 +657,8 @@ pub fn build(world: &World) -> WalkNet {
     let mut net = WalkNet {
         roads_version: world.versions.roads,
         built: true,
-        grid: vec![Vec::new(); (BUCKETS * BUCKETS) as usize],
+        buckets: buckets_of(world.map),
+        grid: vec![Vec::new(); (buckets_of(world.map) * buckets_of(world.map)) as usize],
         ..Default::default()
     };
     let roads = &world.roads;

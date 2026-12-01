@@ -14,17 +14,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::MAP_SIZE_M;
-
 const TILE: f32 = 32.0;
 /// Tiles kept beyond each map edge (things near the edge reach off it).
 const BORDER: i32 = 4;
-const TILES: i32 = (MAP_SIZE_M / TILE) as i32 + 2 * BORDER;
+/// Tiles a side, for the largest map: what lies further off any map lands
+/// on the border tiles. Only tiles with something in them are kept, so a
+/// smaller map pays for none of the rest; every query is followed by an
+/// exact test, so how far the tiles reach changes no answer.
+const TILES: i32 = (crate::MapSize::MAX_CELLS as f32 * crate::CELL_SIZE / TILE) as i32 + 2 * BORDER;
 
 /// Slots by tile (see the module docs).
 #[derive(Debug, Default)]
 pub(crate) struct TileIndex {
-    tiles: Vec<Vec<u32>>,
+    tiles: std::collections::HashMap<i32, Vec<u32>>,
 }
 
 fn tile_of(v: f32) -> i32 {
@@ -41,11 +43,11 @@ impl TileIndex {
     /// An index of `(slot, lo, hi)` boxes; slots must come in ascending
     /// order.
     pub(crate) fn new(items: impl IntoIterator<Item = (u32, [f32; 2], [f32; 2])>) -> TileIndex {
-        let mut tiles = vec![Vec::new(); (TILES * TILES) as usize];
+        let mut tiles: std::collections::HashMap<i32, Vec<u32>> = Default::default();
         for (slot, lo, hi) in items {
             for ty in tile_of(lo[1])..=tile_of(hi[1]) {
                 for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-                    tiles[(ty * TILES + tx) as usize].push(slot);
+                    tiles.entry(ty * TILES + tx).or_default().push(slot);
                 }
             }
         }
@@ -57,7 +59,9 @@ impl TileIndex {
         out.clear();
         for ty in tile_of(lo[1])..=tile_of(hi[1]) {
             for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-                out.extend_from_slice(&self.tiles[(ty * TILES + tx) as usize]);
+                if let Some(v) = self.tiles.get(&(ty * TILES + tx)) {
+                    out.extend_from_slice(v);
+                }
             }
         }
         out.sort_unstable();
@@ -119,8 +123,8 @@ pub(crate) struct BuildingIndex(Mutex<BuildingTiles>);
 #[derive(Debug, Clone, Default)]
 struct BuildingTiles {
     made: bool,
-    /// Each tile's slots, ascending.
-    tiles: Vec<Vec<u32>>,
+    /// Each tile's slots, ascending (tiles with none are not kept).
+    tiles: std::collections::HashMap<i32, Vec<u32>>,
     /// The tiles each slot is listed in.
     at: Vec<Option<(i32, i32, i32, i32)>>,
     /// Slots touched since.
@@ -165,9 +169,14 @@ impl BuildingTiles {
             self.listed -= 1;
             for ty in y0..=y1 {
                 for tx in x0..=x1 {
-                    let t = &mut self.tiles[(ty * TILES + tx) as usize];
-                    if let Ok(i) = t.binary_search(&slot) {
-                        t.remove(i);
+                    let k = ty * TILES + tx;
+                    if let Some(t) = self.tiles.get_mut(&k) {
+                        if let Ok(i) = t.binary_search(&slot) {
+                            t.remove(i);
+                        }
+                        if t.is_empty() {
+                            self.tiles.remove(&k);
+                        }
                     }
                 }
             }
@@ -178,7 +187,7 @@ impl BuildingTiles {
             let r = (tile_of(lo[0]), tile_of(lo[1]), tile_of(hi[0]), tile_of(hi[1]));
             for ty in r.1..=r.3 {
                 for tx in r.0..=r.2 {
-                    let t = &mut self.tiles[(ty * TILES + tx) as usize];
+                    let t = self.tiles.entry(ty * TILES + tx).or_default();
                     if let Err(i) = t.binary_search(&slot) {
                         t.insert(i, slot);
                     }
@@ -205,7 +214,7 @@ impl BuildingTiles {
         }
         if !self.made || self.listed != b.len() {
             self.made = true;
-            self.tiles = vec![Vec::new(); (TILES * TILES) as usize];
+            self.tiles = Default::default();
             self.at.clear();
             self.pending.clear();
             self.listed = 0;
@@ -225,7 +234,9 @@ pub(crate) fn buildings_near(world: &crate::World, lo: [f32; 2], hi: [f32; 2], o
     out.clear();
     for ty in tile_of(lo[1])..=tile_of(hi[1]) {
         for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-            out.extend_from_slice(&held.tiles[(ty * TILES + tx) as usize]);
+            if let Some(v) = held.tiles.get(&(ty * TILES + tx)) {
+                out.extend_from_slice(v);
+            }
         }
     }
     out.sort_unstable();
@@ -241,7 +252,9 @@ pub(crate) fn buildings_in(world: &crate::World, boxes: &[([f32; 2], [f32; 2])],
     for &(lo, hi) in boxes {
         for ty in tile_of(lo[1])..=tile_of(hi[1]) {
             for tx in tile_of(lo[0])..=tile_of(hi[0]) {
-                out.extend_from_slice(&held.tiles[(ty * TILES + tx) as usize]);
+                if let Some(v) = held.tiles.get(&(ty * TILES + tx)) {
+                    out.extend_from_slice(v);
+                }
             }
         }
     }

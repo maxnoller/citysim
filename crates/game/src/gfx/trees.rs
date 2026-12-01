@@ -709,7 +709,7 @@ fn rebuild_outside(
             let cells = (OUT_CHUNK / CELL_SIZE) as i32;
             for cy in c0y..c0y + cells {
                 for cx in c0x..c0x + cells {
-                    if Cell::new(cx, cy).in_bounds() {
+                    if Cell::new(cx, cy).in_map(sim.world.map) {
                         continue;
                     }
                     let centre = Vec2::new((cx as f32 + 0.5) * CELL_SIZE, (cy as f32 + 0.5) * CELL_SIZE);

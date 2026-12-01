@@ -24,7 +24,7 @@ pub struct LandShapes {
 impl LandShapes {
     pub fn new(world: &World) -> LandShapes {
         LandShapes {
-            idx: crate::blocks::BlockIndex::new(&world.zoning),
+            idx: crate::blocks::BlockIndex::new(&world.zoning, world.map),
         }
     }
 
@@ -41,7 +41,7 @@ pub fn cell_shapes(world: &World) -> BTreeMap<CellRef, Vec<[f32; 2]>> {
     if z.lattices().nth(1).is_none() {
         return out;
     }
-    let idx = crate::blocks::BlockIndex::new(z);
+    let idx = crate::blocks::BlockIndex::new(z, world.map);
     let mut scratch = Vec::new();
     for (c, x) in z.cells() {
         if x.usable()

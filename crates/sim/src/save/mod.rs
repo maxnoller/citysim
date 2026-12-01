@@ -71,7 +71,7 @@ pub const OLDEST_LOADABLE_VERSION: u32 = 3;
 /// again from the blocks, which a running town can differ from). 19:
 /// version 18 plus which roads keep the reserve of saves from before road
 /// widths (absent: all of them).
-pub const EXTENSION_VERSION: u32 = 19;
+pub const EXTENSION_VERSION: u32 = 20;
 
 /// Every field of a [`Budget`], including those its own serde skips.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -838,6 +838,43 @@ impl ExtensionV19 {
     }
 }
 
+/// Extension block, version 20: version 19 plus the map's size, cells a
+/// side (`World::map`). Written for maps larger than the standard one only
+/// (a save of the standard map keeps block 19, byte for byte); a save
+/// without it is of the standard map.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ExtensionV20 {
+    v19: ExtensionV19,
+    map_cells: i32,
+}
+
+impl ExtensionV20 {
+    pub(crate) fn of(w: &World) -> ExtensionV20 {
+        ExtensionV20 {
+            v19: ExtensionV19::of(w),
+            map_cells: w.map.cells(),
+        }
+    }
+}
+
+/// The map a save's extension block (`rest`, after the body) says, read
+/// before anything else is checked: the standard map without block 20.
+fn map_of(rest: &[u8]) -> Result<crate::MapSize, Corruption> {
+    let Ok((20u32, b)) = postcard::take_from_bytes::<u32>(rest) else {
+        return Ok(crate::MapSize::STANDARD);
+    };
+    let part = SavePart::Extension(20);
+    let e = postcard::from_bytes::<ExtensionV20>(b)
+        .map_err(|e| Corruption::new(part, Damage::Unreadable, e.to_string()))?;
+    crate::MapSize::new(e.map_cells).ok_or_else(|| {
+        Corruption::new(
+            part,
+            Damage::Roads,
+            format!("a map of {} cells a side, which no build makes", e.map_cells),
+        )
+    })
+}
+
 /// Everything of a block of version 17 (returns the walkers' block).
 fn restore_v17(mut e: ExtensionV17, w: &mut World, walk_redo: &mut Option<Vec<([f32; 2], [f32; 2])>>) -> ExtensionV6 {
     let v16 = std::mem::take(&mut e.v16);
@@ -960,7 +997,14 @@ pub(crate) fn save(world: &World) -> Vec<u8> {
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
     let body = postcard::to_stdvec(world).expect("World is always serialisable");
     out.extend_from_slice(&body);
-    let ext = postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(world))).expect("serialisable");
+    // The standard map writes block 19 as before (a save of it is the same
+    // bytes whichever build writes it); a larger map, block 20.
+    let ext = if world.map == crate::MapSize::STANDARD {
+        postcard::to_stdvec(&(19u32, ExtensionV19::of(world)))
+    } else {
+        postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(world)))
+    }
+    .expect("serialisable");
     out.extend_from_slice(&ext);
     out
 }
@@ -993,7 +1037,8 @@ pub fn save_with_extension(w: &World, format: u32, ext: u32) -> Vec<u8> {
         16 => postcard::to_stdvec(&(16u32, ExtensionV16::of(w))).ok(),
         17 => postcard::to_stdvec(&(17u32, ExtensionV17::of(w))).ok(),
         18 => postcard::to_stdvec(&(18u32, ExtensionV18::of(w))).ok(),
-        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV19::of(w))).ok(),
+        19 => postcard::to_stdvec(&(19u32, ExtensionV19::of(w))).ok(),
+        _ => postcard::to_stdvec(&(EXTENSION_VERSION, ExtensionV20::of(w))).ok(),
     };
     out.extend_from_slice(&block.unwrap_or_default());
     out
@@ -1113,8 +1158,10 @@ fn written_strips(rest: &[u8]) -> Option<Vec<(u16, crate::zoning::Strip)>> {
                 .v5
                 .v4
         }
-        18 | 19 => {
-            let e = if v == 19 {
+        18..=20 => {
+            let e = if v == 20 {
+                postcard::from_bytes::<ExtensionV20>(b).ok()?.v19.v18
+            } else if v == 19 {
                 postcard::from_bytes::<ExtensionV19>(b).ok()?.v18
             } else {
                 postcard::from_bytes::<ExtensionV18>(b).ok()?
@@ -1231,6 +1278,8 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
         _ => postcard::take_from_bytes(&bytes[8..]).map_err(corrupt)?,
     };
     drop(decode);
+    // The map's size first (block 20): every check below is against it.
+    world.set_map(map_of(rest)?);
     // Every road keeps the reserve of saves from before road widths unless
     // block 18 says otherwise.
     for seg in world.roads.segments.values_mut() {
@@ -1343,8 +1392,12 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
                 had_services = true;
                 grids = true;
             }
-            19 => {
-                let mut e = postcard::from_bytes::<ExtensionV19>(rest).map_err(bad)?;
+            19 | 20 => {
+                let mut e = if ext_version == 20 {
+                    postcard::from_bytes::<ExtensionV20>(rest).map_err(bad)?.v19
+                } else {
+                    postcard::from_bytes::<ExtensionV19>(rest).map_err(bad)?
+                };
                 let mut v18 = std::mem::take(&mut e.v18);
                 let v17 = std::mem::take(&mut v18.v17);
                 walking = Some(restore_v17(v17, &mut world, &mut walk_redo));
@@ -1357,6 +1410,9 @@ pub(crate) fn load_reporting(bytes: &[u8]) -> Result<(World, LoadReport), LoadEr
             _ => {}
         }
     }
+    // (What the blocks put back keeps the map too.)
+    let map = world.map;
+    world.set_map(map);
     if !classes {
         restore_classes(&mut world);
         report.classes_given = !world.vehicles.is_empty();
@@ -1540,15 +1596,19 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
         10 => {
             let e = postcard::from_bytes::<ExtensionV10>(bytes).map_err(read)?;
             growth_ok(e.v9.acc_mixed, part)?;
-            check::redo(&e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
+            check::redo(w, &e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
-        16..=19 => {
+        16..=20 => {
             let e = if version >= 17 {
                 let e = if version >= 18 {
-                    let e = if version == 19 {
-                        let e = postcard::from_bytes::<ExtensionV19>(bytes).map_err(read)?;
+                    let e = if version >= 19 {
+                        let e = if version == 20 {
+                            postcard::from_bytes::<ExtensionV20>(bytes).map_err(read)?.v19
+                        } else {
+                            postcard::from_bytes::<ExtensionV19>(bytes).map_err(read)?
+                        };
                         check::legacy_reserve(w, &e.legacy_reserve, part)?;
                         e.v18
                     } else {
@@ -1570,7 +1630,7 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             growth_ok(e.acc_houses, part)?;
             let e = e.v10;
             growth_ok(e.v9.acc_mixed, part)?;
-            check::redo(&e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
+            check::redo(w, &e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }
@@ -1587,7 +1647,7 @@ fn check_extension(w: &World, version: u32, bytes: &[u8], part: SavePart) -> Res
             growth_ok(e.acc_houses, part)?;
             let e = e.v10;
             growth_ok(e.v9.acc_mixed, part)?;
-            check::redo(&e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
+            check::redo(w, &e.walk_redo, &e.v9.v8.v7.v6.walkers, part)?;
             let e = e.v9.v8.v7;
             (e.v6.v5.v4.strips, e.rings, e.v6.walkers)
         }

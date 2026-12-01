@@ -86,8 +86,10 @@ pub fn auto_pitch(distance: f32) -> f32 {
 }
 
 /// Starting pose: looking at the inner end of the highway stub.
-pub fn start_pose() -> CameraPose {
-    let stub_end = World::highway_entry_cell().offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0);
+pub fn start_pose(map: citysim_sim::MapSize) -> CameraPose {
+    let stub_end = map
+        .highway_entry_cell()
+        .offset(citysim_sim::balance::HIGHWAY_STUB_CELLS - 1, 0);
     let distance = 300.0;
     CameraPose {
         focus: cell_center(stub_end, 0.0) + Vec3::new(60.0, 0.0, 0.0),
@@ -159,8 +161,8 @@ impl Plugin for CameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
-    let pose = start_pose();
+fn spawn_camera(mut commands: Commands, sim: Option<Res<SimWorld>>) {
+    let pose = start_pose(sim.map_or(citysim_sim::MapSize::STANDARD, |s| s.world.map));
     commands.spawn((
         Name::new("World camera"),
         WorldCamera,

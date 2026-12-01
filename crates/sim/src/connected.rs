@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::roads::SegmentId;
 use crate::zoning::{Block, CellRef, Zone};
-use crate::{LatticeId, MAP_CELLS, RoadKind};
+use crate::{LatticeId, MapSize, RoadKind};
 
 /// Cells along a piece's side.
 const PIECE: i32 = 64;
@@ -35,6 +35,8 @@ type FrontCounts = [u16; 7];
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConnectedLand {
+    /// The map's size (pieces per side follow it).
+    map: MapSize,
     /// Per piece: connected blocks over each world-lattice cell on the map.
     world: Vec<Option<Box<[u16]>>>,
     /// The other cells (other lattices, or off the map): connected blocks over each.
@@ -45,35 +47,45 @@ pub(crate) struct ConnectedLand {
     by_seg: BTreeMap<SegmentId, Contribution>,
 }
 
-fn pieces_per_side() -> i32 {
-    (MAP_CELLS + PIECE - 1) / PIECE
+fn pieces_per_side(map: MapSize) -> i32 {
+    (map.cells() + PIECE - 1) / PIECE
 }
 
 /// Piece and index within it of a world-lattice cell on the map.
-fn world_slot(c: CellRef) -> Option<(usize, usize)> {
-    if c.lattice != LatticeId::WORLD || !(0..MAP_CELLS).contains(&c.i) || !(0..MAP_CELLS).contains(&c.j) {
+fn world_slot(map: MapSize, c: CellRef) -> Option<(usize, usize)> {
+    let n = map.cells();
+    if c.lattice != LatticeId::WORLD || !(0..n).contains(&c.i) || !(0..n).contains(&c.j) {
         return None;
     }
-    let p = (c.j / PIECE * pieces_per_side() + c.i / PIECE) as usize;
+    let p = (c.j / PIECE * pieces_per_side(map) + c.i / PIECE) as usize;
     let k = ((c.j % PIECE) * PIECE + c.i % PIECE) as usize;
     Some((p, k))
 }
 
 impl ConnectedLand {
-    pub(crate) fn clear(&mut self) {
-        *self = ConnectedLand::default();
+    /// The map it counts on.
+    pub(crate) fn map(&self) -> MapSize {
+        self.map
+    }
+
+    /// Nothing counted, on a map of this size.
+    pub(crate) fn clear(&mut self, map: MapSize) {
+        *self = ConnectedLand {
+            map,
+            ..Default::default()
+        };
     }
 
     /// Count `c` in (`sign` 1) or out (-1).
     fn count(&mut self, c: &Contribution, sign: i32) {
         let zones = zones_of(c.kind);
-        let n = (pieces_per_side() * pieces_per_side()) as usize;
+        let n = (pieces_per_side(self.map) * pieces_per_side(self.map)) as usize;
         if self.world.len() < n {
             self.world.resize(n, None);
         }
         for b in &c.blocks {
             for cell in b.cells() {
-                match world_slot(cell) {
+                match world_slot(self.map, cell) {
                     Some((p, k)) => {
                         let piece = self.world[p].get_or_insert_with(|| vec![0u16; (PIECE * PIECE) as usize].into());
                         piece[k] = (piece[k] as i32 + sign) as u16;
@@ -119,7 +131,7 @@ impl ConnectedLand {
     }
 
     pub(crate) fn cell(&self, c: CellRef) -> bool {
-        match world_slot(c) {
+        match world_slot(self.map, c) {
             Some((p, k)) => self.world.get(p).and_then(|x| x.as_ref()).is_some_and(|x| x[k] > 0),
             None => self.other.contains_key(&c),
         }

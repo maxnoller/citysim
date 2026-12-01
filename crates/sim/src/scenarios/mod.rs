@@ -2,7 +2,11 @@
 //! `headless` example for balancing, and usable by dev tooling.
 //!
 //! The highway stub ends at cell `(11, 128)`. All layouts here grow east of
-//! it around the avenue `y = 128`.
+//! it around the avenue `y = 128`. On a larger map the highway enters at the
+//! middle of the west edge: the cell layouts ([`road`], [`zone`], the
+//! [`GridPlayer`]) are moved north-south with it ([`layout_offset`]); the
+//! towns drawn with curves ([`organic`], [`european`], [`rings`]) are made
+//! for the standard map only.
 
 mod rings;
 mod utilities;
@@ -13,8 +17,16 @@ pub use utilities::{
 
 use crate::{Cell, Command, RoadKind, World, Zone};
 
-fn c(x: i32, y: i32) -> Cell {
-    Cell::new(x, y)
+/// Cells the cell layouts lie further south on this world's map than on the
+/// standard map (they are laid out about the highway, which enters at the
+/// middle of the west edge): 0 on the standard map.
+pub fn layout_offset(w: &World) -> i32 {
+    (w.map.cells() - crate::MAP_CELLS) / 2
+}
+
+/// Cell `(x, y)` of a cell layout on this world's map.
+fn on(w: &World, x: i32, y: i32) -> Cell {
+    Cell::new(x, y + layout_offset(w))
 }
 
 /// Build a straight street; returns false if it failed (money, obstacles).
@@ -30,8 +42,8 @@ pub fn avenue(w: &mut World, a: (i32, i32), b: (i32, i32)) -> bool {
 /// Build a straight road of `kind`.
 pub fn road_of(w: &mut World, a: (i32, i32), b: (i32, i32), kind: RoadKind) -> bool {
     w.apply(Command::BuildRoad {
-        from: c(a.0, a.1),
-        to: c(b.0, b.1),
+        from: on(w, a.0, a.1),
+        to: on(w, b.0, b.1),
         kind,
     })
     .is_ok()
@@ -40,8 +52,8 @@ pub fn road_of(w: &mut World, a: (i32, i32), b: (i32, i32), kind: RoadKind) -> b
 /// Zone a rectangle (only eligible cells change).
 pub fn zone(w: &mut World, a: (i32, i32), b: (i32, i32), z: Zone) {
     let _ = w.apply(Command::SetZone {
-        min: c(a.0, a.1),
-        max: c(b.0, b.1),
+        min: on(w, a.0, a.1),
+        max: on(w, b.0, b.1),
         zone: Some(z),
     });
 }
@@ -95,8 +107,8 @@ pub fn two_districts(w: &mut World, grid: bool) {
         // both layouts have exactly the same zoning and the fix can be built.
         for x in (WEST_X + 10..=EAST_X).step_by(10) {
             let _ = w.apply(Command::SetZone {
-                min: c(x, NORTH_RIBS[4]),
-                max: c(x, SOUTH_RIBS[4]),
+                min: on(w, x, NORTH_RIBS[4]),
+                max: on(w, x, SOUTH_RIBS[4]),
                 zone: None,
             });
         }
@@ -112,8 +124,8 @@ pub fn short_of_industry(w: &mut World) {
     two_districts(w, true);
     // Industry on a strip.
     let _ = w.apply(Command::SetZone {
-        min: c(WEST_X + 4, 139),
-        max: c(EAST_X + 2, SOUTH_RIBS[4] + 2),
+        min: on(w, WEST_X + 4, 139),
+        max: on(w, EAST_X + 2, SOUTH_RIBS[4] + 2),
         zone: None,
     });
 }
@@ -132,8 +144,8 @@ pub fn add_connections(w: &mut World) {
     // cells the line was kept clear by).
     for x in [EAST_X, 50] {
         let _ = w.apply(Command::Clearing(Box::new(Command::BuildRoad {
-            from: Cell::new(x, NORTH_RIBS[4]),
-            to: Cell::new(x, SOUTH_RIBS[4]),
+            from: on(w, x, NORTH_RIBS[4]),
+            to: on(w, x, SOUTH_RIBS[4]),
             kind: RoadKind::Street,
         })));
     }
@@ -152,7 +164,7 @@ pub fn upgrade_to_hierarchy(w: &mut World) -> (u32, u32, i64) {
             continue;
         }
         let (a, b) = (Cell::from_pos(seg.curve.start()), Cell::from_pos(seg.curve.end()));
-        let row = a.y == b.y && hierarchy_row(a.y) && a.x >= 11;
+        let row = a.y == b.y && hierarchy_row(a.y - layout_offset(w)) && a.x >= 11;
         let col = a.x == b.x && (a.x - 20).rem_euclid(20) == 0 && a.x >= 20;
         if row || col {
             pieces.push(if a <= b { (a, b) } else { (b, a) });
@@ -185,10 +197,11 @@ pub fn upgrade_to_hierarchy(w: &mut World) -> (u32, u32, i64) {
 /// of the city without that junction. Returns `(roads built, money spent)`.
 pub fn add_gateway_bypass(w: &mut World, kind: RoadKind) -> (u32, i64) {
     let before = w.economy.money;
-    let start = c(5, 128).center();
+    let start = on(w, 5, 128).center();
     let mut built = 0;
     for y in [118, 138] {
-        if curve_road(w, crate::Curve::straight(start, c(20, y).center()), kind) {
+        let end = on(w, 20, y).center();
+        if curve_road(w, crate::Curve::straight(start, end), kind) {
             built += 1;
         }
     }
@@ -431,12 +444,21 @@ impl GridPlayer {
     /// jobs). The scale benchmark's city (`examples/scale.rs`): as dense as
     /// the map holds.
     pub fn dense_map() -> GridPlayer {
+        GridPlayer::dense_map_on(crate::MapSize::STANDARD)
+    }
+
+    /// [`GridPlayer::dense_map`] over a map of size `map`: as many columns
+    /// and rows as it holds (on the standard map the 23 x 24 of
+    /// `dense_map`), in the cell layouts' frame ([`layout_offset`]).
+    pub fn dense_map_on(map: crate::MapSize) -> GridPlayer {
         use Zone::{Commercial as C, Industrial as I, Residential as R};
         const NORTH: [Zone; 8] = [R, I, R, R, C, R, R, I];
         const SOUTH: [Zone; 8] = [R, C, R, I, I, R, I, C];
+        let cols = (map.cells() - 26) / 10;
+        let rows = (map.cells() / 2 - 8) / 5;
         let mut lists: [Vec<(i64, Block)>; 6] = Default::default();
-        for j in 0..23 {
-            for row in 0..24 {
+        for j in 0..cols {
+            for row in 0..rows {
                 for north in [true, false] {
                     let x0 = 20 + 10 * j;
                     let y0 = if north { 128 - 5 * (row + 1) } else { 128 + 5 * row };
@@ -654,7 +676,8 @@ const LOOP_M: f32 = 48.0;
 /// the map (the town is laid out `EUROPEAN_SCALE` times as large about the
 /// highway's end).
 pub fn european_at(p: [f32; 2]) -> [f32; 2] {
-    let start = World::highway_entry_cell()
+    let start = crate::MapSize::STANDARD
+        .highway_entry_cell()
         .offset(crate::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     add(start, crate::geom::sub(p, start), EUROPEAN_SCALE)
@@ -752,7 +775,8 @@ pub fn european(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
     // The layout is drawn at the size of a town of the old densities and
     // laid out `EUROPEAN_SCALE` times as large about the highway's end
     // (`fwd`; the zones are chosen on the drawing, `inv`).
-    let start = World::highway_entry_cell()
+    let start = crate::MapSize::STANDARD
+        .highway_entry_cell()
         .offset(crate::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     let fwd = european_at;
@@ -1087,7 +1111,8 @@ pub fn organic(w: &mut World) -> Vec<(crate::Curve, crate::CommandError)> {
     };
     let av = RoadKind::Avenue;
     let st = RoadKind::Street;
-    let start = World::highway_entry_cell()
+    let start = crate::MapSize::STANDARD
+        .highway_entry_cell()
         .offset(crate::balance::HIGHWAY_STUB_CELLS - 1, 0)
         .center();
     let y0 = start[1];

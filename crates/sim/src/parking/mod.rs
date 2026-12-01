@@ -24,7 +24,6 @@ use crate::{BuildingId, World, Zone, balance, geom};
 
 /// Spatial buckets of kerb spaces, metres.
 const BUCKET_M: f32 = 32.0;
-const BUCKETS: i32 = (crate::MAP_SIZE_M / BUCKET_M) as i32;
 
 /// A car: household and its number (`0..household.cars`).
 pub type CarKey = (HouseholdId, u8);
@@ -157,6 +156,8 @@ pub struct KerbIndex {
     /// The public car parks the index was made with, and their spaces' slots.
     parks: Vec<(BuildingId, u32, u32)>,
     park_slots: BTreeMap<BuildingId, Vec<u32>>,
+    /// Buckets a side of `grid` (`BUCKET_M`, the map's size).
+    buckets: i32,
     /// Where it is in what road edits touched, and in the areas they changed.
     touch: crate::changes::TouchCursor,
     areas: crate::changes::ChangeCursor,
@@ -167,8 +168,9 @@ impl KerbIndex {
         KerbIndex {
             roads_version: world.versions.roads,
             built: true,
-            grid: vec![Vec::new(); (BUCKETS * BUCKETS) as usize],
-            free: vec![0; (BUCKETS * BUCKETS) as usize],
+            buckets: buckets_of(world.map),
+            grid: vec![Vec::new(); (buckets_of(world.map) * buckets_of(world.map)) as usize],
+            free: vec![0; (buckets_of(world.map) * buckets_of(world.map)) as usize],
             ..Default::default()
         }
     }
@@ -192,8 +194,8 @@ impl KerbIndex {
                 (self.slots.len() - 1) as u32
             }
         };
-        let (bx, by) = bucket(spot.pos);
-        let b = (by * BUCKETS + bx) as u32;
+        let (bx, by) = bucket(self.buckets, spot.pos);
+        let b = (by * self.buckets + bx) as u32;
         self.grid[b as usize].push(slot);
         self.free[b as usize] += 1;
         self.bucket_of[slot as usize] = b;
@@ -240,8 +242,8 @@ impl KerbIndex {
         for spot in new {
             match by_key.remove(&spot.key) {
                 Some(i) => {
-                    let (bx, by) = bucket(spot.pos);
-                    let b = (by * BUCKETS + bx) as u32;
+                    let (bx, by) = bucket(self.buckets, spot.pos);
+                    let b = (by * self.buckets + bx) as u32;
                     let was = self.bucket_of[i as usize];
                     if b != was {
                         if let Some(at) = self.grid[was as usize].iter().position(|&x| x == i) {
@@ -400,11 +402,16 @@ pub fn bay_out(bays: &[(f32, f32)], d: f32) -> f32 {
     0.0
 }
 
-fn bucket(p: [f32; 2]) -> (i32, i32) {
+fn bucket(n: i32, p: [f32; 2]) -> (i32, i32) {
     (
-        ((p[0] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
-        ((p[1] / BUCKET_M) as i32).clamp(0, BUCKETS - 1),
+        ((p[0] / BUCKET_M) as i32).clamp(0, n - 1),
+        ((p[1] / BUCKET_M) as i32).clamp(0, n - 1),
     )
+}
+
+/// Buckets a side of the kerb index on a map.
+fn buckets_of(map: crate::MapSize) -> i32 {
+    (map.size_m() / BUCKET_M) as i32
 }
 
 /// The kerb spaces of street `s` (none for another kind of road, or a road that is gone), in key order.
@@ -1168,7 +1175,8 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
     if ix.grid.is_empty() {
         return None;
     }
-    let (bx, by) = bucket(p);
+    let n = ix.buckets;
+    let (bx, by) = bucket(n, p);
     // Public car parks are worth a longer walk than a kerb space.
     let public = if ix.public_count > 0 {
         balance::PARK_PUBLIC_WALK_M.max(r)
@@ -1182,15 +1190,15 @@ pub(crate) fn nearest_free_kerb(world: &World, p: [f32; 2], r: f32) -> Option<(S
         if best.is_some_and(|b| b.0 < ((ring - 1).max(0) as f32 * BUCKET_M - balance::PARK_ACROSS_M).max(0.0)) {
             break;
         }
-        for y in (by - ring).max(0)..=(by + ring).min(BUCKETS - 1) {
-            for x in (bx - ring).max(0)..=(bx + ring).min(BUCKETS - 1) {
+        for y in (by - ring).max(0)..=(by + ring).min(n - 1) {
+            for x in (bx - ring).max(0)..=(bx + ring).min(n - 1) {
                 if (x - bx).abs() != ring && (y - by).abs() != ring {
                     continue;
                 }
-                if ix.free[(y * BUCKETS + x) as usize] == 0 {
+                if ix.free[(y * n + x) as usize] == 0 {
                     continue;
                 }
-                for &i in &ix.grid[(y * BUCKETS + x) as usize] {
+                for &i in &ix.grid[(y * n + x) as usize] {
                     let Some(s) = ix.get(i) else { continue };
                     let d = geom::dist(p, s.pos);
                     let kerb = matches!(s.key, SpotKey::Kerb { .. });
@@ -1836,8 +1844,8 @@ pub(crate) fn check_index(world: &World) -> Result<(), String> {
             let Some(s) = ix.get(i) else {
                 return Err(format!("bucket {b} lists the empty slot {i}"));
             };
-            let (bx, by) = bucket(s.pos);
-            if (by * BUCKETS + bx) as usize != b || ix.bucket_of[i as usize] as usize != b {
+            let (bx, by) = bucket(ix.buckets, s.pos);
+            if (by * ix.buckets + bx) as usize != b || ix.bucket_of[i as usize] as usize != b {
                 return Err(format!("{:?} in the wrong bucket", s.key));
             }
             if !ix.taken[i as usize] {

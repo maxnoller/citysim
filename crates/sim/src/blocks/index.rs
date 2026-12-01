@@ -36,32 +36,40 @@ pub(super) fn bounds_of(c: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
     (lo, hi)
 }
 
-pub(super) fn tile_range(lo: [f32; 2], hi: [f32; 2]) -> (usize, usize, usize, usize) {
+/// Tiles a side of the indices on a map (with `BORDER` tiles beyond each
+/// edge).
+pub(super) fn tiles_of(map: crate::MapSize) -> usize {
+    (map.size_m() / TILE) as usize + 2 * BORDER as usize
+}
+
+pub(super) fn tile_range(n: usize, lo: [f32; 2], hi: [f32; 2]) -> (usize, usize, usize, usize) {
     // (Clamped before the cast: a far or non-finite point lands in an edge tile.)
     let t = |x: f32| {
-        (libm::floorf(x / TILE).clamp(-(BORDER as f32), TILES as f32) as i64 + BORDER).clamp(0, TILES as i64 - 1)
-            as usize
+        (libm::floorf(x / TILE).clamp(-(BORDER as f32), n as f32) as i64 + BORDER).clamp(0, n as i64 - 1) as usize
     };
     (t(lo[0]), t(lo[1]), t(hi[0]), t(hi[1]))
 }
 
-/// Tile buckets of items by their bounds.
+/// Tile buckets of items by their bounds (only the tiles something is in
+/// are kept).
 pub(super) struct Tiles {
-    pub(super) items: Vec<Vec<u32>>,
+    n: usize,
+    pub(super) items: std::collections::HashMap<usize, Vec<u32>>,
 }
 
 impl Tiles {
-    pub(super) fn new() -> Tiles {
+    pub(super) fn new(map: crate::MapSize) -> Tiles {
         Tiles {
-            items: vec![Vec::new(); TILES * TILES],
+            n: tiles_of(map),
+            items: Default::default(),
         }
     }
 
     pub(super) fn add(&mut self, k: u32, lo: [f32; 2], hi: [f32; 2]) {
-        let (x0, y0, x1, y1) = tile_range(lo, hi);
+        let (x0, y0, x1, y1) = tile_range(self.n, lo, hi);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                self.items[y * TILES + x].push(k);
+                self.items.entry(y * self.n + x).or_default().push(k);
             }
         }
     }
@@ -69,10 +77,12 @@ impl Tiles {
     /// Items whose tiles touch the box (may repeat).
     pub(super) fn query(&self, lo: [f32; 2], hi: [f32; 2], out: &mut Vec<u32>) {
         out.clear();
-        let (x0, y0, x1, y1) = tile_range(lo, hi);
+        let (x0, y0, x1, y1) = tile_range(self.n, lo, hi);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                out.extend_from_slice(&self.items[y * TILES + x]);
+                if let Some(v) = self.items.get(&(y * self.n + x)) {
+                    out.extend_from_slice(v);
+                }
             }
         }
         out.sort_unstable();
@@ -97,58 +107,56 @@ pub(super) struct Ctx {
     pub(super) bpolys: Vec<(BuildingId, LatticeId, [[f32; 2]; 4])>,
 }
 
-/// The tiles some box touches.
+/// The tiles some box touches (in row order).
 pub(super) struct Mask {
-    pub(super) on: Vec<bool>,
+    n: usize,
+    pub(super) on: std::collections::BTreeSet<usize>,
     pub(super) count: usize,
 }
 
 impl Mask {
-    pub(super) fn new(boxes: &[([f32; 2], [f32; 2])]) -> Mask {
-        let mut on = vec![false; TILES * TILES];
-        let mut count = 0;
+    pub(super) fn new(map: crate::MapSize, boxes: &[([f32; 2], [f32; 2])]) -> Mask {
+        let n = tiles_of(map);
+        let mut on = std::collections::BTreeSet::new();
         for &(lo, hi) in boxes {
-            let (x0, y0, x1, y1) = tile_range(lo, hi);
+            let (x0, y0, x1, y1) = tile_range(n, lo, hi);
             for y in y0..=y1 {
                 for x in x0..=x1 {
-                    if !on[y * TILES + x] {
-                        on[y * TILES + x] = true;
-                        count += 1;
-                    }
+                    on.insert(y * n + x);
                 }
             }
         }
-        Mask { on, count }
+        let count = on.len();
+        Mask { n, on, count }
     }
 
     /// Does the box `lo..hi`, grown by `m`, touch a marked tile?
     pub(super) fn touches(&self, lo: [f32; 2], hi: [f32; 2], m: f32) -> bool {
-        let (x0, y0, x1, y1) = tile_range([lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]);
-        (y0..=y1).any(|y| (x0..=x1).any(|x| self.on[y * TILES + x]))
+        let (x0, y0, x1, y1) = tile_range(self.n, [lo[0] - m, lo[1] - m], [hi[0] + m, hi[1] + m]);
+        (y0..=y1).any(|y| (x0..=x1).any(|x| self.on.contains(&(y * self.n + x))))
     }
 
     pub(super) fn contains(&self, p: [f32; 2]) -> bool {
-        let (x, y, _, _) = tile_range(p, p);
-        self.on[y * TILES + x]
+        let (x, y, _, _) = tile_range(self.n, p, p);
+        self.on.contains(&(y * self.n + x))
     }
 
     /// The tiles within `d` tiles of a marked one, as boxes a hair inside
     /// each tile.
     pub(super) fn grown(&self, d: i64) -> Vec<([f32; 2], [f32; 2])> {
-        let n = TILES as i64;
-        let mut on = vec![false; TILES * TILES];
-        for k in (0..TILES * TILES).filter(|&k| self.on[k]) {
-            let (x, y) = ((k % TILES) as i64, (k / TILES) as i64);
+        let n = self.n as i64;
+        let mut on = std::collections::BTreeSet::new();
+        for &k in &self.on {
+            let (x, y) = ((k % self.n) as i64, (k / self.n) as i64);
             for ty in (y - d).max(0)..=(y + d).min(n - 1) {
                 for tx in (x - d).max(0)..=(x + d).min(n - 1) {
-                    on[(ty * n + tx) as usize] = true;
+                    on.insert((ty * n + tx) as usize);
                 }
             }
         }
-        (0..TILES * TILES)
-            .filter(|&k| on[k])
+        on.into_iter()
             .map(|k| {
-                let (x, y) = ((k % TILES) as f32 - BORDER as f32, (k / TILES) as f32 - BORDER as f32);
+                let (x, y) = ((k % self.n) as f32 - BORDER as f32, (k / self.n) as f32 - BORDER as f32);
                 (
                     [x * TILE + 0.01, y * TILE + 0.01],
                     [(x + 1.0) * TILE - 0.01, (y + 1.0) * TILE - 0.01],
@@ -159,8 +167,8 @@ impl Mask {
 
     /// Marked tiles as boxes.
     pub(super) fn tiles(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
-        (0..TILES * TILES).filter(|&k| self.on[k]).map(|k| {
-            let (x, y) = ((k % TILES) as f32 - BORDER as f32, (k / TILES) as f32 - BORDER as f32);
+        self.on.iter().map(|&k| {
+            let (x, y) = ((k % self.n) as f32 - BORDER as f32, (k / self.n) as f32 - BORDER as f32);
             ([x * TILE, y * TILE], [(x + 1.0) * TILE, (y + 1.0) * TILE])
         })
     }
@@ -172,7 +180,7 @@ impl Ctx {
         let z = &world.zoning;
         let m = 3.0 * CELL_SIZE;
         let _p = crate::prof::span("ctx.blocks");
-        let mut blocks = Tiles::new();
+        let mut blocks = Tiles::new(world.map);
         let mut bbounds = Vec::with_capacity(z.blocks.len());
         for (k, b) in z.blocks.iter().enumerate() {
             let (lo, hi) = block_bounds(z, b);
@@ -183,7 +191,7 @@ impl Ctx {
         }
         drop(_p);
         let _p = crate::prof::span("ctx.roads");
-        let mut roads = Tiles::new();
+        let mut roads = Tiles::new(world.map);
         let mut polys = Vec::new();
         // Roads near: from the cell index of the roads (every 2 m of each
         // road listed in the cell it falls in), over the marked tiles grown by
@@ -241,7 +249,7 @@ impl Ctx {
         }
         drop(_p);
         let _p = crate::prof::span("ctx.buildings");
-        let mut buildings = Tiles::new();
+        let mut buildings = Tiles::new(world.map);
         let mut bpolys = Vec::new();
         // Buildings near: from the buildings' index, over the marked tiles
         // grown by the margin and as far as a lot's circle reaches beyond its

@@ -69,6 +69,7 @@ impl RoadNetworkFrozen {
             entry: self.entry,
             next_serial: serial,
             old_reserves: false,
+            map: crate::MapSize::STANDARD,
         }
     }
 

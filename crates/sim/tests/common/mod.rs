@@ -395,7 +395,7 @@ pub fn pieces(w: &World) -> BTreeSet<(Cell, Cell, bool)> {
 /// rectangle and the buildings overlapping it, reported exactly the cells it
 /// cleared, and left grid road cells matching the remaining pieces.
 pub fn check_bulldoze(before: &World, after: &World, rect: CellRect, cells: &[Cell]) {
-    let Some(rect) = rect.clamp_to_map() else { return };
+    let Some(rect) = rect.clamp_to(before.map) else { return };
     let old = pieces(before);
     let want: BTreeSet<_> = old
         .iter()
