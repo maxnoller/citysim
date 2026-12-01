@@ -191,6 +191,8 @@ fn reset(world: &mut World) {
     ui.menu_open = false;
     ui.settings_open = false;
     ui.keys_open = false;
+    ui.new_game_open = false;
+    ui.new_map = 0;
     ui.following = false;
     ui.perf = PerfDetail::Off;
     let quality = *world.resource::<crate::shared::GraphicsQuality>();
@@ -1790,6 +1792,18 @@ fn steps() -> Vec<Step> {
                 w.write_message(UiAction::OpenMenu);
                 w.write_message(UiAction::OpenSettings);
                 w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::UiScale(1));
+            },
+        },
+        Step {
+            name: "new-game",
+            wait: 1.2,
+            setup: |w| {
+                reset(w);
+                w.write_message(UiAction::OpenMenu);
+                w.write_message(UiAction::NewGame);
+                // The 8 km map chosen, the pointer on it.
+                w.write_message(UiAction::MapSize(3));
+                w.resource_mut::<Pointer>().target = PointerTarget::Button(UiAction::MapSize(3));
             },
         },
         Step {
